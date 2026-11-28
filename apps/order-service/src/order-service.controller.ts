@@ -837,6 +837,8 @@ export class OrderServiceController {
       search?: string;
       /** Filial doirasini aniqlash uchun — menejer/registrator cheklanadi. */
       requester?: { id?: string; roles?: string[] };
+      /** Gateway kutish muddati (epoch ms) — skan auditi 2026-11-28. */
+      deadline_at?: number | null;
     },
     @Ctx() context: RmqContext,
   ) {
@@ -849,6 +851,9 @@ export class OrderServiceController {
             data.order_ids,
             data.search,
             data.requester,
+            undefined,
+            // Skan auditi 2026-11-28: gateway kutish muddati — o'tsa yozuvsiz to'xtaydi.
+            { deadlineAt: data.deadline_at ?? null },
           ),
         ),
       'receive',

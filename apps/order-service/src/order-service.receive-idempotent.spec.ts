@@ -302,3 +302,72 @@ describe('receiveNewOrders — qayta qabul idempotent (skan auditi 2026-11-23)',
     expect(h.s.queueExternalStatusSync).not.toHaveBeenCalled();
   });
 });
+
+describe('receiveNewOrders — muddatli qabul (skan auditi 2026-11-28)', () => {
+  it('⭐ muddati o‘tgan xabar (navbatda kutib qolgan) — yozuvsiz 504 RECEIVE_DEADLINE', async () => {
+    const h = makeSvc([order()]);
+
+    const error = await rpcError(
+      (h.s as unknown as OrderLifecycleService).receiveNewOrders(
+        ['31'],
+        undefined,
+        SUPERADMIN as never,
+        undefined,
+        { deadlineAt: Date.now() - 1 },
+      ),
+    );
+
+    expect(error).toMatchObject({ statusCode: 504 });
+    expect((error as Row).code).toBe('RECEIVE_DEADLINE');
+    expect(h.logisticsCalls()).toHaveLength(0);
+    expect(h.qb.execute).not.toHaveBeenCalled();
+  });
+
+  it('⭐ muddatli qabulda logistics (pochta hisoblagichi) QAYTA YUBORILMAYDI, timeout qolgan vaqt bilan', async () => {
+    const h = makeSvc([order()]);
+
+    await (h.s as unknown as OrderLifecycleService).receiveNewOrders(
+      ['31'],
+      undefined,
+      SUPERADMIN as never,
+      undefined,
+      { deadlineAt: Date.now() + 7_000 },
+    );
+
+    const [call] = h.logisticsCalls();
+    const options = call[3] as { retries?: number; timeoutMs?: number };
+    expect(options.retries).toBe(0);
+    expect(options.timeoutMs).toBeLessThanOrEqual(5_000);
+  });
+
+  it('muddatsiz (ichki chaqiruv) ham logistics retries: 0', async () => {
+    const h = makeSvc([order()]);
+    await h.receive(['31']);
+    const [call] = h.logisticsCalls();
+    expect((call[3] as { retries?: number }).retries).toBe(0);
+  });
+
+  it('⭐ takroriy so‘rov birinchisini muddatdan oshirib kutmaydi — 409 RECEIVE_IN_PROGRESS', async () => {
+    let release!: () => void;
+    const holdLogistics = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const h = makeSvc([order()], { holdLogistics });
+    const svc = h.s as unknown as OrderLifecycleService;
+
+    const first = svc.receiveNewOrders(['31'], undefined, SUPERADMIN as never);
+    await new Promise((resolve) => setImmediate(resolve));
+    const error = await rpcError(
+      svc.receiveNewOrders(['31'], undefined, SUPERADMIN as never, undefined, {
+        // Kutish uchun zaxira (1 s) qolmagan.
+        deadlineAt: Date.now() + 500,
+      }),
+    );
+    release();
+    await first;
+
+    expect(error).toMatchObject({ statusCode: 409 });
+    expect((error as Row).code).toBe('RECEIVE_IN_PROGRESS');
+    expect(h.logisticsCalls()).toHaveLength(1);
+  });
+});
