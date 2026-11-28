@@ -116,6 +116,9 @@ import {
 import { MarketCancelledHandoverSession } from './entities/market-cancelled-handover-session.entity';
 
 /** Qidiruvda identity-service'dan olinadigan mijozlar chegarasi. */
+/** Skaner yengil qidiruvidagi har nom so'rovi muddati (qayta yuborishsiz) — skan auditi 2026-11-28. */
+const SCAN_LIGHT_RPC_TIMEOUT_MS = 1_500;
+
 const CUSTOMER_SEARCH_LIMIT = 1000;
 const MAX_FETCH_ALL = 5000;
 
@@ -2515,14 +2518,84 @@ export class OrderServiceService {
     if (!order) {
       this.notFound('Buyurtma topilmadi');
     }
-    // Nomlar (mijoz, market, tuman/viloyat, mahsulot) — to'liq javobdagi
-    // AYNI manbadan; keyin faqat oq ro'yxatdagi maydonlar qoldiriladi.
-    const enriched = await this.enrichOrders([order]);
+    // Nomlar (mijoz, market, tuman/viloyat, mahsulot) — yengil boyitish
+    // (skan auditi 2026-11-28), keyin faqat oq ro'yxatdagi maydonlar.
+    const enriched = await this.enrichOrderForScanLight(order);
     return successRes(
-      toOrderScanLightView(enriched[0] ?? order),
+      toOrderScanLightView(enriched),
       200,
       'Order by QR code (light)',
     );
+  }
+
+  /**
+   * ⚠️ SKANER UCHUN YENGIL BOYITISH (skan auditi 2026-11-28).
+   *
+   * Ilgari `?view=light` ham to'liq `enrichOrders` dan o'tardi: pochta kuryeri,
+   * kuryerlar, ombor, bekor-qaytarish konteksti, qo'shimcha xarajatlar… — 10+
+   * manba, har RPC 5 s × 3 urinish. Natija oq ro'yxat bilan baribir kesilardi,
+   * lekin javob gateway'ning 8 s chegarasidan oshib, skaner «Tekshirib
+   * bo'lmadi» derdi, ikkinchi skan esa ishlardi.
+   *
+   * Endi faqat yengil ko'rinishdagi nomlar: market, mijoz, tuman, viloyat,
+   * mahsulot — parallel, har biri qisqa muddat va qayta yuborishsiz. Biri
+   * kelmasa — nomsiz qaytadi (skaner uchun id va holat muhim).
+   */
+  private async enrichOrderForScanLight(order: Order): Promise<Order> {
+    const options = { timeoutMs: SCAN_LIGHT_RPC_TIMEOUT_MS, retries: 0 };
+    type NamedRow = { id: string; [key: string]: any };
+    const byIds = (
+      client: ClientProxy,
+      cmd: string,
+      ids: Array<string | null | undefined>,
+    ): Promise<NamedRow[]> => {
+      const unique = [...new Set(ids.filter(Boolean).map(String))];
+      if (!unique.length) return Promise.resolve([]);
+      return rmqSend<{ data?: NamedRow[] }>(
+        client,
+        { cmd },
+        { ids: unique },
+        options,
+      )
+        .then((res) => res?.data ?? [])
+        .catch(() => []);
+    };
+    const items = order.items ?? [];
+    const [markets, customers, districts, regions, products] =
+      await Promise.all([
+        byIds(this.identityClient, 'identity.market.find_by_ids', [
+          order.market_id,
+        ]),
+        byIds(this.identityClient, 'identity.customer.find_by_ids', [
+          order.customer_id,
+        ]),
+        byIds(this.logisticsClient, 'logistics.district.find_by_ids', [
+          order.district_id,
+        ]),
+        byIds(this.logisticsClient, 'logistics.region.find_by_ids', [
+          order.region_id,
+        ]),
+        byIds(
+          this.catalogClient,
+          'catalog.product.find_by_ids',
+          items.map((item) => item.product_id),
+        ),
+      ]);
+    const find = (rows: NamedRow[], id: unknown) =>
+      rows.find((row) => String(row.id) === String(id ?? '')) ?? null;
+    return {
+      ...order,
+      // To'liq javob bilan AYNI raqam («EL-100081»).
+      order_number: this.formatOrderNumber(order.id),
+      market: find(markets, order.market_id),
+      customer: find(customers, order.customer_id),
+      district: find(districts, order.district_id),
+      region: find(regions, order.region_id),
+      items: items.map((item) => ({
+        ...item,
+        product: find(products, item.product_id),
+      })),
+    } as unknown as Order;
   }
 
   /**
