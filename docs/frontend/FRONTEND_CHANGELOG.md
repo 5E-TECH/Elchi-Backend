@@ -23,6 +23,18 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-11-28 — Skan-qabul: muddat, «qabul qilinmoqda» va yengil QR qidiruvi
+
+Deploy: **order-service, api-gateway** (+ libs/common: barcha servislar — RPC xatosi navbatga qaytmaydi). Migratsiya yo'q.
+
+- ✏️ [order] `POST /orders/receive` — yangi javoblar:
+  - **409 `code: RECEIVE_IN_PROGRESS`** — shu buyurtmaning boshqa qabul so'rovi hali tugamagan (takroriy skan).
+  - **504 `code: RECEIVE_DEADLINE`** — qabul muddat ichida tugamadi, buyurtma YOZILMADI (qayta yuborish xavfsiz).
+  → **Frontendda:** 🔧 504/502/503/500/tarmoq va `RECEIVE_IN_PROGRESS` — yakuniy xato emas: holatni yengil qidiruv
+  bilan tekshiring (`received` — muvaffaqiyat), aks holda bir marta qayta yuboring (qabul idempotent).
+- 🟢 [order] `GET orders/qr-code/:token?view=light` — endi haqiqatan yengil (faqat nomlar, 1,5 s); maydonlar o'zgarmadi.
+- 🟢 [common] javob kutilayotgan RPC xatoda qayta navbatga qo'yilmaydi (ilgari bir marta qayta bajarilardi).
+
 ### 2026-11-28 — Bitta operator — bir nechta market, 3a: operator moliyasi market bo'yicha (ega D3)
 
 Deploy: **finance-service** + **identity-service** + **api-gateway**. **Migratsiya 257** (eski `market_id` NULL
