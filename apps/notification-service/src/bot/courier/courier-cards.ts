@@ -2,6 +2,7 @@ import {
   escapeTelegramHtml,
   cabinetLinks,
   formatOrderNumber,
+  isExpenseProofEnforced,
 } from '@app/common';
 import type { InlineKeyboardButton } from '../telegram.types';
 import { STATUS_EMOJI } from '../handlers/market.handler';
@@ -225,6 +226,8 @@ export function cabinetButton(
 
 /** Isbot talab qilinadimi (bot extraCost yubormaydi — faqat *_any / *_zero_total). */
 export function proofRequired(order: CourierOrderView, op: CourierOp): boolean {
+  // 2026-12-02: global kalit o'chiq — bot isbot so'ramaydi (`EXPENSE_PROOF_POLICY`).
+  if (!isExpenseProofEnforced()) return false;
   if (op !== 'sell' && op !== 'cancel') return false;
   const zeroTotal = Number(order.total_price) <= 0;
   const conditions = new Set(order.proof_conditions);

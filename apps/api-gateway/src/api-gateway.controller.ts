@@ -21,7 +21,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import { Cashbox_type, Roles as RoleEnum } from '@app/common';
+import {
+  Cashbox_type,
+  Roles as RoleEnum,
+  isExpenseProofEnforced,
+} from '@app/common';
 import { clampListLimit } from '@app/common/pagination/list-limit';
 import { firstValueFrom, tap, timeout } from 'rxjs';
 import { ProblemContactsService } from './contacts/problem-contacts.service';
@@ -1768,7 +1772,10 @@ export class ApiGatewayController {
       'name } | null`. KQINMdeQ: `can_manage: boolean` — so`rovchi shu ' +
       'foydalanuvchini PATCH /users/:id orqali boshqara oladimi (GET /users ' +
       'qatoridagi bilan bir xil qoida). pe71yf8L: market / market operatorida ' +
-      '`is_online`, `last_login_at`, `last_seen_at` (GET /users dagidek).',
+      '`is_online`, `last_login_at`, `last_seen_at` (GET /users dagidek). ' +
+      '2026-12-02: marketda `expense_proof_paused: boolean` — `true` bo`lsa ' +
+      'rasm/video isbot talabi butun tizimda vaqtincha o`chiq ' +
+      '(`expense_proof_conditions` saqlangan, lekin hozir qo`llanmaydi).',
   })
   @ApiNotFoundResponse({ description: 'Not found' })
   async getUserById(@Param('id') id: string, @Req() req?: { user?: JwtUser }) {
@@ -1849,6 +1856,13 @@ export class ApiGatewayController {
     // pe71yf8L — market / operator: oxirgi kirish va Online / Offline.
     if (row && typeof row === 'object' && !Array.isArray(row)) {
       await this.attachActivity([row]);
+      // 2026-12-02: market sahifasidagi «Rasm yoki video isbot» kalitlari
+      // saqlangan qiymatni ko'rsatadi; global kalit o'chiq bo'lsa frontend
+      // «vaqtincha o'chirilgan» izohini chiqaradi (`EXPENSE_PROOF_POLICY`).
+      const target = row as Record<string, unknown>;
+      if (scalarText(target.role).toLowerCase() === RoleEnum.MARKET) {
+        target.expense_proof_paused = !isExpenseProofEnforced();
+      }
     }
     return row === data ? response : { ...response, data: row };
   }

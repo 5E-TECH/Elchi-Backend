@@ -87,6 +87,7 @@ import {
   resolveExtraCostAutoApproveMinutes,
   WAREHOUSE_ERROR_CODES,
   ORDER_ROLLBACK_ERROR_CODES,
+  isExpenseProofEnforced,
 } from '@app/common';
 
 import type { EntityManager } from 'typeorm';
@@ -2761,6 +2762,13 @@ export class OrderLifecycleService {
           .filter((k) => k.length > 0),
       ),
     );
+
+    // 2026-12-02: global kalit o'chiq — isbot HECH qachon majburiy emas
+    // (`EXPENSE_PROOF_POLICY`, libs/common/enums). Yuborilgan kalitlar
+    // avvalgidek saqlanadi (isbot talab qilmaydigan market kabi).
+    if (!isExpenseProofEnforced()) {
+      return keys;
+    }
 
     const enabled = Array.isArray(market?.expense_proof_conditions)
       ? market.expense_proof_conditions
