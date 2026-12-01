@@ -1,7 +1,12 @@
 import { RpcException } from '@nestjs/microservices';
 import { QueryFailedError } from 'typeorm';
 import { of } from 'rxjs';
-import { Cashbox_type, ExpenseProofCondition, Order_status } from '@app/common';
+import {
+  Cashbox_type,
+  ExpenseProofCondition,
+  Order_status,
+  EXPENSE_PROOF_POLICY,
+} from '@app/common';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
 import {
   extraCostApprovalTable,
@@ -15,6 +20,17 @@ import {
  * (`extra-cost-deferred.spec.ts`). Shuning uchun buyurtma hamkorniki.
  */
 describe('OrderServiceService extra cost approval flow', () => {
+  // 2026-12-02: isbot global kaliti (`EXPENSE_PROOF_POLICY`) hozir o'chiq.
+  // Bu spec isbot YOQILGAN holatni (qayta yoqilgandagi xatti-harakatni) sinaydi.
+  let proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
+  beforeEach(() => {
+    proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
+    EXPENSE_PROOF_POLICY.enforced = true;
+  });
+  afterEach(() => {
+    EXPENSE_PROOF_POLICY.enforced = proofPolicyBefore;
+  });
+
   const order = {
     id: '7001',
     status: Order_status.WAITING,
@@ -512,5 +528,88 @@ describe('OrderServiceService extra cost approval flow', () => {
       },
     ]);
     expect(extraCostApprovalRepo.row('approval-8')!.status).toBe('rejected');
+  });
+  describe('2026-12-02: isbot global kaliti o‘chiq (EXPENSE_PROOF_POLICY)', () => {
+    // Market HAMMA shartlarni yoqqan — baribir isbot so'ralmaydi.
+    const allConditions = Object.values(ExpenseProofCondition);
+    const courier = { id: '301', roles: ['courier'], branch_id: '77' };
+
+    beforeEach(() => {
+      EXPENSE_PROOF_POLICY.enforced = false;
+    });
+
+    it('xarajatli sotish isbotsiz — 202, file.exists chaqirilmaydi', async () => {
+      const { service, extraCostApprovalRepo, fileClient } = makeService({
+        marketProofConditions: allConditions,
+      });
+
+      const res: any = await service.sellOrder(courier, '7001', {
+        extraCost: 12000,
+        comment: 'Yo‘l xarajati',
+      });
+
+      expect(res.statusCode).toBe(202);
+      expect(fileClient.send).not.toHaveBeenCalledWith(
+        { cmd: 'file.exists' },
+        expect.anything(),
+      );
+      expect(extraCostApprovalRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'sell', proof_file_keys: [] }),
+      );
+    });
+
+    it('qisman sotish isbotsiz — 202 (partly_sell yoqilgan bo‘lsa ham)', async () => {
+      const { service, extraCostApprovalRepo } = makeService({
+        marketProofConditions: allConditions,
+      });
+
+      const res: any = await service.partlySellOrder(courier, '7001', {
+        totalPrice: 180000,
+        extraCost: 9000,
+        comment: 'Qisman sotildi',
+        order_item_info: [{ product_id: 'p-1', quantity: 1 }],
+      });
+
+      expect(res.statusCode).toBe(202);
+      expect(extraCostApprovalRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'partly_sell', proof_file_keys: [] }),
+      );
+    });
+
+    it('xarajatli bekor qilish isbotsiz — 202', async () => {
+      const { service, extraCostApprovalRepo } = makeService({
+        marketProofConditions: allConditions,
+      });
+
+      const res: any = await service.cancelOrder(courier, '7001', {
+        extraCost: 15000,
+        comment: 'Bekor qilish xarajati',
+      });
+
+      expect(res.statusCode).toBe(202);
+      expect(extraCostApprovalRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'cancel', proof_file_keys: [] }),
+      );
+    });
+
+    it('ixtiyoriy isbot yuborilsa — saqlanadi', async () => {
+      const { service, extraCostApprovalRepo } = makeService({
+        marketProofConditions: allConditions,
+      });
+
+      const res: any = await service.cancelOrder(courier, '7001', {
+        extraCost: 15000,
+        comment: 'Bekor qilish xarajati',
+        proofFileKeys: ['proof/optional.jpg'],
+      });
+
+      expect(res.statusCode).toBe(202);
+      expect(extraCostApprovalRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'cancel',
+          proof_file_keys: ['proof/optional.jpg'],
+        }),
+      );
+    });
   });
 });

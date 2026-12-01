@@ -3,6 +3,7 @@
  * faqat `.spec.ts` ni ishga tushiradi). HAQIQIY `BotTransportService` +
  * `BotOutboxService`, faqat tarmoq (fetch) va DB repozitoriyasi soxta.
  */
+import { isExpenseProofEnforced } from '@app/common';
 import type { BotActor } from '../bot-actor.service';
 import { BotChannelService } from '../bot-channel.service';
 import { BotOutboxService } from '../bot-outbox.service';
@@ -900,7 +901,10 @@ export function fakeOrdersGateway(
           order.market?.expense_proof_conditions ?? [];
         const keys =
           ((body ?? {}) as { proofFileKeys?: string[] }).proofFileKeys ?? [];
+        // order-service kabi: global kalit o'chiq bo'lsa (2026-12-02) isbot
+        // talab qilinmaydi (EXPENSE_PROOF_POLICY).
         if (
+          isExpenseProofEnforced() &&
           ((kind === 'sell' && conditions.includes('sell_any')) ||
             (kind === 'cancel' && conditions.includes('cancel_any'))) &&
           !keys.length
