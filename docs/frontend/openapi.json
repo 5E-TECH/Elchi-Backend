@@ -4688,6 +4688,86 @@
         ]
       }
     },
+    "/orders/intake-progress": {
+      "get": {
+        "description": "Current BUSINESS day (`day_change_time`, xhiXv3w3). `waiting` = the GET /orders/markets/new list right now (status new, not in a batch, not deleted — any creation date). `received` = orders moved new → received during the business day (receive button, scan, external scan; branch-batch receipts excluded), not deleted and not back in status new; later on the road / sold / cancelled still count. `total` = waiting + received. Scope EXACTLY as GET /orders/markets/new: branch staff (manager / branch / registrator) — own branch; superadmin/admin — all except orders created at a non-HQ branch; market — own only (`market_id` ignored). Optional `market_id` — one market (market page header). `markets[]` rows carry the market profile like markets/new (manager — without phone). No money fields.",
+        "operationId": "OrderGatewayController_getIntakeProgress",
+        "parameters": [
+          {
+            "name": "market_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "statusCode": 200,
+                    "message": "Intake progress",
+                    "data": {
+                      "business_day": "2026-12-01",
+                      "day_start": "2026-11-30T19:00:00.000Z",
+                      "day_end": "2026-12-01T18:59:59.999Z",
+                      "totals": {
+                        "total": 12,
+                        "received": 8,
+                        "waiting": 4
+                      },
+                      "markets": [
+                        {
+                          "market_id": "37",
+                          "total": 10,
+                          "received": 6,
+                          "waiting": 4,
+                          "market": {
+                            "id": "37",
+                            "name": "TEST market"
+                          }
+                        },
+                        {
+                          "market_id": "16",
+                          "total": 2,
+                          "received": 2,
+                          "waiting": 0,
+                          "market": {
+                            "id": "16",
+                            "name": "Boshqa do‘kon"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "«Qabul va yaratish» — today: orders total, received, waiting (wTu14ux7)",
+        "tags": [
+          "Orders"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "registrator",
+          "manager",
+          "branch",
+          "market"
+        ]
+      }
+    },
     "/orders/cancel-reasons/stats": {
       "get": {
         "description": "by_reason — yopiq ro'yxatning HAR sababi ({reason, label, count}, 0 bo'lsa ham; sababi qayd etilmagan eski bekorlar — UNKNOWN); group_by berilsa rows — sabab × market/hudud/kuryer. Sana oynasi asl bekor qilish vaqtiga, TOSHKENT kuni bo`yicha (YYYY-MM-DD → 00:00–23:59:59 +05:00) qo'llanadi; javobda applied_range. Rollback qilib sotilgan, qaytarish so'rovi bilan marketga qaytgan (bekor qilinmagan) buyurtmalar sanalmaydi; marketga topshirilgan bekorlar (RETURNED_TO_MARKET / CLOSED) sanaladi.",
