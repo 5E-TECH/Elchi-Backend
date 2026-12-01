@@ -12,6 +12,13 @@ import { Order } from './order.entity';
 
 @Entity({ name: 'order_tracking' })
 @Index('IDX_order_tracking_order_id_created_at', ['order_id', 'created_at'])
+/**
+ * wTu14ux7 — «Qabul va yaratish» kunlik hisobi: ish kunidagi `new` → `received`
+ * yozuvlari (`getIntakeProgress`). Migratsiya 1716000000258.
+ */
+@Index('IDX_order_tracking_new_received_at', ['created_at'], {
+  where: '"from_status" = \'new\' AND "to_status" = \'received\'',
+})
 export class OrderTracking {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

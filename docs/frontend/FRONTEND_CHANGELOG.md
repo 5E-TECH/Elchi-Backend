@@ -23,6 +23,22 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-01 — «Qabul va yaratish»: bugun nechta buyurtma bor va nechtasi qabul qilingan (wTu14ux7)
+
+Deploy: **order-service** + **api-gateway**. **Migratsiya 258** (faqat `order_tracking` qism indeksi
+`IDX_order_tracking_new_received_at` — ma'lumot o'zgarmaydi). Env, qo'lda qadam yo'q.
+
+- 🆕 [gateway] `GET /orders/intake-progress?market_id=` → `data: { business_day, day_start, day_end,
+  totals: { total, received, waiting }, markets: [{ market_id, total, received, waiting, market }] }`.
+  `waiting` — hozirgi `GET /orders/markets/new` ro'yxati (sanasiz); `received` — joriy ISH KUNIDA (`day_change_time`)
+  `new` → `received` bo'lganlar (keyin sotilgan/bekor qilingani ham; o'chirilgani va yana «Yangi» bo'lgani
+  sanalmaydi; filial paketi qabuli kirmaydi); `total` = `waiting` + `received`. Doira `markets/new` bilan AYNI
+  (SA/admin — boshqa filialda yaratilganlarsiz, filial xodimi — o'z filiali, market — faqat o'zi, `market_id`
+  e'tiborsiz). `markets[]` — bugun qabul qilingan, kutayotgani qolmagan marketlar ham (`waiting: 0`), market
+  profili bilan (menejerga telefonsiz). Pul maydoni yo'q. Noto'g'ri `market_id` — 400.
+- 🔧 Frontend: «Marketlar» xulosasi va jadvalida «N / M qabul qilindi», market sahifasi sarlavhasida shu market
+  soni; qabuldan keyin so'rovni yangilash.
+
 ### 2026-11-28 — Bitta operator — bir nechta market, 3a: operator moliyasi market bo'yicha (ega D3)
 
 Deploy: **finance-service** + **identity-service** + **api-gateway**. **Migratsiya 257** (eski `market_id` NULL

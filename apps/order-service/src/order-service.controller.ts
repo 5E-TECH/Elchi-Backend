@@ -779,6 +779,32 @@ export class OrderServiceController {
     );
   }
 
+  /**
+   * wTu14ux7 — «Qabul va yaratish» kunlik hisobi: bugun nechta buyurtma bor
+   * va nechtasi qabul qilingan (`GET /orders/intake-progress`). Doira
+   * gateway'dan (`order.find_new_markets` bilan AYNI).
+   */
+  @MessagePattern({ cmd: 'order.intake_progress' })
+  intakeProgress(
+    @Payload()
+    data:
+      | {
+          branch_id?: string;
+          exclude_branch_source?: boolean;
+          market_id?: string;
+        }
+      | undefined,
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderService.getIntakeProgress({
+        branch_id: data?.branch_id,
+        exclude_branch_source: Boolean(data?.exclude_branch_source),
+        market_id: data?.market_id,
+      }),
+    );
+  }
+
   @MessagePattern({ cmd: 'order.find_new_by_market' })
   findNewByMarket(
     @Payload()

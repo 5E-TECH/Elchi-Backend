@@ -47,11 +47,20 @@ import {
   Where_deliver,
   rmqSend,
   RMQ_SERVICE_TIMEOUT,
+  businessDayEnd,
+  businessDayKey,
   businessDayKeySql,
   businessDayRange,
+  businessDayStart,
   startOfBusinessDay,
 } from '@app/common';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
+import {
+  INTAKE_PROGRESS_EXCLUDED_ACTIONS,
+  mergeIntakeProgress,
+  type IntakeProgressRawRow,
+  type IntakeProgressResult,
+} from './intake/intake-progress';
 import {
   computeSaleMarketPaidMax,
   resolveCourierShare as resolveCourierShareShare,
@@ -1805,6 +1814,118 @@ export class OrderServiceService {
       orders_count: Number(row.orders_count),
       total_price_sum: Number(row.total_price_sum),
     }));
+  }
+
+  /**
+   * wTu14ux7 — «Qabul va yaratish» kunlik hisobi (`GET /orders/intake-progress`):
+   * market bo'yicha `waiting` (hozirgi ro'yxat — `findNewMarkets` bilan AYNI
+   * shart, sanasiz) va `received` (joriy ish kunida `new` → `received`).
+   * Ta'riflar — `intake/intake-progress.ts`.
+   *
+   * Doira gateway'dan, `findNewMarkets` bilan AYNI: `branch_id` (filial
+   * xodimi), `exclude_branch_source` (SA/admin/market — boshqa filialda
+   * yaratilganlarsiz), `market_id` (market roli yoki bitta market sahifasi).
+   * `branch_id` buyurtma yaratilgan joy — qabulda o'zgarmaydi, shuning uchun
+   * qabul qilinganlar ham shu doirada sanaladi.
+   *
+   * `received` so'rovi `order_tracking` dan boshlanadi: qism indeks
+   * `IDX_order_tracking_new_received_at` (mig 258) faqat kunlik qabul
+   * yozuvlarini o'qiydi; buyurtma bir kunda ikki marta qabul qilinsa
+   * (qaytarib, qayta qabul) — `COUNT(DISTINCT)` bitta.
+   */
+  async getIntakeProgress(
+    options: {
+      branch_id?: string;
+      exclude_branch_source?: boolean;
+      market_id?: string;
+      now?: Date;
+    } = {},
+  ): Promise<IntakeProgressResult> {
+    const now =
+      options.now instanceof Date && !Number.isNaN(options.now.getTime())
+        ? options.now
+        : new Date();
+    const dayKey = businessDayKey(now);
+    const dayStart = businessDayStart(dayKey);
+    const dayEnd = businessDayEnd(dayKey);
+    const branchId = String(options.branch_id ?? '').trim() || undefined;
+    const marketId = String(options.market_id ?? '').trim() || undefined;
+    const excludeBranchSource = Boolean(options.exclude_branch_source);
+    const hqBranchId = excludeBranchSource
+      ? await this.loadListHqBranchId()
+      : null;
+
+    const applyScope = (qb: SelectQueryBuilder<Order>) => {
+      if (branchId) {
+        qb.andWhere('order.branch_id = :branch_id', { branch_id: branchId });
+      }
+      if (excludeBranchSource) {
+        this.excludeBranchSourceExceptHq(qb, hqBranchId);
+      }
+      if (marketId) {
+        qb.andWhere('order.market_id = :market_id', { market_id: marketId });
+      }
+      return qb;
+    };
+
+    const waitingQb = applyScope(
+      this.orderRepo
+        .createQueryBuilder('order')
+        .select('order.market_id', 'market_id')
+        .addSelect('COUNT(order.id)', 'count')
+        .where('order.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere('order.status = :status', { status: Order_status.NEW })
+        .andWhere('order.current_batch_id IS NULL')
+        .groupBy('order.market_id'),
+    );
+
+    const receivedQb = applyScope(
+      this.orderRepo
+        .createQueryBuilder('order')
+        .innerJoin(
+          'order.tracking',
+          'tracking',
+          [
+            'tracking.from_status = :fromStatus',
+            'tracking.to_status = :toStatus',
+            'tracking.created_at >= :dayStart',
+            'tracking.created_at <= :dayEnd',
+            '(tracking.action IS NULL OR tracking.action NOT IN (:...excludedActions))',
+          ].join(' AND '),
+          {
+            fromStatus: Order_status.NEW,
+            toStatus: Order_status.RECEIVED,
+            dayStart,
+            dayEnd,
+            excludedActions: [...INTAKE_PROGRESS_EXCLUDED_ACTIONS],
+          },
+        )
+        .select('order.market_id', 'market_id')
+        .addSelect('COUNT(DISTINCT order.id)', 'count')
+        .where('order.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere('order.status != :pendingStatus', {
+          pendingStatus: Order_status.NEW,
+        })
+        .groupBy('order.market_id'),
+    );
+
+    let waitingRows: IntakeProgressRawRow[];
+    let receivedRows: IntakeProgressRawRow[];
+    try {
+      [waitingRows, receivedRows] = await Promise.all([
+        waitingQb.getRawMany<IntakeProgressRawRow>(),
+        receivedQb.getRawMany<IntakeProgressRawRow>(),
+      ]);
+    } catch (error) {
+      this.handleDbError(error);
+    }
+
+    return {
+      business_day: dayKey,
+      day_start: dayStart.toISOString(),
+      day_end: dayEnd.toISOString(),
+      ...mergeIntakeProgress(waitingRows, receivedRows),
+    };
   }
 
   async findNewOrdersByMarket(

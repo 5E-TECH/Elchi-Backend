@@ -6995,30 +6995,11 @@ export class OrderGatewayController {
     @Query('end_day') endDay?: string,
   ) {
     const roles = req?.user?.roles ?? [];
-    const normalizedRoles = this.normalizeRoles(roles);
-    const ownMarketId =
-      normalizedRoles.includes(RoleEnum.MARKET) &&
-      !normalizedRoles.includes(RoleEnum.SUPERADMIN) &&
-      !normalizedRoles.includes(RoleEnum.ADMIN)
-        ? String(req?.user?.sub ?? '').trim()
-        : null;
-    const isBranchScopedRequester =
-      normalizedRoles.includes(RoleEnum.BRANCH) ||
-      normalizedRoles.includes(RoleEnum.MANAGER) ||
-      normalizedRoles.includes(RoleEnum.REGISTRATOR);
-
-    let resolvedBranchId: string | undefined;
-    let excludeBranchSource = false;
-
-    if (isBranchScopedRequester && req?.user) {
-      const assignment = await this.resolveBranchAssignment(req.user);
-      if (!this.isBranchStaffAssignment(assignment) || !assignment?.branch_id) {
-        throw new BadRequestException('Branch user branchga biriktirilmagan');
-      }
-      resolvedBranchId = String(assignment.branch_id);
-    } else {
-      excludeBranchSource = true;
-    }
+    const {
+      ownMarketId,
+      branchId: resolvedBranchId,
+      excludeBranchSource,
+    } = await this.resolveNewMarketsScope(req?.user);
 
     const rawResult: unknown = await this.sendOrderWithFallback(
       { cmd: 'order.find_new_markets_enriched' },
@@ -7043,6 +7024,163 @@ export class OrderGatewayController {
     return projectOrderPayloadForRoles(
       roles,
       await this.enrichMarketRows(result as Array<Record<string, any>>),
+    );
+  }
+
+  /**
+   * «Qabul va yaratish» market ro'yxati doirasi — `GET /orders/markets/new` va
+   * `GET /orders/intake-progress` uchun BITTA qoida (ikki ekran boshqa son
+   * ko'rsatmasin):
+   *  - menejer / filial / registrator — o'z filiali (`branch_id`), biriktirilmagan → 400;
+   *  - SA/admin va market — boshqa filialda yaratilganlarsiz (`exclude_branch_source`);
+   *  - market (SA/admin emas) — faqat o'z qatori (`ownMarketId` = JWT `sub`).
+   */
+  private async resolveNewMarketsScope(user: JwtUser | undefined): Promise<{
+    ownMarketId: string | null;
+    branchId: string | undefined;
+    excludeBranchSource: boolean;
+  }> {
+    const normalizedRoles = this.normalizeRoles(user?.roles ?? []);
+    const ownMarketId =
+      normalizedRoles.includes(RoleEnum.MARKET) &&
+      !normalizedRoles.includes(RoleEnum.SUPERADMIN) &&
+      !normalizedRoles.includes(RoleEnum.ADMIN)
+        ? String(user?.sub ?? '').trim()
+        : null;
+    const isBranchScopedRequester =
+      normalizedRoles.includes(RoleEnum.BRANCH) ||
+      normalizedRoles.includes(RoleEnum.MANAGER) ||
+      normalizedRoles.includes(RoleEnum.REGISTRATOR);
+
+    if (isBranchScopedRequester && user) {
+      const assignment = await this.resolveBranchAssignment(user);
+      if (!this.isBranchStaffAssignment(assignment) || !assignment?.branch_id) {
+        throw new BadRequestException('Branch user branchga biriktirilmagan');
+      }
+      return {
+        ownMarketId,
+        branchId: String(assignment.branch_id),
+        excludeBranchSource: false,
+      };
+    }
+    return { ownMarketId, branchId: undefined, excludeBranchSource: true };
+  }
+
+  /**
+   * wTu14ux7 — «Qabul va yaratish» kunlik hisobi: bugun nechta buyurtma bor va
+   * nechtasi qabul qilingan (ega 2026-12-01). Doira `markets/new` bilan AYNI
+   * (`resolveNewMarketsScope`); market roli — faqat o'zi (`market_id` query
+   * e'tiborsiz). Market profili `markets/new` kabi boyitiladi va rol bo'yicha
+   * kesiladi (T7: menejerga market telefoni yo'q; D5NxxpJW: tarifsiz).
+   *
+   * ⚠️ `@Get(':id')` dan OLDIN e'lon qilingan — aks holda 'intake-progress'
+   * buyurtma ID'si deb ushlanadi.
+   */
+  @Get('intake-progress')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    RoleEnum.SUPERADMIN,
+    RoleEnum.ADMIN,
+    RoleEnum.REGISTRATOR,
+    RoleEnum.MANAGER,
+    RoleEnum.BRANCH,
+    RoleEnum.MARKET,
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      '«Qabul va yaratish» — today: orders total, received, waiting (wTu14ux7)',
+    description:
+      'Current BUSINESS day (`day_change_time`, xhiXv3w3). `waiting` = the GET /orders/markets/new list right now ' +
+      '(status new, not in a batch, not deleted — any creation date). `received` = orders moved new → received ' +
+      'during the business day (receive button, scan, external scan; branch-batch receipts excluded), not deleted ' +
+      'and not back in status new; later on the road / sold / cancelled still count. `total` = waiting + received. ' +
+      'Scope EXACTLY as GET /orders/markets/new: branch staff (manager / branch / registrator) — own branch; ' +
+      'superadmin/admin — all except orders created at a non-HQ branch; market — own only (`market_id` ignored). ' +
+      'Optional `market_id` — one market (market page header). `markets[]` rows carry the market profile like ' +
+      'markets/new (manager — without phone). No money fields.',
+  })
+  @ApiQuery({ name: 'market_id', required: false, type: String })
+  @ApiOkResponse({
+    schema: {
+      example: {
+        statusCode: 200,
+        message: 'Intake progress',
+        data: {
+          business_day: '2026-12-01',
+          day_start: '2026-11-30T19:00:00.000Z',
+          day_end: '2026-12-01T18:59:59.999Z',
+          totals: { total: 12, received: 8, waiting: 4 },
+          markets: [
+            {
+              market_id: '37',
+              total: 10,
+              received: 6,
+              waiting: 4,
+              market: { id: '37', name: 'TEST market' },
+            },
+            {
+              market_id: '16',
+              total: 2,
+              received: 2,
+              waiting: 0,
+              market: { id: '16', name: 'Boshqa do‘kon' },
+            },
+          ],
+        },
+      },
+    },
+  })
+  async getIntakeProgress(
+    @Req() req: { user: JwtUser },
+    @Query('market_id') marketIdQuery?: string,
+  ) {
+    const roles = req?.user?.roles ?? [];
+    const { ownMarketId, branchId, excludeBranchSource } =
+      await this.resolveNewMarketsScope(req?.user);
+    let marketId: string | undefined;
+    if (ownMarketId !== null) {
+      // Market — doim o'zi; JWT'da id bo'lmasa hech narsa ko'rmaydi (fail-closed).
+      if (!ownMarketId) {
+        throw new ForbiddenException('Market aniqlanmadi');
+      }
+      marketId = ownMarketId;
+    } else {
+      const text = String(marketIdQuery ?? '').trim();
+      if (text) {
+        if (!/^\d{1,19}$/.test(text)) {
+          throw new BadRequestException(`market_id noto'g'ri: ${text}`);
+        }
+        marketId = text;
+      }
+    }
+
+    const response = (await this.sendOrderWithTimeout(
+      { cmd: 'order.intake_progress' },
+      {
+        ...(branchId ? { branch_id: branchId } : {}),
+        exclude_branch_source: excludeBranchSource,
+        ...(marketId ? { market_id: marketId } : {}),
+      },
+    )) as Record<string, unknown> | null;
+    const data = response ?? {};
+    const rows = Array.isArray(data.markets)
+      ? (data.markets as Array<Record<string, any>>)
+      : [];
+    // Market roli — o'z qatoridan boshqasi sizmaydi (order-service ham
+    // `market_id` bilan filtrlaydi; bu ikkinchi qavat).
+    const scopedRows =
+      ownMarketId === null
+        ? rows
+        : rows.filter((row) => String(row?.market_id ?? '') === ownMarketId);
+    const enriched = scopedRows.length
+      ? await this.enrichMarketRows(scopedRows)
+      : scopedRows;
+
+    return successRes(
+      projectOrderPayloadForRoles(roles, { ...data, markets: enriched }),
+      200,
+      'Intake progress',
     );
   }
 
