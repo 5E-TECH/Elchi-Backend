@@ -23,6 +23,22 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-02 — Bitta operator — bir nechta market, 3b-1: ro'yxatlar hamma faol marketlar bo'yicha (ega D5)
+
+Deploy: **order-service** + **search-service** + **catalog-service** + **api-gateway** (birga). Migratsiya, env,
+backfill yo'q. Hozir har operatorda bitta market — javoblar o'zgarmaydi.
+
+- ✏️ [gateway] Ikkinchi market qo'shilganda (keyingi bosqich, hali yopiq) market operatori `market_id` filtrisiz
+  so'rasa — ilgari 400 «marketni tanlang» edi, endi **hamma faol marketlari birga** qaytadi:
+  - `GET /orders`, `GET /orders/status-counts`, `GET /orders/export/excel`;
+  - `GET /orders/extra-costs` (va isbotlari), `GET /orders/extra-cost-approvals`;
+  - `GET /search`;
+  - `GET /product/my-products` (har mahsulotda `market`).
+
+  `market_id` bilan — o'sha bitta market (o'z marketlaridan biri, aks holda avvalgi 400/403).
+- ✏️ [gateway] `PUT /orders/:id/special-categories` — operatorning istalgan faol marketidagi buyurtma.
+- 🟢 Frontend: hozir o'zgarish shart emas. Ro'yxatlarda «Market» ustuni va filtri — FE bosqichida.
+
 ### 2026-12-02 — Dashboard summalari: market 3 ta, menejer 2 ta (8Bn5CEjh)
 
 Deploy: **order-service** + **branch-service** (+ api-gateway faqat swagger izohi). Migratsiya, env, qo'lda qadam yo'q.

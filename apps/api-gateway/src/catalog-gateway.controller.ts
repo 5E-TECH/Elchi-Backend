@@ -24,6 +24,7 @@ import {
   EMPTY_OPERATOR_MARKET_SCOPE,
   isOperatorMarket,
   OPERATOR_MARKET_AMBIGUOUS_MESSAGE,
+  operatorReadMarkets,
   pickOperatorMarket,
   resolveOperatorMarketScope,
   type OperatorMarketScope,
@@ -674,7 +675,7 @@ export class CatalogGatewayController {
     summary: 'Get my products (market / market_operator)',
     description:
       "Market — o'z mahsulotlari; market operatori — faol marketining mahsulotlari (biriktirilmagan bo'lsa 400). " +
-      "Bir nechta marketda ishlaydigan operator `market_id` bilan tanlaydi (o'z marketlaridan biri, aks holda 403; berilmasa — 400). " +
+      "Bir nechta marketda ishlaydigan operator: `market_id` bilan bittasini tanlaydi (o'z marketlaridan biri, aks holda 403), berilmasa — hamma marketlari mahsulotlari birga (har mahsulotda `market`). " +
       "Market uchun `market_id` e'tiborsiz. search/page/limit qo'llab-quvvatlanadi.",
   })
   @ApiQuery({
@@ -705,17 +706,47 @@ export class CatalogGatewayController {
     @Query('market_id') marketId?: string,
   ) {
     const sort = parseProductSort(sortBy, sortDir);
-    const ownMarketId = await this.resolveOwnMarketId(
-      req.user,
-      typeof marketId === 'string' ? marketId.trim() : undefined,
-    );
+    const requested =
+      typeof marketId === 'string' ? marketId.trim() : undefined;
+    // Market — o'zi; operator — `market_id` (doiradan) yoki filtrsiz: 1 faol
+    // market — o'sha, 2+ — hammasi birga (3b, ega D5: catalog `user_ids`,
+    // har mahsulotda `market`).
+    let scope: { user_id: string } | { user_ids: string[] };
+    if (this.isMarketOperatorRequester(req.user)) {
+      const read = operatorReadMarkets(
+        await this.operatorMarketScope(req.user),
+        requested,
+      );
+      if (!read.ok) {
+        if (read.reason === 'foreign') {
+          throw new ForbiddenException(
+            "Market faqat o'z mahsulotlarini ko'ra oladi",
+          );
+        }
+        throw new BadRequestException(
+          "Operator hech qaysi marketga biriktirilmagan — mahsulot katalogi bilan ishlab bo'lmaydi",
+        );
+      }
+      scope =
+        'marketIds' in read
+          ? { user_ids: read.marketIds }
+          : { user_id: read.marketId };
+    } else {
+      scope = { user_id: await this.resolveOwnMarketId(req.user) };
+    }
     return firstValueFrom(
       this.catalogClient
         .send(
           { cmd: 'catalog.product.find_all' },
           {
             query: {
-              ...buildProductListQuery(ownMarketId, search, page, limit),
+              ...buildProductListQuery(
+                'user_id' in scope ? scope.user_id : undefined,
+                search,
+                page,
+                limit,
+              ),
+              ...('user_ids' in scope ? { user_ids: scope.user_ids } : {}),
               ...sort,
             },
           },

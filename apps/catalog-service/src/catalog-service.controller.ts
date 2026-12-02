@@ -80,6 +80,8 @@ export class CatalogServiceController {
     data: {
       query: {
         user_id?: string;
+        /** 3b: 2+ faol marketli operator — hamma marketlari. */
+        user_ids?: string[];
         search?: string;
         page?: number;
         limit?: number;

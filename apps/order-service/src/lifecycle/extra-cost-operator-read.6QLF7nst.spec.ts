@@ -1,3 +1,4 @@
+import { FindOperator } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { OrderLifecycleService } from './order-lifecycle.service';
 
@@ -70,6 +71,32 @@ describe('6QLF7nst — extra-cost ro‘yxati MARKET_OPERATOR uchun (faqat o‘qi
       isDeleted: false,
       market_id: '501',
     });
+  });
+
+  it('3b (ega D5): 2+ faol marketli operator — `market_ids` hammasi (In), 1 tasi — oddiy tenglik', async () => {
+    const { svc, repo } = makeService();
+    await svc.listExtraCostApprovals(
+      {
+        id: '26',
+        roles: ['market_operator'],
+        market_id: '999',
+        market_ids: ['501', '502'],
+      },
+      { status: 'pending' },
+    );
+    const where = findWhere(repo) as { market_id: unknown };
+    expect(where.market_id).toBeInstanceOf(FindOperator);
+    expect((where.market_id as FindOperator<string[]>).value).toEqual([
+      '501',
+      '502',
+    ]);
+
+    const single = makeService();
+    await single.svc.listExtraCostApprovals(
+      { id: '26', roles: ['market_operator'], market_ids: ['501'] },
+      { status: 'pending' },
+    );
+    expect(findWhere(single.repo).market_id).toBe('501');
   });
 
   it('operator marketga biriktirilmagan (market_id yo‘q) — 403, DB o‘qilmaydi', async () => {

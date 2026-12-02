@@ -394,6 +394,13 @@ function geoReassignResult(
 /** GET /orders (`findAll`) so'rovi — filtrlar + sahifalash/saralash. */
 export type OrderListQuery = {
   market_id?: string;
+  /**
+   * Bitta operator — bir nechta market (3b, ega D5): market operatorining
+   * BARCHA faol marketlari — gateway faqat `market_id` filtri berilmaganda
+   * va operatorda 2+ faol market bo'lganda yuboradi. `market_id` ustun;
+   * bo'sh ro'yxat — hech narsa (fail-closed).
+   */
+  market_ids?: string[];
   customer_id?: string;
   customer_ids?: string[];
   /** Qidiruvdagi buyurtma raqami — mijoz qidiruvi bilan OR qilinadi. */
@@ -1233,6 +1240,7 @@ export class OrderServiceService {
   ): SelectQueryBuilder<Order> {
     const {
       market_id,
+      market_ids,
       customer_id,
       customer_ids,
       search_order_id,
@@ -1308,6 +1316,22 @@ export class OrderServiceService {
 
     if (market_id) {
       qb.andWhere('order.market_id = :market_id', { market_id });
+    } else if (Array.isArray(market_ids)) {
+      const scopedMarketIds = [
+        ...new Set(
+          market_ids
+            .map((id) => String(id ?? '').trim())
+            .filter((id) => /^\d{1,19}$/.test(id)),
+        ),
+      ];
+      if (scopedMarketIds.length) {
+        qb.andWhere('order.market_id IN (:...scopedMarketIds)', {
+          scopedMarketIds,
+        });
+      } else {
+        // Doira berilgan, lekin bo'sh/yaroqsiz — hech narsa (fail-closed).
+        qb.andWhere('1 = 0');
+      }
     }
     const searchOrderIds = [
       ...new Set([

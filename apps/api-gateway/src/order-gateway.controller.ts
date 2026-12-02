@@ -254,6 +254,8 @@ import {
   OPERATOR_MARKET_AMBIGUOUS_MESSAGE,
   OPERATOR_MARKET_FOREIGN_MESSAGE,
   operatorMarketScopeFromProfile,
+  operatorReadMarkets,
+  operatorReadMarketsPayload,
   pickOperatorMarket,
   resolveOperatorMarketScope,
   type OperatorMarketScope,
@@ -1329,22 +1331,20 @@ export class OrderGatewayController {
   }
 
   /**
-   * Bitta marketda bajariladigan, `market_id` qabul qilmaydigan operator
-   * amali: yagona faol market. Faol market yo'q — 403 (`unassignedMessage`,
-   * avvalgi matn); 2+ — 400 (hali tanlov yo'q, 3-bosqichda to'plam bo'yicha).
+   * `market_id` qabul qilmaydigan operator o'qishi (qo'shimcha xarajatlar,
+   * maxsus toifalar): servis doirasi — 1 faol market bo'lsa `market_id`
+   * (avvalgidek), 2+ bo'lsa hammasi `market_ids` (3b, ega D5). Faol market
+   * yo'q — 403 (`unassignedMessage`, avvalgi matn).
    */
-  private async singleOperatorMarket(
+  private async operatorReadScope(
     user: JwtUser,
     unassignedMessage: string,
-  ): Promise<string> {
-    const pick = pickOperatorMarket(await this.operatorMarketScope(user));
-    if (pick.ok) {
-      return pick.marketId;
-    }
-    if (pick.reason === 'unassigned') {
+  ): Promise<{ market_id: string } | { market_ids: string[] }> {
+    const read = operatorReadMarkets(await this.operatorMarketScope(user));
+    if (!read.ok) {
       throw new ForbiddenException(unassignedMessage);
     }
-    throw new BadRequestException(OPERATOR_MARKET_AMBIGUOUS_MESSAGE);
+    return operatorReadMarketsPayload(read);
   }
 
   /**
@@ -6130,15 +6130,18 @@ export class OrderGatewayController {
     }
 
     let resolvedMarketId = isMarket && requesterId ? requesterId : market_id;
+    // 3b (ega D5): 2+ faol marketli operator filtrsiz — hammasi birga.
+    let resolvedMarketIds: string[] | undefined;
     if (isMarketOperator && user) {
       // Operator — faqat o'z faol marketlari (server tomonda). `market_id`
-      // filtri — shu doira ichidan tanlov.
-      const pick = pickOperatorMarket(
+      // filtri — shu doira ichidan tanlov; filtrsiz: 1 market — o'sha,
+      // 2+ — hammasi (order-service `market_ids`).
+      const read = operatorReadMarkets(
         await this.operatorMarketScope(user),
         market_id,
       );
-      if (!pick.ok) {
-        if (pick.reason === 'unassigned') {
+      if (!read.ok) {
+        if (read.reason === 'unassigned') {
           throw new ForbiddenException(
             'Operator hech qaysi marketga biriktirilmagan',
           );
@@ -6146,12 +6149,15 @@ export class OrderGatewayController {
         // WWbdu8ya TC3: boshqa marketni so'rash market roli bilan bir xil
         // ochiq 400 — jimgina o'z marketiga almashtirilmaydi.
         throw new BadRequestException(
-          pick.reason === 'foreign'
-            ? "Market operatori boshqa market ma'lumotini so'rashi mumkin emas"
-            : OPERATOR_MARKET_AMBIGUOUS_MESSAGE,
+          "Market operatori boshqa market ma'lumotini so'rashi mumkin emas",
         );
       }
-      resolvedMarketId = pick.marketId;
+      if ('marketIds' in read) {
+        resolvedMarketId = undefined;
+        resolvedMarketIds = read.marketIds;
+      } else {
+        resolvedMarketId = read.marketId;
+      }
     }
     // Mijoz — faqat o'z buyurtmalari.
     const resolvedCustomerId =
@@ -6293,6 +6299,7 @@ export class OrderGatewayController {
       pagination,
       query: {
         market_id: resolvedMarketId,
+        ...(resolvedMarketIds ? { market_ids: resolvedMarketIds } : {}),
         customer_id: resolvedCustomerId,
         status: resolvedStatuses,
         where_deliver: normalizedWhereDeliver,
@@ -8191,14 +8198,15 @@ export class OrderGatewayController {
     const roles = this.normalizeRoles(req.user.roles);
     // (6QLF7nst) operator marketi SERVER tomonda (a'zoliklaridan), so'rovdan
     // olinmaydi. Market/SA/admin uchun o'zgarishsiz.
-    let operatorMarketId: string | undefined;
+    let operatorScope: { market_id: string } | { market_ids: string[] } | null =
+      null;
     if (
       roles.includes(RoleEnum.MARKET_OPERATOR) &&
       !roles.includes(RoleEnum.MARKET) &&
       !roles.includes(RoleEnum.SUPERADMIN) &&
       !roles.includes(RoleEnum.ADMIN)
     ) {
-      operatorMarketId = await this.singleOperatorMarket(
+      operatorScope = await this.operatorReadScope(
         req.user,
         'Operator hech qaysi marketga biriktirilmagan',
       );
@@ -8216,7 +8224,7 @@ export class OrderGatewayController {
         requester: {
           id: req.user.sub,
           roles,
-          ...(operatorMarketId ? { market_id: operatorMarketId } : {}),
+          ...(operatorScope ?? {}),
         },
       },
     );
@@ -8231,12 +8239,13 @@ export class OrderGatewayController {
    */
   private async extraCostPageRequester(user: JwtUser) {
     const roles = this.normalizeRoles(user?.roles);
-    let operatorMarketId: string | undefined;
+    let operatorScope: { market_id: string } | { market_ids: string[] } | null =
+      null;
     if (
       roles.includes(RoleEnum.MARKET_OPERATOR) &&
       !roles.includes(RoleEnum.MARKET)
     ) {
-      operatorMarketId = await this.singleOperatorMarket(
+      operatorScope = await this.operatorReadScope(
         user,
         'Operator hech qaysi marketga biriktirilmagan',
       );
@@ -8245,7 +8254,7 @@ export class OrderGatewayController {
       id: user.sub,
       roles,
       branch_id: user.branch_id ? String(user.branch_id) : null,
-      ...(operatorMarketId ? { market_id: operatorMarketId } : {}),
+      ...(operatorScope ?? {}),
     };
   }
 
@@ -9428,14 +9437,19 @@ export class OrderGatewayController {
     const roles = this.normalizeRoles(req.user.roles);
     const isSystemPrivileged =
       roles.includes(RoleEnum.SUPERADMIN) || roles.includes(RoleEnum.ADMIN);
-    let marketId: string | null = null;
+    // Market doirasi: market — o'zi; market operatori — faol marketlari
+    // (1 — `market_id`, 2+ — `market_ids`; order-service buyurtma marketini
+    // shu doirada tekshiradi).
+    let marketScope: { market_id: string } | { market_ids: string[] } | null =
+      null;
     if (!isSystemPrivileged && roles.includes(RoleEnum.MARKET)) {
-      marketId = String(req.user.sub ?? '').trim();
+      const own = String(req.user.sub ?? '').trim();
+      marketScope = own ? { market_id: own } : null;
     } else if (
       !isSystemPrivileged &&
       roles.includes(RoleEnum.MARKET_OPERATOR)
     ) {
-      marketId = await this.singleOperatorMarket(
+      marketScope = await this.operatorReadScope(
         req.user,
         'Market operatori hech qaysi marketga biriktirilmagan',
       );
@@ -9457,7 +9471,7 @@ export class OrderGatewayController {
             requester: {
               id: req.user.sub,
               roles,
-              ...(marketId ? { market_id: marketId } : {}),
+              ...(marketScope ?? {}),
             },
           },
         )

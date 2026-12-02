@@ -438,6 +438,30 @@ describe('T8 setSpecialCategories — tarix, doira, xatolar', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
+  it('3b (ega D5): 2+ faol marketli operator — `market_ids` dagi istalgan market buyurtmasi; boshqasi — 403', async () => {
+    const own = makeSetHarness(
+      orderRow(Order_status.NEW, { market_id: '502' }),
+    );
+    const res = await own.s.setSpecialCategories('120', ['fragile'], {
+      ...MARKET_OPERATOR,
+      market_id: undefined,
+      market_ids: ['501', '502'],
+    });
+    expect(res.data).toMatchObject({ changed: true });
+
+    const other = makeSetHarness(
+      orderRow(Order_status.NEW, { market_id: '777' }),
+    );
+    const body = await rpcError(
+      other.s.setSpecialCategories('120', ['fragile'], {
+        ...MARKET_OPERATOR,
+        market_ids: ['501', '502'],
+      }),
+    );
+    expect(body.statusCode).toBe(403);
+    expect(other.update).not.toHaveBeenCalled();
+  });
+
   it('begona market operatori → 403', async () => {
     const h = makeSetHarness(orderRow(Order_status.NEW, { market_id: '777' }));
     const body = await rpcError(

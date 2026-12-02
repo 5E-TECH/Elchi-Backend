@@ -37,6 +37,11 @@ interface QueryPayload {
     id?: string;
     roles?: string[];
     market_id?: string | null;
+    /**
+     * Bitta operator — bir nechta market (3b, ega D5): 2+ faol marketli
+     * operatorning hamma faol marketlari (gateway a'zoliklardan qo'yadi).
+     */
+    market_ids?: unknown;
     region_ids?: unknown;
   };
 }
@@ -46,6 +51,27 @@ const PII_SOURCES = ['identity', 'identity_fallback'];
 const PRIVILEGED_SEARCH_ROLES = ['superadmin', 'admin'];
 const MARKET_OPERATOR_ROLE = 'market_operator';
 const BIGINT_ID_RE = /^[0-9]{1,19}$/;
+
+/**
+ * Market operatorining qidiruv doirasi: `market_ids` (bo'sh bo'lmasa) yoki
+ * `market_id`. Faqat yaroqli bigint id'lar; hech biri — bo'sh (band
+ * qo'shilmaydi, fail-closed).
+ */
+function operatorMarketIdsOf(
+  requester: { market_id?: unknown; market_ids?: unknown } | undefined,
+): string[] {
+  const text = (value: unknown) =>
+    typeof value === 'string' || typeof value === 'number'
+      ? String(value).trim()
+      : '';
+  const list = Array.isArray(requester?.market_ids)
+    ? (requester.market_ids as unknown[])
+        .map(text)
+        .filter((id) => BIGINT_ID_RE.test(id))
+    : [];
+  const ids = list.length ? list : [text(requester?.market_id)];
+  return [...new Set(ids.filter((id) => BIGINT_ID_RE.test(id)))];
+}
 
 /**
  * hGcR8kio — LOGIST qidiruvi (ega LG-S2/LG-S3): faqat o'z viloyatlari.
@@ -180,16 +206,12 @@ export class SearchServiceService {
       // marketining buyurtmalari (operatorning o'z id si hech qaysi
       // buyurtmaning market_id si emas — ilgari u umuman buyurtma topmasdi).
       // Market yo'q/noto'g'ri bo'lsa bu band qo'shilmaydi (fail-closed).
-      const rawOperatorMarketId = String(
-        payload.requester?.market_id ?? '',
-      ).trim();
-      const operatorMarketId =
-        roles.includes(MARKET_OPERATOR_ROLE) &&
-        BIGINT_ID_RE.test(rawOperatorMarketId)
-          ? rawOperatorMarketId
-          : '';
-      const operatorArm = operatorMarketId
-        ? ` OR doc.metadata->>'market_id' = :operatorMarketId`
+      // 3b: 2+ faol market — `market_ids` (hammasi), aks holda `market_id`.
+      const operatorMarketIds = roles.includes(MARKET_OPERATOR_ROLE)
+        ? operatorMarketIdsOf(payload.requester)
+        : [];
+      const operatorArm = operatorMarketIds.length
+        ? ` OR doc.metadata->>'market_id' = ANY(:operatorMarketIds)`
         : '';
       qb.andWhere(
         `(doc.source <> :orderSource OR (
@@ -202,7 +224,7 @@ export class SearchServiceService {
         {
           orderSource: 'order',
           rid: requesterId,
-          ...(operatorMarketId ? { operatorMarketId } : {}),
+          ...(operatorMarketIds.length ? { operatorMarketIds } : {}),
         },
       );
     }

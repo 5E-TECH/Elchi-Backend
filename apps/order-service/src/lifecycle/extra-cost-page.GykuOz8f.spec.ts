@@ -100,17 +100,21 @@ describe('GykuOz8f — ko‘rish doirasi (resolveExtraCostScope)', () => {
 
   it('market — o‘z marketi (id tokendan)', () => {
     const scope = resolveExtraCostScope(MARKET);
-    expect(scope).toEqual({ kind: 'market', marketId: '501', readOnly: false });
+    expect(scope).toEqual({
+      kind: 'market',
+      marketIds: ['501'],
+      readOnly: false,
+    });
     expect(extraCostScopeWhere(scope, 'x')).toEqual({
-      sql: 'x.market_id = :scopeMarketId',
-      params: { scopeMarketId: '501' },
+      sql: 'x.market_id IN (:...scopeMarketIds)',
+      params: { scopeMarketIds: ['501'] },
     });
   });
 
   it('⭐ market operatori — gateway qo‘ygan market, faqat o‘qish; biriktirilmagan — 403', () => {
     expect(resolveExtraCostScope(OPERATOR)).toEqual({
       kind: 'market',
-      marketId: '501',
+      marketIds: ['501'],
       readOnly: true,
     });
     for (const marketId of [undefined, null, '', 'abc']) {
@@ -122,6 +126,39 @@ describe('GykuOz8f — ko‘rish doirasi (resolveExtraCostScope)', () => {
         }),
       ).toThrow(RpcException);
     }
+  });
+
+  it('3b (ega D5): 2+ faol marketli operator — gateway qo`ygan `market_ids` hammasi (takrorsiz, yaroqsizlari tashlanadi), `market_id` dan ustun; bo`sh ro`yxat — `market_id`', () => {
+    const scope = resolveExtraCostScope({
+      id: '26',
+      roles: ['market_operator'],
+      market_id: '999',
+      market_ids: ['501', '502', '501', 'x'],
+    });
+    expect(scope).toEqual({
+      kind: 'market',
+      marketIds: ['501', '502'],
+      readOnly: true,
+    });
+    expect(extraCostScopeWhere(scope, 'a')).toEqual({
+      sql: 'a.market_id IN (:...scopeMarketIds)',
+      params: { scopeMarketIds: ['501', '502'] },
+    });
+    expect(
+      resolveExtraCostScope({
+        id: '26',
+        roles: ['market_operator'],
+        market_id: '501',
+        market_ids: [],
+      }),
+    ).toMatchObject({ marketIds: ['501'] });
+    expect(() =>
+      resolveExtraCostScope({
+        id: '26',
+        roles: ['market_operator'],
+        market_ids: ['x'],
+      }),
+    ).toThrow(RpcException);
   });
 
   it('⭐ admin / superadmin / boshqa rol / id’siz — 403', () => {
@@ -339,7 +376,7 @@ describe('GykuOz8f — pageExtraCosts', () => {
     const cancelled = makeService({ grouped });
     await cancelled.svc.pageExtraCosts(MARKET, { tab: 'cancelled' });
     expect(of_(cancelled.built[1], 'andWhere')).toEqual([
-      ['a.market_id = :scopeMarketId', { scopeMarketId: '501' }],
+      ['a.market_id IN (:...scopeMarketIds)', { scopeMarketIds: ['501'] }],
       ['a.status IN (:...tabStatuses)', { tabStatuses: ['rejected', 'void'] }],
     ]);
 
@@ -347,7 +384,7 @@ describe('GykuOz8f — pageExtraCosts', () => {
     const res: PageRes = await all.svc.pageExtraCosts(MARKET, {});
     expect(res.data).toMatchObject({ total: 30, page: 1, limit: 10 });
     expect(of_(all.built[1], 'andWhere')).toEqual([
-      ['a.market_id = :scopeMarketId', { scopeMarketId: '501' }],
+      ['a.market_id IN (:...scopeMarketIds)', { scopeMarketIds: ['501'] }],
     ]);
   });
 
@@ -415,8 +452,8 @@ describe('GykuOz8f — pageExtraCosts', () => {
     const operator = makeService({ grouped });
     await operator.svc.pageExtraCosts(OPERATOR, {});
     expect(of_(operator.built[0], 'andWhere')[0]).toEqual([
-      'a.market_id = :scopeMarketId',
-      { scopeMarketId: '501' },
+      'a.market_id IN (:...scopeMarketIds)',
+      { scopeMarketIds: ['501'] },
     ]);
   });
 
@@ -553,7 +590,7 @@ describe('GykuOz8f — extraCostProofKey (isbot fayli)', () => {
 
     expect(res.data).toEqual({ key: 'proof/b.mp4', index: 1, count: 2 });
     expect(of_(built[0], 'andWhere')).toEqual([
-      ['a.market_id = :scopeMarketId', { scopeMarketId: '501' }],
+      ['a.market_id IN (:...scopeMarketIds)', { scopeMarketIds: ['501'] }],
       ['a.id = :approvalId', { approvalId: '7' }],
     ]);
   });

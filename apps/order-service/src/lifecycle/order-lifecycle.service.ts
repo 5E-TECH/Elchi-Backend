@@ -172,6 +172,7 @@ import {
   type ExtraCostPageRequester,
   type ExtraCostScope,
   extraCostScopeWhere,
+  operatorScopeMarketIds,
   parseExtraCostTab,
   resolveExtraCostScope,
 } from './extra-cost-page';
@@ -4548,7 +4549,13 @@ export class OrderLifecycleService {
   }
 
   async listExtraCostApprovals(
-    requester: { id: string; roles?: string[]; market_id?: string | null },
+    requester: {
+      id: string;
+      roles?: string[];
+      market_id?: string | null;
+      /** 3b: 2+ faol marketli operator — hammasi birga (D5). */
+      market_ids?: string[] | null;
+    },
     filters?: { status?: string; auto_approved?: boolean },
   ) {
     const status = String(filters?.status ?? 'pending').toLowerCase();
@@ -4567,13 +4574,17 @@ export class OrderLifecycleService {
       if (this.hasRole(requester, Roles.MARKET)) {
         where.market_id = String(requester.id);
       } else if (this.hasRole(requester, Roles.MARKET_OPERATOR)) {
-        // (6QLF7nst) operator — faqat o'qish, faqat o'zi biriktirilgan market
-        // (gateway identity'dan qo'yadi). Market yo'q — hech narsa ko'rinmaydi.
-        const operatorMarketId = String(requester.market_id ?? '').trim();
-        if (!operatorMarketId) {
+        // (6QLF7nst) operator — faqat o'qish, faqat o'zi FAOL ishlaydigan
+        // marketlar (gateway a'zoliklardan qo'yadi; 3b: 2+ — `market_ids`).
+        // Market yo'q — hech narsa ko'rinmaydi.
+        const operatorMarketIds = operatorScopeMarketIds(requester);
+        if (!operatorMarketIds.length) {
           this.forbidden('Operator hech qaysi marketga biriktirilmagan');
         }
-        where.market_id = operatorMarketId;
+        where.market_id =
+          operatorMarketIds.length === 1
+            ? operatorMarketIds[0]
+            : In(operatorMarketIds);
       } else {
         this.forbidden("Qo'shimcha xarajat tasdiqlarini ko'rish mumkin emas");
       }
@@ -8552,7 +8563,12 @@ export class OrderLifecycleService {
   async setSpecialCategories(
     id: string,
     input: unknown,
-    requester: { id?: string; roles?: string[]; market_id?: string | null },
+    requester: {
+      id?: string;
+      roles?: string[];
+      market_id?: string | null;
+      market_ids?: string[] | null;
+    },
   ) {
     // Yo'q qiymat `[]` emas — bo'sh so'rov belgilarni jimgina o'chirmasin.
     if (input === undefined || input === null) {
@@ -8577,12 +8593,14 @@ export class OrderLifecycleService {
       Roles.MANAGER,
       Roles.BRANCH,
     ].some((role) => roles.has(role));
-    const marketScope = String(requester?.market_id ?? '').trim();
+    // Market doirasi: market — o'zi; market operatori — faol marketlari
+    // (3b: 2+ bo'lsa gateway `market_ids` beradi). Bo'sh — doira yo'q.
+    const marketScope = operatorScopeMarketIds(requester);
     // Fail-closed: xodim ham, market doirasi ham bo'lmasa — ruxsat yo'q.
-    if (!requester?.id || (!isStaff && !marketScope)) {
+    if (!requester?.id || (!isStaff && !marketScope.length)) {
       this.forbidden("Maxsus belgini o'zgartirishga ruxsat yo'q");
     }
-    const tier = marketScope ? 'market' : 'staff';
+    const tier = marketScope.length ? 'market' : 'staff';
 
     let previous: string[] = [];
     let status: Order_status = Order_status.NEW;
@@ -8594,7 +8612,10 @@ export class OrderLifecycleService {
       if (!order) {
         this.notFound('Buyurtma topilmadi');
       }
-      if (marketScope && String(order.market_id) !== marketScope) {
+      if (
+        marketScope.length &&
+        !marketScope.includes(String(order.market_id))
+      ) {
         this.forbidden(
           "Bu buyurtma sizning marketingizga tegishli emas — uni o'zgartira olmaysiz",
         );
