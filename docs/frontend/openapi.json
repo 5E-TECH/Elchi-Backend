@@ -846,7 +846,7 @@
         ],
         "responses": {
           "200": {
-            "description": "User by id. kGIjOciz: `branch_id: string | null` va `branch: { id, name } | null` (kuryer / menejer / registrator / filial xodimi; boshqa rollar — null). x6IO746K: market operatorida `market: { id, name } | null`. KQINMdeQ: `can_manage: boolean` — so`rovchi shu foydalanuvchini PATCH /users/:id orqali boshqara oladimi (GET /users qatoridagi bilan bir xil qoida). pe71yf8L: market / market operatorida `is_online`, `last_login_at`, `last_seen_at` (GET /users dagidek). 2026-12-02: marketda `expense_proof_paused: boolean` — `true` bo`lsa rasm/video isbot talabi butun tizimda vaqtincha o`chiq (`expense_proof_conditions` saqlangan, lekin hozir qo`llanmaydi)."
+            "description": "User by id. kGIjOciz: `branch_id: string | null` va `branch: { id, name } | null` (kuryer / menejer / registrator / filial xodimi; boshqa rollar — null). x6IO746K: market operatorida `market: { id, name } | null`. KQINMdeQ: `can_manage: boolean` — so`rovchi shu foydalanuvchini PATCH /users/:id orqali boshqara oladimi (GET /users qatoridagi bilan bir xil qoida). pe71yf8L: market / market operatorida `is_online`, `last_login_at`, `last_seen_at` (GET /users dagidek)."
           },
           "404": {
             "description": "Not found"

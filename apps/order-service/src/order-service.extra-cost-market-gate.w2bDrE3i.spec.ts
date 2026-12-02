@@ -1,11 +1,6 @@
 import { RpcException } from '@nestjs/microservices';
 import { of } from 'rxjs';
-import {
-  Cashbox_type,
-  ExpenseProofCondition,
-  Order_status,
-  EXPENSE_PROOF_POLICY,
-} from '@app/common';
+import { Cashbox_type, ExpenseProofCondition, Order_status } from '@app/common';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
 import {
   extraCostApprovalTable,
@@ -22,17 +17,6 @@ import {
  *   - maydon yo'q (eski identity javobi) → avvalgi xulq (ochiq + tasdiq).
  */
 describe('w2bDrE3i — market qo`shimcha xarajat darvozasi', () => {
-  // 2026-12-02: isbot global kaliti (`EXPENSE_PROOF_POLICY`) hozir o'chiq.
-  // Bu spec isbot YOQILGAN holatni (qayta yoqilgandagi xatti-harakatni) sinaydi.
-  let proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
-  beforeEach(() => {
-    proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
-    EXPENSE_PROOF_POLICY.enforced = true;
-  });
-  afterEach(() => {
-    EXPENSE_PROOF_POLICY.enforced = proofPolicyBefore;
-  });
-
   const order = {
     id: '7001',
     status: Order_status.WAITING,
