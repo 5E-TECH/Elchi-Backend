@@ -91,6 +91,14 @@ function defaultCount(qb: FakeQb): number {
 
 function defaultRawOne(qb: FakeQb): unknown {
   if (qb.repo === 'tracking' && qb.alias === 't') return { count: '2' };
+  // 8Bn5CEjh: «Sotilgan» — soni + summasi + 24 soatda tasdiqlangani.
+  if (isSoldQb(qb)) {
+    return {
+      sold_count: '6',
+      sold_amount: '900000.00',
+      confirmed_amount: '400000.50',
+    };
+  }
   const selects = qb.selects.join(' ');
   if (selects.includes('COUNT(DISTINCT o.current_batch_id)')) {
     return { count: '1' };
@@ -416,7 +424,32 @@ describe('OrderAnalyticsService.getBranchDashboardStats (menejer statistikasi)',
       ],
       packages: { on_the_way: 1, waiting_for_acceptance: 0 },
       active_couriers: 2,
+      amounts: { sold: 900000, confirmed: 400000.5, confirm_hours: 24 },
     });
+  });
+
+  it('8Bn5CEjh: summalar «Sotilgan» so`rovining o`zida, tasdiq chegarasi hozir − 24 soat', async () => {
+    jest.useFakeTimers({ now: new Date('2026-10-01T10:00:00.000Z') });
+    const { service, cards, orderQbs } = setup();
+
+    await service.getBranchDashboardStats(input());
+
+    const sold = cards.sold();
+    expect(sold.terminal).toBe('getRawOne');
+    expect(sold.selects).toEqual([
+      'COUNT(*)',
+      'COALESCE(SUM(o.total_price), 0)',
+      'COALESCE(SUM(CASE WHEN o.sold_at <= :confirmCutoffMs THEN o.total_price ELSE 0 END), 0)',
+    ]);
+    expect(sold.params.confirmCutoffMs).toBe(
+      String(Date.parse('2026-10-01T10:00:00.000Z') - 24 * 60 * 60 * 1000),
+    );
+    // Alohida summa so'rovi yo'q — kechikish byudjeti o'zgarmaydi.
+    expect(
+      orderQbs().filter((qb) =>
+        qb.selects.some((select) => select.includes('total_price')),
+      ),
+    ).toHaveLength(2); // «Sotilgan» + «Market kesimi»
   });
 
   it("1) Sotilgan sold_at bo'yicha sanaladi, createdAt bo'yicha emas", async () => {

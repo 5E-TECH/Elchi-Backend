@@ -23,6 +23,26 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-02 — Dashboard summalari: market 3 ta, menejer 2 ta (8Bn5CEjh)
+
+Deploy: **order-service** + **branch-service** (+ api-gateway faqat swagger izohi). Migratsiya, env, qo'lda qadam yo'q.
+Summa — buyurtmaning `total_price` i (ro'yxatdagi «Summa» bilan bir xil). Hammasi dashboard davri bo'yicha, yonidagi
+kartalar bilan AYNI oynada.
+
+- ✏️ [analytics] `GET /analytics/dashboard` (MARKET): `myStat.amounts = { handed_to_post, sold, confirmed, confirm_hours: 48 }`:
+  - `handed_to_post` — davrda yaratilgan («Jami buyurtmalar» oynasi), pochta qabul qilgan (holati `new`/`created` emas),
+    marketga to'liq to'lanmagan (`paid` emas; `partly_paid` qoladi) va «Marketga topshirildi» (`cancel_stage=market`)
+    bo'lmagan buyurtmalar summasi;
+  - `sold` — «Sotilgan» kartasida sanalgan buyurtmalar (`soldOrders`) summasi;
+  - `confirmed` — shulardan `sold_at` ≤ hozir − 48 soat. Rollback qilingan sotuv (`sold_at` o'chadi) kirmaydi.
+  - Market OPERATORI javobida `amounts` yo'q.
+- ✏️ [branch] `branchDashboard.cards.amounts = { sold, confirmed, confirm_hours: 24 }` va `visibility.amounts` —
+  `sold` = «Sotilgan» kartasi (`orders_card.delivered`) buyurtmalari summasi, `confirmed` — `sold_at` ≤ hozir − 24 soat.
+  Faqat menejer va filialni ko'rayotgan SA/admin («Market kesimi» kabi); registrator/filial roli, `stats_unavailable`
+  yoki eski order-service — `cards.amounts: null`, `visibility.amounts: false`.
+- 🔧 Frontend: market bosh sahifasida «Pochtaga berilgan», «Sotilgan summa», «Tasdiqlangan (48 soat)»; filial panelida
+  «Sotilgan summa», «Tasdiqlangan (24 soat)». Maydon yo'q bo'lsa kartalar chizilmaydi (yolg'on 0 yo'q).
+
 ### 2026-12-01 — «Qabul va yaratish»: bugun nechta buyurtma bor va nechtasi qabul qilingan (wTu14ux7)
 
 Deploy: **order-service** + **api-gateway**. **Migratsiya 258** (faqat `order_tracking` qism indeksi

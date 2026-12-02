@@ -73,7 +73,11 @@ export class AnalyticsGatewayController {
       'va series[14] {date,…} (DwrMygfo; registratorda moliyaviy maydonlarsiz; «Barchasi»da previous=null). ' +
       "Kuryer: topCouriers / myRank / myRanking — faqat o'z filiali kuryerlari orasida (filialga biriktirilmagan — [] / null; " +
       "filial a'zolari olinmasa — failed_parts: ['topCouriers']). MANAGER / REGISTRATOR / BRANCH: couriers — faqat filialning " +
-      "faol kuryerlari; filialga biriktirilmagan — neytral javob (raqamlar 0, ro'yxatlar bo'sh, branch_assigned: false).",
+      "faol kuryerlari; filialga biriktirilmagan — neytral javob (raqamlar 0, ro'yxatlar bo'sh, branch_assigned: false). " +
+      '(8Bn5CEjh) MARKET: myStat.amounts {handed_to_post, sold, confirmed, confirm_hours: 48} — buyurtma summasi (total_price): ' +
+      'pochtaga berilgan (Yangi emas, paid emas, «Marketga topshirildi» emas), «Sotilgan» kartasidagilar, shulardan sotilganiga ' +
+      "48 soatdan ko'p bo'lgani (market operatorida yo'q). branchDashboard.cards.amounts {sold, confirmed, confirm_hours: 24} + " +
+      'visibility.amounts — menejer va SA/admin (registrator/filial — null).',
   })
   @ApiQuery({ name: 'startDate', required: false, type: String })
   @ApiQuery({ name: 'endDate', required: false, type: String })
