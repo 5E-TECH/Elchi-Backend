@@ -175,51 +175,6 @@ export enum ExpenseProofCondition {
   PARTLY_SELL = 'partly_sell',
 }
 
-/**
- * Rasm/video isbot talabining YAGONA global kaliti.
- *
- * 2026-12-02 (Dilshod, vaqtincha): «Hamma rasm bn video isbotni hozircha olib
- * tashlab tur». `enforced: false` — isbot hech bir amalda talab qilinmaydi:
- * sotish, qisman sotish, bekor qilish, «Tezkor amal», skan, Telegram bot va
- * Carrier API. Kuryer isbot yuborsa, u avvalgidek saqlanadi.
- *  - order-service `enforceOperationProof` market sozlamasini tekshirmaydi;
- *  - identity `identity.market.find_by_ids` (buyurtma javoblaridagi
- *    `order.market`) `expense_proof_conditions: []` qaytaradi. Shuning uchun
- *    frontend, Mini App va bot «isbot majburiy» demaydi;
- *  - `GET /users/:id` (market) `expense_proof_paused: true` qaytaradi va
- *    market sahifasida «vaqtincha o'chirilgan» degan izoh chiqadi.
- * Marketlarda saqlangan sozlamalar (`admins.expense_proof_conditions`)
- * O'CHIRILMAYDI. Admin ularni o'zgartira oladi, qayta yoqilganda kuchga kiradi.
- *
- * QAYTA YOQISH: shu yerda `enforced: true` qilib backend'ni deploy qilish.
- * Frontend o'zgarmaydi, chunki u shartlarni backend javobidan oladi.
- *
- * Obyekt (o'zgarmas `const` emas): spec'lar yoqilgan holatni sinashi uchun
- * `EXPENSE_PROOF_POLICY.enforced = true` qilib, keyin qaytaradi. Production
- * kodida bu qiymat o'zgartirilmaydi.
- */
-export const EXPENSE_PROOF_POLICY: { enforced: boolean } = {
-  enforced: false,
-};
-
-/** Isbot talabi hozir amaldami (`EXPENSE_PROOF_POLICY.enforced`). */
-export function isExpenseProofEnforced(): boolean {
-  return EXPENSE_PROOF_POLICY.enforced === true;
-}
-
-/**
- * Amaldagi isbot shartlari: kalit o'chiq bo'lsa `[]` (market sozlamasi
- * saqlanadi, faqat qo'llanmaydi), aks holda saqlangan to'plam.
- */
-export function effectiveExpenseProofConditions<T>(
-  conditions: T[] | null | undefined,
-): T[] | null | undefined {
-  if (!isExpenseProofEnforced()) {
-    return Array.isArray(conditions) ? [] : conditions;
-  }
-  return conditions;
-}
-
 export enum Order_status {
   CREATED = 'created',
   NEW = 'new',

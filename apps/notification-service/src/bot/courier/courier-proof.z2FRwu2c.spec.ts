@@ -1,5 +1,4 @@
 import { Logger } from '@nestjs/common';
-import { EXPENSE_PROOF_POLICY } from '@app/common';
 import { MEDIA_SEND_AS_PHOTO_TEXT } from '../bot-media';
 import {
   callbackUpdate,
@@ -18,7 +17,6 @@ import {
   PROOF_PROMPT_TEXT,
   PROOF_TOO_LARGE_TEXT,
 } from './courier.handler';
-import { proofRequired, type CourierOrderView } from './courier-cards';
 
 /**
  * z2FRwu2c — isbot (rasm/video) oqimi, Telegram 20MB chegarasi bilan.
@@ -70,17 +68,6 @@ const startSell = async (ctx: ReturnType<typeof makeRouter>) => {
 };
 
 describe('z2FRwu2c — isbot oqimi', () => {
-  // 2026-12-02: isbot global kaliti (`EXPENSE_PROOF_POLICY`) hozir o'chiq.
-  // Bu spec isbot YOQILGAN holatni (qayta yoqilgandagi xatti-harakatni) sinaydi.
-  let proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
-  beforeEach(() => {
-    proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
-    EXPENSE_PROOF_POLICY.enforced = true;
-  });
-  afterEach(() => {
-    EXPENSE_PROOF_POLICY.enforced = proofPolicyBefore;
-  });
-
   it('⭐ sell_any market: ✅ Sotildi → avval isbot so‘raladi, isbotsiz sell CHAQIRILMAYDI', async () => {
     const { ctx, gateway } = setup();
     await startSell(ctx);
@@ -232,38 +219,5 @@ describe('z2FRwu2c — isbot oqimi', () => {
     const { ctx } = setup();
     await media(ctx, { video: { file_id: 'v', file_size: 25 * 1024 * 1024 } });
     expect(sentTexts(ctx).at(-1)).toContain('20MB');
-  });
-  describe('2026-12-02: isbot global kaliti o‘chiq (EXPENSE_PROOF_POLICY)', () => {
-    beforeEach(() => {
-      EXPENSE_PROOF_POLICY.enforced = false;
-    });
-
-    it('⭐ sell_any market (javobda shartlar kelsa ham) — isbot so‘ralmaydi, sotuv darhol', async () => {
-      const { ctx, gateway } = setup();
-      await startSell(ctx);
-      expect(sentTexts(ctx)).not.toContain(PROOF_PROMPT_TEXT);
-      expect(ctx.sessions.states.get('25')?.proof).toBeUndefined();
-      const sell = gateway.calls.find(
-        (call) => call.path === '/orders/sell/101',
-      );
-      expect(sell).toBeDefined();
-    });
-
-    it('proofRequired — sotish ham, bekor qilish ham false', () => {
-      const order = {
-        total_price: 0,
-        proof_conditions: [
-          'sell_any',
-          'sell_zero_total',
-          'cancel_any',
-          'cancel_zero_total',
-        ],
-      } as unknown as CourierOrderView;
-      expect(proofRequired(order, 'sell')).toBe(false);
-      expect(proofRequired(order, 'cancel')).toBe(false);
-      EXPENSE_PROOF_POLICY.enforced = true;
-      expect(proofRequired(order, 'sell')).toBe(true);
-      expect(proofRequired(order, 'cancel')).toBe(true);
-    });
   });
 });

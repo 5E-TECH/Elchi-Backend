@@ -85,7 +85,6 @@ import {
   passwordPolicyError,
   rmqSend,
   uzPhoneDigitsLikeSql,
-  effectiveExpenseProofConditions,
 } from '@app/common';
 import type { ActivityLogQuery, UzPhoneSearch } from '@app/common';
 import { clampListLimit } from '@app/common/pagination/list-limit';
@@ -5281,20 +5280,7 @@ export class UserServiceService implements OnModuleInit {
 
     return {
       success: true,
-      // 2026-12-02: `identity.market.find_by_ids` — buyurtma javoblaridagi
-      // `order.market` va sotish/bekor qilishdagi market manbai. Isbot kaliti
-      // o'chiq bo'lsa (`EXPENSE_PROOF_POLICY`) shartlar `[]` bo'ladi, shunda
-      // frontend va bot «isbot majburiy» demaydi. Saqlangan sozlama
-      // (`GET /users/:id`, market sahifasidagi kalitlar) o'zgarmaydi.
-      data: markets.map((m) => {
-        const safe = this.sanitize(m);
-        return {
-          ...safe,
-          expense_proof_conditions: effectiveExpenseProofConditions(
-            safe.expense_proof_conditions,
-          ) as typeof safe.expense_proof_conditions,
-        };
-      }),
+      data: markets.map((m) => this.sanitize(m)),
     };
   }
 

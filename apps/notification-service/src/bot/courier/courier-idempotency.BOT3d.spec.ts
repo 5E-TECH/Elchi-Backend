@@ -1,5 +1,4 @@
 import { Logger } from '@nestjs/common';
-import { EXPENSE_PROOF_POLICY } from '@app/common';
 import {
   callbackUpdate,
   courierActor,
@@ -66,17 +65,6 @@ function lossyBackend() {
 }
 
 describe('BOT-3d — kuryer amali idempotent (NIMA 12)', () => {
-  // 2026-12-02: isbot global kaliti (`EXPENSE_PROOF_POLICY`) hozir o'chiq.
-  // Bu spec isbot YOQILGAN holatni (qayta yoqilgandagi xatti-harakatni) sinaydi.
-  let proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
-  beforeEach(() => {
-    proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
-    EXPENSE_PROOF_POLICY.enforced = true;
-  });
-  afterEach(() => {
-    EXPENSE_PROOF_POLICY.enforced = proofPolicyBefore;
-  });
-
   it('⭐ birinchi urinish backend’ga yetgan, javob yo‘qolgan → «Ha» qayta → backend’da BITTA amal', async () => {
     const backend = lossyBackend();
     const ctx = makeRouter({ actor: courierActor(), gateway: backend.request });

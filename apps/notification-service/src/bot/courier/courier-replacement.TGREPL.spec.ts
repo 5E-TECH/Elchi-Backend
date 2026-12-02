@@ -1,5 +1,4 @@
 import { Logger } from '@nestjs/common';
-import { EXPENSE_PROOF_POLICY } from '@app/common';
 import {
   ACTION_CONSUMED_TEXT,
   ACTION_FOREIGN_TEXT,
@@ -175,17 +174,6 @@ const askText = (orderId = '101') =>
   `Buyurtma #${orderId} — ✅ Sotildi.\n${COURIER_OLD_ITEM_ASK_TEXT}`;
 
 describe('TGREPL — kuryer boti: almashtirish buyurtmasini sotish', () => {
-  // 2026-12-02: isbot global kaliti (`EXPENSE_PROOF_POLICY`) hozir o'chiq.
-  // Bu spec isbot YOQILGAN holatni (qayta yoqilgandagi xatti-harakatni) sinaydi.
-  let proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
-  beforeEach(() => {
-    proofPolicyBefore = EXPENSE_PROOF_POLICY.enforced;
-    EXPENSE_PROOF_POLICY.enforced = true;
-  });
-  afterEach(() => {
-    EXPENSE_PROOF_POLICY.enforced = proofPolicyBefore;
-  });
-
   it('⭐ oddiy buyurtma — o‘zgarishsiz: «Tasdiqlaysizmi?» → Ha → sell, oldItemCollected YO‘Q, 🔄 qatori yo‘q', async () => {
     const { ctx, backend } = setup([gatewayOrder('101', 'waiting')]);
     await openIshim(ctx);

@@ -23,23 +23,6 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
-### 2026-12-02 — Rasm/video isbot talabi hamma joyda vaqtincha o'chirildi (QDRs2IhU)
-
-Deploy: **identity-service** + **order-service** + **notification-service** + **api-gateway**. Migratsiya, env va
-qo'lda bajariladigan qadam yo'q. Saqlangan ma'lumot o'zgarmaydi.
-
-- 🟢 Bitta global kalit `EXPENSE_PROOF_POLICY` (`libs/common/enums/index.ts`), hozir `enforced: false`.
-  - order-service market sozlamasini tekshirmaydi: `POST /orders/sell|cancel|partly-sell`, «Tezkor amal», skan,
-    Carrier API va bot isbotsiz o'tadi (400 «isbot majburiy» qaytmaydi).
-  - Ixtiyoriy `proofFileKeys` / `proof` avvalgidek saqlanadi.
-- ✏️ Buyurtma javoblaridagi `order.market.expense_proof_conditions` (`identity.market.find_by_ids`) endi `[]`.
-  Frontend va bot «majburiy» belgisini, bloklashni va isbot oynasini o'zi ko'rsatmaydi, shuning uchun frontend
-  kodini o'zgartirish shart emas.
-- ✏️ `GET /users/:id` (market) javobiga `expense_proof_paused: boolean` qo'shildi. Qiymat `true` bo'lsa,
-  «Rasm yoki video isbot» bo'limida «Hozircha o'chirilgan» izohi chiqadi. Saqlangan `expense_proof_conditions`
-  o'sha javobda o'zgarmay qaytadi, kalitlar ishlaydi.
-- **Qayta yoqish:** `enforced: true` qilib backend deploy qilinadi. Frontend o'z-o'zidan ergashadi.
-
 ### 2026-12-01 — «Qabul va yaratish»: bugun nechta buyurtma bor va nechtasi qabul qilingan (wTu14ux7)
 
 Deploy: **order-service** + **api-gateway**. **Migratsiya 258** (faqat `order_tracking` qism indeksi
