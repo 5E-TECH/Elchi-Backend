@@ -101,11 +101,17 @@ type BranchDashboardStats = {
   packages: { on_the_way: number; waiting_for_acceptance: number };
   active_couriers: number;
   /**
-   * 8Bn5CEjh — «Sotilgan» kartasidagi buyurtmalar summasi (`total_price`) va
-   * shulardan sotilganiga `confirm_hours` (24) soatdan ko'p bo'lgani.
-   * Ixtiyoriy: eski order-service yubormaydi — panelda kartalar chiqmaydi.
+   * 8Bn5CEjh — HAMMA VAQT bo'yicha: sotilganlar soni, sof tushum (narx −
+   * filial tarifi) va shundan sotilganiga `confirm_hours` (24) soatdan ko'p
+   * bo'lgani. Ixtiyoriy: eski order-service yubormaydi — panelda kartalar
+   * chiqmaydi.
    */
-  amounts?: { sold: number; confirmed: number; confirm_hours: number };
+  amounts?: {
+    sold_net: number;
+    sold_count: number;
+    confirmed: number;
+    confirm_hours: number;
+  };
 };
 
 type BranchDashboardFilter = {
@@ -6161,7 +6167,8 @@ export class BranchServiceService implements OnModuleInit {
       canSeeAll && !statsUnavailable && stats.amounts != null;
     const amountsCard = canSeeAmounts
       ? {
-          sold: Number(stats.amounts?.sold) || 0,
+          sold_net: Number(stats.amounts?.sold_net) || 0,
+          sold_count: Number(stats.amounts?.sold_count) || 0,
           confirmed: Number(stats.amounts?.confirmed) || 0,
           confirm_hours: Number(stats.amounts?.confirm_hours) || 24,
         }

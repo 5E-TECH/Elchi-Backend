@@ -26,22 +26,25 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 ### 2026-12-02 — Dashboard summalari: market 3 ta, menejer 2 ta (8Bn5CEjh)
 
 Deploy: **order-service** + **branch-service** (+ api-gateway faqat swagger izohi). Migratsiya, env, qo'lda qadam yo'q.
-Summa — buyurtmaning `total_price` i (ro'yxatdagi «Summa» bilan bir xil). Hammasi dashboard davri bo'yicha, yonidagi
-kartalar bilan AYNI oynada.
+Summalar HAMMA VAQT bo'yicha (ega aniqlashtirishi 2026-12-02): dashboard davri (`start_day`/`end_day`/`all`)
+ularni o'zgartirmaydi. Tarif — sotuvda buyurtmaga qotirilgan ustunlar.
 
-- ✏️ [analytics] `GET /analytics/dashboard` (MARKET): `myStat.amounts = { handed_to_post, sold, confirmed, confirm_hours: 48 }`:
-  - `handed_to_post` — davrda yaratilgan («Jami buyurtmalar» oynasi), pochta qabul qilgan (holati `new`/`created` emas),
-    marketga to'liq to'lanmagan (`paid` emas; `partly_paid` qoladi) va «Marketga topshirildi» (`cancel_stage=market`)
-    bo'lmagan buyurtmalar summasi;
-  - `sold` — «Sotilgan» kartasida sanalgan buyurtmalar (`soldOrders`) summasi;
-  - `confirmed` — shulardan `sold_at` ≤ hozir − 48 soat. Rollback qilingan sotuv (`sold_at` o'chadi) kirmaydi.
+- ✏️ [analytics] `GET /analytics/dashboard` (MARKET): `myStat.amounts = { in_process, in_process_count, sold_net,
+  sold_count, confirmed, confirm_hours: 48 }`:
+  - `in_process` — «Jarayondagi buyurtmalar»: pochta qabul qilgan (holati `new`/`created` emas), puli marketga to'liq
+    berilmagan (`paid` emas; `sold`, `partly_paid` qoladi) va «Marketga topshirildi» (`cancel_stage=market`) bo'lmagan
+    buyurtmalar NARXI (`total_price`, tarif ayirilmaydi); `in_process_count` — ularning soni;
+  - `sold_net` — «Sotuvdan sof tushum»: sotilganlar (`sold`/`paid`/`partly_paid`) `total_price − market_tariff`
+    (Elchi tarifi); `sold_count` — ularning soni;
+  - `confirmed` — «Tasdiqlangan summa»: shundan `sold_at` ≤ hozir − 48 soat. Rollback qilingan sotuv kirmaydi.
   - Market OPERATORI javobida `amounts` yo'q.
-- ✏️ [branch] `branchDashboard.cards.amounts = { sold, confirmed, confirm_hours: 24 }` va `visibility.amounts` —
-  `sold` = «Sotilgan» kartasi (`orders_card.delivered`) buyurtmalari summasi, `confirmed` — `sold_at` ≤ hozir − 24 soat.
+- ✏️ [branch] `branchDashboard.cards.amounts = { sold_net, sold_count, confirmed, confirm_hours: 24 }` va
+  `visibility.amounts` — filial doirasidagi sotilganlar: `total_price − (courier_share ?? courier_tariff) − branch_share`
+  (filial tarifi: kuryer/menejer ulushi + hamkor filial ulushi), `confirmed` — `sold_at` ≤ hozir − 24 soat.
   Faqat menejer va filialni ko'rayotgan SA/admin («Market kesimi» kabi); registrator/filial roli, `stats_unavailable`
   yoki eski order-service — `cards.amounts: null`, `visibility.amounts: false`.
-- 🔧 Frontend: market bosh sahifasida «Pochtaga berilgan», «Sotilgan summa», «Tasdiqlangan (48 soat)»; filial panelida
-  «Sotilgan summa», «Tasdiqlangan (24 soat)». Maydon yo'q bo'lsa kartalar chizilmaydi (yolg'on 0 yo'q).
+- 🔧 Frontend: market bosh sahifasida «Jarayondagi buyurtmalar», «Sotuvdan sof tushum», «Tasdiqlangan summa»; filial
+  panelida «Sotuvdan sof tushum», «Tasdiqlangan summa». Maydon yo'q bo'lsa kartalar chizilmaydi (yolg'on 0 yo'q).
 
 ### 2026-12-01 — «Qabul va yaratish»: bugun nechta buyurtma bor va nechtasi qabul qilingan (wTu14ux7)
 

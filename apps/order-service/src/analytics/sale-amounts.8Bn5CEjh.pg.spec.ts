@@ -8,17 +8,19 @@ import { Order } from '../entities/order.entity';
 import { OrderAnalyticsService } from './order-analytics.service';
 
 /**
- * 8Bn5CEjh — dashboard summalari haqiqiy Postgres'da (ega 2026-12-02):
+ * 8Bn5CEjh — dashboard summalari haqiqiy Postgres'da (ega 2026-12-02,
+ * aniqlashtirish bilan):
  *
- *  Market (`getMarketStat` → `amounts`):
- *   • «Pochtaga berilgan» — qabul qilingan (Yangi emas), `paid` emas,
- *     «Marketga topshirildi» (`cancel_stage=market`) emas; `partly_paid`,
- *     bekor-lekin-pochtada, sotilgan-to'lanmagan QOLADI;
- *   • «Sotilgan» — «Sotilgan» kartasidagi buyurtmalar `total_price` yig'indisi;
- *   • «Tasdiqlangan» — shulardan `sold_at` ≤ hozir − 48 soat;
+ *  Market (`getMarketStat` → `amounts`), HAMMA VAQT bo'yicha:
+ *   • «Jarayondagi buyurtmalar» — pochta qabul qilgan (Yangi emas), puli
+ *     marketga to'liq berilmagan (`paid` emas), «Marketga topshirildi»
+ *     (`cancel_stage=market`) emas; NARX, tarif ayirilmaydi;
+ *   • «Sotuvdan sof tushum» — sotilganlar: narx − `market_tariff`;
+ *   • «Tasdiqlangan summa» — shundan `sold_at` ≤ hozir − 48 soat;
  *   • market operatori javobida `amounts` yo'q.
- *  Filial (`getBranchDashboardStats` → `amounts`): «Sotilgan» kartasi bilan
- *  aynan, tasdiq — 24 soat.
+ *  Filial (`getBranchDashboardStats` → `amounts`): sof tushum = narx −
+ *  (`courier_share` ?? `courier_tariff`) − `branch_share`, tasdiq — 24 soat,
+ *  panel davriga bog'liq emas.
  *
  * Spec o'z VAQTINCHALIK BAZASINI yaratadi va oxirida o'chiradi
  * (ORDER_MARKET_STAT_PG_TEST_URI bo'lmasa skip).
@@ -28,6 +30,7 @@ const pgUri = process.env.ORDER_MARKET_STAT_PG_TEST_URI;
 const describePg = pgUri ? describe : describe.skip;
 
 const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
   const dbName = `spec_amounts_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -51,6 +54,12 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     deleted?: boolean;
     branch?: string;
     operator?: string;
+    /** `market_tariff` (Elchi tarifi). */
+    tariff?: number;
+    courierShare?: number;
+    courierTariff?: number;
+    branchShare?: number;
+    createdDaysAgo?: number;
   };
 
   const insert = async (row: Row) => {
@@ -59,8 +68,10 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       `INSERT INTO order_schema.orders
          (market_id, customer_id, status, total_price, sold_at, holder_type,
           fulfillment_source, market_handover_at, is_deleted, branch_id,
-          operator_id)
-       VALUES ($1, 2, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          operator_id, market_tariff, courier_share, courier_tariff,
+          branch_share, "createdAt")
+       VALUES ($1, 2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+               $14, $15)`,
       [
         row.market ?? MARKET,
         row.status,
@@ -72,6 +83,11 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
         row.deleted ?? false,
         row.branch ?? null,
         row.operator ?? null,
+        row.tariff ?? null,
+        row.courierShare ?? null,
+        row.courierTariff ?? null,
+        row.branchShare ?? null,
+        new Date(now - (row.createdDaysAgo ?? 0) * DAY),
       ],
     );
   };
@@ -116,17 +132,17 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       // Pochtada, yo'lda.
       { status: 'received', total: 200 },
       { status: 'on the road', total: 300 },
-      // Sotuv ortga qaytarilgan (sold_at o'chgan) — faqat «Pochtaga berilgan».
+      // Sotuv ortga qaytarilgan (sold_at o'chgan) — faqat «Jarayondagi».
       { status: 'waiting', total: 70 },
-      // Sotilgan, to'lanmagan: 1 soat oldin (tasdiqlanmagan), 49 soat (tasdiq).
-      { status: 'sold', total: 400, soldHoursAgo: 1 },
-      { status: 'sold', total: 500, soldHoursAgo: 49 },
-      // 47 soat — hali tasdiqlanmagan (market), lekin 24 soatdan oshgan.
-      { status: 'sold', total: 50, soldHoursAgo: 47 },
-      // Qisman to'langan — «Pochtaga berilgan» da QOLADI.
-      { status: 'partly_paid', total: 600, soldHoursAgo: 50 },
-      // To'liq to'langan — «Pochtaga berilgan» dan CHIQADI, sotilganda bor.
-      { status: 'paid', total: 700, soldHoursAgo: 72 },
+      // Sotilgan, puli marketga berilmagan: 1 soat (tasdiqlanmagan), 49 soat.
+      { status: 'sold', total: 400, soldHoursAgo: 1, tariff: 30 },
+      { status: 'sold', total: 500, soldHoursAgo: 49, tariff: 30 },
+      // 47 soat — hali tasdiqlanmagan.
+      { status: 'sold', total: 50, soldHoursAgo: 47, tariff: 20 },
+      // Qisman to'langan — «Jarayondagi» da QOLADI.
+      { status: 'partly_paid', total: 600, soldHoursAgo: 50, tariff: 40 },
+      // Puli marketga to'liq berilgan — «Jarayondagi» dan CHIQADI, sotilganda bor.
+      { status: 'paid', total: 700, soldHoursAgo: 72, tariff: 50 },
       // Bekor, hali kuryerda — QOLADI.
       { status: 'cancelled', total: 800, holder: 'COURIER' },
       // Bekor, marketga topshirilgan — CHIQADI.
@@ -149,7 +165,22 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       { status: 'sold', total: 9_000, soldHoursAgo: 49, deleted: true },
       { market: OTHER_MARKET, status: 'sold', total: 9_900, soldHoursAgo: 49 },
       // Operator buyurtmasi (market summasida bor).
-      { status: 'sold', total: 30, soldHoursAgo: 60, operator: OPERATOR },
+      {
+        status: 'sold',
+        total: 30,
+        soldHoursAgo: 60,
+        tariff: 10,
+        operator: OPERATOR,
+      },
+      // 2 yil oldingi sotuv — dashboard davridan (366 kun) TASHQARI, lekin
+      // summalar hamma vaqt bo'yicha — KIRADI.
+      {
+        status: 'sold',
+        total: 5_000,
+        soldHoursAgo: 800 * 24,
+        tariff: 100,
+        createdDaysAgo: 800,
+      },
       // Filial buyurtmalari (boshqa market) — filial testi uchun.
       {
         market: OTHER_MARKET,
@@ -157,13 +188,17 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
         total: 1_000,
         soldHoursAgo: 2,
         branch: BRANCH,
+        courierShare: 100,
+        branchShare: 50,
       },
+      // Eski qator: `courier_share` yo'q — `courier_tariff` ga tushadi.
       {
         market: OTHER_MARKET,
         status: 'sold',
         total: 2_000,
         soldHoursAgo: 25,
         branch: BRANCH,
+        courierTariff: 200,
       },
       {
         market: OTHER_MARKET,
@@ -171,6 +206,17 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
         total: 4_000,
         soldHoursAgo: 30,
         branch: BRANCH,
+        courierShare: 300,
+        branchShare: 0,
+      },
+      {
+        market: OTHER_MARKET,
+        status: 'sold',
+        total: 3_000,
+        soldHoursAgo: 700 * 24,
+        branch: BRANCH,
+        courierShare: 0,
+        createdDaysAgo: 700,
       },
       {
         market: OTHER_MARKET,
@@ -190,22 +236,35 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     }
   });
 
-  it('⭐ market: pochtaga berilgan / sotilgan / 48 soatda tasdiqlangan', async () => {
+  const MARKET_AMOUNTS = {
+    // 200 + 300 + 70 + 400 + 500 + 50 + 600 + 800 + 1200 + 30 + 5000
+    // (new/created, paid, marketga topshirilgan, o'chirilgan, boshqa market yo'q)
+    in_process: 9_150,
+    in_process_count: 11,
+    // (400−30) + (500−30) + (50−20) + (600−40) + (700−50) + (30−10) + (5000−100)
+    sold_net: 7_000,
+    sold_count: 7,
+    // 47 va 1 soatlik sotuvlar kirmaydi
+    confirmed: 470 + 560 + 650 + 20 + 4_900,
+    confirm_hours: 48,
+  };
+  // (1000−100−50) + (2000−200) + (4000−300−0) + (3000−0)
+  const BRANCH_AMOUNTS = {
+    sold_net: 9_350,
+    sold_count: 4,
+    confirmed: 1_800 + 3_700 + 3_000,
+    confirm_hours: 24,
+  };
+
+  it('⭐ market: jarayondagi / sof tushum / 48 soatda tasdiqlangan — hamma vaqt', async () => {
     const stat = await analytics.getMarketStat(
       MARKET,
       undefined,
       undefined,
       true,
     );
-    // 200 + 300 + 70 + 400 + 500 + 50 + 600 + 800 + 1200 + 30
-    // (new/created, paid, marketga topshirilgan, o'chirilgan, boshqa market yo'q)
-    expect(stat.amounts).toEqual({
-      handed_to_post: 4_150,
-      sold: 400 + 500 + 50 + 600 + 700 + 30,
-      confirmed: 500 + 600 + 700 + 30,
-      confirm_hours: 48,
-    });
-    // «Sotilgan summa» — «Sotilgan» kartasidagi AYNI buyurtmalar.
+    expect(stat.amounts).toEqual(MARKET_AMOUNTS);
+    // «Sotilgan» kartasi — davr (366 kun) bilan: 2 yil oldingisi yo'q.
     expect(stat.soldOrders).toBe(6);
   });
 
@@ -221,21 +280,17 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     expect(stat.soldOrders).toBe(1);
   });
 
-  it('davr tashqarisida (yaratilgan sana) — summalar 0', async () => {
+  it('dashboard davri summalarni o`zgartirmaydi (2020 oynasi — kartalar 0, summalar o`sha)', async () => {
     const stat = await analytics.getMarketStat(
       MARKET,
       '2020-01-01',
       '2020-01-02',
     );
-    expect(stat.amounts).toEqual({
-      handed_to_post: 0,
-      sold: 0,
-      confirmed: 0,
-      confirm_hours: 48,
-    });
+    expect(stat.soldOrders).toBe(0);
+    expect(stat.amounts).toEqual(MARKET_AMOUNTS);
   });
 
-  it('⭐ filial: sotilgan va 24 soatda tasdiqlangan («Sotilgan» kartasi bilan aynan)', async () => {
+  it('⭐ filial: sof tushum (narx − filial tarifi) va 24 soatda tasdiqlangan — hamma vaqt', async () => {
     const stats = await analytics.getBranchDashboardStats({
       branch_ids: [BRANCH],
       courier_ids: [],
@@ -244,15 +299,11 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       today_start: new Date(Date.now() - 2 * HOUR).toISOString(),
       week_start: new Date(Date.now() - 48 * HOUR).toISOString(),
     });
-    expect(stats.orders_card.delivered).toBe(3);
-    expect(stats.amounts).toEqual({
-      sold: 1_000 + 2_000 + 4_000,
-      confirmed: 2_000 + 4_000,
-      confirm_hours: 24,
-    });
+    expect(stats.orders_card.delivered).toBe(4);
+    expect(stats.amounts).toEqual(BRANCH_AMOUNTS);
   });
 
-  it('filial davri `sold_at` bo`yicha: oxirgi 3 soat — faqat 2 soat oldingi sotuv', async () => {
+  it('filial panel davri (oxirgi 3 soat) summalarni o`zgartirmaydi', async () => {
     const stats = await analytics.getBranchDashboardStats({
       branch_ids: [BRANCH],
       courier_ids: [],
@@ -262,10 +313,6 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       week_start: new Date(Date.now() - 48 * HOUR).toISOString(),
     });
     expect(stats.orders_card.delivered).toBe(1);
-    expect(stats.amounts).toEqual({
-      sold: 1_000,
-      confirmed: 0,
-      confirm_hours: 24,
-    });
+    expect(stats.amounts).toEqual(BRANCH_AMOUNTS);
   });
 });

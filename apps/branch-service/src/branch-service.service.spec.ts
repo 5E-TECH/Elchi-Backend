@@ -851,12 +851,18 @@ describe('BranchServiceService', () => {
   });
 
   /**
-   * 8Bn5CEjh — filial paneli summalari: «Sotilgan» summasi va 24 soatda
-   * tasdiqlangani «Market kesimi» kimga ko'rinsa shunga (menejer, SA/admin);
+   * 8Bn5CEjh — filial paneli summalari (hamma vaqt, narx − filial tarifi):
+   * sof tushum va 24 soatda tasdiqlangani «Market kesimi» kimga ko'rinsa
+   * shunga (menejer, SA/admin);
    * registrator — yo'q; hisob olinmasa / eski order-service — `null`.
    */
   describe('8Bn5CEjh — cards.amounts', () => {
-    const amounts = { sold: 7_000, confirmed: 6_000, confirm_hours: 24 };
+    const amounts = {
+      sold_net: 7_000,
+      sold_count: 3,
+      confirmed: 6_000,
+      confirm_hours: 24,
+    };
 
     it('admin: summalar uzatiladi, visibility.amounts = true', async () => {
       branchRepo.findOne.mockResolvedValue({ id: '1', isDeleted: false });

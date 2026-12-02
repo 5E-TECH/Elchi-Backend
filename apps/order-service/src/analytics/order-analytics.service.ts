@@ -27,12 +27,14 @@ import {
 import {
   BRANCH_SALE_CONFIRM_HOURS,
   MARKET_SALE_CONFIRM_HOURS,
-  NOT_HANDED_OR_PAID_STATUSES,
-  confirmedSaleAmountSql,
-  handedBackToMarketSql,
-  orderAmountSql,
+  NOT_IN_PROCESS_STATUSES,
+  branchSaleNetSql,
+  inProcessSql,
+  marketSaleNetSql,
   saleConfirmCutoffMs,
+  soldAmountSelects,
   toAmount,
+  toCount,
   type BranchSaleAmounts,
   type MarketSaleAmounts,
 } from './sale-amounts';
@@ -912,12 +914,15 @@ export class OrderAnalyticsService {
         soldEndMs: String(rangeEnd.getTime()),
       });
     }
-    // 8Bn5CEjh — «Sotilgan» kartasining AYNI so'rovi: soni + summasi +
-    // sotilganiga 24 soatdan ko'p bo'lganlar summasi (menejer).
-    soldQuery
-      .select('COUNT(*)', 'sold_count')
-      .addSelect(orderAmountSql('o'), 'sold_amount')
-      .addSelect(confirmedSaleAmountSql('o'), 'confirmed_amount')
+    // 8Bn5CEjh — menejer summalari: HAMMA VAQT bo'yicha (panel davriga
+    // bog'liq emas), filial doirasi (`scoped`, «Sotilgan» kartasi bilan bir
+    // xil), sof tushum = narx − filial tarifi; tasdiq — 24 soat.
+    const amountsQuery = scoped().select('COUNT(*)', 'scoped_count');
+    for (const [sql, alias] of soldAmountSelects(branchSaleNetSql('o'))) {
+      amountsQuery.addSelect(sql, alias);
+    }
+    amountsQuery
+      .setParameter('amountSoldStatuses', deliveredStatuses)
       .setParameter(
         'confirmCutoffMs',
         saleConfirmCutoffMs(now, BRANCH_SALE_CONFIRM_HOURS),
@@ -957,9 +962,10 @@ export class OrderAnalyticsService {
       marketRows,
       packageRows,
       activeCouriers,
-      soldAggregate,
+      soldCount,
       cancelledCount,
       marketNames,
+      amountsRow,
     ] = await Promise.all([
       scoped(withCustodyHistory)
         .andWhere('o.createdAt BETWEEN :todayStart AND :now', {
@@ -997,11 +1003,7 @@ export class OrderAnalyticsService {
         .andWhere('o.courier_id IS NOT NULL')
         .select('COUNT(DISTINCT o.courier_id)', 'count')
         .getRawOne<{ count: string }>(),
-      soldQuery.getRawOne<{
-        sold_count: string;
-        sold_amount: string;
-        confirmed_amount: string;
-      }>(),
+      soldQuery.getCount(),
       // Bekor hisobi yiqilsa butun panel nolga tushmasin (branch-service
       // har qanday xatoda hamma raqamni 0 qiladi) — faqat shu karta 0.
       this.countBranchCancelledOrders({
@@ -1018,6 +1020,7 @@ export class OrderAnalyticsService {
         return 0;
       }),
       marketNamesQuery,
+      amountsQuery.getRawOne<Record<string, string>>(),
     ]);
 
     const countOf = (statuses: string[]): number =>
@@ -1028,10 +1031,10 @@ export class OrderAnalyticsService {
       packageRows
         .filter((row) => String(row.status) === status)
         .reduce((sum, row) => sum + (Number(row.count) || 0), 0);
-    const soldCount = Number(soldAggregate?.sold_count ?? 0) || 0;
     const amounts: BranchSaleAmounts = {
-      sold: toAmount(soldAggregate?.sold_amount),
-      confirmed: toAmount(soldAggregate?.confirmed_amount),
+      sold_net: toAmount(amountsRow?.sold_net),
+      sold_count: toCount(amountsRow?.sold_count),
+      confirmed: toAmount(amountsRow?.confirmed),
       confirm_hours: BRANCH_SALE_CONFIRM_HOURS,
     };
 
@@ -1343,7 +1346,8 @@ export class OrderAnalyticsService {
       packages: { on_the_way: 0, waiting_for_acceptance: 0 },
       active_couriers: 0,
       amounts: {
-        sold: 0,
+        sold_net: 0,
+        sold_count: 0,
         confirmed: 0,
         confirm_hours: BRANCH_SALE_CONFIRM_HOURS,
       },
@@ -2924,24 +2928,33 @@ export class OrderAnalyticsService {
       base().andWhere('o.createdAt BETWEEN :start AND :end', { start, end });
 
     // 8Bn5CEjh — summalar faqat MARKET bosh sahifasi uchun (operator
-    // dashboardida yo'q): «Sotilgan»/«Tasdiqlangan» — «Sotilgan» kartasining
-    // o'z so'roviga qo'shilgan yig'indilar, «Pochtaga berilgan» — «Jami
-    // buyurtmalar» oynasida alohida yig'indi.
+    // dashboardida yo'q), HAMMA VAQT bo'yicha (dashboard davriga bog'liq
+    // emas) — bitta so'rov, market doirasi (`base`), sana sharti yo'q.
     const withAmounts = ownOperatorId == null;
-    const confirmCutoffMs = saleConfirmCutoffMs(
-      new Date(),
-      MARKET_SALE_CONFIRM_HOURS,
-    );
-    const handedToPostQuery = () =>
-      inRange()
-        .andWhere('o.status NOT IN (:...notHandedStatuses)', {
-          notHandedStatuses: NOT_HANDED_OR_PAID_STATUSES,
-        })
-        .andWhere(`NOT ${handedBackToMarketSql('o')}`)
-        .select(orderAmountSql('o'), 'amount')
-        .getRawOne<{ amount: string }>();
+    const amountsQuery = () => {
+      const qb = base()
+        .select(
+          `COALESCE(SUM(o.total_price) FILTER (WHERE ${inProcessSql('o')}), 0)`,
+          'in_process',
+        )
+        .addSelect(
+          `COUNT(*) FILTER (WHERE ${inProcessSql('o')})`,
+          'in_process_count',
+        );
+      for (const [sql, alias] of soldAmountSelects(marketSaleNetSql('o'))) {
+        qb.addSelect(sql, alias);
+      }
+      return qb
+        .setParameter('notInProcessStatuses', NOT_IN_PROCESS_STATUSES)
+        .setParameter('amountSoldStatuses', soldStatuses)
+        .setParameter(
+          'confirmCutoffMs',
+          saleConfirmCutoffMs(new Date(), MARKET_SALE_CONFIRM_HOURS),
+        )
+        .getRawOne<Record<string, string>>();
+    };
 
-    const [totalOrders, canceledOrders, inProgress, soldAggregate, handed] =
+    const [totalOrders, canceledOrders, inProgress, soldAggregate, amountsRow] =
       await Promise.all([
         inRange().getCount(),
         inRange()
@@ -2963,16 +2976,8 @@ export class OrderAnalyticsService {
           .andWhere('o.status IN (:...statuses)', { statuses: soldStatuses })
           .select('COUNT(*)', 'sold_count')
           .addSelect('COALESCE(SUM(o.to_be_paid), 0)', 'profit')
-          .addSelect(orderAmountSql('o'), 'sold_amount')
-          .addSelect(confirmedSaleAmountSql('o'), 'confirmed_amount')
-          .setParameter('confirmCutoffMs', confirmCutoffMs)
-          .getRawOne<{
-            sold_count: string;
-            profit: string;
-            sold_amount: string;
-            confirmed_amount: string;
-          }>(),
-        withAmounts ? handedToPostQuery() : Promise.resolve(null),
+          .getRawOne<{ sold_count: string; profit: string }>(),
+        withAmounts ? amountsQuery() : Promise.resolve(null),
       ]);
 
     const soldOrders = Number(soldAggregate?.sold_count ?? 0);
@@ -2982,9 +2987,11 @@ export class OrderAnalyticsService {
         : 0;
     const amounts: MarketSaleAmounts | undefined = withAmounts
       ? {
-          handed_to_post: toAmount(handed?.amount),
-          sold: toAmount(soldAggregate?.sold_amount),
-          confirmed: toAmount(soldAggregate?.confirmed_amount),
+          in_process: toAmount(amountsRow?.in_process),
+          in_process_count: toCount(amountsRow?.in_process_count),
+          sold_net: toAmount(amountsRow?.sold_net),
+          sold_count: toCount(amountsRow?.sold_count),
+          confirmed: toAmount(amountsRow?.confirmed),
           confirm_hours: MARKET_SALE_CONFIRM_HOURS,
         }
       : undefined;
