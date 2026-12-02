@@ -710,6 +710,13 @@ export function isNoMessageHandlerError(error: unknown): boolean {
   return text.toLowerCase().includes('no matching message handler');
 }
 
+/**
+ * Skan auditi 2026-11-28 — `POST /orders/receive`: gateway shuncha kutadi, order-service esa
+ * `deadline_at` dan keyin yozmasdan to'xtaydi (zaxira — javob qaytib kelishi uchun).
+ */
+const RECEIVE_GATEWAY_TIMEOUT_MS = 8_000;
+const RECEIVE_DEADLINE_MS = 7_000;
+
 /** Skan-biriktirish javobiga qo'shiladigan ixtiyoriy xulosa uchun muddat (#59). */
 const SCAN_ORDER_SUMMARY_TIMEOUT_MS = 1_500;
 
@@ -4683,9 +4690,16 @@ export class OrderGatewayController {
               id: req.user?.sub,
               roles: req.user?.roles ?? [],
             },
+            /**
+             * Skan auditi 2026-11-28: order-service shu paytdan keyin yozmasdan
+             * to'xtaydi (javobni gateway endi kutmaydi). Ilgari u ishni davom
+             * ettirib keyin commit qilardi — operator 504 ko'rib, ikkinchi skan
+             * «allaqachon» olardi.
+             */
+            deadline_at: Date.now() + RECEIVE_DEADLINE_MS,
           },
         )
-        .pipe(timeout(8000)),
+        .pipe(timeout(RECEIVE_GATEWAY_TIMEOUT_MS)),
     ).catch((error: unknown) => {
       if (error instanceof TimeoutError) {
         throw new GatewayTimeoutException(

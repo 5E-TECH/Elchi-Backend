@@ -253,6 +253,29 @@ describe('D148eHMA — OrderServiceService.findByQrCodeLight', () => {
     });
   });
 
+  it('⭐ skan auditi 2026-11-28: yengil yo`l faqat 5 ta nom so`rovi — qisqa muddat, qayta yuborishsiz (kuryer/qaytarish/xarajat yo`q)', async () => {
+    const svc = buildSvc();
+    rmqSendMock.mockClear();
+
+    await svc.findByQrCodeLight(DB_ORDER.qr_code_token);
+
+    const cmds = rmqSendMock.mock.calls.map(
+      (call) => (call[1] as { cmd: string }).cmd,
+    );
+    expect(cmds.sort()).toEqual(
+      [
+        'catalog.product.find_by_ids',
+        'identity.customer.find_by_ids',
+        'identity.market.find_by_ids',
+        'logistics.district.find_by_ids',
+        'logistics.region.find_by_ids',
+      ].sort(),
+    );
+    for (const call of rmqSendMock.mock.calls) {
+      expect(call[3]).toEqual({ timeoutMs: 1_500, retries: 0 });
+    }
+  });
+
   it('og`ir/maxfiy maydonlar (pul snapshotlari, branch, market tokeni) CHIQMAYDI', async () => {
     const svc = buildSvc();
 
