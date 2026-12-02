@@ -89,8 +89,21 @@ function defaultCount(qb: FakeQb): number {
   return 8; // Jami (tanlangan oyna)
 }
 
+const isAmountsQb = (qb: FakeQb) =>
+  qb.repo === 'order' &&
+  Object.prototype.hasOwnProperty.call(qb.params, 'amountSoldStatuses');
+
 function defaultRawOne(qb: FakeQb): unknown {
   if (qb.repo === 'tracking' && qb.alias === 't') return { count: '2' };
+  // 8Bn5CEjh: hamma vaqt summalari (sof tushum = narx − filial tarifi).
+  if (isAmountsQb(qb)) {
+    return {
+      scoped_count: '40',
+      sold_count: '12',
+      sold_net: '900000.00',
+      confirmed: '400000.50',
+    };
+  }
   const selects = qb.selects.join(' ');
   if (selects.includes('COUNT(DISTINCT o.current_batch_id)')) {
     return { count: '1' };
@@ -416,7 +429,54 @@ describe('OrderAnalyticsService.getBranchDashboardStats (menejer statistikasi)',
       ],
       packages: { on_the_way: 1, waiting_for_acceptance: 0 },
       active_couriers: 2,
+      amounts: {
+        sold_net: 900000,
+        sold_count: 12,
+        confirmed: 400000.5,
+        confirm_hours: 24,
+      },
     });
+  });
+
+  it('8Bn5CEjh: summalar HAMMA VAQT — sana sharti yo`q, sof tushum = narx − filial tarifi, tasdiq hozir − 24 soat', async () => {
+    jest.useFakeTimers({ now: new Date('2026-10-01T10:00:00.000Z') });
+    const { service, orderQbs } = setup();
+
+    await service.getBranchDashboardStats(input());
+
+    const amounts = orderQbs().filter(isAmountsQb);
+    expect(amounts).toHaveLength(1);
+    const qb = amounts[0];
+    expect(qb.terminal).toBe('getRawOne');
+    // Filial doirasi bor, davr (createdAt / sold_at oynasi) YO'Q.
+    expect(scopeOf(qb)).not.toBe('');
+    expect(joinedWheres(qb)).not.toMatch(/createdAt|sold_at|rangeStart/);
+    const net =
+      '(o.total_price - COALESCE(o.courier_share, o.courier_tariff, 0) - COALESCE(o.branch_share, 0))';
+    expect(qb.selects).toEqual([
+      'COUNT(*)',
+      'COUNT(*) FILTER (WHERE o.status IN (:...amountSoldStatuses))',
+      `COALESCE(SUM(${net}) FILTER (WHERE o.status IN (:...amountSoldStatuses)), 0)`,
+      `COALESCE(SUM(${net}) FILTER (WHERE o.status IN (:...amountSoldStatuses) AND o.sold_at <= :confirmCutoffMs), 0)`,
+    ]);
+    expect(qb.params.amountSoldStatuses).toEqual([
+      'sold',
+      'paid',
+      'partly_paid',
+    ]);
+    expect(qb.params.confirmCutoffMs).toBe(
+      String(Date.parse('2026-10-01T10:00:00.000Z') - 24 * 60 * 60 * 1000),
+    );
+    expect(postgresParamProblems(qb)).toEqual([]);
+  });
+
+  it('8Bn5CEjh: summalar hisobi panel davriga bog`liq emas', async () => {
+    const { service } = setup();
+    const today = await service.getBranchDashboardStats(input());
+    const all = await service.getBranchDashboardStats(
+      input({ start: null, end: null }),
+    );
+    expect(today.amounts).toEqual(all.amounts);
   });
 
   it("1) Sotilgan sold_at bo'yicha sanaladi, createdAt bo'yicha emas", async () => {
@@ -711,8 +771,9 @@ describe('OrderAnalyticsService.getBranchDashboardStats (menejer statistikasi)',
       await service.getBranchDashboardStats(payload);
 
       const outer = outerQbs();
-      // 10 ta tashqi so'rov: 8 ta eski + Sotilgan (o) + Bekor (t).
-      expect(outer).toHaveLength(10);
+      // 11 ta tashqi so'rov: 8 ta eski + Sotilgan (o) + Bekor (t) +
+      // 8Bn5CEjh summalari (o, hamma vaqt).
+      expect(outer).toHaveLength(11);
       for (const qb of outer) {
         const problems = postgresParamProblems(qb);
         expect({ sql: expandedSql(qb), problems }).toEqual({
@@ -753,9 +814,11 @@ describe('OrderAnalyticsService.getBranchDashboardStats (menejer statistikasi)',
     });
     await flush();
 
-    // Ikkinchi ketma-ket to'plam yo'q: 10 ta so'rov bir vaqtda kutilmoqda.
-    expect(gates).toHaveLength(10);
+    // Ikkinchi ketma-ket to'plam yo'q: 11 ta so'rov (8Bn5CEjh summalari
+    // bilan) bir vaqtda kutilmoqda.
+    expect(gates).toHaveLength(11);
     expect(gates.some(({ qb }) => isSoldQb(qb))).toBe(true);
+    expect(gates.some(({ qb }) => isAmountsQb(qb))).toBe(true);
     expect(gates.some(({ qb }) => qb.repo === 'tracking')).toBe(true);
     expect(identityClient.send).not.toHaveBeenCalled();
 

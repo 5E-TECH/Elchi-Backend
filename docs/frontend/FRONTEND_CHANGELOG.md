@@ -23,7 +23,7 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
-### 2026-11-28 — Skan-qabul: muddat, «qabul qilinmoqda» va yengil QR qidiruvi
+### 2026-12-02 — Skan-qabul: muddat, «qabul qilinmoqda» va yengil QR qidiruvi
 
 Deploy: **order-service, api-gateway** (+ libs/common: barcha servislar — RPC xatosi navbatga qaytmaydi). Migratsiya yo'q.
 
@@ -34,6 +34,45 @@ Deploy: **order-service, api-gateway** (+ libs/common: barcha servislar — RPC 
   bilan tekshiring (`received` — muvaffaqiyat), aks holda bir marta qayta yuboring (qabul idempotent).
 - 🟢 [order] `GET orders/qr-code/:token?view=light` — endi haqiqatan yengil (faqat nomlar, 1,5 s); maydonlar o'zgarmadi.
 - 🟢 [common] javob kutilayotgan RPC xatoda qayta navbatga qo'yilmaydi (ilgari bir marta qayta bajarilardi).
+
+### 2026-12-02 — Dashboard summalari: market 3 ta, menejer 2 ta (8Bn5CEjh)
+
+Deploy: **order-service** + **branch-service** (+ api-gateway faqat swagger izohi). Migratsiya, env, qo'lda qadam yo'q.
+Summalar HAMMA VAQT bo'yicha (ega aniqlashtirishi 2026-12-02): dashboard davri (`start_day`/`end_day`/`all`)
+ularni o'zgartirmaydi. Tarif — sotuvda buyurtmaga qotirilgan ustunlar.
+
+- ✏️ [analytics] `GET /analytics/dashboard` (MARKET): `myStat.amounts = { in_process, in_process_count, sold_net,
+  sold_count, confirmed, confirm_hours: 48 }`:
+  - `in_process` — «Jarayondagi buyurtmalar»: pochta qabul qilgan (holati `new`/`created` emas), puli marketga to'liq
+    berilmagan (`paid` emas; `sold`, `partly_paid` qoladi) va «Marketga topshirildi» (`cancel_stage=market`) bo'lmagan
+    buyurtmalar NARXI (`total_price`, tarif ayirilmaydi); `in_process_count` — ularning soni;
+  - `sold_net` — «Sotuvdan sof tushum»: sotilganlar (`sold`/`paid`/`partly_paid`) `total_price − market_tariff`
+    (Elchi tarifi); `sold_count` — ularning soni;
+  - `confirmed` — «Tasdiqlangan summa»: shundan `sold_at` ≤ hozir − 48 soat. Rollback qilingan sotuv kirmaydi.
+  - Market OPERATORI javobida `amounts` yo'q.
+- ✏️ [branch] `branchDashboard.cards.amounts = { sold_net, sold_count, confirmed, confirm_hours: 24 }` va
+  `visibility.amounts` — filial doirasidagi sotilganlar: `total_price − (courier_share ?? courier_tariff) − branch_share`
+  (filial tarifi: kuryer/menejer ulushi + hamkor filial ulushi), `confirmed` — `sold_at` ≤ hozir − 24 soat.
+  Faqat menejer va filialni ko'rayotgan SA/admin («Market kesimi» kabi); registrator/filial roli, `stats_unavailable`
+  yoki eski order-service — `cards.amounts: null`, `visibility.amounts: false`.
+- 🔧 Frontend: market bosh sahifasida «Jarayondagi buyurtmalar», «Sotuvdan sof tushum», «Tasdiqlangan summa»; filial
+  panelida «Sotuvdan sof tushum», «Tasdiqlangan summa». Maydon yo'q bo'lsa kartalar chizilmaydi (yolg'on 0 yo'q).
+
+### 2026-12-01 — «Qabul va yaratish»: bugun nechta buyurtma bor va nechtasi qabul qilingan (wTu14ux7)
+
+Deploy: **order-service** + **api-gateway**. **Migratsiya 258** (faqat `order_tracking` qism indeksi
+`IDX_order_tracking_new_received_at` — ma'lumot o'zgarmaydi). Env, qo'lda qadam yo'q.
+
+- 🆕 [gateway] `GET /orders/intake-progress?market_id=` → `data: { business_day, day_start, day_end,
+  totals: { total, received, waiting }, markets: [{ market_id, total, received, waiting, market }] }`.
+  `waiting` — hozirgi `GET /orders/markets/new` ro'yxati (sanasiz); `received` — joriy ISH KUNIDA (`day_change_time`)
+  `new` → `received` bo'lganlar (keyin sotilgan/bekor qilingani ham; o'chirilgani va yana «Yangi» bo'lgani
+  sanalmaydi; filial paketi qabuli kirmaydi); `total` = `waiting` + `received`. Doira `markets/new` bilan AYNI
+  (SA/admin — boshqa filialda yaratilganlarsiz, filial xodimi — o'z filiali, market — faqat o'zi, `market_id`
+  e'tiborsiz). `markets[]` — bugun qabul qilingan, kutayotgani qolmagan marketlar ham (`waiting: 0`), market
+  profili bilan (menejerga telefonsiz). Pul maydoni yo'q. Noto'g'ri `market_id` — 400.
+- 🔧 Frontend: «Marketlar» xulosasi va jadvalida «N / M qabul qilindi», market sahifasi sarlavhasida shu market
+  soni; qabuldan keyin so'rovni yangilash.
 
 ### 2026-11-28 — Bitta operator — bir nechta market, 3a: operator moliyasi market bo'yicha (ega D3)
 
