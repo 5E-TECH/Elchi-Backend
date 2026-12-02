@@ -850,6 +850,103 @@ describe('BranchServiceService', () => {
     expect(res.data.cards.markets).toEqual([]);
   });
 
+  /**
+   * 8Bn5CEjh — filial paneli summalari (hamma vaqt, narx − filial tarifi):
+   * sof tushum va 24 soatda tasdiqlangani «Market kesimi» kimga ko'rinsa
+   * shunga (menejer, SA/admin);
+   * registrator — yo'q; hisob olinmasa / eski order-service — `null`.
+   */
+  describe('8Bn5CEjh — cards.amounts', () => {
+    const amounts = {
+      sold_net: 7_000,
+      sold_count: 3,
+      confirmed: 6_000,
+      confirm_hours: 24,
+    };
+
+    it('admin: summalar uzatiladi, visibility.amounts = true', async () => {
+      branchRepo.findOne.mockResolvedValue({ id: '1', isDeleted: false });
+      branchRepo.find.mockResolvedValueOnce([]);
+      branchRepo.manager.query.mockResolvedValue([{ id: '1' }]);
+      branchUserRepo.find.mockResolvedValue([{ user_id: 'c1' }]);
+      orderClient.send.mockReturnValue(
+        of({ data: dashboardStats({ amounts }) }),
+      );
+
+      const res = await service.getBranchStats('1', {
+        id: '1',
+        roles: ['admin'],
+      });
+
+      expect(res.data.cards.amounts).toEqual(amounts);
+      expect(res.data.visibility.amounts).toBe(true);
+    });
+
+    it('menejer: summalar bor', async () => {
+      branchRepo.findOne.mockResolvedValue({ id: '100', isDeleted: false });
+      branchUserRepo.find.mockResolvedValue([
+        { branch_id: '100', role: 'MANAGER', isDeleted: false },
+      ]);
+      branchRepo.find.mockResolvedValue([]);
+      branchRepo.manager.query.mockResolvedValue([{ id: '100' }]);
+      branchUserRepo.count.mockResolvedValue(0);
+      orderClient.send.mockReturnValue(
+        of({ data: dashboardStats({ amounts }) }),
+      );
+
+      const res = await service.getBranchStats('100', {
+        id: 'u-manager',
+        roles: ['branch'],
+      });
+
+      expect(res.data.cards.amounts).toEqual(amounts);
+      expect(res.data.visibility.amounts).toBe(true);
+    });
+
+    it('registrator: summalar yo`q', async () => {
+      branchRepo.findOne.mockResolvedValue({ id: '300', isDeleted: false });
+      branchUserRepo.find.mockResolvedValue([
+        { branch_id: '300', role: 'REGISTRATOR', isDeleted: false },
+      ]);
+      branchUserRepo.count.mockResolvedValue(0);
+      orderClient.send.mockReturnValue(
+        of({ data: dashboardStats({ amounts }) }),
+      );
+
+      const res = await service.getBranchStats('300', {
+        id: 'u-registrator',
+        roles: ['branch'],
+      });
+
+      expect(res.data.cards.amounts).toBeNull();
+      expect(res.data.visibility.amounts).toBe(false);
+    });
+
+    it('eski order-service (amounts yo`q) yoki hisob olinmasa — null, yolg`on 0 yo`q', async () => {
+      branchRepo.findOne.mockResolvedValue({ id: '1', isDeleted: false });
+      branchRepo.find.mockResolvedValue([]);
+      branchRepo.manager.query.mockResolvedValue([{ id: '1' }]);
+      branchUserRepo.find.mockResolvedValue([{ user_id: 'c1' }]);
+      orderClient.send.mockReturnValueOnce(of({ data: dashboardStats() }));
+
+      const old = await service.getBranchStats('1', {
+        id: '1',
+        roles: ['admin'],
+      });
+      expect(old.data.cards.amounts).toBeNull();
+      expect(old.data.visibility.amounts).toBe(false);
+
+      orderClient.send.mockReturnValue(throwError(() => new Error('down')));
+      const down = await service.getBranchStats('1', {
+        id: '1',
+        roles: ['admin'],
+      });
+      expect(down.data.stats_unavailable).toBe(true);
+      expect(down.data.cards.amounts).toBeNull();
+      expect(down.data.visibility.amounts).toBe(false);
+    });
+  });
+
   it('getBranchMarketsAnalytics returns grouped market data', async () => {
     branchRepo.findOne.mockResolvedValue({ id: '1', isDeleted: false });
     branchRepo.find.mockResolvedValueOnce([]);

@@ -24,6 +24,20 @@ import {
   CANCEL_REASON_UNKNOWN_UZ,
   CANCEL_REASON_UZ,
 } from '../domain/cancel-reason';
+import {
+  BRANCH_SALE_CONFIRM_HOURS,
+  MARKET_SALE_CONFIRM_HOURS,
+  NOT_IN_PROCESS_STATUSES,
+  branchSaleNetSql,
+  inProcessSql,
+  marketSaleNetSql,
+  saleConfirmCutoffMs,
+  soldAmountSelects,
+  toAmount,
+  toCount,
+  type BranchSaleAmounts,
+  type MarketSaleAmounts,
+} from './sale-amounts';
 
 /**
  * PUvKXWVw — hisobot sanasi ISH KUNI chegarasida (xhiXv3w3; `analyticsDateRange`
@@ -900,6 +914,19 @@ export class OrderAnalyticsService {
         soldEndMs: String(rangeEnd.getTime()),
       });
     }
+    // 8Bn5CEjh — menejer summalari: HAMMA VAQT bo'yicha (panel davriga
+    // bog'liq emas), filial doirasi (`scoped`, «Sotilgan» kartasi bilan bir
+    // xil), sof tushum = narx − filial tarifi; tasdiq — 24 soat.
+    const amountsQuery = scoped().select('COUNT(*)', 'scoped_count');
+    for (const [sql, alias] of soldAmountSelects(branchSaleNetSql('o'))) {
+      amountsQuery.addSelect(sql, alias);
+    }
+    amountsQuery
+      .setParameter('amountSoldStatuses', deliveredStatuses)
+      .setParameter(
+        'confirmCutoffMs',
+        saleConfirmCutoffMs(now, BRANCH_SALE_CONFIRM_HOURS),
+      );
 
     const marketRowsQuery = inRange(withCustodyHistory)
       .andWhere('o.market_id IS NOT NULL')
@@ -938,6 +965,7 @@ export class OrderAnalyticsService {
       soldCount,
       cancelledCount,
       marketNames,
+      amountsRow,
     ] = await Promise.all([
       scoped(withCustodyHistory)
         .andWhere('o.createdAt BETWEEN :todayStart AND :now', {
@@ -992,6 +1020,7 @@ export class OrderAnalyticsService {
         return 0;
       }),
       marketNamesQuery,
+      amountsQuery.getRawOne<Record<string, string>>(),
     ]);
 
     const countOf = (statuses: string[]): number =>
@@ -1002,6 +1031,12 @@ export class OrderAnalyticsService {
       packageRows
         .filter((row) => String(row.status) === status)
         .reduce((sum, row) => sum + (Number(row.count) || 0), 0);
+    const amounts: BranchSaleAmounts = {
+      sold_net: toAmount(amountsRow?.sold_net),
+      sold_count: toCount(amountsRow?.sold_count),
+      confirmed: toAmount(amountsRow?.confirmed),
+      confirm_hours: BRANCH_SALE_CONFIRM_HOURS,
+    };
 
     return {
       today_orders_count: todayCount,
@@ -1028,6 +1063,7 @@ export class OrderAnalyticsService {
         waiting_for_acceptance: packagesOf(Order_status.RECEIVED),
       },
       active_couriers: Number(activeCouriers?.count ?? 0),
+      amounts,
     };
   }
 
@@ -1309,6 +1345,12 @@ export class OrderAnalyticsService {
       }>,
       packages: { on_the_way: 0, waiting_for_acceptance: 0 },
       active_couriers: 0,
+      amounts: {
+        sold_net: 0,
+        sold_count: 0,
+        confirmed: 0,
+        confirm_hours: BRANCH_SALE_CONFIRM_HOURS,
+      },
     };
   }
 
@@ -2885,7 +2927,34 @@ export class OrderAnalyticsService {
     const inRange = () =>
       base().andWhere('o.createdAt BETWEEN :start AND :end', { start, end });
 
-    const [totalOrders, canceledOrders, inProgress, soldAggregate] =
+    // 8Bn5CEjh — summalar faqat MARKET bosh sahifasi uchun (operator
+    // dashboardida yo'q), HAMMA VAQT bo'yicha (dashboard davriga bog'liq
+    // emas) — bitta so'rov, market doirasi (`base`), sana sharti yo'q.
+    const withAmounts = ownOperatorId == null;
+    const amountsQuery = () => {
+      const qb = base()
+        .select(
+          `COALESCE(SUM(o.total_price) FILTER (WHERE ${inProcessSql('o')}), 0)`,
+          'in_process',
+        )
+        .addSelect(
+          `COUNT(*) FILTER (WHERE ${inProcessSql('o')})`,
+          'in_process_count',
+        );
+      for (const [sql, alias] of soldAmountSelects(marketSaleNetSql('o'))) {
+        qb.addSelect(sql, alias);
+      }
+      return qb
+        .setParameter('notInProcessStatuses', NOT_IN_PROCESS_STATUSES)
+        .setParameter('amountSoldStatuses', soldStatuses)
+        .setParameter(
+          'confirmCutoffMs',
+          saleConfirmCutoffMs(new Date(), MARKET_SALE_CONFIRM_HOURS),
+        )
+        .getRawOne<Record<string, string>>();
+    };
+
+    const [totalOrders, canceledOrders, inProgress, soldAggregate, amountsRow] =
       await Promise.all([
         inRange().getCount(),
         inRange()
@@ -2908,6 +2977,7 @@ export class OrderAnalyticsService {
           .select('COUNT(*)', 'sold_count')
           .addSelect('COALESCE(SUM(o.to_be_paid), 0)', 'profit')
           .getRawOne<{ sold_count: string; profit: string }>(),
+        withAmounts ? amountsQuery() : Promise.resolve(null),
       ]);
 
     const soldOrders = Number(soldAggregate?.sold_count ?? 0);
@@ -2915,6 +2985,16 @@ export class OrderAnalyticsService {
       totalOrders > 0
         ? Number(((soldOrders * 100) / totalOrders).toFixed(2))
         : 0;
+    const amounts: MarketSaleAmounts | undefined = withAmounts
+      ? {
+          in_process: toAmount(amountsRow?.in_process),
+          in_process_count: toCount(amountsRow?.in_process_count),
+          sold_net: toAmount(amountsRow?.sold_net),
+          sold_count: toCount(amountsRow?.sold_count),
+          confirmed: toAmount(amountsRow?.confirmed),
+          confirm_hours: MARKET_SALE_CONFIRM_HOURS,
+        }
+      : undefined;
 
     return {
       totalOrders,
@@ -2923,6 +3003,7 @@ export class OrderAnalyticsService {
       inProgress,
       profit: Number(soldAggregate?.profit ?? 0),
       successRate,
+      ...(amounts ? { amounts } : {}),
       // (uN1tjjGu) market dashboardi ham qo'llangan oraliqni ko'rsin.
       applied_range,
     };

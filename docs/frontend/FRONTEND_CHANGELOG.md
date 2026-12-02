@@ -23,6 +23,29 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-02 — Dashboard summalari: market 3 ta, menejer 2 ta (8Bn5CEjh)
+
+Deploy: **order-service** + **branch-service** (+ api-gateway faqat swagger izohi). Migratsiya, env, qo'lda qadam yo'q.
+Summalar HAMMA VAQT bo'yicha (ega aniqlashtirishi 2026-12-02): dashboard davri (`start_day`/`end_day`/`all`)
+ularni o'zgartirmaydi. Tarif — sotuvda buyurtmaga qotirilgan ustunlar.
+
+- ✏️ [analytics] `GET /analytics/dashboard` (MARKET): `myStat.amounts = { in_process, in_process_count, sold_net,
+  sold_count, confirmed, confirm_hours: 48 }`:
+  - `in_process` — «Jarayondagi buyurtmalar»: pochta qabul qilgan (holati `new`/`created` emas), puli marketga to'liq
+    berilmagan (`paid` emas; `sold`, `partly_paid` qoladi) va «Marketga topshirildi» (`cancel_stage=market`) bo'lmagan
+    buyurtmalar NARXI (`total_price`, tarif ayirilmaydi); `in_process_count` — ularning soni;
+  - `sold_net` — «Sotuvdan sof tushum»: sotilganlar (`sold`/`paid`/`partly_paid`) `total_price − market_tariff`
+    (Elchi tarifi); `sold_count` — ularning soni;
+  - `confirmed` — «Tasdiqlangan summa»: shundan `sold_at` ≤ hozir − 48 soat. Rollback qilingan sotuv kirmaydi.
+  - Market OPERATORI javobida `amounts` yo'q.
+- ✏️ [branch] `branchDashboard.cards.amounts = { sold_net, sold_count, confirmed, confirm_hours: 24 }` va
+  `visibility.amounts` — filial doirasidagi sotilganlar: `total_price − (courier_share ?? courier_tariff) − branch_share`
+  (filial tarifi: kuryer/menejer ulushi + hamkor filial ulushi), `confirmed` — `sold_at` ≤ hozir − 24 soat.
+  Faqat menejer va filialni ko'rayotgan SA/admin («Market kesimi» kabi); registrator/filial roli, `stats_unavailable`
+  yoki eski order-service — `cards.amounts: null`, `visibility.amounts: false`.
+- 🔧 Frontend: market bosh sahifasida «Jarayondagi buyurtmalar», «Sotuvdan sof tushum», «Tasdiqlangan summa»; filial
+  panelida «Sotuvdan sof tushum», «Tasdiqlangan summa». Maydon yo'q bo'lsa kartalar chizilmaydi (yolg'on 0 yo'q).
+
 ### 2026-12-01 — «Qabul va yaratish»: bugun nechta buyurtma bor va nechtasi qabul qilingan (wTu14ux7)
 
 Deploy: **order-service** + **api-gateway**. **Migratsiya 258** (faqat `order_tracking` qism indeksi

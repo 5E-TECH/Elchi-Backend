@@ -100,6 +100,18 @@ type BranchDashboardStats = {
   }>;
   packages: { on_the_way: number; waiting_for_acceptance: number };
   active_couriers: number;
+  /**
+   * 8Bn5CEjh — HAMMA VAQT bo'yicha: sotilganlar soni, sof tushum (narx −
+   * filial tarifi) va shundan sotilganiga `confirm_hours` (24) soatdan ko'p
+   * bo'lgani. Ixtiyoriy: eski order-service yubormaydi — panelda kartalar
+   * chiqmaydi.
+   */
+  amounts?: {
+    sold_net: number;
+    sold_count: number;
+    confirmed: number;
+    confirm_hours: number;
+  };
 };
 
 type BranchDashboardFilter = {
@@ -6147,6 +6159,21 @@ export class BranchServiceService implements OnModuleInit {
       requesterBranchRole === BranchUserRole.MANAGER;
     const canSeeMarkets = canSeeAll;
 
+    // 8Bn5CEjh — summalar «Market kesimi» kimga ko'rinsa shunga (menejer,
+    // filialni ko'rayotgan SA/admin); registrator / filial roli — yo'q.
+    // Hisob olinmagan (C9) yoki eski order-service — `null`, FE kartani
+    // chizmaydi (yolg'on 0 yo'q).
+    const canSeeAmounts =
+      canSeeAll && !statsUnavailable && stats.amounts != null;
+    const amountsCard = canSeeAmounts
+      ? {
+          sold_net: Number(stats.amounts?.sold_net) || 0,
+          sold_count: Number(stats.amounts?.sold_count) || 0,
+          confirmed: Number(stats.amounts?.confirmed) || 0,
+          confirm_hours: Number(stats.amounts?.confirm_hours) || 24,
+        }
+      : null;
+
     const marketsCard = stats.markets.map((row) => ({
       market_id: row.market_id,
       market_name: row.market_name ?? null,
@@ -6179,12 +6206,14 @@ export class BranchServiceService implements OnModuleInit {
                 active_today: stats.active_couriers,
               }
             : null,
+          amounts: amountsCard,
         },
         visibility: {
           orders: true,
           markets: canSeeMarkets,
           packages: true,
           couriers: canSeeAll,
+          amounts: amountsCard != null,
         },
       },
       200,
