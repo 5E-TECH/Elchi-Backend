@@ -14,7 +14,7 @@ import { IntegrationServiceService } from './integration-service.service';
  */
 function makeSvc(opts: {
   partnerRows?: any[];
-  historyRows?: any[];
+  /** `sync_queue` agregati: { id, events, delivered, failed, queued }. */
   queueRows?: any[];
   /** 6qfzLBcR — `external_integrations` (id, role, inbound_status_mapping). */
   integrations?: any[];
@@ -53,7 +53,7 @@ function makeSvc(opts: {
 
   const svc: any = Object.create(IntegrationServiceService.prototype);
   svc.partnerWebhookOutboxRepo = repo('outbox', opts.partnerRows);
-  svc.syncHistoryRepo = repo('history', opts.historyRows);
+  svc.syncHistoryRepo = repo('history', []);
   svc.syncQueueRepo = repo('queue', opts.queueRows);
   svc.integrationRepo = {
     find: jest.fn(() => Promise.resolve(opts.integrations ?? [])),
@@ -187,11 +187,11 @@ describe('integrationMetrics — hamkor (inbound)', () => {
 });
 
 describe('integrationMetrics — integratsiya (outbound)', () => {
-  it('TC8: navbat ALOHIDA jadvaldan qo‘shiladi', async () => {
-    // `sync_history` da navbat yo'q — u `sync_queue` da.
+  it('TC8: hodisa, yetkazilgan va navbat — bitta `sync_queue` agregatidan', async () => {
     const svc = makeSvc({
-      historyRows: [{ id: '12', events: '19', delivered: '19', failed: '0' }],
-      queueRows: [{ id: '12', queued: '4' }],
+      queueRows: [
+        { id: '12', events: '19', delivered: '19', failed: '0', queued: '4' },
+      ],
     });
 
     const c = unwrap(await svc.integrationMetrics()).connections[0];
@@ -201,10 +201,9 @@ describe('integrationMetrics — integratsiya (outbound)', () => {
     expect(c.queued).toBe(4);
   });
 
-  it("TC9: navbat qatori yo'q -> 0 (undefined EMAS)", async () => {
+  it("TC9: navbatda hodisa yo'q -> 0 (undefined EMAS)", async () => {
     const svc = makeSvc({
-      historyRows: [{ id: '12', events: '3', delivered: '3', failed: '0' }],
-      queueRows: [],
+      queueRows: [{ id: '12', events: '3', delivered: '3', failed: '0' }],
     });
 
     expect(unwrap(await svc.integrationMetrics()).connections[0].queued).toBe(
@@ -215,12 +214,71 @@ describe('integrationMetrics — integratsiya (outbound)', () => {
   it('TC10: ⭐ outbound javob vaqti HAMISHA `null`', async () => {
     // `sync_history` da bunday ustun yo'q. 0 yozish yolg'on bo'lardi.
     const svc = makeSvc({
-      historyRows: [{ id: '12', events: '3', delivered: '3', failed: '0' }],
+      queueRows: [{ id: '12', events: '3', delivered: '3', failed: '0' }],
     });
 
     expect(
       unwrap(await svc.integrationMetrics()).connections[0].avg_ms,
     ).toBeNull();
+  });
+
+  /**
+   * 2026-12-03 (Integratsiyalar → Marketplace). Ilgari hodisa `sync_history`
+   * dan — URINISHLAR bo'yicha — sanalardi: bitta yiqilgan hodisa 4 ta
+   * "yetkazilmadi" bo'lib chiqardi, DNS uzilishidan keyin YETGAN hodisa ham
+   * "yetmadi" deb sanalardi (Lidershop: 724/724 yetgan, panel 99,2%).
+   */
+  it('TC27: ⭐ hodisa = navbat qatori, URINISH EMAS; yakuniy holat bo‘yicha', async () => {
+    const svc = makeSvc({});
+    await svc.integrationMetrics();
+
+    // Urinishlar jurnali metrikaga umuman o'qilmaydi.
+    expect(svc.builders.history).toBeUndefined();
+    const sql = svc.builders.queue[0].sql.join(' ');
+    expect(sql).toContain(
+      `q."createdAt" >= :since AND q.status IN ('completed','success')`,
+    );
+    // Yiqilgan = qayta urinish TUGAGAN yoki umuman urinib bo'lmagan.
+    expect(sql).toContain(
+      `q."createdAt" >= :since AND q.status IN ('failed','permanently_failed')`,
+    );
+    // Hali qayta urinilayotgan hodisa — navbatda, va oynadan TASHQARI.
+    expect(sql).toContain(
+      `COUNT(*) FILTER (WHERE q.status IN ('pending','processing'))`,
+    );
+    expect(sql).toContain('q.is_deleted = false');
+  });
+
+  it('TC29: `superseded` (yangisi bilan almashgan) hodisa sifatida sanalmaydi', async () => {
+    const svc = makeSvc({});
+    await svc.integrationMetrics();
+
+    const sql = svc.builders.queue[0].sql.join(' ');
+    expect(sql).toContain(
+      `COUNT(*) FILTER (WHERE q."createdAt" >= :since AND q.status <> 'superseded')`,
+    );
+  });
+
+  it('TC28: ⭐ hammasi yiqilgan ulanish: 0% va jami yetkazilmadi hodisalar soniga teng', async () => {
+    // Alion holati: 30 ta hodisa, har biri 4 urinishda yiqilgan. Panel
+    // ilgari 120 "yetkazilmadi" ko'rsatardi — endi 30.
+    const svc = makeSvc({
+      queueRows: [
+        { id: '1', events: '30', delivered: '0', failed: '30', queued: '0' },
+      ],
+    });
+
+    const d = unwrap(await svc.integrationMetrics());
+
+    expect(d.connections[0]).toMatchObject({
+      uid: 'integration:1',
+      events: 30,
+      delivered: 0,
+      failed: 30,
+      queued: 0,
+      success_rate: 0,
+    });
+    expect(d.totals).toEqual({ events: 30, failed: 30, queued: 0 });
   });
 });
 
@@ -230,8 +288,9 @@ describe('integrationMetrics — jami', () => {
       partnerRows: [
         { id: '7', events: '100', delivered: '97', failed: '3', queued: '7' },
       ],
-      historyRows: [{ id: '12', events: '28', delivered: '28', failed: '0' }],
-      queueRows: [{ id: '12', queued: '2' }],
+      queueRows: [
+        { id: '12', events: '28', delivered: '28', failed: '0', queued: '2' },
+      ],
     });
 
     const d = unwrap(await svc.integrationMetrics());
@@ -266,7 +325,7 @@ describe('integrationMetrics — posilka / webhook / COD bloklari (6qfzLBcR)', (
       integrations: [
         carrier('12', { delivered: { status: 'sold', action: 'sell' } }),
       ],
-      historyRows: [{ id: '12', events: '5', delivered: '5', failed: '0' }],
+      queueRows: [{ id: '12', events: '5', delivered: '5', failed: '0' }],
       shipmentRows: [
         {
           id: '12',
@@ -320,7 +379,7 @@ describe('integrationMetrics — posilka / webhook / COD bloklari (6qfzLBcR)', (
   it('TC15: kiruvchi webhooklar — Hodisalar pillari bilan bir xil holatlar', async () => {
     const svc = makeSvc({
       integrations: [carrier()],
-      historyRows: [{ id: '12', events: '1', delivered: '1', failed: '0' }],
+      queueRows: [{ id: '12', events: '1', delivered: '1', failed: '0' }],
       webhookRows: [
         { id: '12', success: '120', failed: '4', invalid_signature: '3' },
       ],
@@ -343,7 +402,7 @@ describe('integrationMetrics — posilka / webhook / COD bloklari (6qfzLBcR)', (
     // Jurnal har kiruvchi so'rovni yozadi — qator yo'qligi "kelmadi" degani.
     const svc = makeSvc({
       integrations: [carrier()],
-      historyRows: [{ id: '12', events: '1', delivered: '1', failed: '0' }],
+      queueRows: [{ id: '12', events: '1', delivered: '1', failed: '0' }],
     });
 
     const c = integrationOf(unwrap(await svc.integrationMetrics()));
@@ -354,7 +413,7 @@ describe('integrationMetrics — posilka / webhook / COD bloklari (6qfzLBcR)', (
   it("TC17: ⭐ COD — faqat qarz daftari va to'lovlardan; `dispatched` HAR DOIM `null`", async () => {
     const svc = makeSvc({
       integrations: [carrier()],
-      historyRows: [{ id: '12', events: '1', delivered: '1', failed: '0' }],
+      queueRows: [{ id: '12', events: '1', delivered: '1', failed: '0' }],
       receivableRows: [
         { id: '12', collected: '9000000.00', debt: '5000000.00' },
       ],
@@ -393,7 +452,7 @@ describe('integrationMetrics — posilka / webhook / COD bloklari (6qfzLBcR)', (
   it("TC19: tashuvchida daftar bo'sh -> COD 0 (o'lchangan), qarz yo'q", async () => {
     const svc = makeSvc({
       integrations: [carrier()],
-      historyRows: [{ id: '12', events: '1', delivered: '1', failed: '0' }],
+      queueRows: [{ id: '12', events: '1', delivered: '1', failed: '0' }],
     });
 
     expect(integrationOf(unwrap(await svc.integrationMetrics())).cod).toEqual({
@@ -417,7 +476,7 @@ describe('integrationMetrics — posilka / webhook / COD bloklari (6qfzLBcR)', (
         { id: '21', role: 'payment', inbound_status_mapping: null },
         { id: '22', role: 'mirror', inbound_status_mapping: null },
       ],
-      historyRows: [history('20'), history('21'), history('22')],
+      queueRows: [history('20'), history('21'), history('22')],
     });
 
     const d = unwrap(await svc.integrationMetrics());

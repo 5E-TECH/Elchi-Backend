@@ -10,7 +10,13 @@ export type SyncStatus =
   | 'completed'
   | 'success'
   | 'failed'
-  | 'permanently_failed';
+  | 'permanently_failed'
+  /**
+   * Yuborilmaydi: shu buyurtmaning YANGIROQ holati allaqachon yuborilgan
+   * yoki navbatda (2026-12-03). Yiqilgan ham, yetkazilgan ham emas —
+   * qayta yuborishda eski holat hamkorda yangisini bosib ketmasin.
+   */
+  | 'superseded';
 
 @Entity({ name: 'sync_queue' })
 @Index('IDX_SYNC_QUEUE_STATUS', ['status'])
