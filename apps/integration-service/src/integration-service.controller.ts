@@ -571,6 +571,39 @@ export class IntegrationServiceController {
     );
   }
 
+  @MessagePattern({ cmd: 'integration.sync.retry_many' })
+  retrySyncMany(@Payload() data: any, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.retrySyncQueueMany({
+        integration_id: String(data?.integration_id ?? ''),
+        queue_ids: data?.queue_ids,
+      }),
+    );
+  }
+
+  @MessagePattern({ cmd: 'integration.sync.events' })
+  syncEvents(@Payload() data: any, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.listSyncEvents({
+        integration_id: String(data?.integration_id ?? ''),
+        status: data?.status,
+        page: data?.page,
+        limit: data?.limit,
+      }),
+    );
+  }
+
+  @MessagePattern({ cmd: 'integration.sync.status_test' })
+  statusTest(@Payload() data: any, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.testStatusUpdate({
+        integration_id: String(data?.integration_id ?? ''),
+        external_order_id: String(data?.external_order_id ?? ''),
+        action: data?.action,
+      }),
+    );
+  }
+
   @MessagePattern({ cmd: 'integration.sync.queue_status' })
   queueStatus(@Payload() data: any, @Ctx() context: RmqContext) {
     return this.executeAndAck(context, () =>

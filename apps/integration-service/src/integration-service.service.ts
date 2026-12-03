@@ -287,6 +287,13 @@ type ExternalUpdateConfig = {
   method?: HttpMethod;
   order_id_field?: string;
   status_field?: string;
+  /**
+   * Buyurtma ID so'rov TANASIDA ham yuborilsinmi (Beepost hujjati:
+   * `include_order_id_in_body`). Sukut `true` — Courier API (Lidershop,
+   * Alion) `{ order_id, status }` talab qiladi. `false` — faqat `{status}`,
+   * ID yo'lda (`/orders/{id}/status`).
+   */
+  include_order_id_in_body?: boolean;
   use_auth?: boolean;
   query_template?: Record<string, unknown>;
   body_template?: Record<string, unknown>;
@@ -316,6 +323,18 @@ type StatusQueryConfig = {
 };
 
 type StatusSyncConfig = {
+  /**
+   * Saytga status yuborish yoqilganmi. `false` — navbatga HECH NARSA
+   * yozilmaydi (ilgari o'chiq saytda ham har status xato qator bo'lib
+   * yig'ilardi). Berilmagan — eski yozuvlar: endpoint bo'lsa yoqilgan.
+   */
+  enabled?: boolean;
+  /**
+   * Operator «Yuborilsin»ni o'chirgan hodisalar (`sold`, `canceled`,
+   * `rollback`, `waiting`). Qiymati xaritada saqlanib qoladi — qayta
+   * yoqilganda yo'qolmaydi.
+   */
+  skip_actions?: string[];
   auth?: AuthConfig;
   external_search?: ExternalSearchConfig;
   external_update?: ExternalUpdateConfig;
@@ -5307,6 +5326,7 @@ export class IntegrationServiceService {
   private normalizeCategory(value: unknown): IntegrationCategory {
     const v = toText(value).toLowerCase().trim();
     const allowed: IntegrationCategory[] = [
+      'site',
       'marketplace',
       'crm',
       'cargo',
@@ -6313,6 +6333,18 @@ export class IntegrationServiceService {
      * OLDIN saqlab qolinadi (rotatsiya oynasi uchun kerak).
      */
     const before_webhook_secret = row.webhook_secret;
+    if (
+      (dto as Record<string, unknown>).status_sync_config !== undefined &&
+      (dto as Record<string, unknown>).status_sync_config !== null
+    ) {
+      dto = {
+        ...dto,
+        status_sync_config: this.mergeSyncConfig(
+          row.status_sync_config,
+          (dto as Record<string, unknown>).status_sync_config,
+        ),
+      } as Partial<ExternalIntegration>;
+    }
 
     Object.assign(row, dto);
 
@@ -6697,7 +6729,115 @@ export class IntegrationServiceService {
   }
 
   async externalRequest(input: ExternalRequestInput) {
+    if (input?.endpoint) {
+      const integration = await this.findActiveBySlug(input.slug);
+      this.assertIntegrationHostEndpoint(integration, input.endpoint);
+    }
     return this.executeExternalRequest(input);
+  }
+
+  /**
+   * MIJOZ BERGAN ENDPOINT FAQAT ULANISH HOSTIGA (2026-12-03).
+   *
+   * `search-by-qr` va `:slug/request` registratorga ham ochiq va `endpoint`
+   * ni so'rovdan oladi. To'liq manzil (`https://boshqa-host/...`) berilsa,
+   * so'rov saytning KALITI yoki TOKENI bilan o'sha hostga ketardi — ya'ni
+   * registrator sayt kalitini istalgan serverga yubora olardi. Endi to'liq
+   * manzil faqat ulanishning o'z hostida (API manzili bilan bir xil origin)
+   * qabul qilinadi; nisbiy yo'l avvalgidek.
+   */
+  private assertIntegrationHostEndpoint(
+    integration: ExternalIntegration,
+    endpoint: string,
+  ): void {
+    const raw = toText(endpoint).trim();
+    if (!/^https?:\/\//i.test(raw)) return;
+    const base = toText(integration.api_url || integration.base_url).trim();
+    let same = false;
+    try {
+      same = !!base && new URL(raw).origin === new URL(base).origin;
+    } catch {
+      same = false;
+    }
+    if (!same) {
+      this.badRequest(
+        "endpoint faqat ulanishning o'z manzilida bo'lishi mumkin (nisbiy yo'l yoki API manzili bilan bir xil host)",
+      );
+    }
+  }
+
+  /**
+   * QR QIDIRUV STANDART YO'LI — Beepost hujjati va Courier API:
+   * `POST {api_url}/qrorder/find`. API manzilining o'zi shu bilan tugasa —
+   * to'liq manzil (yo'l ikki marta qo'shilmasin). Ilgari endpoint
+   * sozlanmagan saytda backend 400 berardi va frontend o'zi `/qrorder/find`
+   * ni yuborishga majbur edi.
+   */
+  /**
+   * `searchByQr` javobidan saytning buyurtmasini ochadi.
+   *
+   * ⚠️ Ilgari `scan-intake` `successRes` qobig'ini (`{ integration, request,
+   * raw, data }`) buyurtma deb olardi va har skan `phone_missing` bilan
+   * o'tib ketardi. Qatlamlar: `successRes.data` → `{ data }` (response_path
+   * qo'llangan qiymat) → saytning o'z qobig'i `{ success, msg, data }`
+   * (Courier API / Beepost). `success:false` — topilmadi.
+   */
+  private unwrapSiteOrderResponse(found: unknown): unknown {
+    const isRecord = (v: unknown): v is Record<string, unknown> =>
+      !!v && typeof v === 'object' && !Array.isArray(v);
+    let value: unknown =
+      isRecord(found) && 'data' in found ? found.data : found;
+    if (isRecord(value) && 'raw' in value && 'data' in value) {
+      value = value.data;
+    }
+    for (let depth = 0; depth < 3 && isRecord(value); depth += 1) {
+      if (value.success === false) return null;
+      const looksLikeOrder = 'id' in value || 'phone' in value;
+      if (looksLikeOrder || !('data' in value)) break;
+      value = value.data;
+    }
+    return value ?? null;
+  }
+
+  /**
+   * `status_sync_config` YANGILANISHI — QISMLAB BIRLASHTIRISH (2026-12-03).
+   *
+   * Ilgari `Object.assign` butun obyektni almashtirardi: Sozlamalarda faqat
+   * status yo'li saqlansa, API orqali qo'yilgan `external_search` (QR
+   * qidiruv) va `auth` (token yo'li) jimgina o'chib ketardi. Endi har bir
+   * ma'lum qism (`auth`, `external_search`, `external_update`,
+   * `status_query`) o'z kalitlari bo'yicha birlashtiriladi; qolgan yuqori
+   * kalitlar (`enabled`, `skip_actions`) almashtiriladi. Qismni o'chirish
+   * uchun `null` yuboriladi.
+   */
+  private mergeSyncConfig(current: unknown, patch: unknown): unknown {
+    const isRecord = (v: unknown): v is Record<string, unknown> =>
+      !!v && typeof v === 'object' && !Array.isArray(v);
+    if (!isRecord(patch)) return patch;
+    const base: Record<string, unknown> = isRecord(current)
+      ? { ...current }
+      : {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) {
+        delete base[key];
+      } else if (
+        ['auth', 'external_search', 'external_update', 'status_query'].includes(
+          key,
+        ) &&
+        isRecord(value) &&
+        isRecord(base[key])
+      ) {
+        base[key] = { ...base[key], ...value };
+      } else {
+        base[key] = value;
+      }
+    }
+    return base;
+  }
+
+  private defaultQrSearchEndpoint(integration: ExternalIntegration): string {
+    const base = toText(integration.api_url || integration.base_url).trim();
+    return /\/qrorder\/find\/?$/i.test(base) ? base : '/qrorder/find';
   }
 
   /**
@@ -6749,11 +6889,7 @@ export class IntegrationServiceService {
      * qo'riqchisi ishlamasdi va bo'sh buyurtma yaratishga ketardi.
      * Kalit MAVJUDLIGI bo'yicha tekshiramiz.
      */
-    const envelope = found as { data?: unknown } | null;
-    const raw =
-      envelope && typeof envelope === 'object' && 'data' in envelope
-        ? envelope.data
-        : envelope;
+    const raw = this.unwrapSiteOrderResponse(found);
     if (!raw || (Array.isArray(raw) && !raw.length)) {
       this.notFound('Bu QR bo‘yicha saytda buyurtma topilmadi');
     }
@@ -6823,7 +6959,13 @@ export class IntegrationServiceService {
       'POST'
     ).toUpperCase() as HttpMethod;
     const qrField = input.qr_field ?? searchConfig.qr_field ?? 'qr_code';
-    const endpoint = input.endpoint ?? searchConfig.endpoint;
+    if (input.endpoint) {
+      this.assertIntegrationHostEndpoint(integration, input.endpoint);
+    }
+    const endpoint =
+      input.endpoint ??
+      searchConfig.endpoint ??
+      this.defaultQrSearchEndpoint(integration);
     const responsePath = input.response_path ?? searchConfig.response_path;
 
     const context = { qr_code: input.qr_code };
@@ -6984,29 +7126,112 @@ export class IntegrationServiceService {
     );
   }
 
+  /**
+   * SAYTGA KETADIGAN STATUS QIYMATI (Beepost hujjati, 2026-12-03).
+   *
+   * Tartib: 1) xaritada HODISA kaliti (`sold`, `canceled`, `rollback`,
+   * `waiting` — Beepost formasidagi kalitlar); 2) xaritada ELCHI HOLATI
+   * kodi (eski 13 qatorli xarita: `sold`, `cancelled`, `waiting`…);
+   * 3) Beepost standart qiymati (`completed`, `cancelled`, `returned`,
+   * `pending`); 4) xom hodisa.
+   *
+   * ⚠️ NEGA HODISA BIRINCHI. Qaytarish (`rollback`) buyurtmani `waiting` ga
+   * o'tkazadi. Ilgari holat kodi birinchi qidirilardi va xaritadagi `waiting`
+   * kaliti «Qaytarildi» qiymatini bosib ketardi — sayt `returned` o'rniga
+   * `pending` olardi. Hodisa kaliti bo'lmagan eski xaritalarda natija
+   * o'zgarmaydi (2-qadam ishlaydi).
+   */
   private resolveExternalStatus(
     integration: ExternalIntegration,
     action: string,
     newStatus?: string,
   ): string {
-    const mapping = integration.status_mapping ?? {};
-    const candidates = [newStatus, action].filter(Boolean) as string[];
+    const mapping = (integration.status_mapping ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const lookup = (key?: string): string | null => {
+      if (!key) return null;
+      for (const candidate of [key, key.toLowerCase(), key.toUpperCase()]) {
+        const value = mapping[candidate];
+        if (value !== undefined && value !== null && toText(value) !== '') {
+          return toText(value);
+        }
+      }
+      return null;
+    };
+    return (
+      lookup(action) ??
+      lookup(newStatus) ??
+      IntegrationServiceService.SITE_DEFAULT_STATUS[
+        String(action ?? '').toLowerCase()
+      ] ??
+      String(action || newStatus || '')
+    );
+  }
 
-    for (const candidate of candidates) {
-      if (mapping[candidate]) {
-        return String(mapping[candidate]);
-      }
-      const lower = candidate.toLowerCase();
-      if (mapping[lower]) {
-        return String(mapping[lower]);
-      }
-      const upper = candidate.toUpperCase();
-      if (mapping[upper]) {
-        return String(mapping[upper]);
-      }
+  /**
+   * Beepost hujjatidagi standart qiymatlar (`DEFAULT_STATUS_MAPPING`). Sayt
+   * xaritasida yo'q bo'lsa shular ketadi — Elchi'ning ichki kodlari
+   * (`returned_to_market`) saytga chiqmaydi.
+   */
+  private static readonly SITE_DEFAULT_STATUS: Record<string, string> = {
+    sold: 'completed',
+    canceled: 'cancelled',
+    rollback: 'returned',
+    waiting: 'pending',
+    paid: 'paid',
+  };
+
+  /**
+   * SAYTGA YUBORILMAYDIGAN HODISALAR (ega qarori, 2026-12-03). «To'landi»
+   * marketga pul o'tkazilganini bildiradi; saytga faqat sotildi, bekor,
+   * qaytarildi va kutilmoqda ketadi.
+   */
+  private static readonly NEVER_SENT_SYNC_ACTIONS = new Set(['paid']);
+
+  /**
+   * Status navbatga qo'yilmasligi sababi yoki `null` (yuboriladi).
+   *
+   *  - `disabled`    — status yuborish o'chiq (`status_sync_config.enabled`);
+   *  - `no_endpoint` — status yo'li sozlanmagan (ilgari har hodisa xato qator
+   *                    bo'lib yig'ilardi);
+   *  - `not_sent`    — «To'landi»: saytga yuborilmaydi;
+   *  - `action_off`  — operator shu statusni o'chirgan;
+   *  - `duplicate`   — shu buyurtma uchun oxirgi hodisa ham aynan shu edi.
+   *    Bekor posilka 3 bosqichdan o'tadi (bekor → pochtaga → marketga),
+   *    «mijoz kutilmoqda» bir necha marta takrorlanadi — sayt bitta xabar
+   *    oladi. Qaytarishdan keyingi yangi bekor YUBORILADI (oxirgi hodisa
+   *    `rollback` bo'ladi).
+   */
+  private async syncSkipReason(
+    integration: ExternalIntegration,
+    action: string,
+    orderId: string,
+  ): Promise<string | null> {
+    const config = this.toSyncConfig(integration);
+    if (config.enabled === false) return 'disabled';
+    if (!toText(config.external_update?.endpoint).trim()) return 'no_endpoint';
+    const normalized = action.toLowerCase();
+    if (IntegrationServiceService.NEVER_SENT_SYNC_ACTIONS.has(normalized)) {
+      return 'not_sent';
     }
-
-    return String(newStatus ?? action);
+    const off = Array.isArray(config.skip_actions)
+      ? config.skip_actions.map((a) => toText(a).toLowerCase())
+      : [];
+    if (off.includes(normalized)) return 'action_off';
+    const last = await this.syncQueueRepo.findOne({
+      where: {
+        integration_id: String(integration.id),
+        order_id: String(orderId),
+        isDeleted: false,
+      },
+      order: { createdAt: 'DESC' },
+    });
+    if (last && toText(last.action).toLowerCase() === normalized) {
+      return 'duplicate';
+    }
+    return null;
   }
 
   async enqueueSync(input: {
@@ -7064,6 +7289,25 @@ export class IntegrationServiceService {
         operator,
         integration_id: input?.integration_id ?? null,
       });
+    }
+
+    if (!isGenericAction) {
+      const skip = await this.syncSkipReason(
+        integration,
+        String(input.action),
+        String(input.order_id),
+      );
+      if (skip) {
+        this.logger.log(
+          `status navbatga qo'yilmadi (${skip}): integration=${integration.id} ` +
+            `order=${input.order_id} action=${input.action}`,
+        );
+        return successRes(
+          { skipped: true, reason: skip },
+          200,
+          `sync skipped: ${skip}`,
+        );
+      }
     }
 
     const externalStatus = isGenericAction
@@ -7135,6 +7379,120 @@ export class IntegrationServiceService {
       select: { id: true },
     });
     return (rows ?? []).map((row) => String(row.id));
+  }
+
+  /**
+   * SAYTGA STATUS SO'ROVI — navbat (`processQueueItem`) va «Status sinovi»
+   * (`testStatusUpdate`) AYNI qoidadan quriladi: sinovda ko'rgan narsa jonli
+   * oqimda ham shunday ketadi.
+   */
+  private buildStatusUpdateRequest(
+    integration: ExternalIntegration,
+    input: {
+      endpoint: string;
+      action: string;
+      entity_type?: string | null;
+      entity_id?: string | null;
+      order_id?: string | null;
+      external_order_id?: string | null;
+      external_status?: string | null;
+      new_status?: string | null;
+      payload?: Record<string, unknown>;
+    },
+  ) {
+    const updateConfig = this.toSyncConfig(integration).external_update ?? {};
+    const method = (updateConfig.method ?? 'POST').toUpperCase() as HttpMethod;
+    /**
+     * STANDART MAYDON — `order_id` (2026-12-03).
+     *
+     * Hamkorlarga berilgan yo'riqnoma (eski tizim hujjati) va Courier API
+     * Swagger'i (Lidershop, Alion) `{ order_id, status }` talab qiladi. Yangi
+     * tizimda standart `id` bo'lib qolgan edi: Lidershop 789 so'rovning
+     * HAMMASIGA `{"success":false,"msg":"order_id kiritilmagan"}` qaytargan
+     * (HTTP 200 bo'lgani uchun "yetkazildi" ko'rinardi), Alion — 400. Boshqa
+     * nom kerak bo'lsa `order_id_field` / `status_field` bilan almashtiriladi;
+     * bo'sh satr standartga qaytadi (forma bo'sh maydonni `""` yuboradi).
+     */
+    const orderIdField =
+      toText(updateConfig.order_id_field).trim() || 'order_id';
+    const statusField = toText(updateConfig.status_field).trim() || 'status';
+    const isGenericAction = ['create', 'update', 'delete'].includes(
+      String(input.action),
+    );
+    const payload = {
+      ...((input.payload ?? {}) as Record<string, string>),
+      ...(isGenericAction ? {} : { external_status: input.external_status }),
+    } as Record<string, string>;
+    const queryFromTemplate =
+      (this.interpolate(updateConfig.query_template ?? {}, payload) as Record<
+        string,
+        unknown
+      >) ?? {};
+    const bodyFromTemplate =
+      (this.interpolate(updateConfig.body_template ?? {}, payload) as Record<
+        string,
+        unknown
+      >) ?? {};
+
+    const externalOrderId =
+      input.external_order_id ?? input.order_id ?? input.entity_id;
+    const externalStatus =
+      input.external_status ?? input.new_status ?? input.action;
+    /** Beepost `include_order_id_in_body` — sukut `true` (Courier API). */
+    const idInBody = updateConfig.include_order_id_in_body !== false;
+
+    const params =
+      method === 'GET'
+        ? isGenericAction
+          ? {
+              ...queryFromTemplate,
+              entity_type: input.entity_type,
+              entity_id: input.entity_id,
+              action: input.action,
+            }
+          : {
+              ...queryFromTemplate,
+              [orderIdField]: externalOrderId,
+              [statusField]: externalStatus,
+            }
+        : queryFromTemplate;
+    const body =
+      method === 'GET'
+        ? undefined
+        : isGenericAction
+          ? {
+              ...bodyFromTemplate,
+              entity_type: input.entity_type,
+              entity_id: input.entity_id,
+              action: input.action,
+              ...(input.payload ?? {}),
+            }
+          : {
+              ...bodyFromTemplate,
+              /**
+               * Raqamli qiymat SON bo'lib ketadi (`"43296"` → `43296`,
+               * `"12"` → `12`): Courier API sxemasida ikkalasi ham `integer`.
+               * Hex ID (Inhayat) va status nomlari (`completed`) — satr.
+               */
+              ...(idInBody
+                ? { [orderIdField]: this.standardSyncValue(externalOrderId) }
+                : {}),
+              [statusField]: this.standardSyncValue(externalStatus),
+            };
+
+    return {
+      endpoint: this.renderStatusUpdateEndpoint(
+        input.endpoint,
+        toText(externalOrderId),
+        payload,
+      ),
+      method,
+      params,
+      body,
+      headers: updateConfig.headers ?? undefined,
+      use_auth: updateConfig.use_auth ?? true,
+      response_path: updateConfig.response_path,
+    };
   }
 
   private async processQueueItem(queue: SyncQueue): Promise<SyncQueue> {
@@ -7213,21 +7571,6 @@ export class IntegrationServiceService {
       return queue;
     }
 
-    const method = (updateConfig.method ?? 'POST').toUpperCase() as HttpMethod;
-    /**
-     * STANDART MAYDON — `order_id` (2026-12-03).
-     *
-     * Hamkorlarga berilgan yo'riqnoma (eski tizim hujjati) va Courier API
-     * Swagger'i (Lidershop, Alion) `{ order_id, status }` talab qiladi. Yangi
-     * tizimda standart `id` bo'lib qolgan edi: Lidershop 789 so'rovning
-     * HAMMASIGA `{"success":false,"msg":"order_id kiritilmagan"}` qaytargan
-     * (HTTP 200 bo'lgani uchun "yetkazildi" ko'rinardi), Alion — 400. Boshqa
-     * nom kerak bo'lsa `order_id_field` / `status_field` bilan almashtiriladi;
-     * bo'sh satr standartga qaytadi (forma bo'sh maydonni `""` yuboradi).
-     */
-    const orderIdField =
-      toText(updateConfig.order_id_field).trim() || 'order_id';
-    const statusField = toText(updateConfig.status_field).trim() || 'status';
     const isGenericAction = ['create', 'update', 'delete'].includes(
       String(queue.action),
     );
@@ -7247,78 +7590,23 @@ export class IntegrationServiceService {
         queue.new_status ?? undefined,
       );
     }
-    const payload = {
-      ...((queue.payload ?? {}) as Record<string, string>),
-      ...(isGenericAction ? {} : { external_status: queue.external_status }),
-    } as Record<string, string>;
-    const queryFromTemplate =
-      (this.interpolate(updateConfig.query_template ?? {}, payload) as Record<
-        string,
-        unknown
-      >) ?? {};
-    const bodyFromTemplate =
-      (this.interpolate(updateConfig.body_template ?? {}, payload) as Record<
-        string,
-        unknown
-      >) ?? {};
-
-    const externalOrderId =
-      queue.external_order_id ?? queue.order_id ?? queue.entity_id;
-    const externalStatus =
-      queue.external_status ?? queue.new_status ?? queue.action;
-
-    const params =
-      method === 'GET'
-        ? isGenericAction
-          ? {
-              ...queryFromTemplate,
-              entity_type: queue.entity_type,
-              entity_id: queue.entity_id,
-              action: queue.action,
-            }
-          : {
-              ...queryFromTemplate,
-              [orderIdField]: externalOrderId,
-              [statusField]: externalStatus,
-            }
-        : queryFromTemplate;
-    const body =
-      method === 'GET'
-        ? undefined
-        : isGenericAction
-          ? {
-              ...bodyFromTemplate,
-              entity_type: queue.entity_type,
-              entity_id: queue.entity_id,
-              action: queue.action,
-              ...(queue.payload ?? {}),
-            }
-          : {
-              ...bodyFromTemplate,
-              /**
-               * Raqamli qiymat SON bo'lib ketadi (`"43296"` → `43296`,
-               * `"12"` → `12`): Courier API sxemasida ikkalasi ham `integer`.
-               * Hex ID (Inhayat) va status nomlari (`completed`) — satr.
-               */
-              [orderIdField]: this.standardSyncValue(externalOrderId),
-              [statusField]: this.standardSyncValue(externalStatus),
-            };
+    const request = this.buildStatusUpdateRequest(integration, {
+      endpoint,
+      action: String(queue.action),
+      entity_type: queue.entity_type,
+      entity_id: queue.entity_id,
+      order_id: queue.order_id,
+      external_order_id: queue.external_order_id,
+      external_status: queue.external_status,
+      new_status: queue.new_status,
+      payload: (queue.payload ?? {}) as Record<string, unknown>,
+    });
 
     try {
       const requestResult = await this.executeExternalRequest({
         slug: integration.slug,
-        endpoint: this.renderStatusUpdateEndpoint(
-          endpoint,
-          toText(externalOrderId),
-          payload,
-        ),
-        method,
-        params,
-        body,
-        headers: updateConfig.headers ?? undefined,
-        use_auth: updateConfig.use_auth ?? true,
+        ...request,
         timeout_ms: 30000,
-        response_path: updateConfig.response_path,
       });
 
       /**
@@ -7816,6 +8104,204 @@ export class IntegrationServiceService {
         });
       }
     }
+  }
+
+  /**
+   * «STATUS SINOVI» — sayt sahifasidagi «Ulanishni tekshirish» 3-qadami.
+   *
+   * Saytga HAQIQIY so'rov yuboradi, navbatsiz va hisobsiz: jonli oqim bilan
+   * AYNI qoidadan (`buildStatusUpdateRequest`) quriladi. Sukut hodisa —
+   * `waiting` («Kutilmoqda»): buyurtmani yopmaydigan xavfsiz status.
+   * O'chiq status yuborish (`enabled=false`) sinovga to'sqinlik qilmaydi —
+   * operator yoqishdan oldin sinab ko'radi.
+   */
+  async testStatusUpdate(input: {
+    integration_id: string;
+    external_order_id: string;
+    action?: string;
+  }) {
+    const integration = await this.integrationRepo.findOne({
+      where: { id: String(input.integration_id), isDeleted: false },
+    });
+    if (!integration) this.notFound('integration not found');
+    const externalOrderId = toText(input.external_order_id).trim();
+    if (!externalOrderId) this.badRequest('external_order_id majburiy');
+    const endpoint = toText(
+      this.toSyncConfig(integration).external_update?.endpoint,
+    ).trim();
+    if (!endpoint) this.badRequest("status yo'li sozlanmagan");
+    const action = toText(input.action).trim().toLowerCase() || 'waiting';
+    const externalStatus = this.resolveExternalStatus(integration, action);
+    const request = this.buildStatusUpdateRequest(integration, {
+      endpoint,
+      action,
+      external_order_id: externalOrderId,
+      external_status: externalStatus,
+      payload: {
+        external_order_id: externalOrderId,
+        external_status: externalStatus,
+        action,
+      },
+    });
+    const sentRequest = {
+      method: request.method,
+      endpoint: request.endpoint,
+      body: request.body ?? null,
+    };
+    try {
+      const result = await this.executeExternalRequest({
+        slug: integration.slug,
+        ...request,
+        timeout_ms: 15000,
+      });
+      const raw = (result as { data?: { raw?: unknown } } | null)?.data?.raw;
+      const rejection = this.partnerBodyRejection(raw);
+      if (rejection) {
+        return successRes({
+          ok: false,
+          request: sentRequest,
+          error: rejection.message,
+          response: raw ?? null,
+        });
+      }
+      return successRes({
+        ok: true,
+        request: sentRequest,
+        error: null,
+        response: raw ?? null,
+      });
+    } catch (error: unknown) {
+      const { message, response } = this.describeSyncFailure(error);
+      return successRes({
+        ok: false,
+        request: sentRequest,
+        error: message,
+        response,
+      });
+    }
+  }
+
+  /**
+   * SAYT SAHIFASI «STATUS YUBORISH» TABI — navbat hodisalari (har biri bir
+   * marta, yakuniy holati bilan), filtr va sanoqlar.
+   *
+   *  `delivered` — yetdi (`completed`, eski `success`);
+   *  `failed`    — yetmadi (`failed`, `permanently_failed`);
+   *  `queued`    — navbatda (`pending`, `processing`).
+   * `superseded` (yangirog'i yetgani uchun yuborilmagan) ro'yxatga
+   * kirmaydi — bu ichki holat.
+   */
+  async listSyncEvents(input: {
+    integration_id: string;
+    status?: string;
+    page?: number | string;
+    limit?: number | string;
+  }) {
+    const groups: Record<string, string[]> = {
+      delivered: ['completed', 'success'],
+      failed: ['failed', 'permanently_failed'],
+      queued: ['pending', 'processing'],
+    };
+    const visible = [...groups.delivered, ...groups.failed, ...groups.queued];
+    const integrationId = String(input.integration_id);
+    const filter = toText(input.status).trim().toLowerCase();
+    const statuses = groups[filter] ?? visible;
+    const page = Math.max(1, Number(input.page ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(input.limit ?? 20) || 20));
+    const [items, total] = await this.syncQueueRepo.findAndCount({
+      where: {
+        integration_id: integrationId,
+        isDeleted: false,
+        status: In(statuses) as any,
+      },
+      order: { createdAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    const count = (list: string[]) =>
+      this.syncQueueRepo.count({
+        where: {
+          integration_id: integrationId,
+          isDeleted: false,
+          status: In(list) as any,
+        },
+      });
+    const [delivered, failed, queued] = await Promise.all([
+      count(groups.delivered),
+      count(groups.failed),
+      count(groups.queued),
+    ]);
+    return successRes({
+      items: items.map((row) => ({
+        id: String(row.id),
+        order_id: row.order_id ?? null,
+        external_order_id: row.external_order_id ?? null,
+        action: row.action,
+        new_status: row.new_status ?? null,
+        external_status: row.external_status ?? null,
+        status: row.status,
+        attempts: Number(row.attempts ?? 0),
+        max_attempts: Number(row.max_attempts ?? 4),
+        last_error: row.last_error ?? null,
+        synced_at: row.synced_at ?? null,
+        next_retry_at: row.next_retry_at ?? null,
+        created_at: (row as { createdAt?: Date }).createdAt ?? null,
+      })),
+      counts: { all: delivered + failed + queued, delivered, failed, queued },
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    });
+  }
+
+  /**
+   * TANLANGANLARNI QAYTA YUBORISH — «Status yuborish» tabidagi belgilangan
+   * qatorlar. Har biri yagona qayta urinish qoidasi bilan (urinishlar
+   * noldan); yangirog'i yetgan hodisa navbatda `superseded` bo'ladi.
+   */
+  async retrySyncQueueMany(input: {
+    integration_id: string;
+    queue_ids: unknown;
+  }) {
+    const ids = Array.isArray(input.queue_ids)
+      ? [...new Set(input.queue_ids.map((id) => toText(id).trim()))].filter(
+          Boolean,
+        )
+      : [];
+    if (!ids.length) this.badRequest('queue_ids majburiy');
+    if (ids.length > 200) this.badRequest('bir martada 200 tagacha');
+    const rows = await this.syncQueueRepo.find({
+      where: {
+        id: In(ids),
+        integration_id: String(input.integration_id),
+        status: In(['failed', 'permanently_failed']) as any,
+        isDeleted: false,
+      },
+    });
+    for (const row of rows) {
+      this.restartSyncAttempts(row);
+      await this.syncQueueRepo.save(row);
+    }
+    if (rows.length) {
+      await this.activityLog.log({
+        entity_type: 'ExternalIntegration',
+        entity_id: String(input.integration_id),
+        action: ActivityAction.EXTERNAL_SYNC,
+        new_value: { retried: rows.length },
+        metadata: { queue_ids: rows.map((row) => String(row.id)) },
+      });
+      await this.processPendingSyncQueue(
+        Math.min(rows.length, 50),
+        String(input.integration_id),
+      );
+    }
+    return successRes({
+      requeued: rows.length,
+      skipped: ids.length - rows.length,
+    });
   }
 
   async retrySyncQueue(queue_id?: string, integration_id?: string) {
