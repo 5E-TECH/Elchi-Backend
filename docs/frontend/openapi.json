@@ -22847,7 +22847,7 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "{ id, name, kind, api_key, webhook_secret?, webhook_secret_generated, is_active }"
           }
         },
         "security": [
@@ -22855,7 +22855,7 @@
             "bearer": []
           }
         ],
-        "summary": "Hamkor yaratish (API kalit BIR MARTA qaytadi)",
+        "summary": "Hamkor yaratish (API kalit BIR MARTA qaytadi). `webhook_secret` berilmasa avto yaratiladi va javobda `webhook_secret` (bir marta) + `webhook_secret_generated: true`.",
         "tags": [
           "Partners (admin)"
         ],
@@ -22866,7 +22866,20 @@
       },
       "get": {
         "operationId": "PartnerAdminGatewayController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "delivery_service",
+                "marketplace"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -22877,7 +22890,7 @@
             "bearer": []
           }
         ],
-        "summary": "Hamkorlar ro‘yxati (sirlarsiz)",
+        "summary": "Hamkorlar ro‘yxati (sirlarsiz). `?kind=delivery_service` — «Biz yetkazamiz», `?kind=marketplace` — «Marketplace'lar»; noma’lum → 400.",
         "tags": [
           "Partners (admin)"
         ],
@@ -23105,7 +23118,7 @@
             "description": "Hamkor yoki market topilmadi (o‘chirilgan / market emas)"
           },
           "409": {
-            "description": "`code`: PARTNER_SELLER_TAKEN — sotuvchi shu hamkorda bog‘langan; PARTNER_MARKET_TAKEN — market boshqa hamkorga bog‘langan"
+            "description": "`code`: PARTNER_SELLER_TAKEN — sotuvchi shu hamkorda bog‘langan; PARTNER_MARKET_TAKEN — market boshqa hamkorga bog‘langan; PARTNER_SELLER_DETACHED (`mode: create`) — sotuvchi ilgari `elchi_market_id` marketiga bog‘langan edi, «link» bilan qayta bog‘lang"
           }
         },
         "security": [
@@ -23113,7 +23126,50 @@
             "bearer": []
           }
         ],
-        "summary": "Hamkor sotuvchisini mavjud Elchi marketiga bog‘lash. Market tarifi o‘zgarmaydi. O‘chirilgan bog‘lanish bo‘lsa — tiklanadi.",
+        "summary": "Hamkor sotuvchisini Elchi marketiga bog‘lash. `mode: link` (sukut) — MAVJUD market (`elchi_market_id`), tarifi o‘zgarmaydi, o‘chirilgan bog‘lanish tiklanadi. `mode: create` — YANGI market (`name`, `phone`, `tariff_home`, `tariff_center`).",
+        "tags": [
+          "Partners (admin)"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/admin/partners/{id}/balance": {
+      "get": {
+        "operationId": "PartnerAdminGatewayController_balance",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerBalanceResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hamkor topilmadi"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Hamkor marketlari balansi: har market qoldig‘i, jami «biz ularga berishimiz kerak» (`totals.we_owe`), oxirgi to‘lov. Finance javob bermasa `finance_available: false`, summalar null.",
         "tags": [
           "Partners (admin)"
         ],
@@ -23157,6 +23213,47 @@
       }
     },
     "/admin/partners/{id}": {
+      "get": {
+        "operationId": "PartnerAdminGatewayController_getOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerDetailResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hamkor topilmadi"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bitta hamkor (sirlarsiz): kind, webhook sozlamalari bayroqlari, `status_map` va lug'at jadvali qatorlari (`status_map_catalog`).",
+        "tags": [
+          "Partners (admin)"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      },
       "patch": {
         "operationId": "PartnerAdminGatewayController_update",
         "parameters": [
@@ -23189,7 +23286,7 @@
             "bearer": []
           }
         ],
-        "summary": "Hamkor sozlamalari: webhook manzili/sekreti, SANDBOX manzili, IP ro'yxati, nom. API kalit BU YERDA o‘zgarmaydi — buning uchun rotate-key bor. `webhook_url` qo‘yilganda sozlama yo‘qligi tufayli kutib turgan hodisalar avtomatik navbatga qaytariladi (`requeued_webhooks`).",
+        "summary": "Hamkor sozlamalari: webhook manzili/sekreti, SANDBOX manzili, IP ro'yxati, nom, tur (`kind`), status lug'ati (`status_map` — butun lug'at almashadi; noma'lum kalit / takroriy qiymat → 400). API kalit BU YERDA o‘zgarmaydi — buning uchun rotate-key bor. `webhook_url` qo‘yilganda sozlama yo‘qligi tufayli kutib turgan hodisalar avtomatik navbatga qaytariladi (`requeued_webhooks`).",
         "tags": [
           "Partners (admin)"
         ],
@@ -40481,13 +40578,22 @@
             "type": "string",
             "example": "Elchi Marketplace"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "delivery_service",
+              "marketplace"
+            ],
+            "default": "delivery_service",
+            "description": "Hamkor turi: `delivery_service` — «Biz yetkazamiz» (Beepost kabi), `marketplace` — «Marketplace'lar» (ko'p sotuvchi). API ikkalasi uchun bir xil; faqat admin panelidagi tabni belgilaydi."
+          },
           "webhook_url": {
             "type": "string",
             "example": "https://marketplace.example.uz/webhooks/elchi"
           },
           "webhook_secret": {
             "type": "string",
-            "description": "Chiquvchi webhook HMAC sekret (AES bilan shifrlab saqlanadi)"
+            "description": "Chiquvchi webhook HMAC sekret (AES bilan shifrlab saqlanadi). BERILMASA — avto yaratiladi (`whsec_…`) va yaratish javobida `webhook_secret` sifatida BIR MARTA qaytadi."
           },
           "sandbox_webhook_url": {
             "type": "string",
@@ -40537,6 +40643,21 @@
             "nullable": true,
             "example": 20000
           },
+          "seller_name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Uy jihozlari",
+            "description": "Hamkor tomonidagi sotuvchi nomi (`POST /partner/markets` dagi `name`). Eski qatorlarda va «Mavjud marketga» bog‘langanda null — UI market nomini ko‘rsatadi."
+          },
+          "market_status": {
+            "type": "string",
+            "enum": [
+              "linked",
+              "missing",
+              "unknown"
+            ],
+            "description": "`linked` — market bor; `missing` — market topilmadi (o‘chirilgan) = amalda bog‘lanmagan; `unknown` — identity javob bermadi"
+          },
           "market_name": {
             "type": "string",
             "nullable": true,
@@ -40557,6 +40678,8 @@
           "elchi_market_id",
           "tariff_home",
           "tariff_center",
+          "seller_name",
+          "market_status",
           "market_name",
           "phone_number",
           "created_at"
@@ -40586,9 +40709,171 @@
           "data"
         ]
       },
+      "PartnerBalanceTotalsDto": {
+        "type": "object",
+        "properties": {
+          "markets": {
+            "type": "number",
+            "example": 7
+          },
+          "we_owe": {
+            "type": "number",
+            "nullable": true,
+            "example": 18400000,
+            "description": "«Biz ularga berishimiz kerak» — musbat qoldiqlar yig‘indisi"
+          },
+          "they_owe": {
+            "type": "number",
+            "nullable": true,
+            "example": 200000
+          },
+          "net": {
+            "type": "number",
+            "nullable": true,
+            "example": 18200000
+          },
+          "last_payment_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "markets",
+          "we_owe",
+          "they_owe",
+          "net",
+          "last_payment_at"
+        ]
+      },
+      "PartnerBalanceMarketDto": {
+        "type": "object",
+        "properties": {
+          "ref_id": {
+            "type": "string",
+            "example": "12"
+          },
+          "external_seller_id": {
+            "type": "string",
+            "example": "seller_1182"
+          },
+          "seller_name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Moda House"
+          },
+          "elchi_market_id": {
+            "type": "string",
+            "example": "500"
+          },
+          "market_name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Moda House (EM)"
+          },
+          "balance": {
+            "type": "number",
+            "nullable": true,
+            "example": 3400000,
+            "description": "FOR_MARKET kassasi qoldig‘i: musbat — biz marketga qarzdormiz, manfiy — market bizga. Finance javob bermasa null."
+          },
+          "we_owe": {
+            "type": "number",
+            "nullable": true,
+            "example": 3400000
+          },
+          "they_owe": {
+            "type": "number",
+            "nullable": true,
+            "example": 0
+          },
+          "last_payment_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Hamkorga xabar qilingan oxirgi to‘lov (settlement.payment)"
+          },
+          "last_payment_amount": {
+            "type": "number",
+            "nullable": true,
+            "example": 1250000
+          }
+        },
+        "required": [
+          "ref_id",
+          "external_seller_id",
+          "seller_name",
+          "elchi_market_id",
+          "market_name",
+          "balance",
+          "we_owe",
+          "they_owe",
+          "last_payment_at",
+          "last_payment_amount"
+        ]
+      },
+      "PartnerBalanceDto": {
+        "type": "object",
+        "properties": {
+          "partner_id": {
+            "type": "string",
+            "example": "3"
+          },
+          "finance_available": {
+            "type": "boolean",
+            "example": true,
+            "description": "false — finance javob bermadi: balance/jami summalar null"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/PartnerBalanceTotalsDto"
+          },
+          "markets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerBalanceMarketDto"
+            }
+          }
+        },
+        "required": [
+          "partner_id",
+          "finance_available",
+          "totals",
+          "markets"
+        ]
+      },
+      "PartnerBalanceResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "partner balance"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PartnerBalanceDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
       "LinkPartnerMarketRequestDto": {
         "type": "object",
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "link",
+              "create"
+            ],
+            "default": "link",
+            "description": "`link` — mavjud marketga bog'lash; `create` — yangi market yaratish"
+          },
           "external_seller_id": {
             "type": "string",
             "example": "shop-9",
@@ -40597,15 +40882,34 @@
           "elchi_market_id": {
             "type": "string",
             "example": "1234",
-            "description": "Elchi’dagi MAVJUD market id’si (faqat raqam)"
+            "description": "Elchi’dagi MAVJUD market id’si (faqat raqam). `link` da majburiy, `create` da berilmaydi."
+          },
+          "name": {
+            "type": "string",
+            "example": "Uy jihozlari (EM)",
+            "description": "Yangi market nomi (`create` da majburiy, 1..255)"
+          },
+          "phone": {
+            "type": "string",
+            "example": "+998903001212",
+            "description": "Yangi market telefoni (`create` da majburiy)"
+          },
+          "tariff_home": {
+            "type": "number",
+            "example": 25000,
+            "description": "Uyga yetkazish tarifi (so‘m, `create`; berilmasa 0)"
+          },
+          "tariff_center": {
+            "type": "number",
+            "example": 15000,
+            "description": "Punktgacha tarif (so‘m, `create`; berilmasa 0)"
           }
         },
         "required": [
-          "external_seller_id",
-          "elchi_market_id"
+          "external_seller_id"
         ]
       },
-      "PartnerMarketLinkDto": {
+      "PartnerMarketCreatedDto": {
         "type": "object",
         "properties": {
           "ref_id": {
@@ -40629,6 +40933,15 @@
             "type": "number",
             "nullable": true,
             "example": 20000
+          },
+          "seller_name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Uy jihozlari (EM)"
+          },
+          "created_market": {
+            "type": "boolean",
+            "example": true
           }
         },
         "required": [
@@ -40636,7 +40949,9 @@
           "external_seller_id",
           "elchi_market_id",
           "tariff_home",
-          "tariff_center"
+          "tariff_center",
+          "seller_name",
+          "created_market"
         ]
       },
       "PartnerMarketLinkResponseDto": {
@@ -40648,10 +40963,147 @@
           },
           "message": {
             "type": "string",
-            "example": "partner market linked"
+            "example": "partner market linked",
+            "description": "'partner market linked' | 'partner market link restored' | 'partner market created' (mode=create)"
           },
           "data": {
-            "$ref": "#/components/schemas/PartnerMarketLinkDto"
+            "description": "`link` — `ref_id, external_seller_id, elchi_market_id, tariff_home, tariff_center`; `create` — yana `seller_name`, `created_market: true`",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PartnerMarketCreatedDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "PartnerStatusCatalogEntryDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "on the road",
+            "description": "Lug‘at kaliti (webhookdagi `status`)"
+          },
+          "key": {
+            "type": "string",
+            "example": "on_the_road",
+            "description": "Slug (i18n / URL)"
+          },
+          "meaning_uz": {
+            "type": "string",
+            "example": "Yo'lda — filiallar orasida"
+          }
+        },
+        "required": [
+          "code",
+          "key",
+          "meaning_uz"
+        ]
+      },
+      "PartnerDetailDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "3"
+          },
+          "name": {
+            "type": "string",
+            "example": "Elchi Marketplace"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "delivery_service",
+              "marketplace"
+            ]
+          },
+          "is_active": {
+            "type": "boolean",
+            "example": true
+          },
+          "webhook_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_webhook_secret": {
+            "type": "boolean",
+            "example": true
+          },
+          "sandbox_webhook_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "sandbox_enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "has_sandbox_secret": {
+            "type": "boolean",
+            "example": false
+          },
+          "ip_allowlist": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status_map": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "sold": "5"
+            },
+            "description": "Saqlangan lug'at; `{}` — lug'at yo'q"
+          },
+          "status_map_catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerStatusCatalogEntryDto"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "is_active",
+          "webhook_url",
+          "has_webhook_secret",
+          "sandbox_webhook_url",
+          "sandbox_enabled",
+          "has_sandbox_secret",
+          "ip_allowlist",
+          "status_map",
+          "status_map_catalog",
+          "created_at"
+        ]
+      },
+      "PartnerDetailResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "partner"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PartnerDetailDto"
           }
         },
         "required": [
@@ -40666,6 +41118,28 @@
           "name": {
             "type": "string",
             "example": "BeePost"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "delivery_service",
+              "marketplace"
+            ],
+            "description": "Hamkor turi: `delivery_service` — «Biz yetkazamiz» (Beepost kabi), `marketplace` — «Marketplace'lar» (ko'p sotuvchi). API ikkalasi uchun bir xil; faqat admin panelidagi tabni belgilaydi."
+          },
+          "status_map": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "nullable": true,
+            "example": {
+              "sold": "5",
+              "cancelled": "7",
+              "on_the_road": "2"
+            },
+            "description": "Status lug'ati `{ \"<bizning status>\": \"<ularning qiymati>\" }`. Kalitlar: received, on the road, waiting, waiting_customer, sold, paid, partly_paid, cancelled, cancelled (sent), returned_to_market (slug ham bo'ladi: `on_the_road`, `cancelled_sent`). Qiymat 1..64 belgi (son ham), bo'sh qiymat — «sozlanmagan» (qator olib tashlanadi), qiymatlar takrorlanmasin. `null` yoki `{}` — lug'at o'chadi. Chiquvchi `shipment.status_changed` da `partner_status` maydoni bo‘lib ketadi (`status` o‘zgarmaydi)."
           },
           "webhook_url": {
             "type": "string",

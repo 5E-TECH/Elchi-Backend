@@ -2,17 +2,38 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsArray,
   IsBoolean,
+  IsIn,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
 } from 'class-validator';
+import {
+  PARTNER_KINDS,
+  PARTNER_STATUS_MAP_CODES,
+  PARTNER_STATUS_VALUE_MAX,
+} from '@app/common';
+
+const KIND_DESCRIPTION =
+  'Hamkor turi: `delivery_service` — «Biz yetkazamiz» (Beepost kabi), ' +
+  "`marketplace` — «Marketplace'lar» (ko'p sotuvchi). API ikkalasi uchun " +
+  'bir xil; faqat admin panelidagi tabni belgilaydi.';
 
 export class CreatePartnerRequestDto {
   @ApiProperty({ example: 'Elchi Marketplace' })
   @IsString()
   @IsNotEmpty()
   name!: string;
+
+  @ApiPropertyOptional({
+    enum: PARTNER_KINDS,
+    default: 'delivery_service',
+    description: KIND_DESCRIPTION,
+  })
+  @IsOptional()
+  @IsIn(PARTNER_KINDS)
+  kind?: string;
 
   @ApiPropertyOptional({
     example: 'https://marketplace.example.uz/webhooks/elchi',
@@ -22,7 +43,10 @@ export class CreatePartnerRequestDto {
   webhook_url?: string;
 
   @ApiPropertyOptional({
-    description: 'Chiquvchi webhook HMAC sekret (AES bilan shifrlab saqlanadi)',
+    description:
+      'Chiquvchi webhook HMAC sekret (AES bilan shifrlab saqlanadi). ' +
+      'BERILMASA — avto yaratiladi (`whsec_…`) va yaratish javobida ' +
+      '`webhook_secret` sifatida BIR MARTA qaytadi.',
   })
   @IsOptional()
   @IsString()
@@ -76,6 +100,37 @@ export class UpdatePartnerRequestDto {
   @IsOptional()
   @IsString()
   name?: string;
+
+  @ApiPropertyOptional({ enum: PARTNER_KINDS, description: KIND_DESCRIPTION })
+  @IsOptional()
+  @IsIn(PARTNER_KINDS)
+  kind?: string;
+
+  /**
+   * Ikki tomonlama status lug'ati — BUTUN lug'at almashtiriladi. Batafsil
+   * tekshiruv servisda (`normalizePartnerStatusMap`): kalit faqat chiquvchi
+   * statuslardan, qiymat 1..64 belgi, qiymatlar takrorlanmaydi → aks holda 400.
+   */
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: {
+      type: 'string',
+      maxLength: PARTNER_STATUS_VALUE_MAX,
+    },
+    nullable: true,
+    example: { sold: '5', cancelled: '7', on_the_road: '2' },
+    description:
+      'Status lug\'ati `{ "<bizning status>": "<ularning qiymati>" }`. ' +
+      `Kalitlar: ${PARTNER_STATUS_MAP_CODES.join(', ')} (slug ham bo'ladi: ` +
+      '`on_the_road`, `cancelled_sent`). Qiymat 1..64 belgi (son ham), ' +
+      "bo'sh qiymat — «sozlanmagan» (qator olib tashlanadi), qiymatlar " +
+      "takrorlanmasin. `null` yoki `{}` — lug'at o'chadi. Chiquvchi " +
+      '`shipment.status_changed` da `partner_status` maydoni bo‘lib ketadi ' +
+      '(`status` o‘zgarmaydi).',
+  })
+  @IsOptional()
+  @IsObject()
+  status_map?: Record<string, string | number> | null;
 
   @ApiPropertyOptional({
     example: 'https://beepost.example.uz/api/v1/elchi/webhook',
@@ -148,4 +203,172 @@ export class SetPartnerActiveRequestDto {
   @ApiProperty({ example: true })
   @IsBoolean()
   is_active!: boolean;
+}
+
+/** `GET /admin/partners/:id` — `status_map_catalog` qatori. */
+export class PartnerStatusCatalogEntryDto {
+  @ApiProperty({
+    example: 'on the road',
+    description: 'Lug‘at kaliti (webhookdagi `status`)',
+  })
+  code!: string;
+
+  @ApiProperty({ example: 'on_the_road', description: 'Slug (i18n / URL)' })
+  key!: string;
+
+  @ApiProperty({ example: "Yo'lda — filiallar orasida" })
+  meaning_uz!: string;
+}
+
+/** `GET /admin/partners/:id` — sirlarsiz hamkor. */
+export class PartnerDetailDto {
+  @ApiProperty({ example: '3' })
+  id!: string;
+
+  @ApiProperty({ example: 'Elchi Marketplace' })
+  name!: string;
+
+  @ApiProperty({ enum: PARTNER_KINDS })
+  kind!: string;
+
+  @ApiProperty({ example: true })
+  is_active!: boolean;
+
+  @ApiProperty({ type: String, nullable: true })
+  webhook_url!: string | null;
+
+  @ApiProperty({ example: true })
+  has_webhook_secret!: boolean;
+
+  @ApiProperty({ type: String, nullable: true })
+  sandbox_webhook_url!: string | null;
+
+  @ApiProperty({ example: false })
+  sandbox_enabled!: boolean;
+
+  @ApiProperty({ example: false })
+  has_sandbox_secret!: boolean;
+
+  @ApiProperty({ type: [String], nullable: true })
+  ip_allowlist!: string[] | null;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'string' },
+    example: { sold: '5' },
+    description: "Saqlangan lug'at; `{}` — lug'at yo'q",
+  })
+  status_map!: Record<string, string>;
+
+  @ApiProperty({ type: [PartnerStatusCatalogEntryDto] })
+  status_map_catalog!: PartnerStatusCatalogEntryDto[];
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  created_at!: string;
+}
+
+export class PartnerDetailResponseDto {
+  @ApiProperty({ example: 200 })
+  statusCode!: number;
+
+  @ApiProperty({ example: 'partner' })
+  message!: string;
+
+  @ApiProperty({ type: PartnerDetailDto })
+  data!: PartnerDetailDto;
+}
+
+/** `GET /admin/partners/:id/balance` — bitta market qatori. */
+export class PartnerBalanceMarketDto {
+  @ApiProperty({ example: '12' })
+  ref_id!: string;
+
+  @ApiProperty({ example: 'seller_1182' })
+  external_seller_id!: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Moda House' })
+  seller_name!: string | null;
+
+  @ApiProperty({ example: '500' })
+  elchi_market_id!: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Moda House (EM)' })
+  market_name!: string | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 3400000,
+    description:
+      'FOR_MARKET kassasi qoldig‘i: musbat — biz marketga qarzdormiz, ' +
+      'manfiy — market bizga. Finance javob bermasa null.',
+  })
+  balance!: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 3400000 })
+  we_owe!: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 0 })
+  they_owe!: number | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description: 'Hamkorga xabar qilingan oxirgi to‘lov (settlement.payment)',
+  })
+  last_payment_at!: string | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 1250000 })
+  last_payment_amount!: number | null;
+}
+
+export class PartnerBalanceTotalsDto {
+  @ApiProperty({ example: 7 })
+  markets!: number;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 18400000,
+    description: '«Biz ularga berishimiz kerak» — musbat qoldiqlar yig‘indisi',
+  })
+  we_owe!: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 200000 })
+  they_owe!: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 18200000 })
+  net!: number | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  last_payment_at!: string | null;
+}
+
+export class PartnerBalanceDto {
+  @ApiProperty({ example: '3' })
+  partner_id!: string;
+
+  @ApiProperty({
+    example: true,
+    description: 'false — finance javob bermadi: balance/jami summalar null',
+  })
+  finance_available!: boolean;
+
+  @ApiProperty({ type: PartnerBalanceTotalsDto })
+  totals!: PartnerBalanceTotalsDto;
+
+  @ApiProperty({ type: [PartnerBalanceMarketDto] })
+  markets!: PartnerBalanceMarketDto[];
+}
+
+export class PartnerBalanceResponseDto {
+  @ApiProperty({ example: 200 })
+  statusCode!: number;
+
+  @ApiProperty({ example: 'partner balance' })
+  message!: string;
+
+  @ApiProperty({ type: PartnerBalanceDto })
+  data!: PartnerBalanceDto;
 }

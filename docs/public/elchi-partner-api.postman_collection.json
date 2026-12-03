@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Elchi Partner API",
-    "description": "Elchi Pochta Marketplace API — docs/public/MARKETPLACE_API.md. O'zgaruvchilarni to'ldiring: base_url, api_key (haqiqiy kalitni kolleksiyaga saqlamang — Postman muhitida 'secret' turida saqlang).",
+    "description": "Elchi Pochta Hamkor API (yetkazish xizmatlari va marketplace'lar) — docs/public/MARKETPLACE_API.md. O'zgaruvchilarni to'ldiring: base_url, api_key (haqiqiy kalitni kolleksiyaga saqlamang — Postman muhitida 'secret' turida saqlang).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [

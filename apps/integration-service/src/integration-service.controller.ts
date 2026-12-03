@@ -47,6 +47,7 @@ export class IntegrationServiceController {
     @Payload()
     data: {
       name?: string;
+      kind?: string | null;
       webhook_url?: string | null;
       webhook_secret?: string | null;
       sandbox_webhook_url?: string | null;
@@ -58,6 +59,28 @@ export class IntegrationServiceController {
   ) {
     return this.executeAndAck(context, () =>
       this.integrationService.createPartner(data ?? {}),
+    );
+  }
+
+  /** Bitta hamkor (sirlarsiz) + status lug'ati katalogi — admin sahifasi. */
+  @MessagePattern({ cmd: 'integration.partner.get' })
+  getPartner(@Payload() data: { id?: string }, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.getPartner(String(data?.id ?? '')),
+    );
+  }
+
+  /**
+   * «Hisob-kitob» tabi — hamkor marketlari balansi (finance FOR_MARKET
+   * kassalari) va oxirgi to'lov. Finance javob bermasa — fail-soft.
+   */
+  @MessagePattern({ cmd: 'integration.partner.balance' })
+  getPartnerBalance(
+    @Payload() data: { partner_id?: string },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.getPartnerBalance(String(data?.partner_id ?? '')),
     );
   }
 
@@ -115,6 +138,8 @@ export class IntegrationServiceController {
       sandbox_webhook_secret?: string | null;
       sandbox_enabled?: boolean;
       ip_allowlist?: string[] | null;
+      kind?: string;
+      status_map?: Record<string, unknown> | null;
       requester?: { id?: string; roles?: string[] };
     },
     @Ctx() context: RmqContext,
@@ -130,6 +155,8 @@ export class IntegrationServiceController {
           sandbox_webhook_secret: data?.sandbox_webhook_secret,
           sandbox_enabled: data?.sandbox_enabled,
           ip_allowlist: data?.ip_allowlist,
+          kind: data?.kind,
+          status_map: data?.status_map,
         },
         data?.requester,
       ),
@@ -170,9 +197,12 @@ export class IntegrationServiceController {
   }
 
   @MessagePattern({ cmd: 'integration.partner.list' })
-  listPartners(@Payload() _data: unknown, @Ctx() context: RmqContext) {
+  listPartners(
+    @Payload() data: { kind?: string | null } | null,
+    @Ctx() context: RmqContext,
+  ) {
     return this.executeAndAck(context, () =>
-      this.integrationService.listPartners(),
+      this.integrationService.listPartners({ kind: data?.kind ?? null }),
     );
   }
 
@@ -240,14 +270,23 @@ export class IntegrationServiceController {
     );
   }
 
-  /** T1 K1 — hamkor sotuvchisini mavjud Elchi marketiga bog'lash (admin). */
+  /**
+   * T1 K1 — hamkor sotuvchisini mavjud Elchi marketiga bog'lash (admin).
+   * `mode: 'create'` — sotuvchi uchun YANGI market ochiladi (Hamkor API
+   * `POST /partner/markets` bilan ayni yo'l).
+   */
   @MessagePattern({ cmd: 'integration.partner.markets.link' })
   linkPartnerMarket(
     @Payload()
     data: {
       partner_id?: string;
+      mode?: string;
       external_seller_id?: string;
       elchi_market_id?: string | number;
+      name?: string;
+      phone?: string;
+      tariff_home?: number;
+      tariff_center?: number;
       requester?: { id?: string; roles?: string[] } | null;
     },
     @Ctx() context: RmqContext,
