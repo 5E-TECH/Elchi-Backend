@@ -429,6 +429,43 @@ describe('M1 / LC-01 — teskari oyoqlar sotuv yozganidan, so`rovchidan emas', (
     ]);
   });
 
+  it('FpzBN1uK: menejer ulushidan kam yig`ilgan sotuv (snapshot −40 000) qaytarilsa filial kassasiga 40 000 KIRIM', async () => {
+    const h = makeRollbackService({
+      order: {
+        total_price: 0,
+        sale_collectible_amount: 0,
+        courier_share: 40000,
+        courier_tariff: 40000,
+        market_tariff: 40000,
+        // Sotuvda yetmagan ulush filial kassasidan chiqim bo'lgan.
+        branch_cashbox_amount: -40000,
+      },
+      settlement: {
+        order_id: '7001',
+        status: SettlementStatus.COURIER_SETTLED,
+        courier_id: null,
+        branch_id: '77',
+        market_id: '501',
+        courier_amount: -40000,
+        branch_amount: -40000,
+        market_amount: -40000,
+      },
+    });
+
+    await h.s.rollbackOrderToWaiting(SUPERADMIN, '7001');
+
+    expect(legsOf(h.legs, Cashbox_type.FOR_COURIER)).toEqual([]);
+    expect(shape(legsOf(h.legs, Cashbox_type.BRANCH))).toEqual([
+      {
+        user_id: '77',
+        cashbox_type: Cashbox_type.BRANCH,
+        amount: 40000,
+        operation_type: Operation_type.INCOME,
+        source_type: Source_type.CORRECTION,
+      },
+    ]);
+  });
+
   it('kuryer menejer sotuvini (o`z pochtasida) qaytarsa ham kuryer kassasiga tegilmaydi', async () => {
     const h = makeRollbackService({
       order: { courier_share: 0, branch_cashbox_amount: 165000 },

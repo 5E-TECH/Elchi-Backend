@@ -391,6 +391,95 @@ describe('menejer sotuvi — naqd filial kassasida', () => {
     );
   });
 
+  /**
+   * FpzBN1uK (2026-12-03, prod «Qashqadaryo Ramzi» +120 000): yig'ilgan pul
+   * menejer ulushidan kam bo'lsa ilgari filial kassasiga HECH NARSA
+   * yozilmasdi, daftar esa manfiy `branch_amount` yozardi — kassa «Qabul
+   * qilinishi kerak» dan ko'p ko'rinardi. Endi yetmagan qism chiqim.
+   */
+  const withManagerTariff = (
+    h: ReturnType<typeof makeService>,
+    tariff: number,
+    order: Record<string, unknown> = {},
+  ) => {
+    mocksOf(h.s.lookup).getUserById.mockResolvedValue({
+      id: '201',
+      branch_id: '77',
+      can_add_extra_cost: true,
+      can_sell_cancel: true,
+      tariff_center: tariff,
+      tariff_home: tariff,
+    });
+    mocksOf(h.s).findById.mockResolvedValue({ ...ORDER, ...order });
+    return h;
+  };
+  const branchCashMinusLedger = (
+    legs: Record<string, unknown>[],
+    saved: SettlementRow[],
+  ): number =>
+    legs.reduce(
+      (acc, leg) =>
+        acc +
+        (leg.operation_type === 'income' ? 1 : -1) * Number(leg.amount ?? 0),
+      0,
+    ) - Number(row(saved).branch_amount);
+
+  it('⭐ FpzBN1uK: oldindan to`langan buyurtma (yig`ilgan 0) — menejer ulushi 40 000 filial kassasidan chiqim', async () => {
+    const h = withManagerTariff(makeService({ isManager: true }), 40000, {
+      paid_online_amount: 250000,
+    });
+
+    await h.s.sellOrder(h.requester, '7001', { comment: 'Menejer sotdi' });
+
+    const legs = branchLegs(h.cashboxLegs);
+    expect(legs).toHaveLength(1);
+    expect(legs[0]).toMatchObject({
+      user_id: '77',
+      operation_type: 'expense',
+      source_type: 'sell',
+      source_id: '7001',
+      amount: 40000,
+    });
+    expect(String(legs[0].comment)).toContain('Menejer ulushi 40000');
+    // Rollback aynan teskari (kirim 40 000) qilishi uchun imzoli snapshot.
+    expect(mocksOf(h.s).updateFull).toHaveBeenCalledWith(
+      '7001',
+      expect.objectContaining({ branch_cashbox_amount: -40000 }),
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(row(h.saved).branch_amount).toBe(-40000);
+    // Kassa = «Qabul qilinishi kerak» (farq 0).
+    expect(branchCashMinusLedger(legs, h.saved)).toBe(0);
+  });
+
+  it('FpzBN1uK: tarifdan arzon (yig`ilgan 30 000 < ulush 40 000) — 10 000 chiqim, farq 0', async () => {
+    const h = withManagerTariff(makeService({ isManager: true }), 40000, {
+      total_price: 30000,
+    });
+
+    await h.s.sellOrder(h.requester, '7001', { comment: 'Arzon sotildi' });
+
+    const legs = branchLegs(h.cashboxLegs);
+    expect(legs.map((leg) => [leg.operation_type, leg.amount])).toEqual([
+      ['expense', 10000],
+    ]);
+    expect(row(h.saved).branch_amount).toBe(-10000);
+    expect(branchCashMinusLedger(legs, h.saved)).toBe(0);
+  });
+
+  it('FpzBN1uK: ulushdan ko`p yig`ilsa avvalgidek kirim (250 000 − 40 000), farq 0', async () => {
+    const h = withManagerTariff(makeService({ isManager: true }), 40000);
+
+    await h.s.sellOrder(h.requester, '7001', { comment: 'Menejer sotdi' });
+
+    const legs = branchLegs(h.cashboxLegs);
+    expect(legs.map((leg) => [leg.operation_type, leg.amount])).toEqual([
+      ['income', 210000],
+    ]);
+    expect(branchCashMinusLedger(legs, h.saved)).toBe(0);
+  });
+
   it('HQ menejeri (filial yo`q) — filial kassasiga yozilmaydi', async () => {
     const { s, requester, cashboxLegs } = makeService({ isManager: true });
     s.lookup.resolveSettlementBranchId.mockResolvedValue(null);
