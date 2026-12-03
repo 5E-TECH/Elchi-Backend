@@ -61,7 +61,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **finance-service** | `finance_schema` | `cashbox`, `cashbox_history`, `shift`, `user_salary`, `operator_earning`, `operator_payment`, `financial_balance_history`, `payment_corrections` (T6), `cashbox_receipts` (T3) | Cashboxes (main/courier/market/branch), payments, shifts, salaries, operator earnings, company P&L ledger |
 | **branch-service** | `branch_schema` | `branch`, `branch_config`, `branch_user` | Branch tree (HQ→regional→pickup), per-branch config (ownership/compensation), branch staff, transfer-batch orchestration, branch analytics/dashboard |
 | **investor-service** | `investor_schema` | `investor`, `investment`, `profit_share` | Investor capital, investments, profit-share calculation/payout |
-| **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts` | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier) |
+| **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts`, `partners` (+`partner_*_refs`, `partner_webhook_outbox`) | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier) |
 | **notification-service** | `notification_schema` | `telegram_market`, `notification` | Per-user in-app notification inbox (dispatch/list/read/unread) + realtime socket.io push + Telegram group notifications (configs, connect-by-token, send) |
 | **analytics-service** | — (no DB; aggregator) | — | Dashboards, KPI, revenue, reports — **reads other services** (order/finance/branch/identity) via RMQ; stores nothing |
 | **file-service** | `file_schema` (only the ownership registry; objects in MinIO) | `file_objects` | Upload/download (signed URLs), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
@@ -1125,6 +1125,37 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   (+ buyurtma xulosasi), `POST :id/retry-many`. `category='site'` (migratsiya
   262: market bog'langan, dispatch/CRM bo'lmagan ulanishlar). Hujjat:
   `docs/public/SITE_INTEGRATION.md`.
+- **Hamkorlar — «Biz yetkazamiz» / «Marketplace'lar» (2026-12-03,
+  Integratsiyalar qayta dizayni 3-bosqich).** `partners.kind`
+  (`delivery_service` | `marketplace`, migratsiya 265, NOT NULL sukut
+  `delivery_service`, CHECK; mavjudlar: nomida «marketplace» bo'lsa —
+  marketplace, faqat ustun qo'shilganda) — API'ga ta'sir qilmaydi, faqat tab;
+  `integration.partner.list {kind}` (`GET /admin/partners?kind=`, noma'lum →
+  400). Yaratishda `webhook_secret` berilmasa `whsec_<64 hex>` avto (AES,
+  javobda bir marta `webhook_secret` + `webhook_secret_generated`); qo'lda
+  berilgani avvalgidek (javobda qaytmaydi). **Status lug'ati**
+  `partners.status_map` jsonb (NULL = bugungi xatti-harakat): kalit — faqat
+  chiquvchi kodlar `PARTNER_STATUS_MAP_CODES` (received, on the road,
+  waiting, waiting_customer, sold, paid, partly_paid, cancelled, cancelled
+  (sent), returned_to_market; slug ham qabul qilinadi), qiymat 1..64,
+  takrorsiz (`normalizePartnerStatusMap`, libs/common). Chiquvchi
+  `shipment.status_changed`: `enqueuePartnerWebhook` lug'atni o'qib
+  (fail-soft) `partner_status` QO'SHADI (`status` va dedup kaliti
+  o'zgarmaydi; lug'atsiz hamkorda tana bayt-baytga avvalgidek). Kiruvchi:
+  `fromPartnerStatus` tayyor, lekin bugun `/partner/*` da status qabul
+  qiladigan endpoint yo'q. Yangi: `integration.partner.get` (`GET
+  /admin/partners/:id`, sirlarsiz + `status_map_catalog`),
+  `integration.partner.balance` (`GET /admin/partners/:id/balance`: faol
+  `partner_market_refs` → `finance.cashbox.market_balances`, musbat qoldiq
+  `we_owe`, manfiy `they_owe`; oxirgi to'lov — o'z outbox'idagi
+  `settlement.payment`; finance yo'q → `finance_available:false`, summalar
+  null). `markets.list` qatorida `seller_name` (`partner_market_refs`,
+  migratsiya 266; provision yozadi/yangilaydi) va `market_status`
+  (`linked|missing|unknown`); bugungi posilka soni YO'Q (ref'da market id
+  yo'q). `markets.link {mode:'create', name, phone, tariff_*}` — provision
+  yo'li bilan yangi market; yopilgan sotuvchi → 409
+  `PARTNER_SELLER_DETACHED` (+`elchi_market_id`). Hujjat «Hamkor API»
+  (`docs/public/MARKETPLACE_API.md` §6.5.1).
 - **Carrier API (2026-11-10):** `carrier_accounts` (migration 218) — an
   external delivery company works as ONE courier user. `CarrierAccountService`
   (`src/carrier/`): `integration.carrier.{validate_key,create,list,update,

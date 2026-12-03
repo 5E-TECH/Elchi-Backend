@@ -23,7 +23,7 @@ hisob-kitobni kuzatish.
 > `https://api.elchipochta.uz`. Baza manzili domen **yoki** `BASE_URL/carrier`
 > — ikkalasi ishlaydi (`/carrier/auth/token`, `/carrier/qrorder/find`) — §10.
 
-> **Marketplace API bilan adashtirmang.** `/partner/*` (Marketplace API,
+> **Hamkor API bilan adashtirmang.** `/partner/*` (Hamkor API,
 > [`MARKETPLACE_API.md`](./MARKETPLACE_API.md)) Elchi'ga buyurtma
 > **beradiganlar** uchun. Bu hujjatdagi `/carrier/*` esa Elchi buyurtmasini
 > **yetkazadiganlar** uchun. Kalitlar ham alohida: biri ikkinchisida ishlamaydi.
