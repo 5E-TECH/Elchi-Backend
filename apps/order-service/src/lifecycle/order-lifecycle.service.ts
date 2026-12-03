@@ -1771,16 +1771,27 @@ export class OrderLifecycleService {
    * abadiy talab qilardi (E2E 30-09: 150 000 lik menejer sotuvi, 140 000
    * HQ'ga topshirib bo'lmadi).
    *
-   * Summa kuryer sotuvidagi kuryer kassasi kirimi bilan AYNI
-   * (`yig'ilgan − menejer ulushi`): qo'shimcha xarajat keyin alohida chiqim
-   * bo'lib filial kassasidan yechiladi. HQ menejeri (filial yo'q) va
-   * yig'ilgan pul ulushdan kam bo'lgan holat o'zgarmaydi — 0 qaytadi.
+   * Summa kuryer sotuvidagi kuryer kassasi oyog'i bilan AYNI va IMZOLI:
+   * `yig'ilgan − menejer ulushi`. Qo'shimcha xarajat keyin alohida chiqim
+   * bo'lib filial kassasidan yechiladi. HQ menejeri (filial yo'q) — 0.
+   *
+   * ⚠️ FpzBN1uK (2026-12-03). Yig'ilgan pul menejer ulushidan KAM bo'lsa
+   * (oldindan to'langan / 0 so'mlik / tarifdan arzon sotuv) ilgari 0
+   * qaytardi: filial kassasiga hech narsa yozilmasdi, daftar esa
+   * `branch_amount` = yig'ilgan − ulush (manfiy) ni yozardi. Natijada filial
+   * kassasi «Qabul qilinishi kerak» dan aynan `ulush − yig'ilgan` ga KO'P
+   * ko'rinardi (prod: 11-07 filial 9 +30 000, 12-03 «Qashqadaryo Ramzi»
+   * +120 000). Kuryer sotuvidagi `courierExpense` bilan bir xil: endi manfiy
+   * qiymat qaytadi va sotuv uni filial kassasidan CHIQIM qilib yozadi
+   * (menejer ulushining yetmagan qismi kassadan olinadi). Rollback snapshot
+   * (`branch_cashbox_amount`) orqali uni aynan teskari (kirim) qiladi.
    */
   private resolveManagerSaleBranchCash(params: {
     isManagerRequester: boolean;
     settlementBranchId: string | null;
     hasBranchCashbox: boolean;
-    courierIncome: number;
+    collectible: number;
+    managerShare: number;
   }): number {
     if (
       !params.isManagerRequester ||
@@ -1789,7 +1800,21 @@ export class OrderLifecycleService {
     ) {
       return 0;
     }
-    return Math.max(Number(params.courierIncome) || 0, 0);
+    return (
+      (Number(params.collectible) || 0) - (Number(params.managerShare) || 0)
+    );
+  }
+
+  /** FpzBN1uK — menejer ulushining kassadan olingan qismi uchun izoh. */
+  private managerShareShortfallComment(params: {
+    saleComment: string;
+    collectible: number;
+    managerShare: number;
+  }): string {
+    const note = `Menejer ulushi ${params.managerShare} so'm, yig'ilgan ${params.collectible} so'm — yetmagan ${
+      params.managerShare - params.collectible
+    } so'm filial kassasidan`;
+    return params.saleComment ? `${params.saleComment} · ${note}` : note;
   }
 
   private resolveSaleActorShare(
@@ -13534,7 +13559,8 @@ export class OrderLifecycleService {
       isManagerRequester: isManagerSale,
       settlementBranchId,
       hasBranchCashbox: Boolean(branchCashbox),
-      courierIncome,
+      collectible,
+      managerShare: courierShare,
     });
     const courierExpense = Math.max(courierShare - collectible, 0);
     const branchNet = collectible - courierShare - branchShare;
@@ -13730,7 +13756,9 @@ export class OrderLifecycleService {
        *
        * ISTISNO — menejer sotuvi: kuryer yo'q, naqd filialning o'zida
        * (`resolveManagerSaleBranchCash`). Qo'shimcha xarajatdan OLDIN
-       * yoziladi: filial kassasi manfiyga tushishi mumkin emas.
+       * yoziladi. FpzBN1uK: yig'ilgan pul menejer ulushidan kam bo'lsa —
+       * yetmagan qism filial kassasidan CHIQIM (kuryerdagi `courierExpense`
+       * kabi), aks holda kassa «Qabul qilinishi kerak» dan ko'p ko'rinadi.
        */
       if (managerBranchCash > 0 && settlementBranchId) {
         await pay({
@@ -13742,6 +13770,21 @@ export class OrderLifecycleService {
           source_id: String(order.id),
           created_by: String(requester.id),
           comment: saleComment,
+        });
+      } else if (managerBranchCash < 0 && settlementBranchId) {
+        await pay({
+          user_id: settlementBranchId,
+          cashbox_type: Cashbox_type.BRANCH,
+          amount: -managerBranchCash,
+          operation_type: Operation_type.EXPENSE,
+          source_type: Source_type.SELL,
+          source_id: String(order.id),
+          created_by: String(requester.id),
+          comment: this.managerShareShortfallComment({
+            saleComment,
+            collectible,
+            managerShare: courierShare,
+          }),
         });
       }
 
@@ -15431,7 +15474,8 @@ export class OrderLifecycleService {
       isManagerRequester,
       settlementBranchId,
       hasBranchCashbox: Boolean(branchCashbox),
-      courierIncome,
+      collectible,
+      managerShare: courierShare,
     });
     const courierExpense = Math.max(courierShare - collectible, 0);
     const branchNet = collectible - courierShare - branchShare;
@@ -15632,7 +15676,9 @@ export class OrderLifecycleService {
        *
        * ISTISNO — menejer sotuvi: kuryer yo'q, naqd filialning o'zida
        * (`resolveManagerSaleBranchCash`). Qo'shimcha xarajatdan OLDIN
-       * yoziladi: filial kassasi manfiyga tushishi mumkin emas.
+       * yoziladi. FpzBN1uK: yig'ilgan pul menejer ulushidan kam bo'lsa —
+       * yetmagan qism filial kassasidan CHIQIM (kuryerdagi `courierExpense`
+       * kabi), aks holda kassa «Qabul qilinishi kerak» dan ko'p ko'rinadi.
        */
       if (managerBranchCash > 0 && settlementBranchId) {
         await pay({
@@ -15644,6 +15690,21 @@ export class OrderLifecycleService {
           source_id: String(order.id),
           created_by: String(requester.id),
           comment: saleComment,
+        });
+      } else if (managerBranchCash < 0 && settlementBranchId) {
+        await pay({
+          user_id: settlementBranchId,
+          cashbox_type: Cashbox_type.BRANCH,
+          amount: -managerBranchCash,
+          operation_type: Operation_type.EXPENSE,
+          source_type: Source_type.SELL,
+          source_id: String(order.id),
+          created_by: String(requester.id),
+          comment: this.managerShareShortfallComment({
+            saleComment,
+            collectible,
+            managerShare: courierShare,
+          }),
         });
       }
 
