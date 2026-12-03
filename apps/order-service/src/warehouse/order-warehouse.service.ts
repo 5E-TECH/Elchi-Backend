@@ -563,6 +563,11 @@ export class OrderWarehouseService {
       /** VkKDSNNn: yozuvdan oldingi `holder_branch_id`. */
       previousHolderBranchId?: string | null;
       requester?: Requester;
+      /**
+       * CY4FfGex «Tezkor qabul»: filialdagi bekor posilkani HQ skaner bilan
+       * qabul qildi (holat `cancelled` o'zgarmaydi, holder → HQ).
+       */
+      hqCancelledReceive?: boolean;
     },
     manager: EntityManager,
   ): Promise<void> {
@@ -647,6 +652,7 @@ export class OrderWarehouseService {
       previousHolderType?: OrderHolderType | null;
       previousHolderBranchId?: string | null;
       requester?: Requester;
+      hqCancelledReceive?: boolean;
     },
     hqId: string,
     manager: EntityManager,
@@ -682,7 +688,17 @@ export class OrderWarehouseService {
       order.status === Order_status.CANCELLED &&
       ctx.oldStatus !== Order_status.CANCELLED &&
       atHq(order.holder_type, order.holder_branch_id);
-    if (cancelledAtHq) {
+    // CY4FfGex «Tezkor qabul»: bekor posilka filialdan HQ ga keldi — holat
+    // o'zgarmaydi (`cancelled` → `cancelled`), lekin bu ham «HQ'ga bekor
+    // bo'lib qaytish» (bekor pochta qabuli bilan bir xil natija). Faqat shu
+    // amal belgisi bilan: boshqa yo'llar (masalan tuman ko'chishi) tegilmaydi.
+    const cancelledArrivedAtHq =
+      ctx.hqCancelledReceive === true &&
+      order.status === Order_status.CANCELLED &&
+      ctx.oldStatus === Order_status.CANCELLED &&
+      !atHq(ctx.previousHolderType, ctx.previousHolderBranchId) &&
+      atHq(order.holder_type, order.holder_branch_id);
+    if (cancelledAtHq || cancelledArrivedAtHq) {
       await this.returnToWarehouse(order, ctx.requester ?? null, manager, 'HQ');
     }
   }

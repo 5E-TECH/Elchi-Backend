@@ -7852,6 +7852,43 @@
         ]
       }
     },
+    "/post/cancel/hq-receive": {
+      "post": {
+        "description": "CY4FfGex (ega so'rovi 2026-12-03) — «Rad etilgan → Tezkor qabul». `qr_token` (yoki qo'lda `order_id`) bo'yicha buyurtma: «Bekor · filialda» (status `cancelled`, holder — HQ bo'lmagan filial, pochtasiz) — HQ darhol qabul qiladi (holat `cancelled` qoladi, holder → HQ, tarixda «HQ … filialidan skaner bilan qabul qildi»); HQ ga atalgan ochiq bekor pochtadagi («Bekor · yo'lda») — o'sha pochtadan HQ qabuli (`POST post/cancel/receive/:id` bilan AYNAN bir xil: pochta soni kamayadi, oxirgisida «Eski pochtalar»). Viloyat/filial tekshirilmaydi. Javob 200: `data.result` = `received` | `already_received` (ikkinchi skan — xato emas), `source` (`branch` | `post` | null), `from_branch` ({id, name} | null), `post_id`, `post_closed`, `remaining_count`, `order` (skaner uchun yengil ko'rinish, olinmasa — yo'q). Rad (hech narsa o'zgarmaydi), `data.reason` + `data.details { order_id, status }`: 400 `order_not_cancelled`, `cancelled_with_courier` («Bekor · kuryerda»), `cancelled_before_pickup` (pochtasiz, marketdan chiqmagan), `cancelled_in_transit_to_branch` (filialga ketayotgan qaytish pochtasida), `order_handed_to_market`, `order_closed`; 409 `cancelled_post_missing` / `hq_cancelled_receive_conflict` / `canceled_post_conflict` (shu orada o'zgardi — qayta skanerlang); 404 — buyurtma topilmadi. Kim: superadmin, admin, HQ filialidagi menejer va registrator; boshqa filial xodimi — 403 `hq_scan_receive_hq_only`. Pulga tegilmaydi (bekor buyurtmaning HQ qabulida moliya yozuvi yo'q).",
+        "operationId": "LogisticsGatewayController_hqScanReceiveCanceledOrder",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HqScanReceiveCanceledOrderRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "HQ quick receive of a cancelled order by scan (any region, in a return post or not)",
+        "tags": [
+          "Logistics"
+        ],
+        "x-roles": [
+          "manager",
+          "registrator",
+          "admin",
+          "superadmin"
+        ]
+      }
+    },
     "/post/cancel/return/{id}": {
       "post": {
         "operationId": "LogisticsGatewayController_returnCanceledOrdersToSender",
@@ -33441,6 +33478,21 @@
         "required": [
           "order_ids"
         ]
+      },
+      "HqScanReceiveCanceledOrderRequestDto": {
+        "type": "object",
+        "properties": {
+          "qr_token": {
+            "type": "string",
+            "example": "f3b1c2d4e5",
+            "description": "Buyurtma QR tokeni (yorliqdagi QR — `/scan/<token>` ning oxiri)"
+          },
+          "order_id": {
+            "type": "string",
+            "example": "81",
+            "description": "Buyurtma id'si (qo'lda kiritish; «EL-100081» — id 81). `qr_token` bo'lmasa shart"
+          }
+        }
       },
       "ReturnCanceledOrdersRequestDto": {
         "type": "object",

@@ -823,3 +823,38 @@ export class ReturnCanceledOrdersRequestDto {
   })
   order_ids!: string[];
 }
+
+/**
+ * CY4FfGex — «Rad etilgan → Tezkor qabul» (`POST /post/cancel/hq-receive`):
+ * skanerlangan QR tokeni YOKI buyurtma id'si (raqamni qo'lda kiritish).
+ * Ikkalasidan biri shart; `qr_token` berilsa u ustun.
+ */
+export class HqScanReceiveCanceledOrderRequestDto {
+  @ApiPropertyOptional({
+    example: 'f3b1c2d4e5',
+    description:
+      'Buyurtma QR tokeni (yorliqdagi QR — `/scan/<token>` ning oxiri)',
+  })
+  @ValidateIf(
+    (dto: HqScanReceiveCanceledOrderRequestDto) =>
+      dto.qr_token !== undefined || dto.order_id === undefined,
+  )
+  @IsString({ message: 'QR kod yoki buyurtma raqamini kiriting' })
+  @Length(1, 200, { message: 'QR kod yoki buyurtma raqamini kiriting' })
+  qr_token?: string;
+
+  @ApiPropertyOptional({
+    example: '81',
+    description:
+      "Buyurtma id'si (qo'lda kiritish; «EL-100081» — id 81). `qr_token` bo'lmasa shart",
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    value === undefined || value === null ? value : toIdString({ value }),
+  )
+  @IsOptional()
+  @IsString()
+  @Matches(POSITIVE_ID_STRING, {
+    message: "order_id musbat butun son bo'lishi kerak",
+  })
+  order_id?: string;
+}

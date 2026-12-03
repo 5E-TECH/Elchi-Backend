@@ -616,6 +616,26 @@ export class LogisticsServiceController {
     );
   }
 
+  // CY4FfGex «Rad etilgan → Tezkor qabul»: bekor qilingan, filialda turgan
+  // buyurtma skanerlansa HQ darhol qabul qiladi (viloyat va pochtadan qat'i
+  // nazar). Doira (faqat HQ xodimi) logistics tomonida.
+  @MessagePattern({ cmd: 'logistics.post.cancel.hq_scan_receive' })
+  hqScanReceiveCanceledOrder(
+    @Payload()
+    data: {
+      dto: { qr_token?: string | null; order_id?: string | null };
+      requester: { id: string; roles?: string[]; branch_id?: string | null };
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.logisticsService.hqScanReceiveCanceledOrder(
+        data.requester,
+        data.dto ?? {},
+      ),
+    );
+  }
+
   // Qaytarish so'rovlari so'rovchi doirasida: menejer/registrator — o'z
   // filiali, superadmin/admin (va HQ registratori) — HQ kuryerlari.
   @MessagePattern({ cmd: 'logistics.post.return_requests' })

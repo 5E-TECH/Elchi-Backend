@@ -53,6 +53,11 @@ import { PostIdDto } from './dto/post-id.dto';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
 import { findSatoRegionFor, matchDistricts } from './utils/sato-matcher';
 import {
+  ALREADY_AT_HQ_MESSAGE,
+  IN_TRANSIT_TO_BRANCH_MESSAGE,
+  decideHqScanReceive,
+} from './cancelled-hq-scan-receive';
+import {
   assessHqCourierScan,
   SCAN_ASSIGN_MESSAGES,
 } from './utils/scan-assign-eligibility';
@@ -1894,6 +1899,12 @@ export class LogisticsServiceService implements OnModuleInit {
       } | null;
       /** HQ bekor pochta amali: buyurtma hali shu pochtada kutayotgan bo'lsin (aks holda 409). */
       canceled_post_guard?: { post_id: string } | null;
+      /**
+       * CY4FfGex «Tezkor qabul»: pochtasiz «Bekor · filialda» buyurtmani HQ
+       * qabul qiladi — qulf ostida hali shu filialda bekor turgan bo'lsin
+       * (aks holda 409 `hq_cancelled_receive_conflict`), tarix qatori shundan.
+       */
+      hq_cancelled_receive?: { from_branch_id: string } | null;
       /** HQ «Filialga qaytarish»: tarixdagi «HQ filialga qaytardi» qatori uchun. */
       canceled_post_return?: {
         post_id: string;
@@ -10841,6 +10852,240 @@ export class LogisticsServiceService implements OnModuleInit {
       200,
       'Canceled orders returned to the sender branch',
     );
+  }
+
+  /**
+   * CY4FfGex — «Pochta → Rad etilgan → Tezkor qabul» (ega so'rovi 2026-12-03):
+   * HQ xodimi istalgan buyurtmani skanerlaydi (yoki raqamini kiritadi).
+   * Bekor qilingan va filialda turgan bo'lsa — viloyati va qaytish pochtasiga
+   * solingan-solinmaganidan qat'i nazar — HQ darhol qabul qiladi:
+   *
+   *   - «Bekor · filialda» (pochtasiz) — `order.update` HQ ga (holat o'zgarmaydi,
+   *     holder → HQ), qulf ostida shart (`hq_cancelled_receive`); tarix va
+   *     custody qatori order-service'da;
+   *   - HQ ga atalgan ochiq bekor pochtadagi («Bekor · yo'lda») — AYNAN mavjud
+   *     HQ qabuli (`receiveCanceledPost`, bitta buyurtma): pochta hisoblagichi,
+   *     qolganlar va yopilishi avvalgidek;
+   *   - allaqachon HQ'da — 200 `result: already_received` (ikkinchi skan);
+   *   - boshqa holat — 4xx, aniq sabab (`decideHqScanReceive`), hech narsa
+   *     o'zgarmaydi.
+   *
+   * Kim: HQ qabulini qila oladiganlar (`loadCanceledPostForAction` bilan bir
+   * xil) — superadmin, admin, HQ filialidagi menejer/registrator; boshqa
+   * filial xodimi — 403 `hq_scan_receive_hq_only`. Pulga tegilmaydi: bekor
+   * buyurtmaning HQ qabulida moliya hodisasi yo'q (hozirgi HQ qabuli kabi).
+   */
+  async hqScanReceiveCanceledOrder(
+    requester: RequesterContext,
+    dto: { qr_token?: string | null; order_id?: string | null },
+  ) {
+    const hqBranchId = await this.findHqBranchId();
+    if (!this.isSystemPrivileged(requester)) {
+      const scopedBranchId = await this.resolveScopedBranchId(requester);
+      if (scopedBranchId !== hqBranchId) {
+        this.forbidden(
+          'Bekor qilingan buyurtmani skaner bilan faqat HQ xodimi qabul qila oladi',
+          rejectionData('hq_scan_receive_hq_only', {}),
+        );
+      }
+    }
+
+    const qrToken = String(dto?.qr_token ?? '').trim();
+    const orderId = String(dto?.order_id ?? '').trim();
+    if (!qrToken && !/^\d+$/.test(orderId)) {
+      this.badRequest('Buyurtma QR kodi yoki raqami kerak', {
+        reason: 'hq_scan_receive_code_required',
+      });
+    }
+    const order = qrToken
+      ? await this.findOrderByQrToken(qrToken)
+      : await this.findOrderById(orderId);
+
+    return this.applyHqScanReceive(requester, order, hqBranchId, true);
+  }
+
+  private async applyHqScanReceive(
+    requester: RequesterContext,
+    order: OrderRow,
+    hqBranchId: string,
+    allowRecheck: boolean,
+  ): Promise<ReturnType<typeof successRes>> {
+    const decision = decideHqScanReceive(order, hqBranchId);
+    const orderId = String(order.id);
+
+    if (decision.kind === 'already') {
+      return successRes(
+        {
+          order_id: orderId,
+          qr_code_token: order.qr_code_token ?? null,
+          result: 'already_received',
+          source: null,
+          from_branch: null,
+          post_id: null,
+          post_closed: null,
+          remaining_count: null,
+        },
+        200,
+        ALREADY_AT_HQ_MESSAGE,
+      );
+    }
+    if (decision.kind === 'reject') {
+      throw new RpcException(
+        errorRes(decision.message, decision.statusCode, {
+          reason: decision.reason,
+          details: {
+            order_id: orderId,
+            status: order.status ?? null,
+          },
+        }),
+      );
+    }
+
+    // Shu orada boshqa xodim qabul qilgan / pochta o'zgargan (4xx) — buyurtma
+    // bir marta qayta o'qiladi va qaror qayta chiqariladi: «allaqachon HQ'da»
+    // xato emas. Qaror o'zgarmagan bo'lsa — asl xato.
+    const recheck = async (error: unknown) => {
+      if (!allowRecheck || !this.isDefiniteOrderRejection(error)) {
+        throw error;
+      }
+      const fresh = await this.findOrderById(orderId);
+      const next = decideHqScanReceive(fresh, hqBranchId);
+      const unchanged =
+        next.kind === decision.kind &&
+        (next.kind !== 'post' ||
+          decision.kind !== 'post' ||
+          next.postId === decision.postId);
+      if (unchanged) {
+        throw error;
+      }
+      return this.applyHqScanReceive(requester, fresh, hqBranchId, false);
+    };
+
+    if (decision.kind === 'branch') {
+      try {
+        await this.updateOrder(
+          orderId,
+          { branch_id: hqBranchId, courier_id: null, assigned_at: null },
+          {
+            id: requester.id,
+            roles: requester.roles ?? [],
+            note: 'Canceled order received by HQ via scan (from branch, no post)',
+            hq_cancelled_receive: { from_branch_id: decision.branchId },
+          },
+        );
+      } catch (error) {
+        return recheck(error);
+      }
+      const fromBranch = await this.findBranchSummaryById(decision.branchId);
+      await Promise.resolve(
+        this.activityLog.log({
+          entity_type: 'Order',
+          entity_id: orderId,
+          action: 'logistics.canceled_order_hq_scan_receive',
+          ...this.auditActor(requester),
+          metadata: {
+            source: 'branch',
+            from_branch_id: decision.branchId,
+            hq_branch_id: hqBranchId,
+          },
+        }),
+      ).catch(() => undefined);
+      return successRes(
+        {
+          order_id: orderId,
+          qr_code_token: order.qr_code_token ?? null,
+          result: 'received',
+          source: 'branch',
+          from_branch: fromBranch ?? { id: decision.branchId, name: null },
+          post_id: null,
+          post_closed: null,
+          remaining_count: null,
+        },
+        200,
+        "Buyurtma HQ'ga qabul qilindi",
+      );
+    }
+
+    const post = await this.postRepo.findOne({
+      where: { id: decision.postId },
+    });
+    if (!post || post.status !== Post_status.CANCELED) {
+      this.conflict(
+        "Buyurtmaning qaytish pochtasi yopilgan yoki topilmadi — sahifani yangilab qayta urinib ko'ring",
+        rejectionData('cancelled_post_missing', {
+          order_id: orderId,
+          post_id: decision.postId,
+        }),
+      );
+    }
+    const postTargetBranchId =
+      String(post.branch_id ?? '').trim() ||
+      (await this.findCourierBranchId({
+        id: String(post.courier_id),
+        roles: [Roles.COURIER],
+      }));
+    if (postTargetBranchId !== hqBranchId) {
+      this.badRequest(
+        IN_TRANSIT_TO_BRANCH_MESSAGE,
+        rejectionData('cancelled_in_transit_to_branch', {
+          order_id: orderId,
+          post_id: String(post.id),
+        }),
+      );
+    }
+
+    let received: {
+      data?: { post_closed?: boolean; remaining_order_ids?: string[] };
+    };
+    try {
+      received = await this.receiveCanceledPost(requester, String(post.id), {
+        order_ids: [orderId],
+      });
+    } catch (error) {
+      return recheck(error);
+    }
+    const fromBranch = await this.findPostSenderBranch(post);
+    return successRes(
+      {
+        order_id: orderId,
+        qr_code_token: order.qr_code_token ?? null,
+        result: 'received',
+        source: 'post',
+        from_branch: fromBranch,
+        post_id: String(post.id),
+        post_closed: received?.data?.post_closed ?? null,
+        remaining_count: Array.isArray(received?.data?.remaining_order_ids)
+          ? received.data.remaining_order_ids.length
+          : null,
+      },
+      200,
+      "Buyurtma HQ'ga qabul qilindi",
+    );
+  }
+
+  /**
+   * Filial `{ id, name }` — tizim so'rovchisi bilan (nom maxfiy emas). Xato /
+   * timeout — `null` (javob baribir 200; FE nomsiz ko'rsatadi).
+   */
+  private async findBranchSummaryById(
+    branchId: string,
+  ): Promise<{ id: string; name: string } | null> {
+    try {
+      const response = (await lastValueFrom(
+        this.branchClient
+          .send(
+            { cmd: 'branch.find_by_id' },
+            { id: branchId, requester: SENDER_BRANCH_SYSTEM_REQUESTER },
+          )
+          .pipe(timeout(SENDER_BRANCH_TIMEOUT_MS)),
+      )) as { data?: unknown } | null;
+      return branchSummaryOf(response?.data);
+    } catch (error) {
+      this.logger?.warn(
+        `hqScanReceive: branch ${branchId} name lookup failed: ${(error as Error)?.message ?? String(error)}`,
+      );
+      return null;
+    }
   }
 
   /**
