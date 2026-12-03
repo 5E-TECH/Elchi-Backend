@@ -28,4 +28,11 @@ export class PartnerMarketRef extends BaseEntity {
   /** Elchi market akkaunti id (identity market/user id). */
   @Column({ type: 'bigint' })
   elchi_market_id!: string;
+
+  /**
+   * Hamkor tomonidagi sotuvchi nomi (migratsiya 266) — `POST /partner/markets`
+   * dagi `name`. Eski qatorlarda va admin «Mavjud marketga» bog'laganda NULL.
+   */
+  @Column({ type: 'varchar', nullable: true })
+  seller_name!: string | null;
 }

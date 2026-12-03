@@ -46,6 +46,13 @@ import {
   orderIntakeClosedPartnerMessage,
   readOrderIntakeClosed,
   SsrfRedirectBlockedError,
+  DEFAULT_PARTNER_KIND,
+  PARTNER_KINDS,
+  PARTNER_STATUS_MAP_CATALOG,
+  PartnerKind,
+  isPartnerKind,
+  normalizePartnerStatusMap,
+  toPartnerStatus,
 } from '@app/common';
 import {
   ExternalIntegration,
@@ -531,6 +538,29 @@ export class IntegrationServiceService {
   }
 
   /**
+   * Webhook imzo kaliti (avto). Ilgari operator kalitni o'zi o'ylab yozardi
+   * (qisqa, takroriy, chatda yuborilgan). Endi yaratishda berilmasa shu
+   * yerda yaratiladi va yaratish javobida BIR MARTA ko'rsatiladi; bazada —
+   * AES-shifrlangan (qo'lda berilgani kabi).
+   */
+  private generatePartnerWebhookSecret(): string {
+    return `whsec_${randomBytes(32).toString('hex')}`;
+  }
+
+  /** `kind` maydoni: berilmasa — sukut, noma'lum qiymat — 400. */
+  private resolvePartnerKind(
+    raw: unknown,
+    fallback: PartnerKind = DEFAULT_PARTNER_KIND,
+  ): PartnerKind {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const kind = String(raw).trim();
+    if (!isPartnerKind(kind)) {
+      this.badRequest(`kind faqat: ${PARTNER_KINDS.join(' | ')}`);
+    }
+    return kind;
+  }
+
+  /**
    * Tashqi hamkorning `X-Api-Key` kalitini tekshiradi (gateway guardidan
    * chaqiriladi). Kalit hash bo'yicha topiladi. `is_active` ham qaytadi —
    * guard qaror qiladi: topilmasa 401, faol emas 403, aks holda o'tadi.
@@ -579,6 +609,7 @@ export class IntegrationServiceService {
    */
   async createPartner(dto: {
     name?: string;
+    kind?: string | null;
     webhook_url?: string | null;
     webhook_secret?: string | null;
     sandbox_webhook_url?: string | null;
@@ -589,6 +620,7 @@ export class IntegrationServiceService {
     if (!dto?.name?.trim()) {
       this.badRequest('name majburiy');
     }
+    const kind = this.resolvePartnerKind(dto.kind);
     // SSRF himoyasi: webhook_url ichki/loopback/metadata host'ga yo'naltirmasin —
     // C2.3 outbound webhook dispatcher aynan shu URL'ga POST qiladi.
     if (dto.webhook_url) {
@@ -603,15 +635,17 @@ export class IntegrationServiceService {
      * Shart YOZISH vaqtida tekshiriladi — o'shanda operator ekranda
      * sababni ko'radi.
      */
-    if (
-      String(dto.webhook_url ?? '').trim() &&
-      !String(dto.webhook_secret ?? '').trim()
-    ) {
-      this.badRequest(
-        '`webhook_url` berilgan bo‘lsa `webhook_secret` ham shart — ' +
-          'imzosiz (bo‘sh kalitli) webhook qabul qiluvchida 401 bo‘ladi.',
-      );
-    }
+    /**
+     * 2026-12-03 (Integratsiyalar qayta dizayni): sekret berilmasa (yoki
+     * bo'sh bo'lsa) — AVTO yaratiladi va javobda bir marta qaytadi. Shu bois
+     * «manzil bor, sekret yo'q» holati yaratishda endi umuman yuzaga
+     * kelmaydi. Qo'lda berilgan sekret avvalgidek qabul qilinadi.
+     */
+    const explicitSecret = String(dto.webhook_secret ?? '').trim();
+    const generatedSecret = explicitSecret
+      ? null
+      : this.generatePartnerWebhookSecret();
+    const webhookSecret = explicitSecret || generatedSecret!;
     /**
      * ⚠️ SANDBOX MAYDONLARI YARATISHDA HAM SAQLANADI.
      *
@@ -628,9 +662,10 @@ export class IntegrationServiceService {
     const saved = await this.partnerRepo.save(
       this.partnerRepo.create({
         name: dto.name.trim(),
+        kind,
         api_key_hash: this.hashApiKey(apiKey),
         webhook_url: dto.webhook_url ?? null,
-        webhook_secret: this.encryptCredential(dto.webhook_secret ?? null),
+        webhook_secret: this.encryptCredential(webhookSecret),
         sandbox_webhook_url: dto.sandbox_webhook_url ?? null,
         sandbox_webhook_secret: this.encryptCredential(
           dto.sandbox_webhook_secret ?? null,
@@ -655,16 +690,29 @@ export class IntegrationServiceService {
       entity_type: 'Partner',
       entity_id: String(saved.id),
       action: ActivityAction.CREATED,
-      new_value: { name: saved.name, is_active: saved.is_active },
+      new_value: {
+        name: saved.name,
+        kind: saved.kind ?? kind,
+        is_active: saved.is_active,
+        // Sir QIYMATI emas — faqat avto yaratilgani.
+        webhook_secret_generated: Boolean(generatedSecret),
+      },
       ...this.auditActor(dto?.requester),
     });
 
-    // api_key faqat SHU javobda — keyin qayta ko'rsatilmaydi.
+    // api_key (va avto sekret) faqat SHU javobda — keyin qayta ko'rsatilmaydi.
     return successRes(
       {
         id: saved.id,
         name: saved.name,
+        kind: saved.kind ?? kind,
         api_key: apiKey,
+        /**
+         * Faqat AVTO yaratilganda qaytadi (qo'lda berilganini operator
+         * biladi — javobda takrorlash uni yana bir joyda qoldirardi).
+         */
+        ...(generatedSecret ? { webhook_secret: generatedSecret } : {}),
+        webhook_secret_generated: Boolean(generatedSecret),
         is_active: saved.is_active,
       },
       201,
@@ -698,6 +746,8 @@ export class IntegrationServiceService {
       sandbox_webhook_secret?: string | null;
       sandbox_enabled?: boolean;
       ip_allowlist?: string[] | null;
+      kind?: string;
+      status_map?: Record<string, unknown> | null;
     },
     requester?: { id?: string; roles?: string[] } | null,
   ) {
@@ -717,6 +767,30 @@ export class IntegrationServiceService {
       }
       partner.name = name;
       changed.name = name;
+    }
+
+    // Tur — qaysi tabda turishi (API'ga ta'sir qilmaydi).
+    if (dto.kind !== undefined) {
+      partner.kind = this.resolvePartnerKind(dto.kind, partner.kind);
+      changed.kind = partner.kind;
+    }
+
+    /**
+     * STATUS LUG'ATI — butun lug'at almashtiriladi (qismlab emas): ekran
+     * jadvalni to'liq yuboradi, bo'sh qiymat = «sozlanmagan». `null` / `{}`
+     * — lug'at o'chadi (bugungi xatti-harakat). Xato — 400, hech narsa
+     * saqlanmaydi.
+     */
+    if (dto.status_map !== undefined) {
+      const result = normalizePartnerStatusMap(dto.status_map);
+      if (!result.ok) {
+        this.badRequest(result.message);
+      }
+      changed.status_map = {
+        old: partner.status_map ?? null,
+        new: result.map,
+      };
+      partner.status_map = result.map;
     }
 
     if (dto.webhook_url !== undefined) {
@@ -938,14 +1012,53 @@ export class IntegrationServiceService {
       {
         id: partner.id,
         name: partner.name,
+        kind: partner.kind ?? DEFAULT_PARTNER_KIND,
         webhook_url: partner.webhook_url,
         sandbox_webhook_url: partner.sandbox_webhook_url,
         sandbox_enabled: partner.sandbox_enabled,
         is_active: partner.is_active,
+        status_map: partner.status_map ?? {},
         requeued_webhooks: requeued,
       },
       200,
       'partner updated',
+    );
+  }
+
+  /**
+   * Bitta hamkor (admin sahifasi) — SIRLARSIZ: kalit hash va sekretlar
+   * qaytmaydi, faqat «sozlanganmi» bayroqlari. `status_map_catalog` —
+   * lug'at jadvalining qatorlari (bizning 10 ta chiquvchi statusimiz),
+   * frontend ro'yxatni o'zi yozmasin.
+   */
+  async getPartner(id: string) {
+    const partnerId = String(id ?? '').trim();
+    const partner = /^\d{1,18}$/.test(partnerId)
+      ? await this.partnerRepo.findOne({
+          where: { id: partnerId, isDeleted: false },
+        })
+      : null;
+    if (!partner) {
+      this.notFound('Partner topilmadi');
+    }
+    return successRes(
+      {
+        id: String(partner.id),
+        name: partner.name,
+        kind: partner.kind ?? DEFAULT_PARTNER_KIND,
+        is_active: partner.is_active,
+        webhook_url: partner.webhook_url ?? null,
+        has_webhook_secret: Boolean(partner.webhook_secret),
+        sandbox_webhook_url: partner.sandbox_webhook_url ?? null,
+        sandbox_enabled: Boolean(partner.sandbox_enabled),
+        has_sandbox_secret: Boolean(partner.sandbox_webhook_secret),
+        ip_allowlist: partner.ip_allowlist ?? null,
+        status_map: partner.status_map ?? {},
+        status_map_catalog: PARTNER_STATUS_MAP_CATALOG,
+        created_at: partner.createdAt,
+      },
+      200,
+      'partner',
     );
   }
 
@@ -1020,12 +1133,22 @@ export class IntegrationServiceService {
    * "tirikmi yoki webhooklari jimgina yiqilyaptimi" degan savolga javob
    * bera olmasdi.
    */
-  async listPartners() {
+  async listPartners(query?: { kind?: string | null }) {
+    /**
+     * `?kind=` — «Biz yetkazamiz» (`delivery_service`) va «Marketplace'lar»
+     * (`marketplace`) tablari. Berilmasa — hammasi; noma'lum — 400.
+     */
+    const rawKind = query?.kind;
+    const kind =
+      rawKind === undefined || rawKind === null || rawKind === ''
+        ? null
+        : this.resolvePartnerKind(rawKind);
     const partners = await this.partnerRepo.find({
-      where: { isDeleted: false },
+      where: { isDeleted: false, ...(kind ? { kind } : {}) },
       select: {
         id: true,
         name: true,
+        kind: true,
         webhook_url: true,
         /**
          * ⚠️ SANDBOX MAYDONLARI RO'YXATDA HAM QAYTADI.
@@ -1374,6 +1497,8 @@ export class IntegrationServiceService {
         }
       }
 
+      await this.refreshPartnerSellerName(existing, dto.name);
+
       return successRes(
         {
           elchi_market_id: existing.elchi_market_id,
@@ -1427,6 +1552,8 @@ export class IntegrationServiceService {
           partner_id: partnerId,
           external_seller_id: externalSellerId,
           elchi_market_id: String(elchiMarketId),
+          // Hamkor tomonidagi nom («Ulardagi sotuvchi», migratsiya 266).
+          seller_name: dto.name.trim(),
         }),
       );
     } catch {
@@ -1464,6 +1591,30 @@ export class IntegrationServiceService {
     );
   }
 
+  /**
+   * Takroriy `POST /partner/markets` da hamkor yuborgan sotuvchi nomi
+   * saqlanganidan farq qilsa — yangilanadi (market nomiga TEGILMAYDI).
+   * Eng yaxshi harakat: xato idempotent javobni buzmaydi.
+   */
+  private async refreshPartnerSellerName(
+    ref: PartnerMarketRef,
+    rawName: unknown,
+  ): Promise<void> {
+    const name = toText(rawName).trim().slice(0, 255);
+    if (!name || !ref?.id || ref.seller_name === name) return;
+    try {
+      await this.partnerMarketRefRepo.update(
+        { id: ref.id },
+        { seller_name: name },
+      );
+    } catch (error) {
+      this.logger?.warn(
+        `partner_market_ref ${ref.id}: seller_name yangilanmadi: ` +
+          `${(error as Error)?.message ?? error}`,
+      );
+    }
+  }
+
   /** Deterministik, unique market username (idempotency uchun ham foydali). */
   private buildMarketUsername(
     partnerId: string,
@@ -1497,7 +1648,16 @@ export class IntegrationServiceService {
         return {
           ref_id: String(ref.id),
           external_seller_id: ref.external_seller_id,
+          /** Hamkor tomonidagi nom (migratsiya 266); eski qatorlarda null. */
+          seller_name: ref.seller_name ?? null,
           elchi_market_id: String(ref.elchi_market_id),
+          /**
+           * «Sotuvchilar» tabi uchun: `linked` — market bor; `missing` —
+           * identity javob berdi, market yo'q (o'chirilgan) = amalda
+           * bog'lanmagan; `unknown` — identity javob bermadi.
+           */
+          market_status:
+            markets === null ? 'unknown' : market ? 'linked' : 'missing',
           market_name: market?.name ?? null,
           phone_number: market?.phone_number ?? null,
           tariff_home: market ? this.nullableNumber(market.tariff_home) : null,
@@ -1510,6 +1670,180 @@ export class IntegrationServiceService {
       200,
       'partner markets',
     );
+  }
+
+  /**
+   * «HISOB-KITOB» TABI (2026-12-03) — hamkor marketlari bo'yicha balans.
+   *
+   * Yangi pul hisobi YO'Q: har market uchun finance'ning mavjud
+   * `finance.cashbox.market_balances` (FOR_MARKET kassasi qoldig'i —
+   * «To'lovlar» sahifasi ham shuni ishlatadi) olinadi va faqat yig'iladi:
+   *   musbat qoldiq — biz marketga qarzdormiz (`we_owe`);
+   *   manfiy qoldiq — market bizga qarzdor (`they_owe`).
+   * «Biz ularga berishimiz kerak» = `totals.we_owe`.
+   *
+   * Oxirgi to'lov — hamkorga yuborilgan `settlement.payment` hodisalaridan
+   * (outbox, shu servisning o'z jadvali): `paid_at` va `amount`. Bu
+   * «hamkorga xabar qilingan oxirgi to'lov»; hodisa joriy qilinishidan
+   * oldingi to'lovlar ko'rinmaydi — bo'lmasa `null`.
+   *
+   * FAIL-SOFT: finance javob bermasa marketlar baribir qaytadi, `balance`
+   * va jami summalar `null`, `finance_available: false`. Identity javob
+   * bermasa — faqat `market_name` null.
+   */
+  async getPartnerBalance(partnerIdRaw: string) {
+    const partnerId = await this.requirePartnerId(partnerIdRaw);
+    const refs = await this.partnerMarketRefRepo.find({
+      where: { partner_id: partnerId, isDeleted: false },
+      order: { createdAt: 'DESC', id: 'DESC' },
+    });
+    const marketIds = [
+      ...new Set(refs.map((ref) => String(ref.elchi_market_id))),
+    ];
+    const [markets, balances, payments] = await Promise.all([
+      this.findPartnerMarketsByIds(marketIds),
+      this.loadPartnerMarketBalances(marketIds),
+      this.loadLastSettlementPayments(partnerId),
+    ]);
+    const financeAvailable = balances !== null;
+    const round = (n: number) => Math.round(n * 100) / 100;
+
+    let weOwe = 0;
+    let theyOwe = 0;
+    let net = 0;
+    let lastPaymentAt: number | null = null;
+    const rows = refs.map((ref) => {
+      const marketId = String(ref.elchi_market_id);
+      const balance = balances ? (balances.get(marketId) ?? 0) : null;
+      if (balance !== null) {
+        net += balance;
+        if (balance > 0) weOwe += balance;
+        else theyOwe -= balance;
+      }
+      const payment = payments.get(marketId) ?? null;
+      if (
+        payment &&
+        (lastPaymentAt === null || payment.paid_at > lastPaymentAt)
+      ) {
+        lastPaymentAt = payment.paid_at;
+      }
+      return {
+        ref_id: String(ref.id),
+        external_seller_id: ref.external_seller_id,
+        seller_name: ref.seller_name ?? null,
+        elchi_market_id: marketId,
+        market_name: markets?.get(marketId)?.name ?? null,
+        balance: balance === null ? null : round(balance),
+        we_owe: balance === null ? null : round(Math.max(balance, 0)),
+        they_owe: balance === null ? null : round(Math.max(-balance, 0)),
+        last_payment_at: payment
+          ? new Date(payment.paid_at).toISOString()
+          : null,
+        last_payment_amount: payment?.amount ?? null,
+      };
+    });
+
+    return successRes(
+      {
+        partner_id: partnerId,
+        finance_available: financeAvailable,
+        totals: {
+          markets: rows.length,
+          we_owe: financeAvailable ? round(weOwe) : null,
+          they_owe: financeAvailable ? round(theyOwe) : null,
+          net: financeAvailable ? round(net) : null,
+          last_payment_at:
+            lastPaymentAt === null
+              ? null
+              : new Date(lastPaymentAt).toISOString(),
+        },
+        markets: rows,
+      },
+      200,
+      'partner balance',
+    );
+  }
+
+  /**
+   * FOR_MARKET qoldiqlari (finance, ≤ 500 id bir chaqiruvda — bo'laklab).
+   * Bitta bo'lak ham javob bermasa — `null` (yarim summa ko'rsatilmaydi).
+   */
+  private async loadPartnerMarketBalances(
+    marketIds: string[],
+  ): Promise<Map<string, number> | null> {
+    const result = new Map<string, number>();
+    if (!marketIds.length) return result;
+    const chunks: string[][] = [];
+    for (let i = 0; i < marketIds.length; i += 500) {
+      chunks.push(marketIds.slice(i, i + 500));
+    }
+    const replies = await Promise.all(
+      chunks.map((chunk) =>
+        this.rmqRequest<{
+          data?: { items?: Array<{ market_id?: unknown; balance?: unknown }> };
+        }>(
+          this.financeClient,
+          { cmd: 'finance.cashbox.market_balances' },
+          { market_ids: chunk },
+          8000,
+        ),
+      ),
+    );
+    for (const reply of replies) {
+      if (!Array.isArray(reply?.data?.items)) return null;
+      for (const row of reply.data.items) {
+        const balance = Number(row?.balance);
+        result.set(
+          String(row?.market_id),
+          Number.isFinite(balance) ? balance : 0,
+        );
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Har market bo'yicha hamkorga xabar qilingan OXIRGI to'lov
+   * (`settlement.payment` outbox qatorlari, yangi → eski, 2000 tagacha).
+   * O'qib bo'lmasa — bo'sh (to'lov sanasi ko'rsatilmaydi, xato emas).
+   */
+  private async loadLastSettlementPayments(
+    partnerId: string,
+  ): Promise<Map<string, { paid_at: number; amount: number | null }>> {
+    const out = new Map<string, { paid_at: number; amount: number | null }>();
+    try {
+      const rows = await this.partnerWebhookOutboxRepo.find({
+        where: {
+          partner_id: partnerId,
+          event_type: 'settlement.payment',
+          isDeleted: false,
+        },
+        select: { id: true, payload: true, createdAt: true },
+        order: { createdAt: 'DESC' },
+        take: 2000,
+      });
+      for (const row of rows) {
+        const marketId = toText(row.payload?.market_id).trim();
+        if (!marketId) continue;
+        const paidAt =
+          Number(row.payload?.paid_at) ||
+          new Date(row.createdAt ?? 0).getTime();
+        if (!Number.isFinite(paidAt) || paidAt <= 0) continue;
+        const prev = out.get(marketId);
+        if (!prev || paidAt > prev.paid_at) {
+          out.set(marketId, {
+            paid_at: paidAt,
+            amount: nullableMoney(row.payload?.amount),
+          });
+        }
+      }
+    } catch (error) {
+      this.logger?.warn(
+        `partner ${partnerId}: oxirgi to'lovlarni o'qib bo'lmadi: ` +
+          `${(error as Error)?.message ?? error}`,
+      );
+    }
+    return out;
   }
 
   /**
@@ -1532,10 +1866,22 @@ export class IntegrationServiceService {
    */
   async linkPartnerMarket(dto: {
     partner_id?: string;
+    mode?: string;
     external_seller_id?: string;
     elchi_market_id?: string | number;
+    name?: string;
+    phone?: string;
+    tariff_home?: number;
+    tariff_center?: number;
     requester?: { id?: string; roles?: string[] } | null;
   }) {
+    const mode = toText(dto?.mode).trim() || 'link';
+    if (mode === 'create') {
+      return this.createPartnerSellerMarket(dto);
+    }
+    if (mode !== 'link') {
+      this.badRequest("mode faqat 'link' yoki 'create'");
+    }
     const partnerId = await this.requirePartnerId(dto?.partner_id);
     const externalSellerId = String(dto?.external_seller_id ?? '').trim();
     const marketId = String(dto?.elchi_market_id ?? '').trim();
@@ -1647,6 +1993,123 @@ export class IntegrationServiceService {
       },
       201,
       sameSeller ? 'partner market link restored' : 'partner market linked',
+    );
+  }
+
+  /**
+   * «Sotuvchini marketga bog'lash» → «Yangi market yaratish» (2026-12-03).
+   *
+   * Hamkor sotuvchisi uchun Elchi'da YANGI market ochadi — Hamkor API'ning
+   * `POST /partner/markets` (provisionPartnerMarket) bilan AYNI yo'l: market
+   * + kassa, deterministik username `mp<partner>_<seller>`, ref. Keyin
+   * hamkorning o'z chaqiruvi idempotent (200) bo'ladi.
+   *
+   * Tekshiruv: hamkor yo'q → 404; sotuvchi faol bog'langan → 409
+   * PARTNER_SELLER_TAKEN; bog'lanishi yopilgan (o'chirilgan ref) → 409
+   * PARTNER_SELLER_DETACHED + eski `elchi_market_id` — yangi market
+   * ochilmaydi (username eski marketniki), «Mavjud marketga» rejimida qayta
+   * bog'lanadi.
+   */
+  private async createPartnerSellerMarket(dto: {
+    partner_id?: string;
+    external_seller_id?: string;
+    elchi_market_id?: string | number;
+    name?: string;
+    phone?: string;
+    tariff_home?: number;
+    tariff_center?: number;
+    requester?: { id?: string; roles?: string[] } | null;
+  }) {
+    const partnerId = await this.requirePartnerId(dto?.partner_id);
+    const externalSellerId = toText(dto?.external_seller_id).trim();
+    if (!externalSellerId || externalSellerId.length > 100) {
+      this.badRequest('external_seller_id 1..100 belgi bo‘lishi kerak');
+    }
+    if (toText(dto?.elchi_market_id).trim()) {
+      this.badRequest(
+        '«Yangi market» rejimida elchi_market_id berilmaydi — mavjud marketga ' +
+          "bog'lash uchun mode: 'link'",
+      );
+    }
+    const name = toText(dto?.name).trim();
+    if (!name || name.length > 255) {
+      this.badRequest('name 1..255 belgi bo‘lishi kerak');
+    }
+    const phone = toText(dto?.phone).trim();
+    if (!phone) {
+      this.badRequest('phone majburiy');
+    }
+    const tariff = (value: unknown, field: string): number | undefined => {
+      if (value === undefined || value === null || value === '') {
+        return undefined;
+      }
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0) {
+        this.badRequest(`${field} 0 yoki musbat son bo‘lishi kerak`);
+      }
+      return n;
+    };
+    const tariffHome = tariff(dto?.tariff_home, 'tariff_home');
+    const tariffCenter = tariff(dto?.tariff_center, 'tariff_center');
+
+    const sameSeller = await this.partnerMarketRefRepo.findOne({
+      where: { partner_id: partnerId, external_seller_id: externalSellerId },
+    });
+    if (sameSeller && !sameSeller.isDeleted) {
+      this.partnerMarketConflict(
+        PARTNER_MARKET_ERROR_CODES.SELLER_TAKEN,
+        'Bu sotuvchi shu hamkorda allaqachon bog‘langan',
+      );
+    }
+    if (sameSeller) {
+      throw new RpcException({
+        ...errorRes(
+          `Bu sotuvchi ilgari #${sameSeller.elchi_market_id} marketiga ` +
+            "bog'langan edi — yangi market ochilmaydi. «Mavjud marketga» " +
+            "rejimida qayta bog'lang.",
+          409,
+        ),
+        code: PARTNER_MARKET_ERROR_CODES.SELLER_DETACHED,
+        elchi_market_id: String(sameSeller.elchi_market_id),
+      });
+    }
+
+    const provisioned = (await this.provisionPartnerMarket({
+      partner_id: partnerId,
+      external_seller_id: externalSellerId,
+      name,
+      phone,
+      tariff_home: tariffHome,
+      tariff_center: tariffCenter,
+      requester: dto?.requester ?? null,
+    })) as { statusCode?: number; data?: { elchi_market_id?: string } };
+    // 200 — poyga: shu orada hamkorning o'zi ochib qo'ydi.
+    if (provisioned?.statusCode !== 201) {
+      this.partnerMarketConflict(
+        PARTNER_MARKET_ERROR_CODES.SELLER_TAKEN,
+        'Bu sotuvchi shu hamkorda allaqachon bog‘langan',
+      );
+    }
+    const marketId = String(provisioned.data?.elchi_market_id ?? '');
+    const ref = await this.partnerMarketRefRepo.findOne({
+      where: {
+        partner_id: partnerId,
+        external_seller_id: externalSellerId,
+        isDeleted: false,
+      },
+    });
+    return successRes(
+      {
+        ref_id: ref ? String(ref.id) : null,
+        external_seller_id: externalSellerId,
+        seller_name: name,
+        elchi_market_id: marketId,
+        tariff_home: tariffHome ?? 0,
+        tariff_center: tariffCenter ?? 0,
+        created_market: true,
+      },
+      201,
+      'partner market created',
     );
   }
 
@@ -2705,6 +3168,17 @@ export class IntegrationServiceService {
 
     const newStatus = String(dto?.new_status ?? dto?.action ?? '');
     const codCollected = Number(dto?.cod_collected ?? 0);
+    /**
+     * STATUS LUG'ATI (2026-12-03). Hamkorda shu status uchun o'z qiymati
+     * bo'lsa — `partner_status` maydoni QO'SHILADI; `status` (bizning kod)
+     * O'ZGARMAYDI. Lug'atsiz hamkor (Beepost) uchun tana bayt-baytga
+     * avvalgidek. Qiymat navbatga qo'yilganda yoziladi: imzo va admin
+     * monitori aynan yuborilgan tanani ko'radi.
+     */
+    const partnerStatus = toPartnerStatus(
+      await this.loadPartnerStatusMap(String(ref.partner_id)),
+      newStatus,
+    );
     const payload = {
       event: 'shipment.status_changed',
       // Hodisaning unikal id'si — qabul qiluvchi TAKRORNI shu bo'yicha ajratadi.
@@ -2716,6 +3190,7 @@ export class IntegrationServiceService {
       external_order_id: ref.external_order_id,
       shipment_id: orderId,
       status: newStatus,
+      ...(partnerStatus !== null ? { partner_status: partnerStatus } : {}),
       /**
        * ⚠️ ILGARI BU MAYDON MATEMATIK JIHATDAN HAR DOIM 0 EDI (audit F1).
        *
@@ -2849,6 +3324,29 @@ export class IntegrationServiceService {
         return successRes({ skipped: 'duplicate' }, 200, 'dedup');
       }
       throw new RpcException(errorRes('Webhook navbatga qo‘yib bo‘lmadi', 500));
+    }
+  }
+
+  /**
+   * Hamkorning status lug'ati (chiquvchi webhook uchun). Fail-soft: o'qib
+   * bo'lmasa `null` — webhook bizning `status` bilan baribir ketadi (u
+   * asosiy maydon), faqat `partner_status` qo'shilmaydi; hodisa yo'qolmaydi.
+   */
+  private async loadPartnerStatusMap(
+    partnerId: string,
+  ): Promise<Record<string, string> | null> {
+    try {
+      const partner = await this.partnerRepo.findOne({
+        where: { id: partnerId, isDeleted: false },
+        select: { id: true, status_map: true },
+      });
+      return partner?.status_map ?? null;
+    } catch (error) {
+      this.logger?.warn(
+        `partner ${partnerId}: status lug'atini o'qib bo'lmadi — ` +
+          `partner_status qo'shilmaydi: ${(error as Error)?.message ?? error}`,
+      );
+      return null;
     }
   }
 
