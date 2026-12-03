@@ -135,6 +135,8 @@ describe('CarrierAccountService.validateKey', () => {
       courier_active: true,
       // Ustun yo'q / null — yopiq.
       rollback_enabled: false,
+      // Lug'at saqlanmagan — standart (gateway COURIER_STATUS_DEFAULTS).
+      status_map: null,
       // Olcha uslubidagi token uchun — hash'ning o'zi emas, barmoq izi.
       token_fp: carrierTokenFingerprint(sha256('elc_secret')),
     });
@@ -260,6 +262,7 @@ describe('CarrierAccountService.validateToken (Olcha uslubidagi Bearer)', () => 
         courier_user_id: '55',
         courier_active: true,
         rollback_enabled: false,
+        status_map: null,
         token_fp: FP,
       },
     );

@@ -61,6 +61,8 @@ describe('CarrierApiKeyGuard', () => {
       courier_user_id: '55',
       // Javobda maydon yo'q (eski integration-service) — yopiq.
       rollback_enabled: false,
+      // Javobda maydon yo'q — standart lug'at.
+      status_map: null,
     });
   });
 
