@@ -249,6 +249,16 @@ describe('integrationMetrics — integratsiya (outbound)', () => {
     expect(sql).toContain('q.is_deleted = false');
   });
 
+  it('TC29: `superseded` (yangisi bilan almashgan) hodisa sifatida sanalmaydi', async () => {
+    const svc = makeSvc({});
+    await svc.integrationMetrics();
+
+    const sql = svc.builders.queue[0].sql.join(' ');
+    expect(sql).toContain(
+      `COUNT(*) FILTER (WHERE q."createdAt" >= :since AND q.status <> 'superseded')`,
+    );
+  });
+
   it('TC28: ⭐ hammasi yiqilgan ulanish: 0% va jami yetkazilmadi hodisalar soniga teng', async () => {
     // Alion holati: 30 ta hodisa, har biri 4 urinishda yiqilgan. Panel
     // ilgari 120 "yetkazilmadi" ko'rsatardi — endi 30.

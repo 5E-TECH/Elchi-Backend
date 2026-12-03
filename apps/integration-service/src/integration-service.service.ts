@@ -7,6 +7,7 @@ import {
   In,
   IsNull,
   LessThanOrEqual,
+  MoreThan,
   MoreThanOrEqual,
   Not,
   Repository,
@@ -3924,7 +3925,11 @@ export class IntegrationServiceService {
     const integrationRows = await this.syncQueueRepo
       .createQueryBuilder('q')
       .select('q.integration_id', 'id')
-      .addSelect('COUNT(*) FILTER (WHERE q."createdAt" >= :since)', 'events')
+      // `superseded` — yangisi bilan almashgan, alohida hodisa emas.
+      .addSelect(
+        `COUNT(*) FILTER (WHERE q."createdAt" >= :since AND q.status <> 'superseded')`,
+        'events',
+      )
       .addSelect(
         `COUNT(*) FILTER (WHERE q."createdAt" >= :since AND q.status IN ('completed','success'))`,
         'delivered',
@@ -6817,6 +6822,7 @@ export class IntegrationServiceService {
       failed,
       permanentlyFailed,
       legacySuccess,
+      superseded,
     ] = await Promise.all([
       this.syncQueueRepo.count({ where: { status: 'pending' } }),
       this.syncQueueRepo.count({ where: { status: 'processing' } }),
@@ -6826,6 +6832,7 @@ export class IntegrationServiceService {
         where: { status: 'permanently_failed' as any },
       }),
       this.syncQueueRepo.count({ where: { status: 'success' as any } }),
+      this.syncQueueRepo.count({ where: { status: 'superseded' } }),
     ]);
 
     return successRes({
@@ -6834,6 +6841,7 @@ export class IntegrationServiceService {
       completed: completed + legacySuccess,
       failed,
       permanently_failed: permanentlyFailed,
+      superseded,
     });
   }
 
@@ -7097,6 +7105,22 @@ export class IntegrationServiceService {
     if (integration && integration.is_active === false) {
       queue.status = 'pending';
       queue.next_retry_at = new Date(Date.now() + this.getRetryDelayMs(1));
+      await this.syncQueueRepo.save(queue);
+      return queue;
+    }
+
+    /**
+     * ⚠️ ESKI HOLAT YANGISINI BOSIB KETMASIN (2026-12-03). Shu buyurtmaning
+     * yangiroq hodisasi allaqachon yetkazilgan bo'lsa (masalan eski "sotildi"
+     * qayta urinish kutayotganda buyurtma qaytarilib "kutilmoqda" yetgan),
+     * eski hodisa yuborilmaydi: urinish sarflanmaydi, jurnalga yozilmaydi,
+     * qator `superseded` bo'ladi. Navbatdagi (hali yetmagan) yangiroq hodisa
+     * bunga sabab EMAS — jonli oqimda tartib o'zgarmaydi.
+     */
+    if (integration && (await this.hasNewerDeliveredSyncEvent(queue))) {
+      queue.status = 'superseded';
+      queue.next_retry_at = null;
+      queue.last_error = IntegrationServiceService.SUPERSEDED_NOTE;
       await this.syncQueueRepo.save(queue);
       return queue;
     }
@@ -7625,6 +7649,7 @@ export class IntegrationServiceService {
       let processed = 0;
       let completed = 0;
       let failed = 0;
+      let superseded = 0;
 
       while (processed < Math.max(1, limit)) {
         const now = new Date();
@@ -7667,12 +7692,14 @@ export class IntegrationServiceService {
           result.status === ('permanently_failed' as any)
         ) {
           failed += 1;
+        } else if (result.status === 'superseded') {
+          superseded += 1;
         }
       }
 
       auditSummary = { processed, completed, failed };
       return successRes(
-        { processed, completed, failed },
+        { processed, completed, failed, superseded },
         200,
         'sync queue processed',
       );
@@ -7731,9 +7758,7 @@ export class IntegrationServiceService {
       if (!row) {
         this.notFound('failed/permanently_failed sync queue item not found');
       }
-      row.status = 'pending';
-      row.retry_count = 0;
-      row.next_retry_at = null;
+      this.restartSyncAttempts(row);
       await this.syncQueueRepo.save(row);
 
       await this.activityLog.log({
@@ -7749,28 +7774,118 @@ export class IntegrationServiceService {
       return this.processPendingSyncQueue(1, integration_id);
     }
 
-    const rows = await this.syncQueueRepo.find({
-      where: integration_id
-        ? [
-            { integration_id, status: 'failed' as any },
-            { integration_id, status: 'permanently_failed' as any },
-          ]
-        : [
-            { status: 'failed' as any },
-            { status: 'permanently_failed' as any },
-          ],
-      take: 20,
+    /**
+     * «YIQILGANLARNI QAYTA URINISH» — HAR BUYURTMANING FAQAT OXIRGI HOLATI
+     * (2026-12-03, Alion/Inhayat).
+     *
+     * Ilgari eng eski 20 ta yiqilgan qator olinardi va har biri bittadan
+     * yuborilardi. Bu to'rt muammo berardi:
+     *   1. bitta buyurtmaning BUTUN tarixi (6 tagacha holat) qayta
+     *      yuborilardi — hamkor oraliq o'tishlarni rad etishi mumkin;
+     *   2. eski hodisa yangisi yetgandan KEYIN yuborilsa, hamkorda ESKI
+     *      holat qolardi;
+     *   3. doimiy yiqiladigan 20 ta eski qator har bosishda qayta olinib,
+     *      yangilariga navbat kelmasdi;
+     *   4. `attempts` tiklanmasdi — har qatorga BITTA urinish, tasodifiy
+     *      tarmoq uzilishida darhol `permanently_failed`.
+     * Endi:
+     *   - buyurtma hodisalaridan faqat ENG YANGISI yuboriladi, u ham shu
+     *     buyurtmaning eng yangi qatori bo'lsa (yangirog'i yetgan yoki
+     *     navbatda bo'lsa — yuborilmaydi). Qolgan yiqilganlar `superseded`;
+     *   - navbatga eng uzoq tegilmaganlari (`updatedAt`) birinchi olinadi —
+     *     qayta yiqilgani oxiriga o'tadi, bosishlar hammasini aylanib chiqadi;
+     *   - urinish hisobi noldan boshlanadi (1m / 5m / 15m qayta urinishlar
+     *     bilan, adminga xabar faqat oxirida).
+     * Buyurtmaga bog'lanmagan (create/update/delete) qatorlar avvalgidek
+     * har biri alohida.
+     */
+    const candidates = await this.syncQueueRepo.find({
+      where: {
+        ...(integration_id ? { integration_id } : {}),
+        status: In(['failed', 'permanently_failed']),
+        isDeleted: false,
+      },
       order: { createdAt: 'ASC' },
+      take: IntegrationServiceService.RETRY_SCAN_LIMIT,
     });
 
-    for (const row of rows) {
-      row.status = 'pending';
-      row.retry_count = 0;
-      row.next_retry_at = null;
+    const orderKey = (row: SyncQueue): string | null =>
+      row.order_id && !this.isGenericSyncAction(row.action)
+        ? `${String(row.integration_id)}:${String(row.order_id)}`
+        : null;
+
+    const orderIds = [
+      ...new Set(
+        candidates
+          .filter((row) => orderKey(row))
+          .map((row) => String(row.order_id)),
+      ),
+    ];
+    const integrationIds = [
+      ...new Set(candidates.map((row) => String(row.integration_id))),
+    ];
+    // Shu buyurtmalarning BARCHA qatorlari — eng yangisi qaysi ekanini bilish
+    // uchun (yetgan / navbatdagi yangiroq qator ham hisobga kiradi).
+    const related = orderIds.length
+      ? await this.syncQueueRepo.find({
+          where: {
+            integration_id: In(integrationIds),
+            order_id: In(orderIds),
+            isDeleted: false,
+          },
+          order: { createdAt: 'ASC' },
+        })
+      : [];
+    const latestByOrder = new Map<string, SyncQueue>();
+    const ordered = [...related].sort((a, b) =>
+      IntegrationServiceService.byCreation(a, b),
+    );
+    for (const row of ordered) {
+      const key = orderKey(row);
+      if (key) latestByOrder.set(key, row);
+    }
+
+    const heads: SyncQueue[] = [];
+    const superseded: SyncQueue[] = [];
+    for (const row of candidates) {
+      const key = orderKey(row);
+      const latest = key ? latestByOrder.get(key) : null;
+      if (!key || !latest || String(latest.id) === String(row.id)) {
+        heads.push(row);
+      } else {
+        superseded.push(row);
+      }
+    }
+
+    if (superseded.length) {
+      await this.syncQueueRepo.update(
+        { id: In(superseded.map((row) => String(row.id))) },
+        {
+          status: 'superseded',
+          next_retry_at: null,
+          last_error: IntegrationServiceService.SUPERSEDED_NOTE,
+        },
+      );
+    }
+
+    const time = (value: unknown) =>
+      value instanceof Date
+        ? value.getTime()
+        : new Date(String(value)).getTime() || 0;
+    const batch = [...heads]
+      .sort(
+        (a, b) =>
+          time(a.updatedAt) - time(b.updatedAt) ||
+          IntegrationServiceService.byCreation(a, b),
+      )
+      .slice(0, IntegrationServiceService.RETRY_BATCH_SIZE);
+
+    for (const row of batch) {
+      this.restartSyncAttempts(row);
       await this.syncQueueRepo.save(row);
     }
 
-    if (rows.length) {
+    if (batch.length || superseded.length) {
       await this.activityLog.log({
         entity_type: 'SyncQueue',
         entity_id: 'batch',
@@ -7778,16 +7893,85 @@ export class IntegrationServiceService {
         new_value: { status: 'pending', retried: true },
         metadata: {
           integration_id: integration_id ?? null,
-          order_count: rows.length,
-          order_ids: rows.slice(0, 10).map((r) => String(r.id)),
+          order_count: batch.length,
+          superseded_count: superseded.length,
+          order_ids: batch.slice(0, 10).map((r) => String(r.id)),
         },
       });
     }
 
-    return this.processPendingSyncQueue(
-      Math.max(1, rows.length),
+    const processed = (await this.processPendingSyncQueue(
+      Math.max(1, batch.length),
       integration_id,
+    )) as { statusCode?: number; message?: string; data?: unknown };
+    const data =
+      processed?.data && typeof processed.data === 'object'
+        ? (processed.data as Record<string, unknown>)
+        : {};
+    return successRes(
+      {
+        ...data,
+        retried: batch.length,
+        superseded: superseded.length,
+        // Shu bosishda olinmagan, keyingi bosishni kutayotgan yiqilganlar.
+        remaining: heads.length - batch.length,
+      },
+      processed?.statusCode ?? 200,
+      processed?.message ?? 'sync queue retried',
     );
+  }
+
+  /** Bir bosishda qayta yuboriladigan buyurtmalar (gateway 65 s chegarasi). */
+  private static readonly RETRY_BATCH_SIZE = 20;
+  /** Bir bosishda ko'rib chiqiladigan yiqilgan qatorlar yuqori chegarasi. */
+  private static readonly RETRY_SCAN_LIMIT = 5000;
+  private static readonly SUPERSEDED_NOTE =
+    'yuborilmadi: shu buyurtmaning yangiroq holati yuborilgan yoki navbatda';
+
+  /** Yaratilish tartibi; bir xil vaqtda — `id` (bigint ketma-ketligi). */
+  private static byCreation(a: SyncQueue, b: SyncQueue): number {
+    const diff =
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    if (diff) return diff;
+    const ia = BigInt(String(a.id ?? '0').replace(/\D/g, '') || '0');
+    const ib = BigInt(String(b.id ?? '0').replace(/\D/g, '') || '0');
+    return ia < ib ? -1 : ia > ib ? 1 : 0;
+  }
+
+  private isGenericSyncAction(action: unknown): boolean {
+    return ['create', 'update', 'delete'].includes(String(action));
+  }
+
+  private async hasNewerDeliveredSyncEvent(queue: SyncQueue): Promise<boolean> {
+    if (
+      !queue.order_id ||
+      !queue.createdAt ||
+      this.isGenericSyncAction(queue.action)
+    ) {
+      return false;
+    }
+    const newer = await this.syncQueueRepo.findOne({
+      where: {
+        integration_id: String(queue.integration_id),
+        order_id: String(queue.order_id),
+        status: In(['completed', 'success']),
+        createdAt: MoreThan(new Date(queue.createdAt)),
+        isDeleted: false,
+      },
+    });
+    return Boolean(newer);
+  }
+
+  /**
+   * Qo'lda qayta urinish — hisob NOLDAN: hodisa yana to'liq 4 urinish
+   * (darhol, 1m, 5m, 15m) oladi. Ilgari `attempts` saqlanib qolardi va qayta
+   * urinish bitta so'rov bilan tugardi.
+   */
+  private restartSyncAttempts(row: SyncQueue): void {
+    row.status = 'pending';
+    row.attempts = 0;
+    row.retry_count = 0;
+    row.next_retry_at = null;
   }
 
   // ===========================================================================
