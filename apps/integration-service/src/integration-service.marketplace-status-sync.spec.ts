@@ -131,8 +131,10 @@ describe('status endpointidagi buyurtma ID shabloni', () => {
     expect(sent(svc).endpoint).toBe('/orders/A%2FB%3Fc%23d/status');
   });
 
-  it('⭐ shablonsiz endpoint o`zgarmaydi: Lidershop/Alion body `{ id, status }`', async () => {
-    // Lidershop shu shaklda 724/724 yetkazilgan — regressiya qulfi.
+  it('⭐ shablonsiz endpoint o`zgarmaydi; body — standart `{ order_id, status }` SON bilan', async () => {
+    // Courier API (Lidershop, Alion) Swagger'i: order_id va status — integer.
+    // Ilgari `{ id: "57553", status: "12" }` ketardi va Lidershop HAR biriga
+    // `{"success":false,"msg":"order_id kiritilmagan"}` qaytargan.
     const { svc } = makeService({
       slug: 'lidershop',
       api_url: 'https://api.lidershop.uz',
@@ -151,7 +153,7 @@ describe('status endpointidagi buyurtma ID shabloni', () => {
     expect(sent(svc)).toMatchObject({
       endpoint: '/orderstatus/update',
       method: 'POST',
-      body: { id: '57553', status: '12' },
+      body: { order_id: 57553, status: 12 },
     });
   });
 });
@@ -199,6 +201,132 @@ describe('tashqi status yuborish paytida xaritadan olinadi', () => {
     await svc.processQueueItem(queueRow());
 
     expect(sent(svc).body.status).toBe('sold');
+  });
+});
+
+describe('standart: `order_id` va son qiymatlar (2026-12-03)', () => {
+  const courier = {
+    slug: 'alion',
+    api_url: 'https://api.test1.uz',
+    status_sync_config: {
+      external_update: { endpoint: '/orderstatus/update', method: 'POST' },
+    },
+  };
+  const courierRow = () =>
+    queueRow({
+      external_order_id: '43296',
+      new_status: 'waiting',
+      action: 'waiting',
+      payload: { order_id: '101', external_order_id: '43296' },
+    });
+
+  it('⭐ Courier API Swagger shakli: `{ order_id: 43296, status: 1 }`', async () => {
+    const { svc } = makeService(courier);
+
+    await svc.processQueueItem(courierRow());
+
+    expect(sent(svc).body).toEqual({ order_id: 43296, status: 1 });
+  });
+
+  it('hex ID va status nomi satr bo`lib qoladi (Inhayat)', async () => {
+    const { svc } = makeService({
+      status_mapping: { sold: 'completed' },
+    });
+
+    await svc.processQueueItem(queueRow());
+
+    expect(sent(svc).body).toEqual({
+      order_id: '6b091039ae09f11e70cc7c97',
+      status: 'completed',
+    });
+  });
+
+  it('boshida 0 bor ID son qilinmaydi (nol yo`qolmasin)', async () => {
+    const { svc } = makeService(courier);
+
+    await svc.processQueueItem(
+      queueRow({ external_order_id: '00123', payload: {} }),
+    );
+
+    expect(sent(svc).body.order_id).toBe('00123');
+  });
+
+  it('`order_id_field` / `status_field` almashtiriladi; bo`sh satr — standart', async () => {
+    const custom = makeService({
+      ...courier,
+      status_sync_config: {
+        external_update: {
+          endpoint: '/orderstatus/update',
+          order_id_field: 'id',
+          status_field: 'state',
+        },
+      },
+    });
+    await custom.svc.processQueueItem(courierRow());
+    expect(sent(custom.svc).body).toEqual({ id: 43296, state: 1 });
+
+    const blank = makeService({
+      ...courier,
+      status_sync_config: {
+        external_update: {
+          endpoint: '/orderstatus/update',
+          order_id_field: '  ',
+          status_field: '',
+        },
+      },
+    });
+    await blank.svc.processQueueItem(courierRow());
+    expect(sent(blank.svc).body).toEqual({ order_id: 43296, status: 1 });
+  });
+});
+
+describe('HTTP 200, lekin tanada `success: false` — XATO (Lidershop)', () => {
+  const reply = (raw: unknown) => ({
+    statusCode: 200,
+    data: { raw, data: raw },
+  });
+
+  it('⭐ "yetkazildi" EMAS: qayta urinadi, sabab jurnalda', async () => {
+    const { svc } = makeService();
+    const raw = { msg: 'order_id kiritilmagan', status: 400, success: false };
+    svc.executeExternalRequest.mockResolvedValue(reply(raw));
+
+    const row = await svc.processQueueItem(queueRow());
+
+    const expected =
+      'hamkor rad etdi (javobda success=false): order_id kiritilmagan';
+    expect(row.status).toBe('pending');
+    expect(row.last_error).toBe(expected);
+    expect(row.last_response).toMatchObject({ statusCode: 400, data: raw });
+    expect(svc.integrationRepo.save).not.toHaveBeenCalled(); // hisoblagich o'smaydi
+    expect(svc.writeSyncHistoryAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'failed',
+        result: expect.objectContaining({ error: expected }),
+      }),
+    );
+  });
+
+  it('`success: "false"` (satr) va sababsiz tana — parcha bilan', async () => {
+    const { svc } = makeService();
+    svc.executeExternalRequest.mockResolvedValue(
+      reply({ success: 'false', code: 17 }),
+    );
+
+    const row = await svc.processQueueItem(queueRow());
+
+    expect(row.last_error).toBe(
+      'hamkor rad etdi (javobda success=false): {"success":"false","code":17}',
+    );
+  });
+
+  it('`success: true` yoki `success` yo`q — yetkazildi (avvalgidek)', async () => {
+    for (const raw of [{ success: true, msg: 'ok' }, null, 'OK', { id: 1 }]) {
+      const { svc } = makeService();
+      svc.executeExternalRequest.mockResolvedValue(reply(raw));
+      const row = await svc.processQueueItem(queueRow());
+      expect(row.status).toBe('completed');
+    }
   });
 });
 
@@ -344,6 +472,22 @@ describe('executeExternalRequest — hamkor xato javobi', () => {
         'External request failed with status 400: {"success":false,"errors":{"order_id":["required"]}}',
       data: { success: false, errors: { order_id: ['required'] } },
     });
+  });
+
+  it('⭐ Courier API `msg` maydoni — sabab sifatida o`qiladi (Alion 400)', async () => {
+    const err = await failure(
+      svcWithReply(
+        400,
+        JSON.stringify({
+          success: false,
+          status: 400,
+          msg: 'order_id kiritilmagan',
+        }),
+      ),
+    );
+
+    expect(err.message).toBe('order_id kiritilmagan');
+    expect(err.http_status).toBe(400);
   });
 
   it('class-validator massiv `message` — qo`shib o`qiladi', async () => {

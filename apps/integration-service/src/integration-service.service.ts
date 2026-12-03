@@ -5731,12 +5731,58 @@ export class IntegrationServiceService {
    */
   private externalErrorMessage(responseData: unknown): string | null {
     if (!responseData || typeof responseData !== 'object') return null;
-    const message = (responseData as Record<string, unknown>).message;
-    if (Array.isArray(message)) {
-      const parts = message.map((item) => toText(item).trim()).filter(Boolean);
-      return parts.length ? parts.join('; ') : null;
+    const body = responseData as Record<string, unknown>;
+    // Courier API (Lidershop, Alion) sababni `msg` da beradi.
+    for (const key of ['message', 'msg', 'error']) {
+      const value = body[key];
+      if (Array.isArray(value)) {
+        const parts = value.map((item) => toText(item).trim()).filter(Boolean);
+        if (parts.length) return parts.join('; ');
+        continue;
+      }
+      const text = toText(value).trim();
+      if (text) return text;
     }
-    return toText(message).trim() || null;
+    return null;
+  }
+
+  /**
+   * 2xx javob tanasida hamkor RAD ETGANINI bildirsa (`success: false`) —
+   * sabab va (bo'lsa) tanadagi kod; aks holda `null`.
+   */
+  private partnerBodyRejection(
+    raw: unknown,
+  ): { message: string; status: number | null } | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const body = raw as Record<string, unknown>;
+    const success = body.success;
+    if (success !== false && toText(success).toLowerCase() !== 'false') {
+      return null;
+    }
+    const reason =
+      this.externalErrorMessage(body) ??
+      this.externalBodySnippet(body).replace(/^: /, '');
+    const status = Number(body.status);
+    return {
+      message: `${IntegrationServiceService.PARTNER_REJECTED_PREFIX}${reason}`,
+      status: Number.isInteger(status) && status >= 400 ? status : null,
+    };
+  }
+
+  /** Jurnal / navbatdagi "hamkor rad etdi" xabari boshi (migratsiya 261 ham). */
+  private static readonly PARTNER_REJECTED_PREFIX =
+    'hamkor rad etdi (javobda success=false): ';
+
+  /**
+   * Standart qiymat turi: faqat raqamlardan iborat satr (boshida 0 siz)
+   * SON bo'lib ketadi, qolgani o'zgarmaydi.
+   */
+  private standardSyncValue(value: unknown): unknown {
+    if (typeof value !== 'string') return value;
+    const text = value.trim();
+    if (!/^(0|[1-9]\d*)$/.test(text)) return value;
+    const asNumber = Number(text);
+    return Number.isSafeInteger(asNumber) ? asNumber : value;
   }
 
   /** Javob tanasining qisqa parchasi (`: ...`), tana bo'sh bo'lsa `''`. */
@@ -7168,8 +7214,20 @@ export class IntegrationServiceService {
     }
 
     const method = (updateConfig.method ?? 'POST').toUpperCase() as HttpMethod;
-    const orderIdField = updateConfig.order_id_field ?? 'id';
-    const statusField = updateConfig.status_field ?? 'status';
+    /**
+     * STANDART MAYDON — `order_id` (2026-12-03).
+     *
+     * Hamkorlarga berilgan yo'riqnoma (eski tizim hujjati) va Courier API
+     * Swagger'i (Lidershop, Alion) `{ order_id, status }` talab qiladi. Yangi
+     * tizimda standart `id` bo'lib qolgan edi: Lidershop 789 so'rovning
+     * HAMMASIGA `{"success":false,"msg":"order_id kiritilmagan"}` qaytargan
+     * (HTTP 200 bo'lgani uchun "yetkazildi" ko'rinardi), Alion — 400. Boshqa
+     * nom kerak bo'lsa `order_id_field` / `status_field` bilan almashtiriladi;
+     * bo'sh satr standartga qaytadi (forma bo'sh maydonni `""` yuboradi).
+     */
+    const orderIdField =
+      toText(updateConfig.order_id_field).trim() || 'order_id';
+    const statusField = toText(updateConfig.status_field).trim() || 'status';
     const isGenericAction = ['create', 'update', 'delete'].includes(
       String(queue.action),
     );
@@ -7237,8 +7295,13 @@ export class IntegrationServiceService {
             }
           : {
               ...bodyFromTemplate,
-              [orderIdField]: externalOrderId,
-              [statusField]: externalStatus,
+              /**
+               * Raqamli qiymat SON bo'lib ketadi (`"43296"` → `43296`,
+               * `"12"` → `12`): Courier API sxemasida ikkalasi ham `integer`.
+               * Hex ID (Inhayat) va status nomlari (`completed`) — satr.
+               */
+              [orderIdField]: this.standardSyncValue(externalOrderId),
+              [statusField]: this.standardSyncValue(externalStatus),
             };
 
     try {
@@ -7257,6 +7320,23 @@ export class IntegrationServiceService {
         timeout_ms: 30000,
         response_path: updateConfig.response_path,
       });
+
+      /**
+       * ⚠️ HTTP 200 HALI "QABUL QILINDI" EMAS. Courier API (Olcha uslubi)
+       * xatoni ham 200 bilan, tanada `{"success": false, "status": 400,
+       * "msg": ...}` qilib qaytaradi. Ilgari bu "yetkazildi" deb yozilardi —
+       * Lidershop'ga birorta status yetmagan bo'lsa ham panel 100% ko'rsatgan.
+       */
+      const rejection = this.partnerBodyRejection(
+        (requestResult as { data?: { raw?: unknown } } | null)?.data?.raw,
+      );
+      if (rejection) {
+        throw new RpcException({
+          statusCode: rejection.status ?? 400,
+          message: rejection.message,
+          data: (requestResult as { data?: { raw?: unknown } }).data?.raw,
+        });
+      }
 
       queue.status = 'completed' as any;
       queue.last_error = null;
@@ -7921,8 +8001,11 @@ export class IntegrationServiceService {
     );
   }
 
-  /** Bir bosishda qayta yuboriladigan buyurtmalar (gateway 65 s chegarasi). */
-  private static readonly RETRY_BATCH_SIZE = 20;
+  /**
+   * Bir bosishda qayta yuboriladigan buyurtmalar. Gateway 65 s kutadi;
+   * hamkor odatda < 1 s javob beradi (Lidershop ~279 buyurtma — 6 bosish).
+   */
+  private static readonly RETRY_BATCH_SIZE = 50;
   /** Bir bosishda ko'rib chiqiladigan yiqilgan qatorlar yuqori chegarasi. */
   private static readonly RETRY_SCAN_LIMIT = 5000;
   private static readonly SUPERSEDED_NOTE =

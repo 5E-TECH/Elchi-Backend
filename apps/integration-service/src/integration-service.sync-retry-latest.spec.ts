@@ -4,7 +4,8 @@
  *
  * Prod holati: Alion 127 yiqilgan hodisa / 55 buyurtma, Inhayat 55 / 23;
  * 39 va 19 buyurtmada bir nechta hodisa (6 tagacha). Eski tugma butun tarixni
- * eng eskisidan boshlab, 20 tadan, har biriga BITTA urinish bilan yuborardi.
+ * eng eskisidan boshlab, 20 tadan, har biriga BITTA urinish bilan yuborardi
+ * (endi bir bosishda 50 ta buyurtma).
  * Bu spec qulflaydi:
  *   - buyurtmadan faqat eng yangi hodisa yuboriladi, qolganlari `superseded`;
  *   - yangiroq holat yetgan / navbatda bo'lsa — eskisi umuman yuborilmaydi;
@@ -283,10 +284,10 @@ describe('qayta urinish — buyurtmaning faqat oxirgi holati', () => {
     expect(svc.notifyAdminsAboutPermanentFailure).not.toHaveBeenCalled();
   });
 
-  it('⭐ bir bosishda 20 ta; eng uzoq tegilmaganlari birinchi — qolgani keyingi bosishda', async () => {
-    // 25 buyurtma; updatedAt teskari tartibda — eng yangi yaratilgani eng
+  it('⭐ bir bosishda 50 ta; eng uzoq tegilmaganlari birinchi — qolgani keyingi bosishda', async () => {
+    // 55 buyurtma; updatedAt teskari tartibda — eng yangi yaratilgani eng
     // uzoq tegilmagan.
-    const rows = Array.from({ length: 25 }, (_, i) =>
+    const rows = Array.from({ length: 55 }, (_, i) =>
       event({
         order_id: String(200 + i),
         external_order_id: `E${i}`,
@@ -297,9 +298,9 @@ describe('qayta urinish — buyurtmaning faqat oxirgi holati', () => {
 
     const first = await svc.retrySyncQueue(undefined, '2');
 
-    expect(first.data).toMatchObject({ retried: 20, remaining: 5 });
-    // Eng uzoq tegilmagan (E24..E5) yuborildi, eng yaqinda tegilgan 5 tasi kutadi.
-    expect(sentIds(svc)).toContain('/orders/E24/status');
+    expect(first.data).toMatchObject({ retried: 50, remaining: 5 });
+    // Eng uzoq tegilmagan (E54..E5) yuborildi, eng yaqinda tegilgan 5 tasi kutadi.
+    expect(sentIds(svc)).toContain('/orders/E54/status');
     expect(sentIds(svc)).not.toContain('/orders/E0/status');
 
     const second = await svc.retrySyncQueue(undefined, '2');
@@ -309,7 +310,7 @@ describe('qayta urinish — buyurtmaning faqat oxirgi holati', () => {
   });
 
   it('qayta yiqilgan qator oxiriga o`tadi — doimiy yiqiladiganlar navbatni to`smaydi', async () => {
-    const rows = Array.from({ length: 21 }, (_, i) =>
+    const rows = Array.from({ length: 51 }, (_, i) =>
       event({ order_id: String(300 + i), external_order_id: `F${i}` }),
     );
     const { svc } = makeService(rows);
@@ -328,7 +329,7 @@ describe('qayta urinish — buyurtmaning faqat oxirgi holati', () => {
       .map((r) => `/orders/${r.external_order_id}/status`)
       .filter((e) => !firstBatch.has(e));
     expect(missed).toHaveLength(1);
-    expect(sentIds(svc)).toHaveLength(20);
+    expect(sentIds(svc)).toHaveLength(50);
     expect(sentIds(svc)).toContain(missed[0]);
   });
 
