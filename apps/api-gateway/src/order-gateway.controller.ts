@@ -258,7 +258,12 @@ import {
   resolveOperatorMarketScope,
   type OperatorMarketScope,
 } from './auth/market-operator-market';
-import { isOrderQrLightView, sendOrderQrLight } from './order-qr-light-view';
+import {
+  isOrderQrLightView,
+  isRpcNotFoundError,
+  sendOrderQrLight,
+} from './order-qr-light-view';
+import { describeScanCodeShape } from './scan-code-shape';
 import { scanOrderSummary } from './order-scan-summary';
 import {
   ORDER_EXPORT_PAGE_SIZE,
@@ -8472,6 +8477,47 @@ export class OrderGatewayController {
     @Param('token') token: string,
     @Req() req?: { user: JwtUser },
     @Query('view') view?: string,
+  ) {
+    try {
+      return await this.lookupOrderByQrCode(token, req, view);
+    } catch (error) {
+      this.logQrLookupNotFound(error, token, req?.user, view);
+      throw error;
+    }
+  }
+
+  /**
+   * QR 404 DIAGNOSTIKASI (prod o'lchovi 2026-12-03: QR qidiruvining 43% i 404,
+   * logda token yashirilgan — nima skanerlangani noma'lum edi). Faqat
+   * «topilmadi» da: kodning SHAKLI (uzunlik, tur, registr — `scan-code-shape`),
+   * kodning o'zi YOZILMAYDI. Filial doirasi (403), timeout va boshqa xatolar —
+   * yozilmaydi. `user_id` — qurilma/operator sababini market/yorliq sababidan
+   * ajratish uchun.
+   */
+  private logQrLookupNotFound(
+    error: unknown,
+    token: string,
+    user: JwtUser | undefined,
+    view: string | undefined,
+  ): void {
+    if (!isRpcNotFoundError(error) && !(error instanceof NotFoundException)) {
+      return;
+    }
+    this.logger.warn({
+      msg: 'QR lookup not found',
+      event: 'qr_lookup_not_found',
+      scan_code: describeScanCodeShape(token),
+      view: isOrderQrLightView(view) ? 'light' : 'full',
+      roles: user?.roles ?? [],
+      user_id: user?.sub ?? null,
+    });
+  }
+
+  /** `GET /orders/qr-code/:token` tanasi (404 diagnostikasi — `findByQrCode`). */
+  private async lookupOrderByQrCode(
+    token: string,
+    req?: { user: JwtUser },
+    view?: string,
   ) {
     const light = isOrderQrLightView(view);
     // anKpzwxk (7): begona QR — filial doirasi (auth/order-qr-branch-scope).
