@@ -381,6 +381,26 @@ export class RmqService {
       return;
     }
 
+    /**
+     * ⚠️ JAVOB KUTILAYOTGAN SO'ROV (RPC, `replyTo` bor) QAYTA NAVBATGA QO'YILMAYDI
+     * (skan auditi 2026-11-28).
+     *
+     * So'ragan tomon xato javobini ALLAQACHON oldi (yoki timeout bilan voz
+     * kechdi). Qayta navbatga qo'yilgan xabar millisekundlar ichida yana
+     * bajarilardi — javobini hech kim kutmaydi, lekin yozuvi (masalan skan-qabul)
+     * orqada commit bo'lardi: operator xato ko'rardi, ikkinchi skan esa
+     * «allaqachon» olardi; sekin paytda bu yuklamani ham ikkilantirardi.
+     * Qayta urinishni chaqiruvchi o'zi qiladi (`rmqSend` / foydalanuvchi). Event
+     * (`emit`, `replyTo` yo'q) — avvalgidek bir marta qayta urinadi.
+     */
+    if (message?.properties?.replyTo) {
+      this.logger.warn(
+        `RPC request failed (caller already answered), not requeueing: ${(error as Error)?.message}`,
+      );
+      this.nack(context, { requeue: false });
+      return;
+    }
+
     this.logger.warn(
       `Transient error, requeueing for one retry: ${(error as Error)?.message}`,
     );

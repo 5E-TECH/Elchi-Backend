@@ -39,6 +39,18 @@ backfill yo'q. Hozir har operatorda bitta market — javoblar o'zgarmaydi.
 - ✏️ [gateway] `PUT /orders/:id/special-categories` — operatorning istalgan faol marketidagi buyurtma.
 - 🟢 Frontend: hozir o'zgarish shart emas. Ro'yxatlarda «Market» ustuni va filtri — FE bosqichida.
 
+### 2026-12-02 — Skan-qabul: muddat, «qabul qilinmoqda» va yengil QR qidiruvi
+
+Deploy: **order-service, api-gateway** (+ libs/common: barcha servislar — RPC xatosi navbatga qaytmaydi). Migratsiya yo'q.
+
+- ✏️ [order] `POST /orders/receive` — yangi javoblar:
+  - **409 `code: RECEIVE_IN_PROGRESS`** — shu buyurtmaning boshqa qabul so'rovi hali tugamagan (takroriy skan).
+  - **504 `code: RECEIVE_DEADLINE`** — qabul muddat ichida tugamadi, buyurtma YOZILMADI (qayta yuborish xavfsiz).
+  → **Frontendda:** 🔧 504/502/503/500/tarmoq va `RECEIVE_IN_PROGRESS` — yakuniy xato emas: holatni yengil qidiruv
+  bilan tekshiring (`received` — muvaffaqiyat), aks holda bir marta qayta yuboring (qabul idempotent).
+- 🟢 [order] `GET orders/qr-code/:token?view=light` — endi haqiqatan yengil (faqat nomlar, 1,5 s); maydonlar o'zgarmadi.
+- 🟢 [common] javob kutilayotgan RPC xatoda qayta navbatga qo'yilmaydi (ilgari bir marta qayta bajarilardi).
+
 ### 2026-12-02 — Dashboard summalari: market 3 ta, menejer 2 ta (8Bn5CEjh)
 
 Deploy: **order-service** + **branch-service** (+ api-gateway faqat swagger izohi). Migratsiya, env, qo'lda qadam yo'q.

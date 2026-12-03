@@ -122,3 +122,40 @@ describe('RmqService — navbat argumentlari bitta manbadan', () => {
     expect(args.deadLetterRoutingKey).toBe('order_queue_dlq');
   });
 });
+
+describe('RmqService.nackForError — RPC so‘rovi qayta navbatga qo‘yilmaydi (skan auditi 2026-11-28)', () => {
+  const service = new RmqService({
+    get: () => undefined,
+  } as unknown as ConstructorParameters<typeof RmqService>[0]);
+  const contextFor = (message: Record<string, unknown>) => {
+    const channel = { nack: jest.fn() };
+    return {
+      channel,
+      context: {
+        getChannelRef: () => channel,
+        getMessage: () => message,
+      } as never,
+    };
+  };
+
+  it('⭐ RPC (replyTo bor), birinchi xato — requeue YO‘Q (chaqiruvchi allaqachon xato oldi)', () => {
+    const { channel, context } = contextFor({
+      fields: { redelivered: false },
+      properties: { replyTo: 'amq.rabbitmq.reply-to', correlationId: 'c1' },
+    });
+    service.nackForError(
+      context,
+      new Error('timeout exceeded when trying to connect'),
+    );
+    expect(channel.nack).toHaveBeenCalledWith(expect.anything(), false, false);
+  });
+
+  it('event (replyTo yo‘q), birinchi vaqtinchalik xato — avvalgidek bir marta requeue', () => {
+    const { channel, context } = contextFor({
+      fields: { redelivered: false },
+      properties: {},
+    });
+    service.nackForError(context, new Error('transient'));
+    expect(channel.nack).toHaveBeenCalledWith(expect.anything(), false, true);
+  });
+});

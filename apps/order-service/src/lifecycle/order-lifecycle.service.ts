@@ -677,6 +677,15 @@ export class ExtraCostRequestClosedError extends RpcException {
  * (badRequest/notFound/findById/handleDbError/tracking renderers/
  * resolveBranchTrackingLabel) are duplicated (used by both halves).
  */
+/**
+ * Skan auditi 2026-11-28 — muddatli qabul (`order.receive`, gateway 8 s kutadi):
+ *   - takroriy so'rov birinchisini muddatdan shuncha oldin kutishni to'xtatadi (409);
+ *   - har RPC'ga kamida shuncha vaqt beriladi va muddatdan shuncha zaxira qoldiriladi.
+ */
+const RECEIVE_IN_PROGRESS_MARGIN_MS = 1_000;
+const RECEIVE_MIN_RPC_TIMEOUT_MS = 500;
+const RECEIVE_RPC_MARGIN_MS = 300;
+
 @Injectable()
 export class OrderLifecycleService {
   private readonly logger = new Logger(OrderLifecycleService.name);
@@ -1424,6 +1433,8 @@ export class OrderLifecycleService {
       id?: string;
       roles?: string[];
     } | null,
+    /** Skan auditi 2026-11-28: muddatli qabulda — qolgan vaqt, qayta yuborishsiz. */
+    rpcOptions?: { timeoutMs?: number; retries?: number },
   ): Promise<string | null> {
     const roles = new Set(
       (requester?.roles ?? []).map((role) =>
@@ -1455,7 +1466,7 @@ export class OrderLifecycleService {
         user_id: requesterId,
         requester: { id: requesterId, roles: requester?.roles ?? [] },
       },
-      { attachRequestId: false, retries: 1 },
+      { attachRequestId: false, retries: 1, ...rpcOptions },
     );
 
     const branchId = String(response?.data?.branch_id ?? '').trim();
@@ -1761,16 +1772,27 @@ export class OrderLifecycleService {
    * abadiy talab qilardi (E2E 30-09: 150 000 lik menejer sotuvi, 140 000
    * HQ'ga topshirib bo'lmadi).
    *
-   * Summa kuryer sotuvidagi kuryer kassasi kirimi bilan AYNI
-   * (`yig'ilgan − menejer ulushi`): qo'shimcha xarajat keyin alohida chiqim
-   * bo'lib filial kassasidan yechiladi. HQ menejeri (filial yo'q) va
-   * yig'ilgan pul ulushdan kam bo'lgan holat o'zgarmaydi — 0 qaytadi.
+   * Summa kuryer sotuvidagi kuryer kassasi oyog'i bilan AYNI va IMZOLI:
+   * `yig'ilgan − menejer ulushi`. Qo'shimcha xarajat keyin alohida chiqim
+   * bo'lib filial kassasidan yechiladi. HQ menejeri (filial yo'q) — 0.
+   *
+   * ⚠️ FpzBN1uK (2026-12-03). Yig'ilgan pul menejer ulushidan KAM bo'lsa
+   * (oldindan to'langan / 0 so'mlik / tarifdan arzon sotuv) ilgari 0
+   * qaytardi: filial kassasiga hech narsa yozilmasdi, daftar esa
+   * `branch_amount` = yig'ilgan − ulush (manfiy) ni yozardi. Natijada filial
+   * kassasi «Qabul qilinishi kerak» dan aynan `ulush − yig'ilgan` ga KO'P
+   * ko'rinardi (prod: 11-07 filial 9 +30 000, 12-03 «Qashqadaryo Ramzi»
+   * +120 000). Kuryer sotuvidagi `courierExpense` bilan bir xil: endi manfiy
+   * qiymat qaytadi va sotuv uni filial kassasidan CHIQIM qilib yozadi
+   * (menejer ulushining yetmagan qismi kassadan olinadi). Rollback snapshot
+   * (`branch_cashbox_amount`) orqali uni aynan teskari (kirim) qiladi.
    */
   private resolveManagerSaleBranchCash(params: {
     isManagerRequester: boolean;
     settlementBranchId: string | null;
     hasBranchCashbox: boolean;
-    courierIncome: number;
+    collectible: number;
+    managerShare: number;
   }): number {
     if (
       !params.isManagerRequester ||
@@ -1779,7 +1801,21 @@ export class OrderLifecycleService {
     ) {
       return 0;
     }
-    return Math.max(Number(params.courierIncome) || 0, 0);
+    return (
+      (Number(params.collectible) || 0) - (Number(params.managerShare) || 0)
+    );
+  }
+
+  /** FpzBN1uK — menejer ulushining kassadan olingan qismi uchun izoh. */
+  private managerShareShortfallComment(params: {
+    saleComment: string;
+    collectible: number;
+    managerShare: number;
+  }): string {
+    const note = `Menejer ulushi ${params.managerShare} so'm, yig'ilgan ${params.collectible} so'm — yetmagan ${
+      params.managerShare - params.collectible
+    } so'm filial kassasidan`;
+    return params.saleComment ? `${params.saleComment} · ${note}` : note;
   }
 
   private resolveSaleActorShare(
@@ -11334,6 +11370,12 @@ export class OrderLifecycleService {
      * allaqachon tekshirgan bo'ladi.
      */
     internal?: { scanVerified?: boolean },
+    /**
+     * Skan auditi 2026-11-28: gateway qabulni kutadigan muddat (epoch ms).
+     * Muddat o'tgach javobni hech kim kutmaydi — order-service yozmasdan
+     * to'xtaydi (aks holda operator 504 ko'rib, server keyin baribir yozardi).
+     */
+    deadline?: { deadlineAt?: number | null },
   ) {
     const uniqueOrderIds = Array.from(
       new Set((orderIds ?? []).filter(Boolean).map(String)),
@@ -11341,6 +11383,11 @@ export class OrderLifecycleService {
     if (!uniqueOrderIds.length) {
       this.badRequest('order_ids majburiy');
     }
+    const deadlineAt =
+      typeof deadline?.deadlineAt === 'number' &&
+      Number.isFinite(deadline.deadlineAt)
+        ? deadline.deadlineAt
+        : null;
 
     /**
      * ⚠️ BITTA BUYURTMA BIR VAQTDA IKKI MARTA QABUL QILINMAYDI (skan auditi
@@ -11369,7 +11416,33 @@ export class OrderLifecycleService {
         ),
       );
       if (!pending.length) break;
-      await Promise.allSettled(pending);
+      if (deadlineAt === null) {
+        await Promise.allSettled(pending);
+        continue;
+      }
+      /**
+       * Skan auditi 2026-11-28: kutish muddat bilan cheklanadi. Ilgari
+       * takroriy skan birinchisini cheksiz kutardi va o'zi ham gateway'ning
+       * 8 s chegarasidan o'tib 504 olardi (faqat 3-skan ishlardi). Endi
+       * muddat yetmasa darhol «qabul qilinmoqda» (409) — frontend holatni
+       * tekshirib natijani ko'rsatadi.
+       */
+      const budgetMs = deadlineAt - Date.now() - RECEIVE_IN_PROGRESS_MARGIN_MS;
+      const settled =
+        budgetMs > 0 &&
+        (await Promise.race([
+          Promise.allSettled(pending).then(() => true),
+          new Promise<boolean>((resolve) =>
+            setTimeout(() => resolve(false), budgetMs),
+          ),
+        ]));
+      if (!settled) {
+        throw new RpcException({
+          statusCode: 409,
+          code: 'RECEIVE_IN_PROGRESS',
+          message: 'Buyurtma qabul qilinmoqda — bir oz kutib qayta skanerlang',
+        });
+      }
     }
     // `run` birinchi `await` gacha sinxron ishlaydi, ro'yxatga olish esa
     // undan keyin darhol, oraliqda `await` yo'q — boshqa so'rov kirib
@@ -11379,6 +11452,7 @@ export class OrderLifecycleService {
       search,
       requester,
       internal,
+      deadlineAt,
     );
     const marker = run.then(
       () => undefined,
@@ -11399,9 +11473,45 @@ export class OrderLifecycleService {
     search: string | undefined,
     requester: { id?: string; roles?: string[] } | null | undefined,
     internal: { scanVerified?: boolean } | undefined,
+    deadlineAt: number | null = null,
   ) {
+    /**
+     * Skan auditi 2026-11-28 — muddatli qabul. Har RPC qolgan vaqt bilan
+     * cheklanadi va QAYTA YUBORILMAYDI (timeout'dagi qayta yuborish yangi
+     * nusxani navbatga qo'yib, sekin servisga yuklamani uch baravar
+     * oshirardi); muddat logistics yozuvidan OLDIN o'tsa — yozuvsiz 504.
+     * Logistics pochtaga qo'shgandan keyin esa tranzaksiya baribir yakunlanadi
+     * (aks holda pochta hisoblagichi oshib, buyurtma «yangi» qolardi).
+     */
+    const remainingMs = () =>
+      deadlineAt === null ? Number.POSITIVE_INFINITY : deadlineAt - Date.now();
+    const assertWithinDeadline = (marginMs = 0) => {
+      if (remainingMs() <= marginMs) {
+        throw new RpcException({
+          statusCode: 504,
+          code: 'RECEIVE_DEADLINE',
+          message:
+            'Qabul vaqti tugadi — buyurtma qabul qilinmadi, qayta skanerlang',
+        });
+      }
+    };
+    const rpcBudget = (baseMs: number) =>
+      deadlineAt === null
+        ? undefined
+        : {
+            timeoutMs: Math.max(
+              RECEIVE_MIN_RPC_TIMEOUT_MS,
+              Math.min(baseMs, remainingMs() - RECEIVE_RPC_MARGIN_MS),
+            ),
+            retries: 0,
+          };
+
     // 0. Filial doirasi — menejer/registrator faqat o'z filialida ishlaydi.
-    const scopeBranchId = await this.resolveReceiveBranchScope(requester);
+    assertWithinDeadline();
+    const scopeBranchId = await this.resolveReceiveBranchScope(
+      requester,
+      rpcBudget(RMQ_SERVICE_TIMEOUT),
+    );
 
     // 1. Fetch orders from own schema only (no cross-schema queries)
     let orders = await this.orderRepo.find({
@@ -11578,6 +11688,7 @@ export class OrderLifecycleService {
     const districtIds = [
       ...new Set(orders.map((o) => o.district_id).filter(Boolean) as string[]),
     ];
+    assertWithinDeadline();
     const districtsPromise = rmqSend<{
       data: Array<{
         id: string;
@@ -11590,6 +11701,7 @@ export class OrderLifecycleService {
       this.logisticsClient,
       { cmd: 'logistics.district.find_by_ids' },
       { ids: districtIds },
+      rpcBudget(RMQ_SERVICE_TIMEOUT),
     );
     // Mijoz so'rovi yiqilsa tuman va'dasi «ushlanmagan rad» bo'lib qolmasin.
     districtsPromise.catch(() => undefined);
@@ -11599,6 +11711,7 @@ export class OrderLifecycleService {
       this.identityClient,
       { cmd: 'identity.customer.find_by_ids' },
       { ids: customerIds },
+      rpcBudget(RMQ_SERVICE_TIMEOUT),
     );
     const customerMap = new Map(
       (customersRes?.data ?? []).map((c) => [String(c.id), c]),
@@ -11684,13 +11797,23 @@ export class OrderLifecycleService {
     }
 
     // 7. Delegate post creation/update to logistics-service via RMQ
+    /**
+     * ⚠️ `retries: 0` — pochta hisoblagichini oshiradi, IDEMPOTENT EMAS (skan
+     * auditi 2026-11-28). Sukut (2 qayta yuborish) har timeout'da buyurtmani
+     * pochtaga yana qo'shardi — `order_quantity`/`post_total_price` oshib
+     * ketardi (yonidagi ombor yo'li allaqachon `retries: 0`).
+     */
+    assertWithinDeadline(RECEIVE_RPC_MARGIN_MS);
     const postAssignments = await rmqSend<{
       data: Array<{ order_id: string; post_id: string }>;
     }>(
       this.logisticsClient,
       { cmd: 'logistics.post.receive_orders' },
       { orders: logisticsPayload },
-      { timeoutMs: RMQ_SERVICE_TIMEOUT },
+      rpcBudget(RMQ_SERVICE_TIMEOUT) ?? {
+        timeoutMs: RMQ_SERVICE_TIMEOUT,
+        retries: 0,
+      },
     );
 
     const assignmentMap = new Map(
@@ -11866,8 +11989,11 @@ export class OrderLifecycleService {
       (order) => !racedIds.has(String(order.id)),
     );
 
+    // Skan auditi 2026-11-28: jurnal yozuvlari javobni KUTDIRMAYDI (qabul
+    // commit bo'lgan; `log` xatoni o'zi yutadi) — har yozuv pool ulanishini
+    // kutib, o'z vaqtida commit bo'lgan qabulni ham 504 ga aylantirishi mumkin edi.
     for (const order of receivedOrders) {
-      await this.activityLog.log({
+      void this.activityLog.log({
         entity_type: 'Order',
         entity_id: String(order.id),
         action: ActivityAction.STATUS_CHANGE,
@@ -13454,7 +13580,8 @@ export class OrderLifecycleService {
       isManagerRequester: isManagerSale,
       settlementBranchId,
       hasBranchCashbox: Boolean(branchCashbox),
-      courierIncome,
+      collectible,
+      managerShare: courierShare,
     });
     const courierExpense = Math.max(courierShare - collectible, 0);
     const branchNet = collectible - courierShare - branchShare;
@@ -13650,7 +13777,9 @@ export class OrderLifecycleService {
        *
        * ISTISNO — menejer sotuvi: kuryer yo'q, naqd filialning o'zida
        * (`resolveManagerSaleBranchCash`). Qo'shimcha xarajatdan OLDIN
-       * yoziladi: filial kassasi manfiyga tushishi mumkin emas.
+       * yoziladi. FpzBN1uK: yig'ilgan pul menejer ulushidan kam bo'lsa —
+       * yetmagan qism filial kassasidan CHIQIM (kuryerdagi `courierExpense`
+       * kabi), aks holda kassa «Qabul qilinishi kerak» dan ko'p ko'rinadi.
        */
       if (managerBranchCash > 0 && settlementBranchId) {
         await pay({
@@ -13662,6 +13791,21 @@ export class OrderLifecycleService {
           source_id: String(order.id),
           created_by: String(requester.id),
           comment: saleComment,
+        });
+      } else if (managerBranchCash < 0 && settlementBranchId) {
+        await pay({
+          user_id: settlementBranchId,
+          cashbox_type: Cashbox_type.BRANCH,
+          amount: -managerBranchCash,
+          operation_type: Operation_type.EXPENSE,
+          source_type: Source_type.SELL,
+          source_id: String(order.id),
+          created_by: String(requester.id),
+          comment: this.managerShareShortfallComment({
+            saleComment,
+            collectible,
+            managerShare: courierShare,
+          }),
         });
       }
 
@@ -15351,7 +15495,8 @@ export class OrderLifecycleService {
       isManagerRequester,
       settlementBranchId,
       hasBranchCashbox: Boolean(branchCashbox),
-      courierIncome,
+      collectible,
+      managerShare: courierShare,
     });
     const courierExpense = Math.max(courierShare - collectible, 0);
     const branchNet = collectible - courierShare - branchShare;
@@ -15552,7 +15697,9 @@ export class OrderLifecycleService {
        *
        * ISTISNO — menejer sotuvi: kuryer yo'q, naqd filialning o'zida
        * (`resolveManagerSaleBranchCash`). Qo'shimcha xarajatdan OLDIN
-       * yoziladi: filial kassasi manfiyga tushishi mumkin emas.
+       * yoziladi. FpzBN1uK: yig'ilgan pul menejer ulushidan kam bo'lsa —
+       * yetmagan qism filial kassasidan CHIQIM (kuryerdagi `courierExpense`
+       * kabi), aks holda kassa «Qabul qilinishi kerak» dan ko'p ko'rinadi.
        */
       if (managerBranchCash > 0 && settlementBranchId) {
         await pay({
@@ -15564,6 +15711,21 @@ export class OrderLifecycleService {
           source_id: String(order.id),
           created_by: String(requester.id),
           comment: saleComment,
+        });
+      } else if (managerBranchCash < 0 && settlementBranchId) {
+        await pay({
+          user_id: settlementBranchId,
+          cashbox_type: Cashbox_type.BRANCH,
+          amount: -managerBranchCash,
+          operation_type: Operation_type.EXPENSE,
+          source_type: Source_type.SELL,
+          source_id: String(order.id),
+          created_by: String(requester.id),
+          comment: this.managerShareShortfallComment({
+            saleComment,
+            collectible,
+            managerShare: courierShare,
+          }),
         });
       }
 
