@@ -53,8 +53,11 @@ import {
   FilterSyncHistoryQueryDto,
   IntegrationHealthcheckRequestDto,
   QrSearchRequestDto,
+  RetrySyncManyRequestDto,
   RetrySyncRequestDto,
   StartSyncRequestDto,
+  StatusTestRequestDto,
+  SyncEventsQueryDto,
   UpdateIntegrationRequestDto,
 } from './dto/integration.swagger.dto';
 
@@ -182,7 +185,7 @@ export class IntegrationGatewayController {
   @ApiQuery({
     name: 'category',
     required: false,
-    enum: ['marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
+    enum: ['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
   })
   @ApiQuery({ name: 'market_id', required: false, type: String })
   @ApiQuery({
@@ -742,6 +745,69 @@ export class IntegrationGatewayController {
       .send(
         { cmd: 'integration.sync.retry' },
         { integration_id: id, queue_id: dto.queue_id },
+      )
+      .pipe(timeout(PROVIDER_RPC_TIMEOUT_MS));
+  }
+
+  /**
+   * SAYT «STATUS YUBORISH» TABI — hodisalar (filtr: delivered | failed |
+   * queued), har qatorga buyurtma xulosasi (mijoz, telefon) qo'shiladi.
+   */
+  @Get(':id/sync-events')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({ summary: 'Status sync events (queue) by integration id' })
+  async syncEvents(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Query() query: SyncEventsQueryDto,
+  ) {
+    const response = await firstValueFrom(
+      this.integrationClient
+        .send<ShipmentListResponse>(
+          { cmd: 'integration.sync.events' },
+          { integration_id: id, ...query },
+        )
+        .pipe(timeout(PROVIDER_RPC_TIMEOUT_MS)),
+    );
+    return this.attachOrderSummaries(response);
+  }
+
+  @Post(':id/retry-many')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({ summary: 'Retry selected failed status sync events' })
+  @ApiBody({ type: RetrySyncManyRequestDto })
+  retrySyncMany(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Body() dto: RetrySyncManyRequestDto,
+  ) {
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.sync.retry_many' },
+        { integration_id: id, queue_ids: dto.queue_ids },
+      )
+      .pipe(timeout(PROVIDER_RPC_TIMEOUT_MS));
+  }
+
+  /**
+   * «STATUS SINOVI» — saytga bitta haqiqiy status so'rovi (sukut
+   * «Kutilmoqda»), navbatsiz. Javobda nima yuborilgani va sayt nima
+   * qaytargani.
+   */
+  @Post(':id/status-test')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({ summary: 'Send one test status update to the site' })
+  @ApiBody({ type: StatusTestRequestDto })
+  statusTest(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Body() dto: StatusTestRequestDto,
+  ) {
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.sync.status_test' },
+        {
+          integration_id: id,
+          external_order_id: dto.external_order_id,
+          action: dto.action,
+        },
       )
       .pipe(timeout(PROVIDER_RPC_TIMEOUT_MS));
   }

@@ -35,6 +35,12 @@ export type IntegrationRole = 'carrier' | 'source' | 'payment' | 'mirror';
  * QANDAY SOZLASHNI belgilaydi.
  */
 export type IntegrationCategory =
+  /**
+   * Tashqi sayt (Alion, Inhayat, Lidershop): posilkadagi QR bo'yicha
+   * buyurtma saytdan olinadi, status saytga Beepost hujjati bo'yicha
+   * qaytadi. Integratsiyalar → «Saytlar» tabi (2026-12-03).
+   */
+  | 'site'
   | 'marketplace'
   | 'crm'
   | 'cargo'

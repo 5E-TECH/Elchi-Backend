@@ -13074,10 +13074,14 @@ export class OrderLifecycleService {
        * darvozasining KALITI — dublikat bo'lsa skanerlash BOSHQA
        * buyurtmaga tushib ketardi.
        */
-      const qrRaw = this.getFieldValue(
-        ext,
-        fieldMapping.qr_code_field ?? 'qr_code',
-      );
+      /**
+       * Xaritasiz sayt: `qr_code`, bo'lmasa Beepost hujjatidagi `qrCode`
+       * (Adosh formati) — Beepost'ga ulangan sayt o'zgarishsiz ishlasin.
+       */
+      const qrRaw = fieldMapping.qr_code_field
+        ? this.getFieldValue(ext, fieldMapping.qr_code_field)
+        : (this.getFieldValue(ext, 'qr_code') ??
+          this.getFieldValue(ext, 'qrCode'));
       const providedQr = qrRaw == null ? '' : String(qrRaw).trim();
       if (providedQr) {
         const clash = await this.orderRepo.findOne({

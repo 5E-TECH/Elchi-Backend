@@ -195,12 +195,14 @@ describe('tashqi status yuborish paytida xaritadan olinadi', () => {
     });
   });
 
-  it('xaritada yo`q status — avvalgidek ichki status nomi ketadi', async () => {
+  it('xaritada yo`q status — Beepost standart qiymati ketadi (ichki nom emas)', async () => {
     const { svc } = makeService({ status_mapping: {} });
 
     await svc.processQueueItem(queueRow());
 
-    expect(sent(svc).body.status).toBe('sold');
+    // Beepost `DEFAULT_STATUS_MAPPING`: sold → completed. Ilgari ichki
+    // `sold` ketardi — Courier API uni rad etadi.
+    expect(sent(svc).body.status).toBe('completed');
   });
 });
 

@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -10,6 +12,7 @@ import {
   IsString,
   MaxLength,
   IsUrl,
+  Max,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -60,10 +63,10 @@ export class CreateIntegrationRequestDto {
    */
   @ApiPropertyOptional({
     example: 'cargo',
-    enum: ['marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
+    enum: ['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
   })
   @IsOptional()
-  @IsIn(['marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'])
+  @IsIn(['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'])
   category?: string;
 
   /**
@@ -362,10 +365,10 @@ export class UpdateIntegrationRequestDto {
    */
   @ApiPropertyOptional({
     example: 'cargo',
-    enum: ['marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
+    enum: ['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
   })
   @IsOptional()
-  @IsIn(['marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'])
+  @IsIn(['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'])
   category?: string;
 
   /**
@@ -801,6 +804,51 @@ export class RetrySyncRequestDto {
   @IsOptional()
   @IsString()
   queue_id?: string;
+}
+
+export class RetrySyncManyRequestDto {
+  @ApiProperty({ example: ['12', '13'], type: [String] })
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  queue_ids!: string[];
+}
+
+export class SyncEventsQueryDto {
+  @ApiPropertyOptional({ enum: ['delivered', 'failed', 'queued'] })
+  @IsOptional()
+  @IsIn(['delivered', 'failed', 'queued'])
+  status?: string;
+
+  @ApiPropertyOptional({ example: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ example: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+export class StatusTestRequestDto {
+  @ApiProperty({ example: '104233', description: 'Saytdagi buyurtma ID' })
+  @IsString()
+  @MaxLength(100)
+  external_order_id!: string;
+
+  @ApiPropertyOptional({
+    enum: ['waiting', 'sold', 'canceled', 'rollback'],
+    description: 'Sukut: waiting («Kutilmoqda»)',
+  })
+  @IsOptional()
+  @IsIn(['waiting', 'sold', 'canceled', 'rollback'])
+  action?: string;
 }
 
 export class DispatchShipmentRequestDto {
