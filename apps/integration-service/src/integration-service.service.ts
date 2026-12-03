@@ -553,7 +553,7 @@ export class IntegrationServiceService {
     fallback: PartnerKind = DEFAULT_PARTNER_KIND,
   ): PartnerKind {
     if (raw === undefined || raw === null || raw === '') return fallback;
-    const kind = String(raw).trim();
+    const kind = toText(raw).trim();
     if (!isPartnerKind(kind)) {
       this.badRequest(`kind faqat: ${PARTNER_KINDS.join(' | ')}`);
     }

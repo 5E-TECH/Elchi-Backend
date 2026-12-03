@@ -27,9 +27,7 @@ export const PARTNER_MARKET_REF_SELLER_NAME_SQL = `
   $$
 `;
 
-export class PartnerMarketRefSellerName1716000000266
-  implements MigrationInterface
-{
+export class PartnerMarketRefSellerName1716000000266 implements MigrationInterface {
   name = 'PartnerMarketRefSellerName1716000000266';
 
   public async up(queryRunner: QueryRunner): Promise<void> {

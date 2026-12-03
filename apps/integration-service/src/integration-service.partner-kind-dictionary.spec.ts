@@ -15,7 +15,8 @@ type Row = Record<string, any>;
 
 const aesKey = createHash('sha256').update('x'.repeat(40)).digest();
 
-function baseSvc(): IntegrationServiceService & Record<string, any> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- prototip soxtasi
+function baseSvc(): any {
   const svc: any = Object.create(IntegrationServiceService.prototype);
   svc.primaryKey = aesKey;
   svc.previousKey = null;
@@ -114,9 +115,9 @@ describe('hamkor turi — create / update / list', () => {
     expect(res.data.kind).toBe('marketplace');
     expect(partner.kind).toBe('marketplace');
 
-    expect(
-      await rpcError(svc.updatePartner('3', { kind: 'courier' })),
-    ).toEqual(expect.objectContaining({ statusCode: 400 }));
+    expect(await rpcError(svc.updatePartner('3', { kind: 'courier' }))).toEqual(
+      expect.objectContaining({ statusCode: 400 }),
+    );
   });
 });
 
@@ -422,7 +423,11 @@ describe('«Hisob-kitob» — getPartnerBalance', () => {
       balances: { '500': 3_400_000.5, '501': -200_000 },
       payments: [
         {
-          payload: { market_id: '500', paid_at: 1_789_203_601_000, amount: 1_250_000 },
+          payload: {
+            market_id: '500',
+            paid_at: 1_789_203_601_000,
+            amount: 1_250_000,
+          },
           createdAt: new Date(),
         },
         {
@@ -618,12 +623,23 @@ describe('sotuvchilar — market_status va «Yangi market yaratish»', () => {
       name: 'X',
       phone: '+998903001212',
     };
-    const active = linkSvc({ id: '1', isDeleted: false, elchi_market_id: '500' });
+    const active = linkSvc({
+      id: '1',
+      isDeleted: false,
+      elchi_market_id: '500',
+    });
     expect(await rpcError(active.svc.linkPartnerMarket(dto))).toEqual(
-      expect.objectContaining({ statusCode: 409, code: 'PARTNER_SELLER_TAKEN' }),
+      expect.objectContaining({
+        statusCode: 409,
+        code: 'PARTNER_SELLER_TAKEN',
+      }),
     );
 
-    const detached = linkSvc({ id: '1', isDeleted: true, elchi_market_id: '500' });
+    const detached = linkSvc({
+      id: '1',
+      isDeleted: true,
+      elchi_market_id: '500',
+    });
     expect(await rpcError(detached.svc.linkPartnerMarket(dto))).toEqual(
       expect.objectContaining({
         statusCode: 409,
@@ -651,7 +667,7 @@ describe('sotuvchilar — market_status va «Yangi market yaratish»', () => {
       { mode: 'merge' },
     ]) {
       expect(
-        await rpcError(svc.linkPartnerMarket({ ...base, ...over } as never)),
+        await rpcError(svc.linkPartnerMarket({ ...base, ...over })),
       ).toEqual(expect.objectContaining({ statusCode: 400 }));
     }
     expect(svc.identityClient.send).not.toHaveBeenCalled();

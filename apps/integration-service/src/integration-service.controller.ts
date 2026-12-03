@@ -80,9 +80,7 @@ export class IntegrationServiceController {
     @Ctx() context: RmqContext,
   ) {
     return this.executeAndAck(context, () =>
-      this.integrationService.getPartnerBalance(
-        String(data?.partner_id ?? ''),
-      ),
+      this.integrationService.getPartnerBalance(String(data?.partner_id ?? '')),
     );
   }
 

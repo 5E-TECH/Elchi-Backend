@@ -50,9 +50,8 @@ export const PARTNER_STATUS_MAP_CODES: readonly Order_status[] = Object.freeze([
 /** Admin ekrani uchun: kod, slug (`on_the_road`) va o'zbekcha ma'no. */
 export const PARTNER_STATUS_MAP_CATALOG: readonly StatusCatalogEntry[] =
   Object.freeze(
-    PARTNER_STATUS_MAP_CODES.map(
-      (code) =>
-        CANONICAL_SHIPMENT_STATUSES.find((entry) => entry.code === code)!,
+    PARTNER_STATUS_MAP_CODES.map((code) =>
+      CANONICAL_SHIPMENT_STATUSES.find((entry) => entry.code === code)!,
     ),
   );
 
@@ -74,8 +73,7 @@ const KEY_LOOKUP: ReadonlyMap<string, string> = new Map(
 );
 
 export type PartnerStatusMapResult =
-  | { ok: true; map: PartnerStatusMap | null }
-  | { ok: false; message: string };
+  { ok: true; map: PartnerStatusMap | null } | { ok: false; message: string };
 
 /**
  * Admin yuborgan lug'atni tekshiradi va saqlanadigan shaklga keltiradi.
@@ -95,7 +93,7 @@ export function normalizePartnerStatusMap(
   if (typeof input !== 'object' || Array.isArray(input)) {
     return {
       ok: false,
-      message: "status_map obyekt bo'lishi kerak: { \"<status>\": \"<qiymat>\" }",
+      message: 'status_map obyekt bo\'lishi kerak: { "<status>": "<qiymat>" }',
     };
   }
   const out: PartnerStatusMap = {};
