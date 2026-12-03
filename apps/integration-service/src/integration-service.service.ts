@@ -7837,7 +7837,10 @@ export class IntegrationServiceService {
         })
       : [];
     const latestByOrder = new Map<string, SyncQueue>();
-    for (const row of [...related].sort(IntegrationServiceService.byCreation)) {
+    const ordered = [...related].sort((a, b) =>
+      IntegrationServiceService.byCreation(a, b),
+    );
+    for (const row of ordered) {
       const key = orderKey(row);
       if (key) latestByOrder.set(key, row);
     }
