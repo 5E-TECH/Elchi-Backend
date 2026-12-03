@@ -23,6 +23,25 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-03 — «Rad etilgan → Tezkor qabul»: bekor buyurtmani HQ skaner bilan qabul qiladi (CY4FfGex)
+
+Deploy: **api-gateway** + **logistics-service** + **order-service** (birga). Migratsiya, env, backfill yo'q.
+Pulga tegilmaydi.
+
+- 🆕 [gateway] `POST /post/cancel/hq-receive` `{ qr_token }` yoki qo'lda `{ order_id }` («EL-100081» → `81`).
+  Rollar: superadmin, admin, HQ filialidagi menejer/registrator (boshqa filial — 403 `hq_scan_receive_hq_only`).
+  - «Bekor · filialda» (pochtasiz, istalgan viloyat) — HQ darhol qabul qiladi: holat `cancelled` qoladi, holder → HQ,
+    tarixda `cancelled_hq_scan_received` («HQ … filialidan skaner bilan qabul qildi»).
+  - HQ ga ketayotgan bekor pochtadagi («Bekor · yo'lda») — `POST /post/cancel/receive/:id` bilan aynan bir xil
+    (pochta soni kamayadi, oxirgisida pochta yopiladi).
+  - 200: `data.result` = `received` | `already_received` (ikkinchi skan, xato emas), `source` (`branch` | `post` | null),
+    `from_branch` ({id, name} | null), `post_id`, `post_closed`, `remaining_count`, `order` (yengil ko'rinish, ixtiyoriy).
+  - Rad (hech narsa o'zgarmaydi): `data.reason` — 400 `order_not_cancelled`, `cancelled_with_courier`,
+    `cancelled_before_pickup`, `cancelled_in_transit_to_branch`, `order_handed_to_market`, `order_closed`;
+    409 `cancelled_post_missing` / `hq_cancelled_receive_conflict` / `canceled_post_conflict` (qayta skanerlang); 404.
+- 🔧 Frontend: «Pochta → Rad etilgan» ichida HQ uchun ikkinchi ichki tab «Tezkor qabul» (skaner + qo'lda raqam,
+  natijalar ro'yxati, dialog yopilmaydi).
+
 ### 2026-12-02 — Bitta operator — bir nechta market, 3b-1: ro'yxatlar hamma faol marketlar bo'yicha (ega D5)
 
 Deploy: **order-service** + **search-service** + **catalog-service** + **api-gateway** (birga). Migratsiya, env,

@@ -1042,6 +1042,47 @@ describe('VkKDSNNn — markaziy ombor (OrderWarehouseService)', () => {
       }
     });
 
+    it('⭐ CY4FfGex «Tezkor qabul»: filialdagi bekor posilka HQ`ga skan bilan keldi (CANCELLED → CANCELLED) → Markaziy omborga return; belgisiz yoki HQ`da turgani — yo`q', async () => {
+      const arrived = (hqCancelledReceive?: boolean) => ({
+        order: hqOrder({ status: Order_status.CANCELLED }),
+        oldStatus: Order_status.CANCELLED,
+        previousHolderType: OrderHolderType.BRANCH,
+        previousHolderBranchId: '12',
+        requester: MANAGER,
+        ...(hqCancelledReceive === undefined ? {} : { hqCancelledReceive }),
+      });
+
+      const withMarker = make({}, hqLookup());
+      await withMarker.service.onOrderWritten(
+        arrived(true),
+        withMarker.manager,
+      );
+      expect(outboxPatterns(withMarker.outbox)).toEqual([WAREHOUSE_RPC.RETURN]);
+      expect(withMarker.updateOrder).toHaveBeenCalledWith(
+        { id: '900' },
+        expect.objectContaining({ status: Order_status.RETURNED_TO_MARKET }),
+      );
+
+      // Belgisiz (masalan tuman ko'chishi) — bugungidek, hech narsa.
+      for (const flag of [undefined, false]) {
+        const plain = make({}, hqLookup());
+        await plain.service.onOrderWritten(arrived(flag), plain.manager);
+        expect(plain.outbox.enqueue).not.toHaveBeenCalled();
+      }
+
+      // Belgi bor, lekin buyurtma allaqachon HQ`da edi (o'tish yo'q) — hech narsa.
+      const already = make({}, hqLookup());
+      await already.service.onOrderWritten(
+        {
+          ...arrived(true),
+          previousHolderType: OrderHolderType.HQ,
+          previousHolderBranchId: null,
+        },
+        already.manager,
+      );
+      expect(already.outbox.enqueue).not.toHaveBeenCalled();
+    });
+
     it('viloyat ombori buyurtmasi HQ id ma`lum bo`lsa ham bugungidek (izoh/tur REGIONAL)', async () => {
       const { service, outbox, manager, custody } = make({}, hqLookup());
       await service.onOrderWritten(

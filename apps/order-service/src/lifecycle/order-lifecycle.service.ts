@@ -530,6 +530,19 @@ export const POST_BRANCH_REASSIGNED_TRACKING_ACTION = 'post_branch_reassigned';
 export const CANCELLED_POST_RETURNED_TRACKING_ACTION =
   'cancelled_post_returned';
 /**
+ * CY4FfGex — Tracking: HQ «Rad etilgan → Tezkor qabul»da filialdagi
+ * (pochtasiz) bekor buyurtmani skaner bilan qabul qildi (holat o'zgarmaydi —
+ * `cancelled`, holder → HQ).
+ */
+export const HQ_CANCELLED_SCAN_RECEIVED_TRACKING_ACTION =
+  'cancelled_hq_scan_received';
+/**
+ * CY4FfGex — `hq_cancelled_receive` qulf ostida mos kelmadi: buyurtma shu
+ * orada qabul qilingan, pochtaga solingan yoki holati o'zgargan.
+ */
+export const HQ_CANCELLED_RECEIVE_CONFLICT_REASON =
+  'hq_cancelled_receive_conflict';
+/**
  * Tracking: kuryer yangi pochtadagi buyurtma kelmaganini bildirdi — qaytarish
  * so'rovi («Bu buyurtma kelmagan»; holat o'zgarmaydi — `on the road`).
  */
@@ -16269,6 +16282,34 @@ export class OrderLifecycleService {
   }
 
   /**
+   * CY4FfGex «Tezkor qabul»: logistics buyurtmani qulfsiz o'qib «Bekor ·
+   * filialda» deb topgan. Yoziladi faqat hali o'sha holatda bo'lsa: bekor,
+   * qaytish pochtasida emas, holder — aynan o'sha filial. Aks holda 409 —
+   * shu orada filial pochtaga solgan, boshqa xodim qabul qilgan yoki
+   * marketga topshirilgan buyurtma HQ ga qayta yozilmaydi.
+   */
+  private assertHqCancelledReceivable(
+    order: Order,
+    marker?: { from_branch_id?: string | null } | null,
+  ): void {
+    if (!marker) return;
+    const expectedBranchId = String(marker.from_branch_id ?? '').trim();
+    if (
+      !expectedBranchId ||
+      order.status !== Order_status.CANCELLED ||
+      String(order.canceled_post_id ?? '').trim() !== '' ||
+      order.holder_type !== OrderHolderType.BRANCH ||
+      String(order.holder_branch_id ?? '').trim() !== expectedBranchId
+    ) {
+      throw new RpcException({
+        statusCode: 409,
+        message: `Buyurtma #${order.id} holati o'zgardi (qabul qilingan yoki pochtaga solingan bo'lishi mumkin) — qayta skanerlang`,
+        reason: HQ_CANCELLED_RECEIVE_CONFLICT_REASON,
+      });
+    }
+  }
+
+  /**
    * Kuryer «Bu buyurtma kelmagan» (logistics `requestCourierOrderReturn`):
    * buyurtma hali shu pochtada yo'lda va so'rovsiz bo'lsagina belgilanadi —
    * shu orada qabul qilingan (WAITING) posilka qaytarish ro'yxatiga tushmasin
@@ -16488,6 +16529,15 @@ export class OrderLifecycleService {
        */
       canceled_post_guard?: { post_id?: string | null } | null;
       /**
+       * CY4FfGex «Rad etilgan → Tezkor qabul» (logistics
+       * `hqScanReceiveCanceledOrder`): pochtasiz «Bekor · filialda» buyurtmani
+       * HQ qabul qiladi. Holat o'zgarmaydi (`cancelled`) — buyurtma qulf
+       * ostida hali shu filialda bekor turgan bo'lsin (aks holda 409
+       * `hq_cancelled_receive_conflict`); tarixdagi «HQ … filialidan skaner
+       * bilan qabul qildi» qatori va Markaziy ombor qaytishi shundan.
+       */
+      hq_cancelled_receive?: { from_branch_id?: string | null } | null;
+      /**
        * HQ «Filialga qaytarish»: holat o'zgarmaydi (`cancelled (sent)`),
        * shuning uchun tarixdagi «HQ filialga qaytardi» qatori shundan.
        */
@@ -16556,6 +16606,7 @@ export class OrderLifecycleService {
     const order = await this.findById(id);
     this.assertPostBranchReassignable(order, requester?.post_branch_reassign);
     this.assertCanceledPostUnchanged(order, requester?.canceled_post_guard);
+    this.assertHqCancelledReceivable(order, requester?.hq_cancelled_receive);
     // «Bu buyurtma kelmagan» — kuryer yoki filial menejeri; tekshiruv bir xil.
     const notArrivedRequest =
       requester?.courier_return_request ??
@@ -16813,6 +16864,16 @@ export class OrderLifecycleService {
           )
         : null;
 
+    // CY4FfGex «Tezkor qabul»: manba filial nomi YOZUVDAN OLDIN (tizim
+    // nomidan — HQ registratori boshqa filialni o'qiy olmaydi).
+    const hqCancelledReceive = requester?.hq_cancelled_receive ?? null;
+    const hqCancelledReceiveSourceLabel = hqCancelledReceive
+      ? await this.resolveBranchTrackingLabel(
+          hqCancelledReceive.from_branch_id,
+          null,
+        )
+      : null;
+
     const writeOrderChanges = async (manager: EntityManager): Promise<void> => {
       const orderRepo = manager.getRepository(Order);
       const trackingRepo = manager.getRepository(OrderTracking);
@@ -16832,6 +16893,19 @@ export class OrderLifecycleService {
           locked,
           requester?.canceled_post_guard,
         );
+      }
+      if (hqCancelledReceive) {
+        // «Tezkor qabul»: ikki skan (yoki skan va filialning pochta
+        // jo'natishi) bir vaqtda — ikkinchisi birinchining commit'ini kutadi
+        // va 409 oladi.
+        const locked = await orderRepo.findOne({
+          where: { id: String(order.id) },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked) {
+          this.notFound(`Buyurtma #${order.id} topilmadi`);
+        }
+        this.assertHqCancelledReceivable(locked, hqCancelledReceive);
       }
       if (String(notArrivedRequest?.post_id ?? '').trim()) {
         // Kuryer / filial «kelmagan»: shu orada qabul (skan yoki filial
@@ -16983,6 +17057,56 @@ export class OrderLifecycleService {
                   received_by: requester?.id ? String(requester.id) : null,
                 }
               : statusTrackingExtras?.metadata,
+            note: requester?.note ?? null,
+          },
+          trackingRepo,
+        );
+      }
+
+      // CY4FfGex «Tezkor qabul»: holat bir xil (`cancelled`), shuning uchun
+      // yuqoridagi status tracking'i yozilmaydi — tarixda «HQ … filialidan
+      // skaner bilan qabul qildi» qatori shu yerda (holder HQ ga o'tganda).
+      if (
+        hqCancelledReceive &&
+        oldStatus === Order_status.CANCELLED &&
+        order.status === Order_status.CANCELLED &&
+        order.holder_type === OrderHolderType.HQ &&
+        previousHolderType !== OrderHolderType.HQ
+      ) {
+        const sourceBranchId =
+          String(hqCancelledReceive.from_branch_id ?? '').trim() || null;
+        const sourceLabel =
+          hqCancelledReceiveSourceLabel ??
+          (sourceBranchId ? `branch ID: ${sourceBranchId}` : null);
+        await this.custody.createTrackingEvent(
+          {
+            order_id: order.id,
+            from_status: oldStatus,
+            to_status: order.status,
+            changed_by: String(requester?.id ?? 'system'),
+            changed_by_role: requester?.id
+              ? this.custody.toTrackingRole(requester.roles)
+              : 'system',
+            action: HQ_CANCELLED_SCAN_RECEIVED_TRACKING_ACTION,
+            description: sourceLabel
+              ? `HQ bekor qilingan buyurtmani ${sourceLabel} filialidan skaner bilan qabul qildi`
+              : 'HQ bekor qilingan buyurtmani filialdan skaner bilan qabul qildi',
+            old_value: {
+              holder_type: previousHolderType ?? null,
+              holder_branch_id: previousHolderBranchId ?? null,
+            },
+            new_value: {
+              holder_type: order.holder_type,
+              holder_branch_id: order.holder_branch_id ?? null,
+            },
+            metadata: {
+              source_type: 'BRANCH',
+              source_branch_id: sourceBranchId,
+              source_branch: hqCancelledReceiveSourceLabel,
+              received_by_hq: true,
+              received_by: requester?.id ? String(requester.id) : null,
+              via: 'hq_scan',
+            },
             note: requester?.note ?? null,
           },
           trackingRepo,
@@ -17230,6 +17354,9 @@ export class OrderLifecycleService {
           previousHolderType,
           previousHolderBranchId,
           requester,
+          // CY4FfGex: «Tezkor qabul» — bekor posilka HQ ga keldi (holat
+          // o'zgarmasdan); Markaziy ombor buyurtmasi omborga qaytadi.
+          hqCancelledReceive: Boolean(hqCancelledReceive),
         },
         manager,
       );

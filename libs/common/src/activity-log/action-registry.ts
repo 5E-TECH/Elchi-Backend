@@ -572,6 +572,15 @@ export const ACTIVITY_ACTION_REGISTRY: Readonly<
     'check',
     'blue',
   ),
+  // CY4FfGex (2026-12-03) — «Rad etilgan → Tezkor qabul»: filialda turgan
+  // pochtasiz bekor buyurtma HQ ga skaner bilan qabul qilindi (pochtadagisi —
+  // `canceled_post_partial_receive`).
+  'logistics.canceled_order_hq_scan_receive': entry(
+    'Bekor buyurtma filialdan HQ ga skaner bilan qabul qilindi',
+    'logistics',
+    'check',
+    'blue',
+  ),
   // Kuryer (metadata.source `courier_not_arrived`) yoki filial menejeri
   // (`branch_not_arrived`, HQ → filial o'tkazma pochtasi).
   'logistics.return_request': entry(
