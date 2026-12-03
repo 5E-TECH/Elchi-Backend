@@ -191,6 +191,11 @@ import {
 } from './payment-correction/payment-correction.rules';
 import { attachHistoryRoutes } from './history-route/history-route';
 import {
+  computeRestatedBalances,
+  loadRestatementFixes,
+  withRestatedBalance,
+} from './history-route/restated-balance';
+import {
   markPassThrough,
   passThroughFilter,
   passThroughPartners,
@@ -848,6 +853,27 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
    * (2026-11-26) O'tkazma izi qatorlari → juft id si. Faqat ko'rsatish va
    * jamilar uchun: xato bo'lsa (fail-open) — bo'sh, tarix baribir qaytadi.
    */
+  /**
+   * J2LZT8tG — kechikkan tuzatish (mig 259) ta'sir qilgan qatorlar: `id → qayta hisoblangan qoldiq` (faqat
+   * ko'rsatish, `restated-balance.ts`). Fail-open: xato — bo'sh.
+   */
+  private async restatedOf(
+    rows: readonly CashboxHistory[],
+  ): Promise<Map<string, number>> {
+    try {
+      const fixes = await loadRestatementFixes(
+        this.dataSource.manager,
+        rows.map((row) => String(row.cashbox_id ?? '')),
+      );
+      return computeRestatedBalances(rows, fixes);
+    } catch (error) {
+      this.logger.warn(
+        `qayta hisoblangan qoldiq aniqlanmadi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return new Map();
+    }
+  }
+
   private async passThroughOf(
     rows: readonly CashboxHistory[],
   ): Promise<Map<string, string>> {
@@ -3284,7 +3310,10 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
             },
           }),
         ]);
-      const passThrough = await this.passThroughOf(items);
+      const [passThrough, restated] = await Promise.all([
+        this.passThroughOf(items),
+        this.restatedOf(items),
+      ]);
       const partnerRows = collapse
         ? await this.passThroughPartnerRows(items, passThrough)
         : new Map<string, Record<string, unknown>>();
@@ -3316,7 +3345,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
 
       return this.successRes(
         {
-          items: enrichedItems,
+          items: withRestatedBalance(enrichedItems, restated),
           // operation_type majburiy (income | expense) — all = income + expense
           // + o'tkazma izi juftlari (har juft «Barchasi» da bitta qator).
           counts: {
@@ -3381,7 +3410,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       // (mUhkJHmi) `correctableBlock` faqat xom `history` ni o'qiydi va xatoni
       // o'zi `null` ga aylantiradi — enrichment bilan PARALLEL: nom
       // so'rovlari (≤ 1500 ms) zanjir oxiriga qo'shilmaydi.
-      const [[enrichedHistory], correctable, parties, passThrough] =
+      const [[enrichedHistory], correctable, parties, passThrough, restated] =
         await Promise.all([
           this.enrichHistoryWithUsers([history]).then((rows) =>
             this.withCorrections(
@@ -3395,11 +3424,16 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           this.historyDetailParties(history),
           // (2026-11-26) O'tkazma izi — tafsilotda belgi va juft qator.
           this.passThroughOf([history]),
+          // J2LZT8tG — kechikkan tuzatishdan keyingi qayta hisoblangan qoldiq.
+          this.restatedOf([history]),
         ]);
 
       return this.successRes(
         {
-          ...markPassThrough([enrichedHistory], passThrough)[0],
+          ...withRestatedBalance(
+            markPassThrough([enrichedHistory], passThrough),
+            restated,
+          )[0],
           ...parties,
           order,
           ...(options.include_correctable ? { correctable } : {}),
