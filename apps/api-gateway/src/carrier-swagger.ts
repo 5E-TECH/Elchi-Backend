@@ -33,6 +33,9 @@ export const CARRIER_BEARER_SCHEME = 'carrier-bearer';
 export const CARRIER_ROOT_ALIAS_PATHS: readonly string[] = [
   '/auth/token',
   '/qrorder/find',
+  '/orderstatus/update',
+  '/payment/update',
+  '/debt/update',
 ];
 /** Kirishsiz yo'llar — token shu yerda olinadi (Swagger'da qulf ko'rsatilmaydi). */
 const CARRIER_AUTH_TOKEN_PATHS: readonly string[] = [
@@ -139,7 +142,11 @@ Tizimingiz Olcha API bilan ishlasa (\`POST /auth/token\` → JWT, \`POST /qrorde
 |---|---|
 | \`POST /auth/token\` | \`POST /carrier/auth/token\` |
 | \`POST /qrorder/find\` | \`POST /carrier/qrorder/find\` |
+| \`POST /orderstatus/update\` | \`POST /carrier/orderstatus/update\` |
+| \`POST /payment/update\` | \`POST /carrier/payment/update\` |
+| \`POST /debt/update\` | \`POST /carrier/debt/update\` |
 
+- \`orderstatus/update\` \`{"order_id":12345,"status":12}\` — natija (Courier API): \`12\` — yetkazdi, \`7\` — qaytardi, \`1\` — yetkazilmoqda. **Majburiy**: busiz posilka sizda «yetkazilmoqda» bo'lib qoladi. \`payment/update\` va \`debt/update\` — faqat ma'lumot, pulga ta'sir qilmaydi.
 - \`auth/token\` \`{"username":"<akkaunt ID>","password":"elc_..."}\` → \`{access_token, token_type: "Bearer", expires_in: 3600}\`.
 - \`qrorder/find\` \`{"qr_code":"..."}\` (\`Authorization: Bearer <access_token>\`) → \`{success, msg, data}\`; posilka shu chaqiruvda sizga qabul qilinadi. Xato: \`{success: false, msg, status: 400|404}\`.
 

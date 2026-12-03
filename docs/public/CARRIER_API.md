@@ -504,7 +504,7 @@ emas, "boshqa" deb qabul qilsin.
 
 ---
 
-## 10. Olcha uslubi: `auth/token` va `qrorder/find`
+## 10. Olcha uslubi / Courier API: `auth/token`, `qrorder/find`, `orderstatus/update`
 
 Tizimingiz [Olcha API](https://api.olchamarket.uz/swagger) bilan ishlasa
 (`POST /auth/token` → JWT, so'ng `POST /qrorder/find`), Elchi bilan **o'sha
@@ -516,16 +516,24 @@ yoki domen/carrier — ikkalasi ishlaydi:
 | Baza manzili | `https://api.olchamarket.uz` | `https://api.elchipochta.uz` | `https://api.elchipochta.uz/carrier` |
 | Token | `POST /auth/token` | `POST /auth/token` | `POST /carrier/auth/token` |
 | QR bo'yicha buyurtma | `POST /qrorder/find` | `POST /qrorder/find` | `POST /carrier/qrorder/find` |
+| Natija (sotildi / qaytardi) | `POST /orderstatus/update` | `POST /orderstatus/update` | `POST /carrier/orderstatus/update` |
+| Pul topshirildi (ma'lumot) | `POST /payment/update` | `POST /payment/update` | `POST /carrier/payment/update` |
+| Umumiy qarz (ma'lumot) | `POST /debt/update` | `POST /debt/update` | `POST /carrier/debt/update` |
 
 Test muhitida domen — `https://test-api.elchipochta.uz` (§1).
 
 Ikki manzil **bitta endpoint**: so'rov, javob, xato shakli va limitlar bir
 xil; token birida olinib, ikkinchisida ishlatilishi mumkin. Akkaunt limiti
-(daqiqada 120) ikkala manzil uchun **umumiy**. Prefikssiz faqat shu ikki
-endpoint ochiq — Elchi'ning qolgan yo'llari faqat `/carrier/` ostida.
+(daqiqada 120) ikkala manzil uchun **umumiy**. Prefikssiz faqat jadvaldagi
+yo'llar ochiq — Elchi'ning qolgan yo'llari faqat `/carrier/` ostida.
 
-Natijani yuborish, qaytarish, ro'yxat va kassa uchun Olcha'da endpoint yo'q —
-ular Elchi'ning §5 dagi yo'llari bilan (o'sha Bearer token bilan ham ishlaydi).
+> ⚠️ **Natijani yuborish majburiy.** Tizimingiz faqat token va QR'ni ishlatsa,
+> posilka sizda «yetkazilmoqda» bo'lib qotib qoladi: Elchi u sotilgani yoki
+> qaytarilganini bilmaydi va pul hisoblanmaydi. Saytlarga natijani qanday
+> yuborsangiz (`POST /orderstatus/update`), Elchi'ga ham shunday yuboring (§10.3).
+
+Qaytarish, ro'yxat, kassa va qisman sotish — Elchi'ning §5 dagi yo'llari bilan
+(o'sha Bearer token bilan ham ishlaydi).
 
 ### 10.1 Token olish
 
@@ -629,3 +637,53 @@ Xatolar — Olcha'dagidek:
 
 Elchi qo'shimchasi: xato tanasida (bo'lsa) `error_code` — mashina kodi
 (§3; Olcha'ning `code` maydoni doim `0`) va `trace_id`.
+
+
+### 10.3 Natijani yuborish (Courier API)
+
+`POST /orderstatus/update` (yoki `POST /carrier/orderstatus/update`), sarlavha
+`Authorization: Bearer <access_token>` (yoki `X-Api-Key`). Saytlar bilan
+ishlaydigan Courier API bilan bir xil:
+
+| Maydon | Turi | Majburiy | Izoh |
+|---|---|---|---|
+| `order_id` | son | ✅ | `qrorder/find` javobidagi `id` |
+| `status` | son yoki satr | ✅ | `12` — kuryer yetkazdi (sotildi), `7` — kuryer qaytardi (bekor), `1` — yetkazilmoqda (holat o'zgarmaydi). So'z qiymatlar ham: `completed`, `cancelled`, `pending` |
+
+```bash
+curl -X POST "$BASE_URL/orderstatus/update" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"order_id":12345,"status":12}'
+```
+
+Javob (`200`):
+
+```json
+{
+  "success": true,
+  "msg": "Ma'lumot qabul qilindi. Buyurtma holati muvaffaqiyatli o'zgartirildi.",
+  "data": {
+    "order_id": 12345,
+    "old_status": 1,
+    "new_status": 12,
+    "old_status_name": "Yetkazilmoqda",
+    "new_status_name": "Kuryer yetkazdi"
+  }
+}
+```
+
+- **Takror xavfsiz:** buyurtma allaqachon shu holatda bo'lsa, amal qayta
+  bajarilmaydi va `success: true` qaytadi. `Idempotency-Key` shart emas.
+- Pul oqimi §7 dagidek: sotuvda summa (kuryer haqi ayirilib) kassangizga yoziladi.
+- Bekor qilingan posilkani Elchi'ga qaytarish — §5.5.
+- Qisman sotish bu yo'lda yo'q — `POST /carrier/orders/{id}/status` (`partly_sold`, §5.2).
+- Xatolar (HTTP 200): noma'lum `status`, `order_id` yo'q, buyurtma sizniki emas
+  yoki holati mos emas — `{"success": false, "msg": "<sabab>", "status": 400|404}`.
+
+### 10.4 Pul va qarz (ma'lumot uchun)
+
+`POST /payment/update` `{ order_id, amount, paid_at }` va `POST /debt/update`
+`{ amount, date }` qabul qilinadi (`success: true`) va jurnalga yoziladi, lekin
+**pulga ta'sir qilmaydi**: Elchi'da pul kuryer kassasi orqali hisoblanadi —
+topshirgan naqdingizni Elchi xodimi qabul qiladi (§7, §5.4).

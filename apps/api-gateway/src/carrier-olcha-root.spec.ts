@@ -80,6 +80,28 @@ describe('Olcha manzili (prefikssiz) = /carrier/... — metadata', () => {
       ROOT,
       'qrOrderFind',
     ],
+    // Courier API (2026-12-03, Toshkent Pochta).
+    [
+      'orderstatus/update',
+      CarrierGatewayController,
+      'courierStatusUpdate',
+      ROOT,
+      'courierStatusUpdate',
+    ],
+    [
+      'payment/update',
+      CarrierGatewayController,
+      'courierPaymentUpdate',
+      ROOT,
+      'courierPaymentUpdate',
+    ],
+    [
+      'debt/update',
+      CarrierGatewayController,
+      'courierDebtUpdate',
+      ROOT,
+      'courierDebtUpdate',
+    ],
   ];
 
   it.each(pairs)(
@@ -136,13 +158,19 @@ describe('Olcha manzili (prefikssiz) = /carrier/... — metadata', () => {
     }
   });
 
-  it('prefikssiz controller faqat ikki yo‘l ochadi (boshqa /carrier/* emas)', () => {
+  it('prefikssiz controller faqat Olcha / Courier API yo‘llarini ochadi (boshqa /carrier/* emas)', () => {
     const routes = Object.getOwnPropertyNames(ROOT.prototype).filter(
       (name) =>
         name !== 'constructor' &&
         Reflect.hasMetadata(METHOD_METADATA, handlerOf(ROOT, name)),
     );
-    expect(routes.sort()).toEqual(['qrOrderFind', 'token']);
+    expect(routes.sort()).toEqual([
+      'courierDebtUpdate',
+      'courierPaymentUpdate',
+      'courierStatusUpdate',
+      'qrOrderFind',
+      'token',
+    ]);
   });
 
   it('api-gateway.module.ts controllerni ro‘yxatga oladi', () => {

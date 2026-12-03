@@ -2082,6 +2082,17 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   filters/throttles don't apply. Other `/carrier/*` routes are NOT exposed at
   the root. Carrier Swagger includes the two root paths
   (`CARRIER_ROOT_ALIAS_PATHS`).
+- **Courier API (2026-12-03, Toshkent Pochta):** `POST /orderstatus/update`
+  `{order_id, status}` (root and `/carrier/`, `CarrierCourierStatusRoute`) —
+  the result endpoint of the Olcha-platform Courier API that sites (Alion) also
+  expose; the company sends us results the same way it sends them to sites.
+  Default dictionary (`carrier-courier-api.ts`): `12`/`completed` → `order.sell`,
+  `7`/`cancelled` → `order.cancel` (reason OTHER), `1`/`pending` → ack (no
+  change), `returned` → rollback (only with the account's rollback toggle).
+  No Idempotency-Key: repeat-safe by STATE (already in target → success, no
+  RMQ). `POST /payment/update` and `/debt/update` → ack + log only (money goes
+  through the courier cashbox). Errors → HTTP 200 `{success:false,msg,status}`
+  (`CarrierOlchaExceptionFilter('result')`).
 - Separate Swagger for carriers: `/carrier-docs` (+ `-json`), built by
   `carrier-swagger.ts` from the gateway doc filtered to `/carrier/*` + the two
   Olcha root aliases (unused

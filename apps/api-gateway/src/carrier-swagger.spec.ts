@@ -121,12 +121,19 @@ describe('Carrier API Swagger (/carrier-docs)', () => {
         // Olcha uslubi (ega 2026-11-27).
         '/carrier/auth/token',
         '/carrier/cashbox',
+        // Courier API (2026-12-03, Toshkent Pochta): natija, pul, qarz.
+        '/carrier/debt/update',
         '/carrier/orders',
         '/carrier/orders/{id}/status',
+        '/carrier/orderstatus/update',
+        '/carrier/payment/update',
         '/carrier/ping',
         '/carrier/qrorder/find',
         '/carrier/returns',
         '/carrier/scan',
+        '/debt/update',
+        '/orderstatus/update',
+        '/payment/update',
         '/qrorder/find',
       ]);
       expect(JSON.stringify(doc)).not.toContain('/orders/secret');
