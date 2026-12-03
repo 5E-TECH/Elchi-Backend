@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Logger,
+  Optional,
   Req,
   ServiceUnavailableException,
   UnauthorizedException,
@@ -12,6 +13,10 @@ import { CARRIER_ERROR_CODES } from '@app/common';
 import { CarrierApiKeyGuard } from './auth/carrier-api-key.guard';
 import { CarrierTokenService } from './auth/carrier-token.service';
 import { CarrierAuthTokenRoute } from './carrier-olcha-routes';
+import {
+  CarrierRequestJournal,
+  noteCarrierRequest,
+} from './carrier-request-journal';
 import { CarrierAuthTokenResponseDto } from './dto/carrier.swagger.dto';
 
 /** Olcha (Yii2) 401 matni — `AuthTokenRequest` xatosi bilan bir xil. */
@@ -53,6 +58,7 @@ export class CarrierAuthGatewayController {
   constructor(
     private readonly keys: CarrierApiKeyGuard,
     private readonly tokens: CarrierTokenService,
+    @Optional() private readonly journal?: CarrierRequestJournal,
   ) {}
 
   @CarrierAuthTokenRoute('carrier')
@@ -62,6 +68,13 @@ export class CarrierAuthGatewayController {
   ): Promise<CarrierAuthTokenResponseDto> {
     const username = field(body?.username);
     const password = field(body?.password);
+    /**
+     * Jurnal (2026-12-03): `username` — akkaunt ID; parol xato bo'lsa ham
+     * shu akkaunt jurnalida «401» ko'rinsin (kompaniya «ishlamayapti» desa,
+     * sababi ko'rinadi). Raqam bo'lmagan / mavjud bo'lmagan ID — yozilmaydi
+     * (integration FK bilan tashlaydi). Parol HECH QACHON yozilmaydi.
+     */
+    this.journal?.begin(req, username);
     if (!username || !password) {
       throw new BadRequestException('username va password majburiy');
     }
@@ -88,6 +101,7 @@ export class CarrierAuthGatewayController {
       });
     }
     this.logger.log(`carrier ${found.id}: access token issued`);
+    noteCarrierRequest(req, 'Token berildi (1 soat)');
     return this.tokens.issue({
       id: String(found.id),
       token_fp: found.token_fp,

@@ -107,6 +107,7 @@ import {
   CarrierStatusBody,
   carrierStatusRejected,
 } from './carrier-status-body';
+import { noteCarrierRequest } from './carrier-request-journal';
 import { resolveOrderCreateRequestId } from './order-create/order-create-idempotency';
 import {
   PROOF_OPERATION_TIMEOUT_MS,
@@ -641,6 +642,12 @@ export class CarrierGatewayController {
       dto.qr_token.trim(),
       req.carrier,
     );
+    noteCarrierRequest(
+      req,
+      row
+        ? `#${text(row.id)} ${received ? 'qabul qilindi' : 'topildi'}`
+        : 'Posilka qabul qilindi',
+    );
     if (!row) {
       /**
        * Qabul commit bo'lgan — 503 BERMAYMIZ (qayta skan `received:false`
@@ -775,6 +782,10 @@ export class CarrierGatewayController {
         `Buyurtma yetkazilmoqda holatida emas (holati: ${text(row.status) || 'noma’lum'})`,
       );
     }
+    noteCarrierRequest(
+      req,
+      `#${text(row.id)} ${received ? 'qabul qilindi' : 'topildi'}`,
+    );
     return {
       success: true,
       msg: received ? QR_ORDER_RECEIVED_MSG : QR_ORDER_FOUND_MSG,
@@ -799,7 +810,11 @@ export class CarrierGatewayController {
     @Req() req: CarrierRequest,
   ): Promise<CourierStatusResult> {
     const parsed = parseCourierStatusBody(body);
-    const action = courierStatusAction(parsed.key);
+    // Akkaunt lug'ati (admin «Status lug'ati» tabi); `null` — standart.
+    const action = courierStatusAction(
+      parsed.key,
+      req.carrier.status_map ?? null,
+    );
     const id = this.parseOrderId(parsed.orderId);
     const before = await this.assertOwned(
       await this.findRawById(id),
@@ -815,7 +830,9 @@ export class CarrierGatewayController {
         msg,
       });
 
+    const raw = String(parsed.raw).slice(0, 40);
     if (action === 'ack') {
+      noteCarrierRequest(req, `${raw} → holat o‘zgarmaydi (#${id})`);
       return respond(beforeStatus, COURIER_STATUS_ACK_MSG);
     }
     if (
@@ -825,6 +842,10 @@ export class CarrierGatewayController {
       throw carrierStatusRejected();
     }
     if (STATUS_TARGETS[action].includes(beforeStatus)) {
+      noteCarrierRequest(
+        req,
+        `${raw} → ${action}: allaqachon shu holatda (#${id})`,
+      );
       return respond(beforeStatus, COURIER_STATUS_SAME_MSG);
     }
 
@@ -885,6 +906,7 @@ export class CarrierGatewayController {
     this.logger.log(
       `carrier ${req.carrier.id} (${req.carrier.name}) courier-api ${String(parsed.raw)} → ${pattern.cmd} order ${id}`,
     );
+    noteCarrierRequest(req, `${raw} → ${action} (#${id})`);
     const afterRaw = await this.tryRefresh(
       () => this.findRawById(id),
       'courier-status-raw',
@@ -910,6 +932,10 @@ export class CarrierGatewayController {
     this.logger.log(
       `carrier ${req.carrier.id} (${req.carrier.name}) courier-api payment/update order ${id} amount ${parsed.amount} paid_at ${parsed.paidAt ?? '-'} (ma'lumot uchun)`,
     );
+    noteCarrierRequest(
+      req,
+      `#${id}: ${parsed.amount} so‘m (ma’lumot uchun, pulga tegmaydi)`,
+    );
     return {
       success: true as const,
       msg: COURIER_INFO_ACK_MSG,
@@ -930,6 +956,10 @@ export class CarrierGatewayController {
     const parsed = parseCourierDebtBody(body);
     this.logger.log(
       `carrier ${req.carrier.id} (${req.carrier.name}) courier-api debt/update amount ${parsed.amount} date ${parsed.date ?? '-'} (ma'lumot uchun)`,
+    );
+    noteCarrierRequest(
+      req,
+      `Qarz: ${parsed.amount} so‘m (ma’lumot uchun, pulga tegmaydi)`,
     );
     return {
       success: true as const,
@@ -1177,6 +1207,8 @@ export class CarrierGatewayController {
         code: CARRIER_ERROR_CODES.IDEMPOTENCY_KEY_STALE,
       });
     }
+
+    noteCarrierRequest(req, `${dto.status} (#${id})`);
 
     /**
      * AMAL BAJARILDI. Javob uchun boyitilgan o'qish — uning xatosi 5xx

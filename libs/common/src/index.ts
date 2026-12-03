@@ -79,6 +79,8 @@ export * from './integration/partner-money';
 export * from './integration/partner-markets';
 export * from './integration/partner-status-map';
 export * from './integration/carrier-error-codes';
+export * from './integration/carrier-status-map';
+export * from './integration/carrier-request-log';
 export * from './catalog/product-measure';
 export * from './catalog/product-code';
 export * from './catalog/warehouse';

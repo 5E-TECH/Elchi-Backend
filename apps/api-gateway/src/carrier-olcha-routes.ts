@@ -4,6 +4,7 @@ import {
   Post,
   UseFilters,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -31,6 +32,7 @@ import {
 } from './auth/carrier-throttler.guard';
 import { Public } from './auth/public.decorator';
 import { CarrierOlchaExceptionFilter } from './carrier-olcha-compat';
+import { CarrierRequestJournalInterceptor } from './carrier-request-journal';
 import {
   CARRIER_API_KEY_SCHEME,
   CARRIER_BEARER_SCHEME,
@@ -99,6 +101,8 @@ export const CarrierApiAccess = () =>
     ApiSecurity(CARRIER_API_KEY_SCHEME),
     Throttle(CARRIER_THROTTLE),
     UseGuards(CarrierApiKeyGuard, CarrierThrottlerGuard),
+    // So'rovlar jurnali: handler xatosini (Olcha filtridan OLDIN) belgilaydi.
+    UseInterceptors(CarrierRequestJournalInterceptor),
     Public(),
   );
 
@@ -111,6 +115,7 @@ export const CarrierAuthTokenRoute = (variant: CarrierOlchaPathVariant) =>
   applyDecorators(
     Public(),
     UseFilters(new CarrierOlchaExceptionFilter('auth')),
+    UseInterceptors(CarrierRequestJournalInterceptor),
     Post('auth/token'),
     HttpCode(200),
     Throttle({

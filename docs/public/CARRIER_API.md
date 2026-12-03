@@ -673,6 +673,12 @@ Javob (`200`):
 }
 ```
 
+- **Status lug'ati:** yuqoridagi qiymatlar — standart lug'at. Sizning
+  tizimingiz boshqa qiymat yuborsa (masalan `4` yoki `DELIVERED`), Elchi
+  operatoriga ayting: u akkauntingiz uchun lug'at tuzadi (sizning qiymatingiz →
+  «sotildi», «bekor» yoki «yetkazilmoqda»). Katta-kichik harf farq qilmaydi.
+  Lug'at sozlangach faqat undagi qiymatlar qabul qilinadi; lug'atda yo'q qiymat
+  jim tashlanmaydi — `{"success": false, "msg": "status qiymati noma'lum: …", "status": 400}`.
 - **Takror xavfsiz:** buyurtma allaqachon shu holatda bo'lsa, amal qayta
   bajarilmaydi va `success: true` qaytadi. `Idempotency-Key` shart emas.
 - Pul oqimi §7 dagidek: sotuvda summa (kuryer haqi ayirilib) kassangizga yoziladi.
