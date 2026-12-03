@@ -1112,6 +1112,19 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   base tariff at sale). Measures without `external_product_id` are not stored
   (logged). Marketplace repo is separate: its `ElchiTariffInput` and checkout
   still send no measures — tracked outside this repo.
+- **Saytlar — Beepost hujjati (2026-12-03):** status saytga
+  `status_sync_config.external_update` bo'yicha. Qiymat: xaritada hodisa
+  kaliti (`sold`/`canceled`/`rollback`/`waiting`) → holat kodi → Beepost
+  standarti (`completed`/`cancelled`/`returned`/`pending`). Navbatga
+  qo'yilmaydi (`syncSkipReason`): `enabled=false`, yo'l yo'q, `paid` (ega
+  qarori — saytga «To'landi» ketmaydi), `skip_actions`, ketma-ket takror (bekor
+  bir marta). `include_order_id_in_body` (sukut true). `updateIntegration`
+  `status_sync_config` ni qismlab birlashtiradi (`mergeSyncConfig`).
+  `search-by-qr`/`request`: to'liq endpoint faqat ulanish hostiga; QR standart
+  yo'li `/qrorder/find`. Yangi: `POST :id/status-test`, `GET :id/sync-events`
+  (+ buyurtma xulosasi), `POST :id/retry-many`. `category='site'` (migratsiya
+  262: market bog'langan, dispatch/CRM bo'lmagan ulanishlar). Hujjat:
+  `docs/public/SITE_INTEGRATION.md`.
 - **Carrier API (2026-11-10):** `carrier_accounts` (migration 218) — an
   external delivery company works as ONE courier user. `CarrierAccountService`
   (`src/carrier/`): `integration.carrier.{validate_key,create,list,update,
