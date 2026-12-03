@@ -61,7 +61,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **finance-service** | `finance_schema` | `cashbox`, `cashbox_history`, `shift`, `user_salary`, `operator_earning`, `operator_payment`, `financial_balance_history`, `payment_corrections` (T6), `cashbox_receipts` (T3) | Cashboxes (main/courier/market/branch), payments, shifts, salaries, operator earnings, company P&L ledger |
 | **branch-service** | `branch_schema` | `branch`, `branch_config`, `branch_user` | Branch tree (HQ→regional→pickup), per-branch config (ownership/compensation), branch staff, transfer-batch orchestration, branch analytics/dashboard |
 | **investor-service** | `investor_schema` | `investor`, `investment`, `profit_share` | Investor capital, investments, profit-share calculation/payout |
-| **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts` | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier) |
+| **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts`, `carrier_request_logs` | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier) |
 | **notification-service** | `notification_schema` | `telegram_market`, `notification` | Per-user in-app notification inbox (dispatch/list/read/unread) + realtime socket.io push + Telegram group notifications (configs, connect-by-token, send) |
 | **analytics-service** | — (no DB; aggregator) | — | Dashboards, KPI, revenue, reports — **reads other services** (order/finance/branch/identity) via RMQ; stores nothing |
 | **file-service** | `file_schema` (only the ownership registry; objects in MinIO) | `file_objects` | Upload/download (signed URLs), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
@@ -1156,6 +1156,64 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   request (no cache) → effective from the next `/carrier/*` call. Shown in
   list/create/update/rotate-key/status responses. Runbook + un-hide
   checklist: `docs/ops/carrier-rollback.md`.
+  - **Status dictionary (2026-12-03, migration 263):** `status_map` JSONB
+    NULL — per-account Courier API dictionary `{ "<their value, lowercased>":
+    "sold" | "cancelled" | "rollback" | "ack" }` for `POST /orderstatus/update`.
+    `null` → `CARRIER_COURIER_STATUS_DEFAULTS`
+    (`libs/common/src/integration/carrier-status-map.ts`, single source for
+    gateway + admin); a saved map REPLACES the defaults (UI edits the whole
+    table). `update` validates strictly (`parseCarrierStatusMap`: ≤ 50 rows,
+    key 1–32 chars after trim+lowercase, no control chars, no case-duplicates,
+    allowed actions only; `{}` → `null`; invalid → 400, nothing written; audit
+    old → new). `validate_key` / `validate_token` return it sanitized
+    (`sanitizeCarrierStatusMap`, invalid rows dropped, never throws), read
+    fresh per request like `rollback_enabled` (no extra RPC, no cache). A
+    `rollback` row still needs `rollback_enabled` at runtime. Lookup is
+    own-key only (`lookupCarrierStatusAction` — `constructor` etc. → 400).
+    `integration.carrier.find_one {id}` (`GET /admin/carriers/:id`) = view +
+    `status_map_defaults`.
+  - **Request journal (2026-12-03, migration 264):**
+    `carrier_request_logs` (id, createdAt, carrier_account_id FK CASCADE,
+    kind `token|qr|status|returns|orders|cashbox|scan|payment|debt|ping|other`,
+    method, path = route PATTERN without query, status_code = LOGICAL code,
+    error_code, message ≤ 300 with phone-like digit runs masked,
+    duration_ms; indexes (account, createdAt) and (createdAt)). Written by
+    the `integration.carrier.request_log` **EventPattern** (gateway `emit`,
+    ack after handling, errors swallowed; unknown account → FK 23503 → dropped
+    silently). No body / phone / name / QR / key is ever stored.
+    `CarrierActivityService`: `integration.carrier.requests {id, page, limit
+    ≤100, only_errors, kind}` → `{items, meta{page,limit,total,totalPages}}`
+    newest first; `integration.carrier.activity {id}` → per-kind
+    `count_24h/count_7d/errors_24h/errors_7d/last_request_at` (all 11 kinds,
+    zero-filled), `total`, `no_result_alert`, `no_result_alert_sent_on`.
+    `CarrierActivityScheduler` (hourly `CARRIER_ACTIVITY_CRON_EXPR`, default
+    `0 7 * * * *`; `CARRIER_ACTIVITY_CRON_ENABLED`): (1) «skan bor, natija
+    yo'q» — active account with `qr`+`scan` > 0 and `status` = 0 in the last
+    24 h → ONE Telegram admin-group message per account per Tashkent day
+    (`carrier_accounts.no_result_alert_on`, claimed by a conditional UPDATE so
+    two replicas send once; `updatedAt` untouched; send failure releases the
+    claim → retried next hour; group not configured → skipped); (2) purge rows
+    older than 7 days in 5000-row batches (≤ 20 per tick). Admin group =
+    `CarrierAdminNotifier` (`notification.send` → `NOTIFICATION_ADMIN_GROUP_ID`
+    / `TELEGRAM_ADMIN_GROUP_ID`, same channel as partner-webhook alerts).
+  - **Create with a new courier (2026-12-03):** `create` accepts EXACTLY ONE
+    of `courier_id` (existing HQ courier, unchanged path) or `courier {name?,
+    phone, tariff_home, tariff_center}` (both → 400). New-courier path:
+    validate everything first (name, ip_allowlist, phone → `+998XXXXXXXXX`,
+    tariffs 0–100 000 000), `branch.find_hq` (id + region_id; missing → 503),
+    then `identity.courier.create` (same RPC as admin `POST /couriers`;
+    `branch_id` = HQ, `password_mode: manual` with a random never-shown
+    password + `must_change_password` → NO SMS to the company; 1 attempt,
+    10 s), then the account INSERT. Order is courier-first because the account
+    needs a NOT NULL unique `courier_user_id` and must never exist with a live
+    key but no courier; identity's own saga cleans its partial state. If the
+    INSERT fails the courier is compensated with `identity.user.delete`
+    (soft-delete, frees the phone, closes sessions/branch row; retried once);
+    if that also fails → ERROR log + admin Telegram with the courier id.
+    Identity 4xx → 400 (`data.reason` `courier_phone_taken` when the message
+    is about the phone, else `courier_invalid`); identity timeout → 503 («may
+    have been created — check the courier list»). Response adds
+    `courier_created: true` and `courier_name`; audit `new_value.courier_created`.
 
 ### investor-service (`investor_schema`)
 - **Entities:** `investor`, `investment`, `profit_share`.
@@ -2092,7 +2150,29 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   No Idempotency-Key: repeat-safe by STATE (already in target → success, no
   RMQ). `POST /payment/update` and `/debt/update` → ack + log only (money goes
   through the courier cashbox). Errors → HTTP 200 `{success:false,msg,status}`
-  (`CarrierOlchaExceptionFilter('result')`).
+  (`CarrierOlchaExceptionFilter('result')`). Per-account dictionary
+  (2026-12-03): `request.carrier.status_map` (from `validate_key` /
+  `validate_token`, sanitized in `CarrierApiKeyGuard.admit`) replaces the
+  defaults when set; unknown-value 400 then lists that account's values
+  (rollback rows hidden).
+- **Carrier request journal (2026-12-03):** `CarrierRequestJournal`
+  (`carrier-request-journal.ts`). `CarrierApiKeyGuard` calls `begin(req,
+  accountId)` as soon as the account is known (key resolved, or a token with a
+  valid signature — so 403 inactive/IP/courier and revoked-token 401 are
+  logged); `/auth/token` begins with the numeric `username` (wrong password →
+  401 in that account's journal; non-existent id dropped by the FK). Unknown
+  key / bad-signature token → nothing. `CarrierRequestJournalInterceptor`
+  (in `CarrierApiAccess` and `CarrierAuthTokenRoute`, so root aliases too)
+  records handler/pipe errors BEFORE the Olcha filter → the LOGICAL 400/404
+  is stored even though the HTTP status is 200; guard errors are recorded in
+  the guard; throttler 429 comes from `res.statusCode`. On `res` `finish`
+  (or `close` → 499) it fire-and-forget `emit`s `integration.carrier.request_log`
+  once; emit errors are swallowed (request never slowed/failed). Handlers add
+  short notes (`#id qabul qilindi`, `12 → sold (#id)`, `Token berildi`); 5xx
+  messages get `trace_id`. Admin (SA/ADMIN): `GET /admin/carriers/:id`,
+  `GET /admin/carriers/:id/requests?page&limit&only_errors&kind`,
+  `GET /admin/carriers/:id/activity`; `PATCH /admin/carriers/:id
+  {status_map}`; `POST /admin/carriers {name, courier_id | courier{…}}`.
 - Separate Swagger for carriers: `/carrier-docs` (+ `-json`), built by
   `carrier-swagger.ts` from the gateway doc filtered to `/carrier/*` + the two
   Olcha root aliases (unused
