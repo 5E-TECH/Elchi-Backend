@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -18,6 +18,7 @@ import {
 } from '@app/common';
 import { CarrierAccount } from '../entities/carrier-account.entity';
 import { errorRes, successRes } from '../../../../libs/common/helpers/response';
+import { CarrierAdminNotifier } from './carrier-admin-notifier';
 
 type Requester = { id?: string; roles?: string[] } | null | undefined;
 
@@ -69,6 +70,14 @@ export function carrierTokenFingerprint(apiKeyHash: string): string {
     .digest('hex')
     .slice(0, 32);
 }
+
+/** «Yangi kuryer» (`POST /admin/carriers { courier }`) xom kiritmasi. */
+type NewCourierInput = {
+  name?: unknown;
+  phone?: unknown;
+  tariff_home?: unknown;
+  tariff_center?: unknown;
+};
 
 /** Ro'yxat va javoblardagi xavfsiz ko'rinish (hash hech qachon chiqmaydi). */
 type CarrierAccountView = {
@@ -130,6 +139,41 @@ export const CARRIER_COURIER_NOT_HQ_MESSAGE =
   "Tashqi yetkazuvchiga faqat HQ'da ochilgan kuryer bog'lanadi — bu kuryer HQ'da emas";
 export const CARRIER_HQ_CHECK_UNAVAILABLE_MESSAGE =
   "Filial xizmati javob bermadi — kuryer HQ'da ekanini tekshirib bo'lmadi. Birozdan so'ng qayta urinib ko'ring";
+
+/**
+ * «Yangi kuryer» bilan yaratish (2026-12-03): identity'ga BITTA urinish —
+ * yaratish idempotent emas (takror → «telefon band» 409 chalg'itardi).
+ * HQ (≤ 3 s) + identity (≤ 10 s) + DB — gateway 20 s kutadi.
+ */
+const IDENTITY_COURIER_CREATE_OPTS = { timeoutMs: 10_000, retries: 0 };
+/** Akkaunt yozilmasa kuryerni o'chirish (kompensatsiya). */
+const IDENTITY_COURIER_DELETE_OPTS = { timeoutMs: 4000, retries: 1 };
+const COURIER_NAME_MAX = 100;
+const COURIER_TARIFF_MAX = 100_000_000;
+
+export const CARRIER_COURIER_PHONE_TAKEN_MESSAGE =
+  'Bu telefon raqam bilan foydalanuvchi allaqachon bor — boshqa raqam kiriting yoki «Mavjud HQ kuryeri» ni tanlang';
+export const CARRIER_COURIER_CREATE_UNAVAILABLE_MESSAGE =
+  "Kuryerni yaratib bo'lmadi — identity xizmati vaqtida javob bermadi. Kuryer yaratilgan bo'lishi mumkin: kuryerlar ro'yxatini tekshiring va «Mavjud HQ kuryeri» bilan ulang";
+
+/**
+ * Telefon → `+998XXXXXXXXX` (bo'sh joy, chiziq, qavslar olib tashlanadi;
+ * `998…` va 9 raqamli mahalliy shakl ham). Yaroqsiz — `null`.
+ */
+export function normalizeUzPhone(value: unknown): string | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const compact = String(value).replace(/[\s()-]/g, '');
+  const digits = compact.replace(/^\+/, '');
+  if (!/^\d+$/.test(digits)) return null;
+  if (/^998\d{9}$/.test(digits)) return `+${digits}`;
+  if (/^\d{9}$/.test(digits) && !compact.startsWith('+')) return `+998${digits}`;
+  return null;
+}
+
+/** Kompaniyaga ko'rsatilmaydigan tasodifiy parol (siyosatga mos: katta/kichik harf, raqam). */
+function technicalPassword(): string {
+  return `Ec${randomBytes(18).toString('hex')}9`;
+}
 
 /** `integration.carrier.find_by_courier_ids` — bir so'rovdagi id'lar chegarasi. */
 export const CARRIER_FIND_BY_COURIER_IDS_MAX = 500;
@@ -198,6 +242,11 @@ export class CarrierAccountService {
     @Inject('IDENTITY') private readonly identityClient: ClientProxy,
     // Ega qarori 2026-11-15: carrier faqat HQ kuryeriga (`assertHqCourier`).
     @Inject('BRANCH') private readonly branchClient: ClientProxy,
+    /**
+     * «Yangi kuryer» kompensatsiyasi ham yiqilsa — admin Telegram guruhiga
+     * (qo'lda tozalash uchun). Yo'q bo'lsa (eski testlar) — faqat ERROR log.
+     */
+    @Optional() private readonly notifier?: CarrierAdminNotifier,
   ) {}
 
   private badRequest(message: string): never {
@@ -587,6 +636,7 @@ export class CarrierAccountService {
   async create(dto: {
     name?: string;
     courier_id?: string | number;
+    courier?: NewCourierInput | null;
     ip_allowlist?: string[] | null;
     requester?: Requester;
   }) {
@@ -596,6 +646,19 @@ export class CarrierAccountService {
     }
     if (name.length > 200) {
       this.badRequest('name 200 belgidan oshmasin');
+    }
+    const hasCourierId =
+      dto?.courier_id !== undefined &&
+      dto?.courier_id !== null &&
+      String(dto.courier_id).trim() !== '';
+    const hasNewCourier = dto?.courier !== undefined && dto?.courier !== null;
+    if (hasCourierId && hasNewCourier) {
+      this.badRequest(
+        'Kuryer: courier_id (mavjud HQ kuryeri) YOKI courier (yangi kuryer) — faqat bittasi',
+      );
+    }
+    if (hasNewCourier) {
+      return this.createWithNewCourier(name, dto);
     }
     const courierId = String(dto?.courier_id ?? '').trim();
     if (!isBigintId(courierId)) {
@@ -674,6 +737,292 @@ export class CarrierAccountService {
       201,
       'carrier account created',
     );
+  }
+
+  /**
+   * «YANGI KURYER» BILAN YARATISH (2026-12-03, ega tasdiqlagan dizayn
+   * `carrier1-new`): kuryer va carrier akkaunti BITTA amalda — «biri
+   * yiqilsa, ikkinchisi ham bekor bo'ladi».
+   *
+   * TARTIB — kuryer OLDIN, akkaunt KEYIN (+ kompensatsiya). Nega teskarisi
+   * emas: akkaunt `courier_user_id` siz (NOT NULL, unique) yozilmaydi, va
+   * kuryersiz yozilgan akkaunt ishlaydigan kalit chiqarardi. Kuryer yaratish
+   * identity'ning o'z sagasi (user + HQ `branch_users` + kassa; biri yiqilsa
+   * identity o'zi tozalaydi). Undan keyingi yagona qadam — bitta lokal
+   * INSERT; u yiqilsa kuryer identity'ning odatiy `identity.user.delete`
+   * (soft-delete, sessiyalar yopiladi, filial qatori olinadi) bilan
+   * o'chiriladi — yangi kuryerda buyurtma/pul yo'q, to'siq o'tadi. O'chirish
+   * ham yiqilsa — ERROR log + admin Telegram (kuryer id bilan, qo'lda).
+   *
+   * Hammasi kuryer yaratilishidan OLDIN tekshiriladi (nom, IP, telefon
+   * shakli, tarif, HQ) — oddiy xatoda hech narsa yozilmaydi. Telefon band —
+   * 400 `courier_phone_taken`; boshqa identity rad javobi — 400
+   * `courier_invalid`. Identity javob bermadi (timeout) — 503: kuryer
+   * yaratilgan bo'lishi mumkin (id noma'lum) — matn shuni aytadi.
+   *
+   * Parol: SMS YUBORILMAYDI (`password_mode: manual`, hech kimga
+   * ko'rsatilmaydigan tasodifiy parol, birinchi kirishda almashtirish) —
+   * kompaniya Elchi'ga API kalit bilan ulanadi; kuryer ilovasiga kirish kerak
+   * bo'lsa admin kuryer sahifasidan parolni tiklaydi.
+   */
+  private async createWithNewCourier(
+    name: string,
+    dto: {
+      courier?: NewCourierInput | null;
+      ip_allowlist?: string[] | null;
+      requester?: Requester;
+    },
+  ) {
+    const ipAllowlist =
+      dto.ip_allowlist === undefined
+        ? null
+        : this.normalizeIpAllowlist(dto.ip_allowlist);
+    const input = this.parseNewCourier(name, dto.courier);
+    const hq = await this.resolveHqForNewCourier();
+
+    const created = await this.createIdentityCourier(input, hq, dto.requester);
+    const courierId = created.id;
+
+    const apiKey = this.generateApiKey();
+    let saved: CarrierAccount;
+    try {
+      saved = await this.carrierRepo.save(
+        this.carrierRepo.create({
+          name,
+          courier_user_id: courierId,
+          api_key_hash: this.hashApiKey(apiKey),
+          ip_allowlist: ipAllowlist,
+          is_active: true,
+          rollback_enabled: false,
+        }),
+      );
+    } catch (error) {
+      this.logger.error(
+        `carrier create: akkaunt yozilmadi (yangi kuryer ${courierId}) — kuryer o'chiriladi: ${
+          (error as Error)?.message ?? String(error)
+        }`,
+      );
+      await this.compensateNewCourier(courierId, name, dto.requester);
+      if (this.isUniqueViolation(error)) {
+        this.conflict(
+          "Bu kurier allaqachon boshqa carrier akkauntiga bog'langan — qayta urinib ko'ring",
+        );
+      }
+      throw new RpcException(
+        errorRes(
+          "Carrier akkauntni yozib bo'lmadi — yangi kuryer bekor qilindi. Qayta urinib ko'ring",
+          500,
+        ),
+      );
+    }
+    this.rememberCourierState(courierId, true);
+
+    // Kalit HECH QACHON log qilinmaydi; telefon ham (kuryer yozuvi identity'da).
+    await this.activityLog.log({
+      entity_type: 'CarrierAccount',
+      entity_id: String(saved.id),
+      action: ActivityAction.CREATED,
+      new_value: {
+        name: saved.name,
+        courier_user_id: String(saved.courier_user_id),
+        is_active: saved.is_active,
+        rollback_enabled: saved.rollback_enabled === true,
+        courier_created: true,
+      },
+      ...this.auditActor(dto.requester),
+    });
+
+    return successRes(
+      {
+        ...this.toView(saved),
+        courier_name: created.name,
+        courier_created: true,
+        // Faqat SHU javobda — keyin qayta ko'rsatilmaydi.
+        api_key: apiKey,
+      },
+      201,
+      'carrier account created',
+    );
+  }
+
+  /** Yangi kuryer maydonlari — identity'ga borishdan OLDIN (400). */
+  private parseNewCourier(
+    accountName: string,
+    raw: NewCourierInput | null | undefined,
+  ): { name: string; phone: string; tariff_home: number; tariff_center: number } {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      this.badRequest(
+        "courier obyekt bo'lishi kerak: { name?, phone, tariff_home, tariff_center }",
+      );
+    }
+    const nameRaw =
+      raw.name === undefined || raw.name === null ? '' : String(raw.name).trim();
+    const courierName = (nameRaw || `${accountName} kuryeri`).slice(
+      0,
+      COURIER_NAME_MAX,
+    );
+    if (courierName.length < 2) {
+      this.badRequest('courier.name kamida 2 belgi');
+    }
+    if (nameRaw.length > COURIER_NAME_MAX) {
+      this.badRequest(`courier.name ${COURIER_NAME_MAX} belgidan oshmasin`);
+    }
+    const phone = normalizeUzPhone(raw.phone);
+    if (!phone) {
+      this.badRequest(
+        "courier.phone noto'g'ri — O'zbekiston raqami: +998XXXXXXXXX",
+      );
+    }
+    const tariff = (value: unknown, field: string): number => {
+      const n =
+        typeof value === 'number'
+          ? value
+          : typeof value === 'string' && value.trim()
+            ? Number(value.trim())
+            : NaN;
+      if (!Number.isFinite(n) || n < 0 || n > COURIER_TARIFF_MAX) {
+        this.badRequest(
+          `courier.${field} 0–${COURIER_TARIFF_MAX} oralig'idagi son bo'lsin (kompaniya haqi, so'm)`,
+        );
+      }
+      return n;
+    };
+    return {
+      name: courierName,
+      phone,
+      tariff_home: tariff(raw.tariff_home, 'tariff_home'),
+      tariff_center: tariff(raw.tariff_center, 'tariff_center'),
+    };
+  }
+
+  /** HQ filiali (id + viloyat) — kuryer shu yerda ochiladi. Yo'q/xato — 503. */
+  private async resolveHqForNewCourier(): Promise<{
+    id: string;
+    region_id: string | null;
+  }> {
+    const hq = await this.sendBranch<{
+      id?: unknown;
+      region_id?: unknown;
+      status?: unknown;
+    }>({ cmd: 'branch.find_hq' }, {}, BRANCH_HQ_FALLBACK_OPTS);
+    const id = idText(hq?.id);
+    if (!id) {
+      this.unavailable(CARRIER_HQ_CHECK_UNAVAILABLE_MESSAGE);
+    }
+    return { id, region_id: idText(hq?.region_id) };
+  }
+
+  /**
+   * `identity.courier.create` — admin `POST /couriers` (SA/ADMIN, HQ) bilan
+   * AYNI buyruq va maydonlar. Rad javobi → 400 (telefon band —
+   * `courier_phone_taken`); javob yo'q → 503 (kuryer yaratilgan bo'lishi
+   * mumkin).
+   */
+  private async createIdentityCourier(
+    input: { name: string; phone: string; tariff_home: number; tariff_center: number },
+    hq: { id: string; region_id: string | null },
+    requester: Requester,
+  ): Promise<{ id: string; name: string | null }> {
+    let res: { data?: { id?: unknown; name?: unknown } | null } | null;
+    try {
+      res = await rmqSend<{ data?: { id?: unknown; name?: unknown } | null }>(
+        this.identityClient,
+        { cmd: 'identity.courier.create' },
+        {
+          dto: {
+            name: input.name,
+            phone_number: input.phone,
+            password_mode: 'manual',
+            password: technicalPassword(),
+            must_change_password: true,
+            tariff_home: input.tariff_home,
+            tariff_center: input.tariff_center,
+            region_id: hq.region_id ?? undefined,
+            branch_id: hq.id,
+          },
+          requester: requester ?? undefined,
+        },
+        IDENTITY_COURIER_CREATE_OPTS,
+      );
+    } catch (error) {
+      const e = error as { statusCode?: unknown; message?: unknown; name?: string };
+      const status = Number(e?.statusCode);
+      const message =
+        typeof e?.message === 'string' && e.message.trim()
+          ? e.message.trim()
+          : 'Kuryerni yaratib bo‘lmadi';
+      const clientError = status >= 400 && status < 500;
+      if (clientError && /telefon/i.test(message)) {
+        throw new RpcException(
+          errorRes(CARRIER_COURIER_PHONE_TAKEN_MESSAGE, 400, {
+            reason: 'courier_phone_taken',
+          }),
+        );
+      }
+      if (clientError) {
+        throw new RpcException(
+          errorRes(`Kuryer yaratilmadi: ${message}`, 400, {
+            reason: 'courier_invalid',
+          }),
+        );
+      }
+      this.logger.error(
+        `carrier create: identity.courier.create javob bermadi/xato (${
+          Number.isFinite(status) ? status : (e?.name ?? 'error')
+        }): ${message}`,
+      );
+      this.unavailable(CARRIER_COURIER_CREATE_UNAVAILABLE_MESSAGE);
+    }
+    const id = idText(res?.data?.id);
+    if (!id) {
+      this.logger.error(
+        'carrier create: identity.courier.create javobida kuryer id yo‘q',
+      );
+      this.unavailable(CARRIER_COURIER_CREATE_UNAVAILABLE_MESSAGE);
+    }
+    const createdName =
+      typeof res?.data?.name === 'string' ? res.data.name : input.name;
+    return { id, name: createdName };
+  }
+
+  /**
+   * Akkaunt yozilmadi — yangi kuryer o'chiriladi (identity `deleteUser`:
+   * soft-delete, telefon bo'shatiladi, sessiyalar va filial qatori yopiladi).
+   * Yiqilsa — ERROR log + admin Telegram, so'rov baribir xato bilan tugaydi.
+   */
+  private async compensateNewCourier(
+    courierId: string,
+    accountName: string,
+    requester: Requester,
+  ): Promise<void> {
+    try {
+      await rmqSend(
+        this.identityClient,
+        { cmd: 'identity.user.delete' },
+        { id: courierId, requester: requester ?? undefined },
+        IDENTITY_COURIER_DELETE_OPTS,
+      );
+      this.courierState.delete(courierId);
+      this.logger.warn(
+        `carrier create: yangi kuryer ${courierId} o'chirildi (akkaunt yozilmadi)`,
+      );
+    } catch (error) {
+      const reason = (error as Error)?.message ?? String(error);
+      this.logger.error(
+        `carrier create: yangi kuryer ${courierId} O'CHIRILMADI — qo'lda o'chiring: ${reason}`,
+      );
+      await this.notifier
+        ?.send(
+          `Carrier akkaunt yaratilmadi, yangi kuryer o'chirilmadi
+` +
+            `Kompaniya: ${accountName}
+` +
+            `Kuryer id: ${courierId}
+` +
+            `Kuryerni admin paneldan qo'lda o'chiring yoki «Mavjud HQ kuryeri» bilan qayta ulang.`,
+        )
+        .catch(() => false);
+    }
   }
 
   /**

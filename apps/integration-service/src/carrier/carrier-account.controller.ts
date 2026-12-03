@@ -60,6 +60,13 @@ export class CarrierAccountController {
     data: {
       name?: string;
       courier_id?: string | number;
+      /** «Yangi kuryer» — akkaunt bilan birga HQ'da yaratiladi. */
+      courier?: {
+        name?: unknown;
+        phone?: unknown;
+        tariff_home?: unknown;
+        tariff_center?: unknown;
+      } | null;
       ip_allowlist?: string[] | null;
       requester?: Requester;
     },
