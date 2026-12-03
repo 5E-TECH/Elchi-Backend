@@ -26,8 +26,13 @@ import { PartnerProductRef } from './entities/partner-product-ref.entity';
 import { PartnerMarketRef } from './entities/partner-market-ref.entity';
 import { PartnerWebhookOutbox } from './entities/partner-webhook-outbox.entity';
 import { CarrierAccount } from './entities/carrier-account.entity';
+import { CarrierRequestLog } from './entities/carrier-request-log.entity';
 import { CarrierAccountController } from './carrier/carrier-account.controller';
 import { CarrierAccountService } from './carrier/carrier-account.service';
+import { CarrierActivityController } from './carrier/carrier-activity.controller';
+import { CarrierActivityService } from './carrier/carrier-activity.service';
+import { CarrierActivityScheduler } from './carrier/carrier-activity.scheduler';
+import { CarrierAdminNotifier } from './carrier/carrier-admin-notifier';
 import { SyncQueueScheduler } from './sync-queue.scheduler';
 import { ReconcileScheduler } from './reconcile.scheduler';
 import { PartnerWebhookDigestScheduler } from './partner-webhook-digest.scheduler';
@@ -75,12 +80,20 @@ import { PartnerWebhookDigestScheduler } from './partner-webhook-digest.schedule
       PartnerMarketRef,
       PartnerWebhookOutbox,
       CarrierAccount,
+      CarrierRequestLog,
     ]),
   ],
-  controllers: [IntegrationServiceController, CarrierAccountController],
+  controllers: [
+    IntegrationServiceController,
+    CarrierAccountController,
+    CarrierActivityController,
+  ],
   providers: [
     IntegrationServiceService,
     CarrierAccountService,
+    CarrierAdminNotifier,
+    CarrierActivityService,
+    CarrierActivityScheduler,
     SyncQueueScheduler,
     ReconcileScheduler,
     PartnerWebhookDigestScheduler,
