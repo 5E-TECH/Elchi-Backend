@@ -3843,7 +3843,8 @@ export class IntegrationServiceService {
    * IKKI MANBA, chunki yo'nalish boshqa:
    *   inbound (`partner`)     — `partner_webhook_outbox`: BIZ yuborgan
    *                             hodisalar, ularning holati va javob vaqti
-   *   outbound (`integration`)— `sync_history`: BIZ yuborgan so'rovlar tarixi
+   *   outbound (`integration`)— `sync_queue`: BIZ yuborgan holat hodisalari
+   *                             (har hodisa bir marta, urinishlar emas)
    *
    * ⚠️ SO'ROVLAR AGREGAT, qator-qator emas. Har ulanish uchun alohida
    * `find()` qilib mijozda hisoblash 6 ulanishda ham 6 so'rov demak, va
@@ -3905,43 +3906,49 @@ export class IntegrationServiceService {
         last_at: Date | null;
       }>();
 
-    const integrationRows = await this.syncHistoryRepo
-      .createQueryBuilder('h')
-      .select('h.integration_id', 'id')
-      .addSelect('COUNT(*) FILTER (WHERE h."createdAt" >= :since)', 'events')
+    /**
+     * OUTBOUND HODISA = `sync_queue` QATORI, URINISH EMAS (2026-12-03).
+     *
+     * Ilgari hodisalar `sync_history` dan sanalardi — u yerda HAR URINISH
+     * alohida qator (bitta hodisa 4 tagacha). Natija:
+     *   - bitta yiqilgan hodisa panelda 4 ta "yetkazilmadi" bo'lib chiqardi;
+     *   - DNS uzilishida yiqilib, keyingi urinishda YETGAN hodisa ham
+     *     "yetkazilmadi" sanalardi (Lidershop: 724/724 yetgan, panel
+     *     "1 tasi yetmadi, 99,2%" ko'rsatgan).
+     * Endi hamkor (outbox) bilan bir xil qoida: har hodisa bir marta, YAKUNIY
+     * holati bo'yicha. Yiqilgan = qayta urinish tugagan (`permanently_failed`)
+     * yoki umuman urinib bo'lmagan (`failed`: endpoint / ulanish yo'q).
+     * Hali qayta urinilayotgani — navbatda. Urinishlar jurnali (`sync_history`)
+     * o'zgarmaydi — u ulanish sahifasidagi Jurnal uchun.
+     */
+    const integrationRows = await this.syncQueueRepo
+      .createQueryBuilder('q')
+      .select('q.integration_id', 'id')
+      .addSelect('COUNT(*) FILTER (WHERE q."createdAt" >= :since)', 'events')
       .addSelect(
-        `COUNT(*) FILTER (WHERE h."createdAt" >= :since AND h.status = 'success')`,
+        `COUNT(*) FILTER (WHERE q."createdAt" >= :since AND q.status IN ('completed','success'))`,
         'delivered',
       )
       .addSelect(
-        `COUNT(*) FILTER (WHERE h."createdAt" >= :since AND h.status = 'failed')`,
+        `COUNT(*) FILTER (WHERE q."createdAt" >= :since AND q.status IN ('failed','permanently_failed'))`,
         'failed',
       )
-      .addSelect('MAX(h."createdAt")', 'last_at')
-      .where('h.is_deleted = false')
+      .addSelect(
+        `COUNT(*) FILTER (WHERE q.status IN ('pending','processing'))`,
+        'queued',
+      )
+      .addSelect('MAX(q."createdAt")', 'last_at')
+      .where('q.is_deleted = false')
       .setParameter('since', since)
-      .groupBy('h.integration_id')
+      .groupBy('q.integration_id')
       .getRawMany<{
         id: string;
         events: string;
         delivered: string;
         failed: string;
+        queued: string;
         last_at: Date | null;
       }>();
-
-    // Outbound navbat integratsiya bo'yicha alohida jadvalda.
-    const queueRows = await this.syncQueueRepo
-      .createQueryBuilder('q')
-      .select('q.integration_id', 'id')
-      .addSelect('COUNT(*)', 'queued')
-      .where(`q.status = 'pending'`)
-      .andWhere('q.is_deleted = false')
-      .groupBy('q.integration_id')
-      .getRawMany<{ id: string; queued: string }>();
-
-    const queueById = new Map(
-      queueRows.map((r) => [String(r.id), Number(r.queued) || 0]),
-    );
 
     const blocks = await this.loadConnectionBlocks(since);
 
@@ -3977,7 +3984,6 @@ export class IntegrationServiceService {
     const historyById = new Map(integrationRows.map((r) => [String(r.id), r]));
     const integrationIds = new Set<string>([
       ...historyById.keys(),
-      ...queueById.keys(),
       ...blocks.shipmentsById.keys(),
       ...blocks.webhooksById.keys(),
       ...blocks.receivablesById.keys(),
@@ -4012,7 +4018,7 @@ export class IntegrationServiceService {
           events: n(r?.events),
           delivered: n(r?.delivered),
           failed: n(r?.failed),
-          queued: queueById.get(id) ?? 0,
+          queued: n(r?.queued),
           success_rate: rate(n(r?.delivered), n(r?.failed)),
           /**
            * Outbound uchun javob vaqti O'LCHANMAYDI — `sync_history` da bunday
@@ -5713,6 +5719,122 @@ export class IntegrationServiceService {
     return `${baseUrl.replace(/\/+$/, '')}/${endpoint.replace(/^\/+/, '')}`;
   }
 
+  /**
+   * Hamkor xato javobidagi `message`. class-validator uni MASSIV qilib
+   * qaytaradi (`["status must be one of ..."]`) — qo'shib o'qiladi.
+   * Bo'sh yoki yo'q bo'lsa `null`: chaqiruvchi o'z matnini qo'yadi.
+   */
+  private externalErrorMessage(responseData: unknown): string | null {
+    if (!responseData || typeof responseData !== 'object') return null;
+    const message = (responseData as Record<string, unknown>).message;
+    if (Array.isArray(message)) {
+      const parts = message.map((item) => toText(item).trim()).filter(Boolean);
+      return parts.length ? parts.join('; ') : null;
+    }
+    return toText(message).trim() || null;
+  }
+
+  /** Javob tanasining qisqa parchasi (`: ...`), tana bo'sh bo'lsa `''`. */
+  private externalBodySnippet(responseData: unknown, max = 300): string {
+    if (responseData === null || responseData === undefined) return '';
+    const raw =
+      typeof responseData === 'string'
+        ? responseData
+        : JSON.stringify(responseData);
+    const text = String(raw ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) return '';
+    return `: ${text.length > max ? `${text.slice(0, max)}…` : text}`;
+  }
+
+  /**
+   * STATUS YUBORISH ENDPOINTIDAGI BUYURTMA ID (2026-12-03, Inhayat).
+   *
+   * Eski tizim (post_control_system) hujjati hamkorlarga
+   * `/orders/{id}/status` yo'lini bergan va `{id}` o'rniga HAMKORNING
+   * buyurtma ID'sini qo'ygan. Yangi tizimga ko'chganda bu almashtirish
+   * tushib qolgan: so'rov tom ma'noda `/orders/{id}/status` ga ketardi va
+   * hamkor hech bir buyurtmani yangilay olmasdi.
+   *
+   * Qo'llanadi: `{id}` (eski hujjat) va `{{kalit}}` (yangi shablonlar bilan
+   * bir xil sintaksis; `{{id}}` / `{{external_order_id}}` — hamkor ID'si,
+   * qolgani navbat payload'idan). Qiymat URL-kodlanadi — ID'dagi `/`, `?`,
+   * `#` yo'lni buzmasin.
+   */
+  private renderStatusUpdateEndpoint(
+    endpoint: string,
+    externalOrderId: string,
+    ctx: Record<string, unknown>,
+  ): string {
+    const encode = (value: unknown) => encodeURIComponent(toText(value));
+    return endpoint
+      .replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key: string) =>
+        encode(
+          key === 'id' || key === 'external_order_id'
+            ? externalOrderId
+            : ctx[key],
+        ),
+      )
+      .replace(/\{id\}/g, encode(externalOrderId));
+  }
+
+  /**
+   * Navbat urinishi yiqilganda — panel jurnaliga (`result.error`) va navbat
+   * yozuviga (`last_error`, `last_response`) nima yozilishi.
+   *
+   * ⚠️ `RpcException` da tafsilot `.response` da EMAS, `getError()` da.
+   * Ilgari `error.response` o'qilardi va u HAR DOIM `undefined` edi: prod'da
+   * 700+ yiqilgan urinishning birortasida ham hamkor javobi saqlanmagan.
+   *
+   * Haqiqiy HTTP javobi bo'lsa xabar oldiga `HTTP <kod>:` qo'yiladi (matnda
+   * kod allaqachon bo'lmasa) — operator 400 / 401 / 404 ni darhol ajratsin.
+   * Tana katta bo'lishi mumkin (HTML xato sahifasi) — qisqartirib saqlanadi.
+   */
+  private describeSyncFailure(error: unknown): {
+    message: string;
+    response: Record<string, unknown> | null;
+  } {
+    const err = error as { message?: unknown; response?: unknown } | null;
+    const raw =
+      error instanceof RpcException ? error.getError() : err?.response;
+    const info =
+      raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+
+    const base =
+      (typeof info?.message === 'string' && info.message.trim()) ||
+      (typeof raw === 'string' && raw.trim()) ||
+      (typeof err?.message === 'string' && err.message.trim()) ||
+      'external status sync failed';
+    const httpStatus = Number(info?.http_status) || null;
+    const message =
+      httpStatus && !base.includes(String(httpStatus))
+        ? `HTTP ${httpStatus}: ${base}`
+        : base;
+
+    if (!info) {
+      return { message, response: null };
+    }
+    const limit = 2000;
+    const data = info.data;
+    const serialized =
+      data === null || data === undefined
+        ? ''
+        : typeof data === 'string'
+          ? data
+          : JSON.stringify(data);
+    return {
+      message,
+      response: {
+        ...info,
+        data:
+          serialized.length > limit
+            ? { truncated: true, preview: serialized.slice(0, limit) }
+            : (data ?? null),
+      },
+    };
+  }
+
   private async executeExternalRequest(input: ExternalRequestInput) {
     const integration = await this.findActiveBySlug(input.slug);
     const method = (input.method ?? 'POST').toUpperCase() as HttpMethod;
@@ -5785,17 +5907,22 @@ export class IntegrationServiceService {
         if (response.status === 401) {
           this.clearTokenCache(integration.id);
         }
-        throw new RpcException(
-          errorRes(
-            typeof responseData === 'object' &&
-              responseData &&
-              'message' in responseData
-              ? String((responseData as Record<string, unknown>).message)
-              : `External request failed with status ${response.status}`,
+        /**
+         * ⚠️ JAVOB TANASI YO'QOLMASIN (2026-12-03, Alion). Ilgari hamkor
+         * `message` maydonisiz javob qaytarsa, faqat "status 400" yozilardi
+         * va SABAB (tana) hech qayerda qolmasdi — navbat yozuviga ham, logga
+         * ham. Endi tananing qisqa parchasi xabarga qo'shiladi. `http_status`
+         * — haqiqiy HTTP javobi bo'lganini tarmoq xatosidan (502) ajratadi.
+         */
+        throw new RpcException({
+          ...errorRes(
+            this.externalErrorMessage(responseData) ??
+              `External request failed with status ${response.status}${this.externalBodySnippet(responseData)}`,
             response.status,
             responseData,
           ),
-        );
+          http_status: response.status,
+        });
       }
 
       return successRes({
@@ -7022,7 +7149,26 @@ export class IntegrationServiceService {
     const isGenericAction = ['create', 'update', 'delete'].includes(
       String(queue.action),
     );
-    const payload = (queue.payload ?? {}) as Record<string, string>;
+    /**
+     * TASHQI STATUS YUBORISH PAYTIDA XARITADAN OLINADI (2026-12-03).
+     *
+     * Ilgari u navbatga qo'yilgan paytdagi xaritadan muzlatib saqlanardi.
+     * Natijada operator noto'g'ri xaritani (Inhayat: "12" o'rniga
+     * "completed" kutiladi) tuzatib, yiqilgan hodisalarni "Qayta yuborish"
+     * qilsa ham ESKI qiymat ketardi va hodisa yana yiqilardi. Yangi navbat
+     * uchun natija avvalgidek (navbatga qo'yish ham shu funksiyani chaqiradi).
+     */
+    if (!isGenericAction) {
+      queue.external_status = this.resolveExternalStatus(
+        integration,
+        String(queue.action),
+        queue.new_status ?? undefined,
+      );
+    }
+    const payload = {
+      ...((queue.payload ?? {}) as Record<string, string>),
+      ...(isGenericAction ? {} : { external_status: queue.external_status }),
+    } as Record<string, string>;
     const queryFromTemplate =
       (this.interpolate(updateConfig.query_template ?? {}, payload) as Record<
         string,
@@ -7074,7 +7220,11 @@ export class IntegrationServiceService {
     try {
       const requestResult = await this.executeExternalRequest({
         slug: integration.slug,
-        endpoint,
+        endpoint: this.renderStatusUpdateEndpoint(
+          endpoint,
+          toText(externalOrderId),
+          payload,
+        ),
         method,
         params,
         body,
@@ -7104,15 +7254,11 @@ export class IntegrationServiceService {
       });
 
       return queue;
-    } catch (error: any) {
-      const message = (() => {
-        if (error?.response?.message) return String(error.response.message);
-        if (error?.message) return String(error.message);
-        return 'external status sync failed';
-      })();
+    } catch (error: unknown) {
+      const { message, response } = this.describeSyncFailure(error);
 
       queue.last_error = message;
-      queue.last_response = error?.response ?? null;
+      queue.last_response = response;
       if (Number(queue.attempts) < Number(queue.max_attempts ?? 4)) {
         queue.status = 'pending';
         queue.retry_count = Math.min(
@@ -7139,7 +7285,7 @@ export class IntegrationServiceService {
         status: 'failed',
         result: {
           error: message,
-          response: error?.response ?? null,
+          response,
         },
       });
       return queue;
