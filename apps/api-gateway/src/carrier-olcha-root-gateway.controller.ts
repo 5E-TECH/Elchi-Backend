@@ -10,9 +10,13 @@ import {
   type CarrierRequest,
 } from './carrier-gateway.controller';
 import type { CarrierQrOrderResult } from './carrier-olcha-compat';
+import type { CourierStatusResult } from './carrier-courier-api';
 import {
   CarrierApiAccess,
   CarrierAuthTokenRoute,
+  CarrierCourierDebtRoute,
+  CarrierCourierPaymentRoute,
+  CarrierCourierStatusRoute,
   CarrierQrOrderFindRoute,
 } from './carrier-olcha-routes';
 import type { CarrierAuthTokenResponseDto } from './dto/carrier.swagger.dto';
@@ -35,8 +39,12 @@ import type { CarrierAuthTokenResponseDto } from './dto/carrier.swagger.dto';
  *    akkaunt limiti (`CarrierThrottlerGuard` kaliti endpointsiz — ikki manzil
  *    BITTA 120/min hisobda), `@Public` (xodim JWT'si — 401).
  *
+ * Courier API (2026-12-03, Toshkent Pochta): `POST /orderstatus/update`,
+ * `/payment/update`, `/debt/update` — Olcha platformasidagi saytlar (Alion)
+ * shu yo'llarni beradi, kompaniya bizga ham shu yerga yuboradi.
+ *
  * `/v1/...` ham ochiq (`main.ts` URI versiyalash), boshqa `/carrier/*`
- * endpointlar prefikssiz OCHILMAYDI (faqat Olcha'da bor ikki yo'l).
+ * endpointlar prefikssiz OCHILMAYDI (faqat Courier API'dagi yo'llar).
  *
  * Kontrakt: docs/public/CARRIER_API.md §10.
  */
@@ -60,5 +68,38 @@ export class CarrierOlchaRootGatewayController {
     @Req() req: CarrierRequest,
   ): Promise<CarrierQrOrderResult> {
     return this.moduleRef.get(CarrierGatewayController).qrOrderFind(body, req);
+  }
+
+  @CarrierApiAccess()
+  @CarrierCourierStatusRoute('root')
+  courierStatusUpdate(
+    @Body() body: Record<string, unknown>,
+    @Req() req: CarrierRequest,
+  ): Promise<CourierStatusResult> {
+    return this.moduleRef
+      .get(CarrierGatewayController)
+      .courierStatusUpdate(body, req);
+  }
+
+  @CarrierApiAccess()
+  @CarrierCourierPaymentRoute('root')
+  courierPaymentUpdate(
+    @Body() body: Record<string, unknown>,
+    @Req() req: CarrierRequest,
+  ) {
+    return this.moduleRef
+      .get(CarrierGatewayController)
+      .courierPaymentUpdate(body, req);
+  }
+
+  @CarrierApiAccess()
+  @CarrierCourierDebtRoute('root')
+  courierDebtUpdate(
+    @Body() body: Record<string, unknown>,
+    @Req() req: CarrierRequest,
+  ) {
+    return this.moduleRef
+      .get(CarrierGatewayController)
+      .courierDebtUpdate(body, req);
   }
 }

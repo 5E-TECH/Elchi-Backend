@@ -19,6 +19,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { randomUUID } from 'crypto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { firstValueFrom, timeout, TimeoutError } from 'rxjs';
@@ -84,8 +85,24 @@ import {
 } from './carrier-olcha-compat';
 import {
   CarrierApiAccess,
+  CarrierCourierDebtRoute,
+  CarrierCourierPaymentRoute,
+  CarrierCourierStatusRoute,
   CarrierQrOrderFindRoute,
 } from './carrier-olcha-routes';
+import {
+  COURIER_INFO_ACK_MSG,
+  COURIER_STATUS_ACK_MSG,
+  COURIER_STATUS_OK_MSG,
+  COURIER_STATUS_SAME_MSG,
+  type CourierStatusResult,
+  courierCancelReason,
+  courierStatusAction,
+  courierStatusResponse,
+  parseCourierDebtBody,
+  parseCourierPaymentBody,
+  parseCourierStatusBody,
+} from './carrier-courier-api';
 import {
   CarrierStatusBody,
   carrierStatusRejected,
@@ -762,6 +779,162 @@ export class CarrierGatewayController {
       success: true,
       msg: received ? QR_ORDER_RECEIVED_MSG : QR_ORDER_FOUND_MSG,
       data: toCarrierQrOrderData(row),
+    };
+  }
+
+  /**
+   * COURIER API NATIJASI — `POST /orderstatus/update { order_id, status }`
+   * (2026-12-03, Toshkent Pochta). Kompaniya saytlarga qanday yuborsa, bizga
+   * ham shunday yuboradi; saytlarga biz yuboradigan format bilan bir xil.
+   *
+   * Mavjud kurier amallari (`order.sell` / `order.cancel` /
+   * `order.rollback_waiting`) ishlatiladi — pul oqimi `/carrier/orders/{id}/
+   * status` bilan AYNAN bir xil. Farqi: `Idempotency-Key` yo'q (Courier API'da
+   * yo'q), shuning uchun takror HOLAT bo'yicha xavfsiz: buyurtma allaqachon
+   * shu holatda bo'lsa amal qayta bajarilmaydi.
+   */
+  @CarrierCourierStatusRoute('carrier')
+  async courierStatusUpdate(
+    @Body() body: Record<string, unknown>,
+    @Req() req: CarrierRequest,
+  ): Promise<CourierStatusResult> {
+    const parsed = parseCourierStatusBody(body);
+    const action = courierStatusAction(parsed.key);
+    const id = this.parseOrderId(parsed.orderId);
+    const before = await this.assertOwned(
+      await this.findRawById(id),
+      req.carrier,
+    );
+    const beforeStatus = text(before.status);
+    const respond = (after: string, msg: string) =>
+      courierStatusResponse({
+        orderId: id,
+        raw: parsed.raw,
+        before: beforeStatus,
+        after,
+        msg,
+      });
+
+    if (action === 'ack') {
+      return respond(beforeStatus, COURIER_STATUS_ACK_MSG);
+    }
+    if (
+      action === CarrierOrderStatus.ROLLBACK &&
+      req.carrier.rollback_enabled !== true
+    ) {
+      throw carrierStatusRejected();
+    }
+    if (STATUS_TARGETS[action].includes(beforeStatus)) {
+      return respond(beforeStatus, COURIER_STATUS_SAME_MSG);
+    }
+
+    const requester = this.courierRequester(req.carrier);
+    const requestId = resolveOrderCreateRequestId(
+      requester.id,
+      `courier-api-${randomUUID()}`,
+    );
+    const uploader = {
+      sub: requester.id,
+      roles: requester.roles,
+      branch_id: null,
+    };
+    const comment = `Courier API: ${String(parsed.raw)}`;
+    let pattern: { cmd: string };
+    let orderDto: Record<string, unknown>;
+    let ms = PROOF_OPERATION_TIMEOUT_MS;
+    switch (action) {
+      case CarrierOrderStatus.SOLD:
+        pattern = { cmd: 'order.sell' };
+        orderDto = await withUploadedProof<CourierOpDto>(
+          this.fileClient,
+          { comment },
+          undefined,
+          uploader,
+        );
+        break;
+      case CarrierOrderStatus.CANCELLED:
+        pattern = { cmd: 'order.cancel' };
+        orderDto = await withUploadedProof<CourierOpDto>(
+          this.fileClient,
+          { reason: courierCancelReason(body), comment },
+          undefined,
+          uploader,
+        );
+        break;
+      case CarrierOrderStatus.ROLLBACK:
+        pattern = { cmd: 'order.rollback_waiting' };
+        orderDto = { target_status: 'waiting' };
+        ms = CARRIER_RPC_TIMEOUT_MS;
+        break;
+      default:
+        throw carrierStatusRejected();
+    }
+    const cleanDto = Object.fromEntries(
+      Object.entries(orderDto).filter(([, value]) => value !== undefined),
+    );
+    try {
+      await this.send(
+        this.orderClient,
+        pattern,
+        { id, dto: cleanDto, requester, request_id: requestId },
+        ms,
+      );
+    } catch (error) {
+      throw this.mapActionError(error, `${pattern.cmd} order ${id}`);
+    }
+    this.logger.log(
+      `carrier ${req.carrier.id} (${req.carrier.name}) courier-api ${String(parsed.raw)} → ${pattern.cmd} order ${id}`,
+    );
+    const afterRaw = await this.tryRefresh(
+      () => this.findRawById(id),
+      'courier-status-raw',
+    );
+    return respond(
+      text(afterRaw?.status) || STATUS_TARGETS[action][0],
+      COURIER_STATUS_OK_MSG,
+    );
+  }
+
+  /**
+   * `POST /payment/update` (Courier API) — qabul qilinadi va jurnalga
+   * yoziladi, PULGA TEGMAYDI (`carrier-courier-api.ts` izohi).
+   */
+  @CarrierCourierPaymentRoute('carrier')
+  async courierPaymentUpdate(
+    @Body() body: Record<string, unknown>,
+    @Req() req: CarrierRequest,
+  ) {
+    const parsed = parseCourierPaymentBody(body);
+    const id = this.parseOrderId(parsed.orderId);
+    await this.assertOwned(await this.findRawById(id), req.carrier);
+    this.logger.log(
+      `carrier ${req.carrier.id} (${req.carrier.name}) courier-api payment/update order ${id} amount ${parsed.amount} paid_at ${parsed.paidAt ?? '-'} (ma'lumot uchun)`,
+    );
+    return {
+      success: true as const,
+      msg: COURIER_INFO_ACK_MSG,
+      data: {
+        order_id: Number(id),
+        amount: parsed.amount,
+        paid_at: parsed.paidAt,
+      },
+    };
+  }
+
+  /** `POST /debt/update` (Courier API) — faqat jurnal, pulga tegmaydi. */
+  @CarrierCourierDebtRoute('carrier')
+  courierDebtUpdate(
+    @Body() body: Record<string, unknown>,
+    @Req() req: CarrierRequest,
+  ) {
+    const parsed = parseCourierDebtBody(body);
+    this.logger.log(
+      `carrier ${req.carrier.id} (${req.carrier.name}) courier-api debt/update amount ${parsed.amount} date ${parsed.date ?? '-'} (ma'lumot uchun)`,
+    );
+    return {
+      success: true as const,
+      msg: COURIER_INFO_ACK_MSG,
+      data: { amount: parsed.amount, date: parsed.date },
     };
   }
 

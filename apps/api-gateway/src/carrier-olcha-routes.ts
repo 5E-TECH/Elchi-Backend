@@ -216,3 +216,79 @@ export const CarrierQrOrderFindRoute = (variant: CarrierOlchaPathVariant) =>
       type: CarrierQrOrderFailDto,
     }),
   );
+
+/**
+ * COURIER API YO'LLARI (2026-12-03, Toshkent Pochta) — `/orderstatus/update`,
+ * `/payment/update`, `/debt/update`. `qrorder/find` bilan bir xil kirish
+ * (Bearer yoki `X-Api-Key`, akkaunt limiti) va xato shakli: 400/404 — HTTP
+ * 200 da `{success: false, msg, status}`. Kontrakt: `carrier-courier-api.ts`,
+ * docs/public/CARRIER_API.md §10.
+ */
+const courierRoute = (
+  path: string,
+  variant: CarrierOlchaPathVariant,
+  summary: string,
+  description: string,
+  example: Record<string, unknown>,
+) =>
+  applyDecorators(
+    Post(path),
+    HttpCode(200),
+    UseFilters(new CarrierOlchaExceptionFilter('result')),
+    ApiOperation({
+      summary: summaryFor(summary, variant),
+      description: description + (variant === 'root' ? ROOT_NOTE : ''),
+    }),
+    ApiBody({ schema: { type: 'object', example } }),
+    ApiOkResponse({
+      description:
+        'Muvaffaqiyat `{success: true, msg, data}` yoki 400/404 xato `{success: false, msg, status}` (HTTP 200)',
+    }),
+    ApiUnauthorizedResponse({
+      description: 'Token (yoki X-Api-Key) yuborilmagan yoki yaroqsiz',
+      type: CarrierOlchaErrorDto,
+    }),
+    ApiForbiddenResponse({
+      description:
+        'Akkaunt yoki bog‘langan kurier faol emas, yoki IP ruxsat etilmagan',
+      type: CarrierOlchaErrorDto,
+    }),
+    ApiTooManyRequestsResponse({
+      description:
+        'Limit: akkaunt uchun daqiqasiga 120 so‘rov (barcha endpoint birgalikda)',
+      type: CarrierOlchaErrorDto,
+    }),
+  );
+
+export const CarrierCourierStatusRoute = (variant: CarrierOlchaPathVariant) =>
+  courierRoute(
+    'orderstatus/update',
+    variant,
+    'Buyurtma natijasini yuborish (Courier API)',
+    'Saytlar bilan ishlaydigan Courier API bilan bir xil: `{ order_id, status }`. ' +
+      '`order_id` — `qrorder/find` javobidagi `id`. `status`: `12` — kuryer yetkazdi (sotildi), ' +
+      '`7` — kuryer qaytardi (bekor), `1` — yetkazilmoqda (holat o‘zgarmaydi). So‘z qiymatlar ham ' +
+      'qabul qilinadi: `completed`, `cancelled`, `pending`. Takror yuborish xavfsiz: buyurtma allaqachon ' +
+      'shu holatda bo‘lsa, amal qayta bajarilmaydi. Qisman sotish uchun `POST /carrier/orders/{id}/status` ' +
+      '(`partly_sold`).',
+    { order_id: 12345, status: 12 },
+  );
+
+export const CarrierCourierPaymentRoute = (variant: CarrierOlchaPathVariant) =>
+  courierRoute(
+    'payment/update',
+    variant,
+    'Buyurtma puli topshirildi (Courier API, ma’lumot uchun)',
+    'Courier API bilan bir xil `{ order_id, amount, paid_at }`. Qabul qilinadi va jurnalga yoziladi, ' +
+      'lekin pulga TEGMAYDI: Elchi’da pul kuryer kassasi orqali hisoblanadi (Elchi xodimi qabul qiladi).',
+    { order_id: 12345, amount: 250000, paid_at: '2026-12-03 14:30:00' },
+  );
+
+export const CarrierCourierDebtRoute = (variant: CarrierOlchaPathVariant) =>
+  courierRoute(
+    'debt/update',
+    variant,
+    'Umumiy qarzdorlik (Courier API, ma’lumot uchun)',
+    'Courier API bilan bir xil `{ amount, date }`. Qabul qilinadi va jurnalga yoziladi, pulga tegmaydi.',
+    { amount: 1500000, date: '2026-12-03' },
+  );
