@@ -81,7 +81,11 @@ const sentCmds = (client: { send: jest.Mock }) =>
   client.send.mock.calls.map(([p]) => (p as { cmd: string }).cmd);
 
 describe("courierStatusAction — akkaunt lug'ati", () => {
-  const custom = { delivered: 'sold', '4': 'cancelled', returned: 'rollback' } as const;
+  const custom = {
+    delivered: 'sold',
+    '4': 'cancelled',
+    returned: 'rollback',
+  } as const;
 
   it('⭐ lug‘at yo‘q (null) — standart: 12 / completed', () => {
     expect(courierStatusAction('12', null)).toBe(CarrierOrderStatus.SOLD);
@@ -163,7 +167,7 @@ describe('POST /orderstatus/update — akkaunt lug‘ati bilan', () => {
     const { controller, orderClient } = setup({ status: 'sold' });
     const res = await controller.courierStatusUpdate(
       { order_id: 900, status: 'DELIVERED' },
-      carrierReq({ delivered: 'sold' }) as never,
+      carrierReq({ delivered: 'sold' }),
     );
     expect(res.success).toBe(true);
     expect(sentCmds(orderClient)).toContain('order.sell');
@@ -197,15 +201,18 @@ describe('POST /orderstatus/update — akkaunt lug‘ati bilan', () => {
     on.orderClient.send.mockImplementationOnce(() => of(raw(before)));
     await on.controller.courierStatusUpdate(
       { order_id: 900, status: 'back' },
-      carrierReq({ back: 'rollback' }, true) as never,
+      carrierReq({ back: 'rollback' }, true),
     );
     expect(sentCmds(on.orderClient)).toContain('order.rollback_waiting');
   });
 });
 
 describe('Admin DTO — status_map, yangi kuryer, jurnal filtrlari', () => {
-  const errorsOf = async (cls: any, payload: Record<string, unknown>) => {
-    const dto = plainToInstance(cls, payload) as object;
+  const errorsOf = async (
+    cls: new () => object,
+    payload: Record<string, unknown>,
+  ) => {
+    const dto: object = plainToInstance(cls, payload);
     const errs = await validate(dto, {
       whitelist: true,
       forbidNonWhitelisted: true,

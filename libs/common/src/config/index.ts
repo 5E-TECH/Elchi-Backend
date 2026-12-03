@@ -856,7 +856,9 @@ export const integrationValidationSchema = Joi.object({
     ),
   CARRIER_ACTIVITY_CRON_EXPR: Joi.string()
     .default('0 7 * * * *')
-    .description('Cron expression for the carrier activity tick. Default: hourly at :07.'),
+    .description(
+      'Cron expression for the carrier activity tick. Default: hourly at :07.',
+    ),
 });
 
 export const analyticsValidationSchema = Joi.object({

@@ -166,7 +166,8 @@ export function normalizeUzPhone(value: unknown): string | null {
   const digits = compact.replace(/^\+/, '');
   if (!/^\d+$/.test(digits)) return null;
   if (/^998\d{9}$/.test(digits)) return `+${digits}`;
-  if (/^\d{9}$/.test(digits) && !compact.startsWith('+')) return `+998${digits}`;
+  if (/^\d{9}$/.test(digits) && !compact.startsWith('+'))
+    return `+998${digits}`;
   return null;
 }
 
@@ -849,14 +850,25 @@ export class CarrierAccountService {
   private parseNewCourier(
     accountName: string,
     raw: NewCourierInput | null | undefined,
-  ): { name: string; phone: string; tariff_home: number; tariff_center: number } {
+  ): {
+    name: string;
+    phone: string;
+    tariff_home: number;
+    tariff_center: number;
+  } {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       this.badRequest(
         "courier obyekt bo'lishi kerak: { name?, phone, tariff_home, tariff_center }",
       );
     }
-    const nameRaw =
-      raw.name === undefined || raw.name === null ? '' : String(raw.name).trim();
+    if (
+      raw.name !== undefined &&
+      raw.name !== null &&
+      typeof raw.name !== 'string'
+    ) {
+      this.badRequest("courier.name satr bo'lishi kerak");
+    }
+    const nameRaw = typeof raw.name === 'string' ? raw.name.trim() : '';
     const courierName = (nameRaw || `${accountName} kuryeri`).slice(
       0,
       COURIER_NAME_MAX,
@@ -919,7 +931,12 @@ export class CarrierAccountService {
    * mumkin).
    */
   private async createIdentityCourier(
-    input: { name: string; phone: string; tariff_home: number; tariff_center: number },
+    input: {
+      name: string;
+      phone: string;
+      tariff_home: number;
+      tariff_center: number;
+    },
     hq: { id: string; region_id: string | null },
     requester: Requester,
   ): Promise<{ id: string; name: string | null }> {
@@ -945,7 +962,11 @@ export class CarrierAccountService {
         IDENTITY_COURIER_CREATE_OPTS,
       );
     } catch (error) {
-      const e = error as { statusCode?: unknown; message?: unknown; name?: string };
+      const e = error as {
+        statusCode?: unknown;
+        message?: unknown;
+        name?: string;
+      };
       const status = Number(e?.statusCode);
       const message =
         typeof e?.message === 'string' && e.message.trim()

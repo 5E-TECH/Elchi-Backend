@@ -145,7 +145,8 @@ export class CarrierAdminGatewayController {
   @Get(':id/activity')
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiOperation({
-    summary: 'Faollik: har amal bo‘yicha 24 soat / 7 kun soni, xatolar, oxirgi so‘rov',
+    summary:
+      'Faollik: har amal bo‘yicha 24 soat / 7 kun soni, xatolar, oxirgi so‘rov',
     description:
       '`kinds.<token|qr|status|returns|orders|cashbox|scan|payment|debt|ping|other>` — ' +
       '`count_24h`, `count_7d`, `errors_24h`, `errors_7d` (javob ≥ 400), `last_request_at`; `total` — jami. ' +

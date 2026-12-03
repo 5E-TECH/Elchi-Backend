@@ -252,10 +252,11 @@ export class CarrierRequestJournal {
       if (!state || state.done || !state.accountId) return;
       state.done = true;
       const httpStatus = validStatus(req.res?.statusCode);
-      const finished = !closed || (req.res as { writableFinished?: boolean })?.writableFinished === true;
+      const finished =
+        !closed ||
+        (req.res as { writableFinished?: boolean })?.writableFinished === true;
       const status =
-        state.error?.status ??
-        (finished ? (httpStatus ?? 200) : CLIENT_CLOSED);
+        state.error?.status ?? (finished ? (httpStatus ?? 200) : CLIENT_CLOSED);
       const method = String(req.method ?? 'GET').toUpperCase();
       const path = routePath(req);
       let message =

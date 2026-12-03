@@ -29,7 +29,8 @@ export const CARRIER_STATUS_MAP_ACTIONS = [
   'ack',
 ] as const;
 
-export type CarrierStatusMapAction = (typeof CARRIER_STATUS_MAP_ACTIONS)[number];
+export type CarrierStatusMapAction =
+  (typeof CARRIER_STATUS_MAP_ACTIONS)[number];
 
 export type CarrierStatusMap = Readonly<Record<string, CarrierStatusMapAction>>;
 
@@ -93,7 +94,7 @@ export function parseCarrierStatusMap(value: unknown): {
     return {
       map: null,
       errors: [
-        "status_map obyekt bo'lishi kerak: { \"ularning qiymati\": \"sold|cancelled|rollback|ack\" } yoki null (standart lug'at)",
+        'status_map obyekt bo\'lishi kerak: { "ularning qiymati": "sold|cancelled|rollback|ack" } yoki null (standart lug\'at)',
       ],
     };
   }

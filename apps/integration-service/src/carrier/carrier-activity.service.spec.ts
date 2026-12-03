@@ -56,7 +56,7 @@ function makeService(
     claim?: number | (() => number);
     configured?: boolean;
     sent?: boolean;
-    insertError?: unknown;
+    insertError?: Error;
   } = {},
 ) {
   const queries: Chain[] = [];
@@ -145,7 +145,11 @@ describe('CarrierActivityService.record', () => {
   it('kind yo‘q/noma’lum — yo‘ldan; vaqt juda uzoq — integration vaqti', async () => {
     const { svc, logRepo } = makeService();
     await svc.record(
-      event({ kind: 'hack', path: '/qrorder/find', at: '2020-01-01T00:00:00Z' }),
+      event({
+        kind: 'hack',
+        path: '/qrorder/find',
+        at: '2020-01-01T00:00:00Z',
+      }),
       NOW,
     );
     expect(logRepo.insert).toHaveBeenCalledWith(
@@ -170,7 +174,9 @@ describe('CarrierActivityService.record', () => {
   });
 
   it('⭐ noma’lum akkaunt (FK 23503) va DB xatosi — false, throw YO‘Q', async () => {
-    const fk = makeService({ insertError: { code: '23503' } });
+    const fk = makeService({
+      insertError: Object.assign(new Error('fk'), { code: '23503' }),
+    });
     await expect(fk.svc.record(event(), NOW)).resolves.toBe(false);
     const down = makeService({ insertError: new Error('connection reset') });
     await expect(down.svc.record(event(), NOW)).resolves.toBe(false);
@@ -323,8 +329,22 @@ describe('CarrierActivityService.activity', () => {
   it('natija bor — ogohlantirish yo‘q', async () => {
     const { svc } = makeService({
       rawRows: [
-        { kind: 'qr', count_24h: '5', count_7d: '5', errors_24h: '0', errors_7d: '0', last_request_at: null },
-        { kind: 'status', count_24h: '1', count_7d: '1', errors_24h: '0', errors_7d: '0', last_request_at: null },
+        {
+          kind: 'qr',
+          count_24h: '5',
+          count_7d: '5',
+          errors_24h: '0',
+          errors_7d: '0',
+          last_request_at: null,
+        },
+        {
+          kind: 'status',
+          count_24h: '1',
+          count_7d: '1',
+          errors_24h: '0',
+          errors_7d: '0',
+          last_request_at: null,
+        },
       ],
     });
     const res = (await svc.activity({ id: '1' }, NOW)) as {
@@ -428,13 +448,15 @@ describe('CarrierActivityService.alertNoResults — kuniga bitta', () => {
 describe('CarrierActivityService.purgeExpired', () => {
   it('⭐ 7 kundan eski — partiyalab o‘chiriladi', async () => {
     const { svc, logRepo } = makeService();
-    const batch = Array.from({ length: 5000 }, (_, i) => ({ id: String(i + 1) }));
+    const batch = Array.from({ length: 5000 }, (_, i) => ({
+      id: String(i + 1),
+    }));
     logRepo.find
       .mockResolvedValueOnce(batch as never)
       .mockResolvedValueOnce([{ id: '5001' }] as never);
     logRepo.delete
-      .mockResolvedValueOnce({ affected: 5000 } as never)
-      .mockResolvedValueOnce({ affected: 1 } as never);
+      .mockResolvedValueOnce({ affected: 5000 })
+      .mockResolvedValueOnce({ affected: 1 });
     await expect(svc.purgeExpired(NOW)).resolves.toBe(5001);
     expect(logRepo.delete).toHaveBeenCalledTimes(2);
     const [query] = logRepo.find.mock.calls[0] as unknown as [

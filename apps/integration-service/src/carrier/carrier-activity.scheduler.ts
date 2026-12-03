@@ -56,10 +56,7 @@ export class CarrierActivityScheduler implements OnModuleInit, OnModuleDestroy {
     this.job = new CronJob(expression, () => {
       void this.tick();
     });
-    this.scheduler.addCronJob(
-      CarrierActivityScheduler.JOB_NAME,
-      this.job as never,
-    );
+    this.scheduler.addCronJob(CarrierActivityScheduler.JOB_NAME, this.job);
     this.job.start();
     this.logger.log(`carrier activity cron started: cron='${expression}'`);
   }

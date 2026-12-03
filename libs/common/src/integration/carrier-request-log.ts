@@ -56,8 +56,7 @@ const KINDS: ReadonlySet<string> = new Set(CARRIER_REQUEST_KINDS);
 
 export const isCarrierRequestKind = (
   value: unknown,
-): value is CarrierRequestKind =>
-  typeof value === 'string' && KINDS.has(value);
+): value is CarrierRequestKind => typeof value === 'string' && KINDS.has(value);
 
 /**
  * Yo'l naqshidan amal turi. `/v1` prefiksi va `/carrier` prefiksi farq

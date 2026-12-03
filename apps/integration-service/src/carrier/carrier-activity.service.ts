@@ -73,7 +73,13 @@ const toCount = (value: unknown): number => {
 
 const toIso = (value: unknown): string | null => {
   if (value === null || value === undefined || value === '') return null;
-  const date = value instanceof Date ? value : new Date(String(value));
+  const date =
+    value instanceof Date
+      ? value
+      : typeof value === 'string' || typeof value === 'number'
+        ? new Date(value)
+        : null;
+  if (!date) return null;
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
@@ -447,9 +453,12 @@ export class CarrierActivityService {
       .where('id = :id', { id })
       .andWhere('is_deleted = false')
       .andWhere('is_active = true')
-      .andWhere('(no_result_alert_on IS NULL OR no_result_alert_on <> :today)', {
-        today,
-      })
+      .andWhere(
+        '(no_result_alert_on IS NULL OR no_result_alert_on <> :today)',
+        {
+          today,
+        },
+      )
       .execute();
     return (result.affected ?? 0) > 0;
   }

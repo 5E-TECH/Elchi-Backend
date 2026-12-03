@@ -217,7 +217,9 @@ describe('CarrierAccountService.create — yangi kuryer bilan', () => {
           message: 'Bu telefon raqam allaqachon mavjud',
         })),
     });
-    const e1 = await rpcError(taken.svc.create({ name: 'X', courier: COURIER }));
+    const e1 = await rpcError(
+      taken.svc.create({ name: 'X', courier: COURIER }),
+    );
     expect(e1).toMatchObject({
       statusCode: 400,
       message: CARRIER_COURIER_PHONE_TAKEN_MESSAGE,
@@ -229,7 +231,9 @@ describe('CarrierAccountService.create — yangi kuryer bilan', () => {
       create: () =>
         throwError(() => ({ statusCode: 400, message: 'Viloyat topilmadi' })),
     });
-    const e2 = await rpcError(region.svc.create({ name: 'X', courier: COURIER }));
+    const e2 = await rpcError(
+      region.svc.create({ name: 'X', courier: COURIER }),
+    );
     expect(e2).toMatchObject({
       statusCode: 400,
       message: 'Kuryer yaratilmadi: Viloyat topilmadi',
@@ -278,7 +282,9 @@ describe('CarrierAccountService.create — yangi kuryer bilan', () => {
 
   it('⭐ o‘chirish ham yiqildi — admin Telegram (kuryer id bilan), xato baribir qaytadi', async () => {
     const repo = makeRepo({
-      save: jest.fn(() => Promise.reject({ code: '23505' })),
+      save: jest.fn(() =>
+        Promise.reject(Object.assign(new Error('dup'), { code: '23505' })),
+      ),
     });
     const { svc, notifier } = makeService(repo, {
       del: () => throwError(() => new Error('identity down')),

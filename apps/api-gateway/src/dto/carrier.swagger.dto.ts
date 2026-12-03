@@ -128,7 +128,8 @@ export class CreateCarrierCourierDto {
 
   @ApiProperty({
     example: 25000,
-    description: 'Kompaniya haqi: markazga (punktga) yetkazilgan har sotuv uchun (so‘m).',
+    description:
+      'Kompaniya haqi: markazga (punktga) yetkazilgan har sotuv uchun (so‘m).',
   })
   @IsNumber()
   @Min(0)
@@ -231,7 +232,12 @@ export class UpdateCarrierAccountRequestDto {
       type: 'string',
       enum: [...CARRIER_STATUS_MAP_ACTIONS],
     },
-    example: { completed: 'sold', '12': 'sold', cancelled: 'cancelled', pending: 'ack' },
+    example: {
+      completed: 'sold',
+      '12': 'sold',
+      cancelled: 'cancelled',
+      pending: 'ack',
+    },
     description:
       `Status lug'ati: { "<ularning qiymati>": "sold" | "cancelled" | "rollback" | "ack" }. ` +
       `≤ ${CARRIER_STATUS_MAP_MAX_ENTRIES} qator, kalit 1–${CARRIER_STATUS_MAP_KEY_MAX_LENGTH} belgi (kichik harfga keltiriladi). ` +
@@ -289,7 +295,8 @@ export class CarrierRequestLogItemDto {
   @ApiProperty({ example: 'POST' }) method!: string;
   @ApiProperty({
     example: '/orderstatus/update',
-    description: 'Yo‘l naqshi (query’siz), masalan `/carrier/orders/:id/status`.',
+    description:
+      'Yo‘l naqshi (query’siz), masalan `/carrier/orders/:id/status`.',
   })
   path!: string;
   @ApiProperty({
@@ -352,19 +359,23 @@ class CarrierActivityDto {
   @ApiProperty({
     type: 'object',
     description: `Har amal turi (${CARRIER_REQUEST_KINDS.join(', ')}) — hammasi doim bor (0 bilan).`,
-    additionalProperties: { $ref: '#/components/schemas/CarrierKindActivityDto' },
+    additionalProperties: {
+      $ref: '#/components/schemas/CarrierKindActivityDto',
+    },
   })
   kinds!: Record<string, CarrierKindActivityDto>;
   @ApiProperty({ type: CarrierKindActivityDto }) total!: CarrierKindActivityDto;
   @ApiProperty({
     example: true,
-    description: '24 soatda QR/skan (`qr` + `scan`) > 0 va natija (`status`) = 0 — «Natija kelmayapti».',
+    description:
+      '24 soatda QR/skan (`qr` + `scan`) > 0 va natija (`status`) = 0 — «Natija kelmayapti».',
   })
   no_result_alert!: boolean;
   @ApiPropertyOptional({
     example: '2026-12-03',
     nullable: true,
-    description: 'Oxirgi «natija yo‘q» Telegram ogohlantirishi yuborilgan Toshkent kuni.',
+    description:
+      'Oxirgi «natija yo‘q» Telegram ogohlantirishi yuborilgan Toshkent kuni.',
   })
   no_result_alert_sent_on!: string | null;
 }

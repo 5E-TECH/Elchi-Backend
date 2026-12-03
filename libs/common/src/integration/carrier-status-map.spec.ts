@@ -118,7 +118,12 @@ describe('lookupCarrierStatusAction', () => {
 
   it('⭐ prototip kalitlari (constructor, toString, __proto__) — topilmadi', () => {
     const d = CARRIER_COURIER_STATUS_DEFAULTS;
-    for (const key of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    for (const key of [
+      'constructor',
+      'toString',
+      '__proto__',
+      'hasOwnProperty',
+    ]) {
       expect(lookupCarrierStatusAction(d, key)).toBeNull();
     }
   });

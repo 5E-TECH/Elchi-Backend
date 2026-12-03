@@ -44,7 +44,10 @@ const makeReq = (over: Record<string, unknown> = {}) => {
   const req: Record<string, unknown> = {
     method: 'POST',
     route: { path: '/orderstatus/update' },
-    headers: { authorization: 'Bearer secret.token.value', 'x-api-key': 'elc_secret' },
+    headers: {
+      authorization: 'Bearer secret.token.value',
+      'x-api-key': 'elc_secret',
+    },
     body: { order_id: 5, status: 12, phone: '+998901234567', name: 'Ali' },
     res,
     ...over,
@@ -84,7 +87,13 @@ describe('CarrierRequestJournal — yozish', () => {
     expect(typeof payload.duration_ms).toBe('number');
     expect(Number.isNaN(Date.parse(payload.at))).toBe(false);
     const serialized = JSON.stringify(payload);
-    for (const secret of ['998901234567', 'Ali', 'elc_secret', 'secret.token', 'order_id']) {
+    for (const secret of [
+      '998901234567',
+      'Ali',
+      'elc_secret',
+      'secret.token',
+      'order_id',
+    ]) {
       expect(serialized).not.toContain(secret);
     }
   });
@@ -214,7 +223,11 @@ describe('describeCarrierError', () => {
         message: 'Order not found',
         data: { reason: 'order_not_found' },
       }),
-    ).toEqual({ status: 404, code: 'order_not_found', message: 'Order not found' });
+    ).toEqual({
+      status: 404,
+      code: 'order_not_found',
+      message: 'Order not found',
+    });
     const timeout = new Error('Timeout has occurred');
     timeout.name = 'TimeoutError';
     expect(describeCarrierError(timeout).status).toBe(504);

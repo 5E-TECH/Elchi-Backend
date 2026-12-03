@@ -842,7 +842,10 @@ export class CarrierGatewayController {
       throw carrierStatusRejected();
     }
     if (STATUS_TARGETS[action].includes(beforeStatus)) {
-      noteCarrierRequest(req, `${raw} → ${action}: allaqachon shu holatda (#${id})`);
+      noteCarrierRequest(
+        req,
+        `${raw} → ${action}: allaqachon shu holatda (#${id})`,
+      );
       return respond(beforeStatus, COURIER_STATUS_SAME_MSG);
     }
 
