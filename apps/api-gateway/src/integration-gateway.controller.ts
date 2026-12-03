@@ -185,7 +185,15 @@ export class IntegrationGatewayController {
   @ApiQuery({
     name: 'category',
     required: false,
-    enum: ['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
+    enum: [
+      'site',
+      'marketplace',
+      'crm',
+      'cargo',
+      'payment',
+      'spreadsheet',
+      'other',
+    ],
   })
   @ApiQuery({ name: 'market_id', required: false, type: String })
   @ApiQuery({

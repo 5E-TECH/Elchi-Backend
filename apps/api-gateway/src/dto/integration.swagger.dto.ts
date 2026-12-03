@@ -63,10 +63,26 @@ export class CreateIntegrationRequestDto {
    */
   @ApiPropertyOptional({
     example: 'cargo',
-    enum: ['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
+    enum: [
+      'site',
+      'marketplace',
+      'crm',
+      'cargo',
+      'payment',
+      'spreadsheet',
+      'other',
+    ],
   })
   @IsOptional()
-  @IsIn(['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'])
+  @IsIn([
+    'site',
+    'marketplace',
+    'crm',
+    'cargo',
+    'payment',
+    'spreadsheet',
+    'other',
+  ])
   category?: string;
 
   /**
@@ -365,10 +381,26 @@ export class UpdateIntegrationRequestDto {
    */
   @ApiPropertyOptional({
     example: 'cargo',
-    enum: ['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'],
+    enum: [
+      'site',
+      'marketplace',
+      'crm',
+      'cargo',
+      'payment',
+      'spreadsheet',
+      'other',
+    ],
   })
   @IsOptional()
-  @IsIn(['site', 'marketplace', 'crm', 'cargo', 'payment', 'spreadsheet', 'other'])
+  @IsIn([
+    'site',
+    'marketplace',
+    'crm',
+    'cargo',
+    'payment',
+    'spreadsheet',
+    'other',
+  ])
   category?: string;
 
   /**

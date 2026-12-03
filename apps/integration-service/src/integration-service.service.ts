@@ -6785,7 +6785,8 @@ export class IntegrationServiceService {
   private unwrapSiteOrderResponse(found: unknown): unknown {
     const isRecord = (v: unknown): v is Record<string, unknown> =>
       !!v && typeof v === 'object' && !Array.isArray(v);
-    let value: unknown = isRecord(found) && 'data' in found ? found.data : found;
+    let value: unknown =
+      isRecord(found) && 'data' in found ? found.data : found;
     if (isRecord(value) && 'raw' in value && 'data' in value) {
       value = value.data;
     }
@@ -6813,7 +6814,9 @@ export class IntegrationServiceService {
     const isRecord = (v: unknown): v is Record<string, unknown> =>
       !!v && typeof v === 'object' && !Array.isArray(v);
     if (!isRecord(patch)) return patch;
-    const base: Record<string, unknown> = isRecord(current) ? { ...current } : {};
+    const base: Record<string, unknown> = isRecord(current)
+      ? { ...current }
+      : {};
     for (const [key, value] of Object.entries(patch)) {
       if (value === null) {
         delete base[key];
@@ -6824,7 +6827,7 @@ export class IntegrationServiceService {
         isRecord(value) &&
         isRecord(base[key])
       ) {
-        base[key] = { ...(base[key] as Record<string, unknown>), ...value };
+        base[key] = { ...base[key], ...value };
       } else {
         base[key] = value;
       }
@@ -8126,7 +8129,7 @@ export class IntegrationServiceService {
     const endpoint = toText(
       this.toSyncConfig(integration).external_update?.endpoint,
     ).trim();
-    if (!endpoint) this.badRequest('status yo\'li sozlanmagan');
+    if (!endpoint) this.badRequest("status yo'li sozlanmagan");
     const action = toText(input.action).trim().toLowerCase() || 'waiting';
     const externalStatus = this.resolveExternalStatus(integration, action);
     const request = this.buildStatusUpdateRequest(integration, {
@@ -8295,7 +8298,10 @@ export class IntegrationServiceService {
         String(input.integration_id),
       );
     }
-    return successRes({ requeued: rows.length, skipped: ids.length - rows.length });
+    return successRes({
+      requeued: rows.length,
+      skipped: ids.length - rows.length,
+    });
   }
 
   async retrySyncQueue(queue_id?: string, integration_id?: string) {

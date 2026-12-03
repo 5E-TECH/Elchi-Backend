@@ -62,7 +62,7 @@ const resolve = (svc: Row, integration: Row, action: string, status?: string) =>
   svc.resolveExternalStatus(integration, action, status);
 
 describe('saytdagi status qiymati (Beepost tartibi)', () => {
-  it('⭐ qaytarish «returned» bo\'lib ketadi — `waiting` kaliti uni bosib ketmaydi', () => {
+  it("⭐ qaytarish «returned» bo'lib ketadi — `waiting` kaliti uni bosib ketmaydi", () => {
     const { svc, integration } = makeService();
     // Qaytarishda buyurtma `waiting` ga o'tadi; ilgari `waiting` kaliti
     // birinchi topilib sayt «pending» olardi.
@@ -100,11 +100,11 @@ describe('saytdagi status qiymati (Beepost tartibi)', () => {
   });
 });
 
-describe('navbatga qo\'ymaslik sabablari', () => {
+describe("navbatga qo'ymaslik sabablari", () => {
   const reason = (svc: Row, integration: Row, action: string) =>
     svc.syncSkipReason(integration, action, '501');
 
-  it('status yuborish o\'chiq — navbatga hech narsa yozilmaydi', async () => {
+  it("status yuborish o'chiq — navbatga hech narsa yozilmaydi", async () => {
     const { svc, integration } = makeService({
       status_sync_config: {
         enabled: false,
@@ -114,17 +114,17 @@ describe('navbatga qo\'ymaslik sabablari', () => {
     await expect(reason(svc, integration, 'sold')).resolves.toBe('disabled');
   });
 
-  it('status yo\'li yo\'q — xato qator yig\'ilmaydi', async () => {
+  it("status yo'li yo'q — xato qator yig'ilmaydi", async () => {
     const { svc, integration } = makeService({ status_sync_config: {} });
     await expect(reason(svc, integration, 'sold')).resolves.toBe('no_endpoint');
   });
 
-  it('⭐ «To\'landi» saytga yuborilmaydi (ega qarori)', async () => {
+  it("⭐ «To'landi» saytga yuborilmaydi (ega qarori)", async () => {
     const { svc, integration } = makeService();
     await expect(reason(svc, integration, 'paid')).resolves.toBe('not_sent');
   });
 
-  it('operator o\'chirgan status yuborilmaydi', async () => {
+  it("operator o'chirgan status yuborilmaydi", async () => {
     const { svc, integration } = makeService({
       status_sync_config: {
         skip_actions: ['waiting'],
@@ -149,7 +149,7 @@ describe('navbatga qo\'ymaslik sabablari', () => {
     await expect(reason(svc, integration, 'canceled')).resolves.toBeNull();
   });
 
-  it('enqueueSync o\'tkazib yuborganda qator yaratilmaydi', async () => {
+  it("enqueueSync o'tkazib yuborganda qator yaratilmaydi", async () => {
     const { svc } = makeService();
     const res = await svc.enqueueSync({
       order_id: '501',
@@ -164,7 +164,7 @@ describe('navbatga qo\'ymaslik sabablari', () => {
   });
 });
 
-describe('so\'rov tanasi (Beepost `include_order_id_in_body`)', () => {
+describe("so'rov tanasi (Beepost `include_order_id_in_body`)", () => {
   const build = (svc: Row, integration: Row) =>
     svc.buildStatusUpdateRequest(integration, {
       endpoint: '/orders/{id}/status',
@@ -182,7 +182,7 @@ describe('so\'rov tanasi (Beepost `include_order_id_in_body`)', () => {
     expect(req.body).toEqual({ order_id: 104233, status: 'completed' });
   });
 
-  it('o\'chirilsa — faqat `{ status }`, ID yo\'lda (Beepost asosiy varianti)', () => {
+  it("o'chirilsa — faqat `{ status }`, ID yo'lda (Beepost asosiy varianti)", () => {
     const { svc, integration } = makeService({
       status_sync_config: {
         external_update: {
@@ -196,8 +196,8 @@ describe('so\'rov tanasi (Beepost `include_order_id_in_body`)', () => {
   });
 });
 
-describe('sozlamani saqlash boshqa qismni o\'chirmaydi', () => {
-  it('⭐ faqat status yo\'li saqlansa QR qidiruv va token sozlamasi qoladi', () => {
+describe("sozlamani saqlash boshqa qismni o'chirmaydi", () => {
+  it("⭐ faqat status yo'li saqlansa QR qidiruv va token sozlamasi qoladi", () => {
     const { svc } = makeService();
     const merged = svc.mergeSyncConfig(
       {
@@ -205,7 +205,10 @@ describe('sozlamani saqlash boshqa qismni o\'chirmaydi', () => {
         external_search: { endpoint: '/v2/qr', response_path: 'data' },
         external_update: { endpoint: '/old', order_id_field: 'id' },
       },
-      { external_update: { endpoint: '/orders/{id}/status', method: 'PUT' }, enabled: true },
+      {
+        external_update: { endpoint: '/orders/{id}/status', method: 'PUT' },
+        enabled: true,
+      },
     );
     expect(merged).toEqual({
       auth: { token_path: 'access_token' },
@@ -219,62 +222,92 @@ describe('sozlamani saqlash boshqa qismni o\'chirmaydi', () => {
     });
   });
 
-  it('`null` qismni o\'chiradi', () => {
+  it("`null` qismni o'chiradi", () => {
     const { svc } = makeService();
     expect(
-      svc.mergeSyncConfig({ external_search: { endpoint: '/x' } }, { external_search: null }),
+      svc.mergeSyncConfig(
+        { external_search: { endpoint: '/x' } },
+        { external_search: null },
+      ),
     ).toEqual({});
   });
 });
 
 describe('mijoz bergan endpoint faqat ulanish hostiga', () => {
-  it('nisbiy yo\'l va o\'z hosti — ruxsat', () => {
+  it("nisbiy yo'l va o'z hosti — ruxsat", () => {
     const { svc, integration } = makeService();
-    expect(() => svc.assertIntegrationHostEndpoint(integration, '/qrorder/find')).not.toThrow();
     expect(() =>
-      svc.assertIntegrationHostEndpoint(integration, 'https://adosh.uz/api/qrorder/find'),
+      svc.assertIntegrationHostEndpoint(integration, '/qrorder/find'),
+    ).not.toThrow();
+    expect(() =>
+      svc.assertIntegrationHostEndpoint(
+        integration,
+        'https://adosh.uz/api/qrorder/find',
+      ),
     ).not.toThrow();
   });
 
   it('⭐ begona host — rad etiladi (sayt kaliti boshqa serverga ketmaydi)', () => {
     const { svc, integration } = makeService();
     expect(() =>
-      svc.assertIntegrationHostEndpoint(integration, 'https://evil.example/collect'),
+      svc.assertIntegrationHostEndpoint(
+        integration,
+        'https://evil.example/collect',
+      ),
     ).toThrow();
   });
 
-  it('QR qidiruv standart yo\'li — /qrorder/find', () => {
+  it("QR qidiruv standart yo'li — /qrorder/find", () => {
     const { svc, integration } = makeService();
     expect(svc.defaultQrSearchEndpoint(integration)).toBe('/qrorder/find');
     expect(
-      svc.defaultQrSearchEndpoint({ ...integration, api_url: 'https://a.uz/qrorder/find' }),
+      svc.defaultQrSearchEndpoint({
+        ...integration,
+        api_url: 'https://a.uz/qrorder/find',
+      }),
     ).toBe('https://a.uz/qrorder/find');
   });
 });
 
 describe('sayt javobini ochish (scan-intake)', () => {
   const unwrap = (value: unknown) =>
-    (Object.create(IntegrationServiceService.prototype) as Row).unwrapSiteOrderResponse(value);
+    (
+      Object.create(IntegrationServiceService.prototype) as Row
+    ).unwrapSiteOrderResponse(value);
 
-  it('⭐ successRes qobig\'i + Courier API `{ success, msg, data }`', () => {
+  it("⭐ successRes qobig'i + Courier API `{ success, msg, data }`", () => {
     const order = { id: 43296, phone: '998901234567' };
     expect(
       unwrap({
         statusCode: 200,
-        data: { integration: {}, request: {}, raw: {}, data: { success: true, msg: 'ok', data: order } },
+        data: {
+          integration: {},
+          request: {},
+          raw: {},
+          data: { success: true, msg: 'ok', data: order },
+        },
       }),
     ).toEqual(order);
   });
 
   it('`success:false` — topilmadi', () => {
     expect(
-      unwrap({ data: { integration: {}, request: {}, raw: {}, data: { success: false, msg: 'yo\'q' } } }),
+      unwrap({
+        data: {
+          integration: {},
+          request: {},
+          raw: {},
+          data: { success: false, msg: "yo'q" },
+        },
+      }),
     ).toBeNull();
   });
 
-  it('massiv javob o\'zgarmaydi', () => {
+  it("massiv javob o'zgarmaydi", () => {
     const list = [{ id: 1 }, { id: 2 }];
-    expect(unwrap({ data: { integration: {}, request: {}, raw: {}, data: list } })).toEqual(list);
+    expect(
+      unwrap({ data: { integration: {}, request: {}, raw: {}, data: list } }),
+    ).toEqual(list);
   });
 });
 
@@ -293,10 +326,10 @@ describe('status sinovi va «Status yuborish» tabi', () => {
     });
   });
 
-  it('sayt `success:false` qaytarsa — sinov yiqiladi, sabab ko\'rinadi', async () => {
+  it("sayt `success:false` qaytarsa — sinov yiqiladi, sabab ko'rinadi", async () => {
     const { svc } = makeService();
     svc.executeExternalRequest.mockResolvedValue({
-      data: { raw: { success: false, status: 400, msg: 'noto\'g\'ri status' } },
+      data: { raw: { success: false, status: 400, msg: "noto'g'ri status" } },
     });
     const res = await svc.testStatusUpdate({
       integration_id: '7',
@@ -306,19 +339,39 @@ describe('status sinovi va «Status yuborish» tabi', () => {
     expect(res.data.error).toContain("noto'g'ri status");
   });
 
-  it('hodisalar ro\'yxati: filtr va sanoqlar', async () => {
+  it("hodisalar ro'yxati: filtr va sanoqlar", async () => {
     const { svc } = makeService();
     svc.syncQueueRepo.findAndCount.mockResolvedValue([
-      [{ id: 3, order_id: '501', action: 'sold', status: 'permanently_failed', attempts: 4 }],
+      [
+        {
+          id: 3,
+          order_id: '501',
+          action: 'sold',
+          status: 'permanently_failed',
+          attempts: 4,
+        },
+      ],
       1,
     ]);
     svc.syncQueueRepo.count
       .mockResolvedValueOnce(118)
       .mockResolvedValueOnce(3)
       .mockResolvedValueOnce(3);
-    const res = await svc.listSyncEvents({ integration_id: '7', status: 'failed' });
-    expect(res.data.counts).toEqual({ all: 124, delivered: 118, failed: 3, queued: 3 });
-    expect(res.data.items[0]).toMatchObject({ id: '3', action: 'sold', attempts: 4 });
+    const res = await svc.listSyncEvents({
+      integration_id: '7',
+      status: 'failed',
+    });
+    expect(res.data.counts).toEqual({
+      all: 124,
+      delivered: 118,
+      failed: 3,
+      queued: 3,
+    });
+    expect(res.data.items[0]).toMatchObject({
+      id: '3',
+      action: 'sold',
+      attempts: 4,
+    });
     const where = svc.syncQueueRepo.findAndCount.mock.calls[0][0].where;
     expect(where.status.value).toEqual(['failed', 'permanently_failed']);
   });
