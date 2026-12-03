@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { Roles as RoleEnum } from '@app/common';
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiTags,
@@ -23,6 +25,9 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { Roles } from './auth/roles.decorator';
 import { RolesGuard } from './auth/roles.guard';
 import {
+  CarrierActivityResponseDto,
+  CarrierRequestLogPageResponseDto,
+  CarrierRequestsQueryDto,
   CreateCarrierAccountRequestDto,
   SetCarrierActiveRequestDto,
   UpdateCarrierAccountRequestDto,
@@ -69,8 +74,11 @@ export class CarrierAdminGatewayController {
     summary:
       'Carrier akkaunt yaratish — kurierga bog‘lanadi, API kalit BIR MARTA qaytadi',
     description:
-      'Kurier — faqat HQ kuryeri (HQ `branch_users`, rol COURIER; ega qarori 2026-11-15); aks holda 400 `data.reason = courier_not_hq` (`details: { courier_id, branch_id | null }`). ' +
-      'Filial xizmati javob bermasa — 503 (kuryer HQ’da ekanini tekshirib bo‘lmadi, qayta urinish). Mavjud akkauntlar (rotate-key / status) bu tekshiruvdan o‘tmaydi.',
+      'Kuryer — `courier_id` (MAVJUD HQ kuryeri) YOKI `courier` (YANGI kuryer shu amalda HQ’da yaratiladi) — aniq bittasi, aks holda 400. ' +
+      'Mavjud kurier — faqat HQ kuryeri (HQ `branch_users`, rol COURIER; ega qarori 2026-11-15); aks holda 400 `data.reason = courier_not_hq` (`details: { courier_id, branch_id | null }`). ' +
+      'Filial xizmati javob bermasa — 503 (kuryer HQ’da ekanini tekshirib bo‘lmadi, qayta urinish). Mavjud akkauntlar (rotate-key / status) bu tekshiruvdan o‘tmaydi. ' +
+      'Yangi kuryer: telefon band — 400 `data.reason = courier_phone_taken`; boshqa kuryer xatosi — 400 `courier_invalid`; ' +
+      'akkaunt yaratilmasa kuryer o‘chiriladi. Javobda `courier_created: true`. Identity javob bermasa — 503 (kuryer yaratilgan bo‘lishi mumkin: kuryerlar ro‘yxatini tekshiring).',
   })
   @ApiBody({ type: CreateCarrierAccountRequestDto })
   create(
@@ -98,16 +106,72 @@ export class CarrierAdminGatewayController {
     );
   }
 
+  @Get(':id')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'Bitta carrier akkaunt (kalitsiz) + standart status lug‘ati',
+    description:
+      'Ro‘yxatdagi ko‘rinish (`status_map` — saqlangan lug‘at yoki `null`) va `status_map_defaults` — ' +
+      '`status_map: null` bo‘lsa «Status lug‘ati» jadvali shu qiymatlar bilan ochiladi.',
+  })
+  @ApiParam({ name: 'id' })
+  findOne(@Param('id') id: string) {
+    return firstValueFrom(
+      this.integrationClient
+        .send({ cmd: 'integration.carrier.find_one' }, { id })
+        .pipe(timeout(8000)),
+    );
+  }
+
+  @Get(':id/requests')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'So‘rovlar jurnali (oxirgi 7 kun, eng yangisi birinchi)',
+    description:
+      'Kompaniya bizga yuborgan har bir Carrier API so‘rovi: vaqt, amal turi (`kind`), yo‘l naqshi, ' +
+      'mantiqiy javob kodi, xato kodi va sabab. Shaxsiy ma’lumot (tana, telefon, ism, QR, kalit) yozilmaydi. ' +
+      '`only_errors=true` — faqat javob kodi ≥ 400; `kind` — amal turi bo‘yicha.',
+  })
+  @ApiParam({ name: 'id' })
+  @ApiOkResponse({ type: CarrierRequestLogPageResponseDto })
+  requests(@Param('id') id: string, @Query() query: CarrierRequestsQueryDto) {
+    return firstValueFrom(
+      this.integrationClient
+        .send({ cmd: 'integration.carrier.requests' }, { id, ...query })
+        .pipe(timeout(8000)),
+    );
+  }
+
+  @Get(':id/activity')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'Faollik: har amal bo‘yicha 24 soat / 7 kun soni, xatolar, oxirgi so‘rov',
+    description:
+      '`kinds.<token|qr|status|returns|orders|cashbox|scan|payment|debt|ping|other>` — ' +
+      '`count_24h`, `count_7d`, `errors_24h`, `errors_7d` (javob ≥ 400), `last_request_at`; `total` — jami. ' +
+      '`no_result_alert` — 24 soatda QR/skan bor, natija (`status`) yo‘q (Telegram ogohlantirishi bilan bir xil qoida).',
+  })
+  @ApiParam({ name: 'id' })
+  @ApiOkResponse({ type: CarrierActivityResponseDto })
+  activity(@Param('id') id: string) {
+    return firstValueFrom(
+      this.integrationClient
+        .send({ cmd: 'integration.carrier.activity' }, { id })
+        .pipe(timeout(8000)),
+    );
+  }
+
   @Patch(':id')
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiOperation({
     summary:
-      'Nom, IP ro‘yxati va rollback ruxsatini yangilash. Kurier va kalit bu yerda o‘zgarmaydi.',
+      'Nom, IP ro‘yxati, rollback ruxsati va status lug‘atini yangilash. Kurier va kalit bu yerda o‘zgarmaydi.',
     description:
       '`rollback_enabled` (ixtiyoriy, alohida yoki name/ip_allowlist bilan birga) — kompaniya ' +
       '`status: rollback` yubora oladimi; sukut false, keyingi so‘rovdan kuchga kiradi, ' +
       'activity-log’ga eski → yangi qiymat yoziladi. Kompaniyaga berilgan hujjatda rollback ' +
-      'YASHIRIN — yoqishdan oldin docs/ops/carrier-rollback.md.',
+      'YASHIRIN — yoqishdan oldin docs/ops/carrier-rollback.md. ' +
+      '`status_map` — Courier API status lug‘ati (to‘liq jadval yoki `null` = standart); yaroqsiz — 400.',
   })
   @ApiParam({ name: 'id' })
   @ApiBody({ type: UpdateCarrierAccountRequestDto })

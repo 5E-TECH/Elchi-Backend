@@ -9,11 +9,15 @@ import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
+  IsPhoneNumber,
   IsString,
   Matches,
+  Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateBy,
   ValidateIf,
   ValidateNested,
@@ -21,6 +25,10 @@ import {
 } from 'class-validator';
 import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
+  CARRIER_REQUEST_KINDS,
+  CARRIER_STATUS_MAP_ACTIONS,
+  CARRIER_STATUS_MAP_KEY_MAX_LENGTH,
+  CARRIER_STATUS_MAP_MAX_ENTRIES,
   CancelReason,
   IP_ALLOWLIST_MAX_ENTRIES,
   Order_status,
@@ -83,6 +91,51 @@ const IP_ALLOWLIST_DOC =
 
 // ===== Admin: /admin/carriers =====
 
+/** Kompaniya haqi (tarif) chegarasi — kuryer profilidagi `tariff_*`. */
+const CARRIER_TARIFF_MAX = 100_000_000;
+
+/**
+ * «Yangi kuryer yaratish» (2026-12-03): kuryer va carrier akkaunti BITTA
+ * amalda — HQ filialida, kuryer profiliga kompaniya haqi (tarif) yoziladi.
+ */
+export class CreateCarrierCourierDto {
+  @ApiPropertyOptional({
+    example: 'Samarqand Ekspress kuryeri',
+    description: 'Kuryer ismi. Berilmasa — «<kompaniya nomi> kuryeri».',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  name?: string;
+
+  @ApiProperty({
+    example: '+998972140866',
+    description:
+      'Kuryer telefoni (O‘zbekiston raqami). Band bo‘lsa — 400 `data.reason = courier_phone_taken`.',
+  })
+  @IsPhoneNumber('UZ')
+  phone!: string;
+
+  @ApiProperty({
+    example: 30000,
+    description: 'Kompaniya haqi: uyga yetkazilgan har sotuv uchun (so‘m).',
+  })
+  @IsNumber()
+  @Min(0)
+  @Max(CARRIER_TARIFF_MAX)
+  tariff_home!: number;
+
+  @ApiProperty({
+    example: 25000,
+    description: 'Kompaniya haqi: markazga (punktga) yetkazilgan har sotuv uchun (so‘m).',
+  })
+  @IsNumber()
+  @Min(0)
+  @Max(CARRIER_TARIFF_MAX)
+  tariff_center!: number;
+}
+
 export class CreateCarrierAccountRequestDto {
   @ApiProperty({ example: 'BTS Express' })
   @IsString()
@@ -90,17 +143,30 @@ export class CreateCarrierAccountRequestDto {
   @MaxLength(200)
   name!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: '55',
     description:
-      'Bog‘lanadigan KURIER user id (POST /couriers bilan oldindan ochilgan, faol). ' +
-      'Barcha Carrier API amallari shu kurier nomidan bajariladi; bitta kurier — bitta carrier.',
+      'MAVJUD HQ kurieri user id (faol). Barcha Carrier API amallari shu kurier nomidan bajariladi; ' +
+      'bitta kurier — bitta carrier. `courier` bilan BIRGA berilmaydi — aniq bittasi majburiy.',
   })
+  @IsOptional()
   @IsString()
   @Matches(BIGINT_ID_RE, {
     message: 'courier_id musbat butun son (kurier user id) bo‘lishi kerak',
   })
-  courier_id!: string;
+  courier_id?: string;
+
+  @ApiPropertyOptional({
+    type: CreateCarrierCourierDto,
+    description:
+      'YANGI kuryer — akkaunt bilan birga HQ filialida yaratiladi (parol SMS yuborilmaydi: ' +
+      'kompaniya Elchi’ga API kalit bilan ulanadi). `courier_id` bilan birga berilmaydi. ' +
+      'Akkaunt yaratilmasa kuryer o‘chiriladi (yetim qolmaydi).',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CreateCarrierCourierDto)
+  courier?: CreateCarrierCourierDto;
 
   @ApiPropertyOptional({
     type: [String],
@@ -152,12 +218,161 @@ export class UpdateCarrierAccountRequestDto {
   @IsOptional()
   @IsBoolean()
   rollback_enabled?: boolean;
+
+  /**
+   * Courier API status lug'ati (`POST /orderstatus/update`). Batafsil
+   * tekshiruv integration-service'da (`parseCarrierStatusMap`): ≤ 50 qator,
+   * kalit 1–32 belgi (kichik harfga), qiymat ruxsat etilgan amal.
+   */
+  @ApiPropertyOptional({
+    type: 'object',
+    nullable: true,
+    additionalProperties: {
+      type: 'string',
+      enum: [...CARRIER_STATUS_MAP_ACTIONS],
+    },
+    example: { completed: 'sold', '12': 'sold', cancelled: 'cancelled', pending: 'ack' },
+    description:
+      `Status lug'ati: { "<ularning qiymati>": "sold" | "cancelled" | "rollback" | "ack" }. ` +
+      `≤ ${CARRIER_STATUS_MAP_MAX_ENTRIES} qator, kalit 1–${CARRIER_STATUS_MAP_KEY_MAX_LENGTH} belgi (kichik harfga keltiriladi). ` +
+      'Saqlangan lug‘at standartni TO‘LIQ almashtiradi; `null` yoki `{}` — standart lug‘at (`status_map_defaults`). ' +
+      '`rollback` qatori faqat `rollback_enabled: true` akkauntda ishlaydi (aks holda noma’lum status kabi 400). ' +
+      'Keyingi so‘rovdan kuchga kiradi.',
+  })
+  @IsOptional()
+  @IsObject()
+  status_map?: Record<string, string> | null;
 }
 
 export class SetCarrierActiveRequestDto {
   @ApiProperty({ example: true })
   @IsBoolean()
   is_active!: boolean;
+}
+
+/** `GET /admin/carriers/:id/requests` filtrlari. */
+export class CarrierRequestsQueryDto {
+  @ApiPropertyOptional({ example: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10_000)
+  page?: number;
+
+  @ApiPropertyOptional({ example: 50, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description: 'Faqat xatolar (javob kodi ≥ 400).',
+  })
+  @IsOptional()
+  @IsIn(['true', 'false', '1', '0'])
+  only_errors?: string;
+
+  @ApiPropertyOptional({ enum: [...CARRIER_REQUEST_KINDS] })
+  @IsOptional()
+  @IsIn([...CARRIER_REQUEST_KINDS])
+  kind?: string;
+}
+
+export class CarrierRequestLogItemDto {
+  @ApiProperty({ example: '1024' }) id!: string;
+  @ApiProperty({ enum: [...CARRIER_REQUEST_KINDS], example: 'status' })
+  kind!: string;
+  @ApiProperty({ example: 'POST' }) method!: string;
+  @ApiProperty({
+    example: '/orderstatus/update',
+    description: 'Yo‘l naqshi (query’siz), masalan `/carrier/orders/:id/status`.',
+  })
+  path!: string;
+  @ApiProperty({
+    example: 400,
+    description:
+      'Mantiqiy javob kodi (Olcha yo‘llarida HTTP 200 ichidagi 400/404 ham shu yerda 400/404). 499 — mijoz ulanishni uzdi.',
+  })
+  status_code!: number;
+  @ApiPropertyOptional({ example: 'CARRIER_COURIER_INACTIVE', nullable: true })
+  error_code!: string | null;
+  @ApiPropertyOptional({
+    example: "status qiymati noma'lum: delivered (12 — kuryer yetkazdi, …)",
+    nullable: true,
+    description: 'Sabab yoki izoh (≤ 300 belgi). Shaxsiy ma’lumot yozilmaydi.',
+  })
+  message!: string | null;
+  @ApiProperty({ example: 182 }) duration_ms!: number;
+  @ApiProperty({ example: '2026-12-03T09:12:03.000Z' }) createdAt!: string;
+}
+
+class CarrierPageMetaDto {
+  @ApiProperty({ example: 1 }) page!: number;
+  @ApiProperty({ example: 50 }) limit!: number;
+  @ApiProperty({ example: 1128 }) total!: number;
+  @ApiProperty({ example: 23 }) totalPages!: number;
+}
+
+class CarrierRequestLogPageDto {
+  @ApiProperty({ type: [CarrierRequestLogItemDto] })
+  items!: CarrierRequestLogItemDto[];
+  @ApiProperty({ type: CarrierPageMetaDto }) meta!: CarrierPageMetaDto;
+}
+
+export class CarrierRequestLogPageResponseDto {
+  @ApiProperty({ example: 200 }) statusCode!: number;
+  @ApiProperty({ example: 'carrier requests' }) message!: string;
+  @ApiProperty({ type: CarrierRequestLogPageDto })
+  data!: CarrierRequestLogPageDto;
+}
+
+export class CarrierKindActivityDto {
+  @ApiProperty({ example: 163 }) count_24h!: number;
+  @ApiProperty({ example: 901 }) count_7d!: number;
+  @ApiProperty({ example: 2 }) errors_24h!: number;
+  @ApiProperty({ example: 4 }) errors_7d!: number;
+  @ApiPropertyOptional({ example: '2026-12-03T09:52:08.000Z', nullable: true })
+  last_request_at!: string | null;
+}
+
+class CarrierActivityWindowDto {
+  @ApiProperty({ example: '2026-12-02T10:00:00.000Z' }) since_24h!: string;
+  @ApiProperty({ example: '2026-11-26T10:00:00.000Z' }) since_7d!: string;
+}
+
+class CarrierActivityDto {
+  @ApiProperty({ example: '1' }) carrier_id!: string;
+  @ApiProperty({ example: '2026-12-03T10:00:00.000Z' }) generated_at!: string;
+  @ApiProperty({ type: CarrierActivityWindowDto })
+  window!: CarrierActivityWindowDto;
+  @ApiProperty({
+    type: 'object',
+    description: `Har amal turi (${CARRIER_REQUEST_KINDS.join(', ')}) — hammasi doim bor (0 bilan).`,
+    additionalProperties: { $ref: '#/components/schemas/CarrierKindActivityDto' },
+  })
+  kinds!: Record<string, CarrierKindActivityDto>;
+  @ApiProperty({ type: CarrierKindActivityDto }) total!: CarrierKindActivityDto;
+  @ApiProperty({
+    example: true,
+    description: '24 soatda QR/skan (`qr` + `scan`) > 0 va natija (`status`) = 0 — «Natija kelmayapti».',
+  })
+  no_result_alert!: boolean;
+  @ApiPropertyOptional({
+    example: '2026-12-03',
+    nullable: true,
+    description: 'Oxirgi «natija yo‘q» Telegram ogohlantirishi yuborilgan Toshkent kuni.',
+  })
+  no_result_alert_sent_on!: string | null;
+}
+
+export class CarrierActivityResponseDto {
+  @ApiProperty({ example: 200 }) statusCode!: number;
+  @ApiProperty({ example: 'carrier activity' }) message!: string;
+  @ApiProperty({ type: CarrierActivityDto }) data!: CarrierActivityDto;
 }
 
 // ===== Tashqi kompaniya: /carrier/* =====

@@ -1,5 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
-import { CancelReason, Order_status } from '@app/common';
+import {
+  CARRIER_COURIER_STATUS_DEFAULTS,
+  CancelReason,
+  type CarrierStatusMap,
+  type CarrierStatusMapAction,
+  Order_status,
+  lookupCarrierStatusAction,
+} from '@app/common';
 import { CarrierOrderStatus } from './dto/carrier.swagger.dto';
 
 /**
@@ -28,26 +35,31 @@ export type CourierStatusAction = CarrierOrderStatus | 'ack';
 
 /**
  * Standart lug'at: Courier API raqamlari va Beepost so'zlari (saytlarga biz
- * yuboradigan qiymatlar bilan bir xil). Kalit kichik harfda.
+ * yuboradigan qiymatlar bilan bir xil). Kalit kichik harfda. Bitta manba —
+ * `libs/common/src/integration/carrier-status-map.ts` (admin paneli ham shu
+ * ro'yxatni ko'rsatadi).
  *
  * `returned` — Beepost'da «sotilgan posilka qayta kutishga qaytdi»
  * (rollback): akkauntda «Rollback ruxsati» yoqilmagan bo'lsa rad etiladi.
+ *
+ * AKKAUNT LUG'ATI (2026-12-03): admin `PATCH /admin/carriers/:id
+ * { status_map }` bilan o'z lug'atini saqlasa (`request.carrier.status_map`),
+ * u standartni TO'LIQ almashtiradi; `null` — shu standart.
  */
-export const COURIER_STATUS_DEFAULTS: Readonly<
-  Record<string, CourierStatusAction>
+export const COURIER_STATUS_DEFAULTS: CarrierStatusMap =
+  CARRIER_COURIER_STATUS_DEFAULTS;
+
+const TO_COURIER_ACTION: Readonly<
+  Record<CarrierStatusMapAction, CourierStatusAction>
 > = {
-  '12': CarrierOrderStatus.SOLD,
-  '7': CarrierOrderStatus.CANCELLED,
-  '1': 'ack',
-  completed: CarrierOrderStatus.SOLD,
-  delivered: CarrierOrderStatus.SOLD,
   sold: CarrierOrderStatus.SOLD,
   cancelled: CarrierOrderStatus.CANCELLED,
-  canceled: CarrierOrderStatus.CANCELLED,
-  returned: CarrierOrderStatus.ROLLBACK,
-  pending: 'ack',
-  waiting: 'ack',
+  rollback: CarrierOrderStatus.ROLLBACK,
+  ack: 'ack',
 };
+
+/** Xato matnida ko'rsatiladigan qiymatlar soni (akkaunt lug'ati). */
+const CUSTOM_HINT_MAX = 12;
 
 export const COURIER_STATUS_HINT =
   '12 — kuryer yetkazdi, 7 — kuryer qaytardi, 1 — yetkazilmoqda ' +
@@ -84,20 +96,43 @@ export function parseCourierStatusBody(body: unknown): ParsedCourierStatus {
   return { orderId, key: status.toLowerCase(), raw };
 }
 
-/** Lug'atdan amal; topilmasa — 400 (jim tashlanmaydi). */
+/**
+ * Akkaunt lug'ati bo'lsa — xato matnida o'sha qiymatlar (rollback qatorlari
+ * ko'rsatilmaydi: ruxsat yashirin), aks holda standart izoh.
+ */
+function statusHint(dictionary: CarrierStatusMap | null): string {
+  if (!dictionary) {
+    return COURIER_STATUS_HINT;
+  }
+  const keys = Object.keys(dictionary).filter(
+    (key) => dictionary[key] !== 'rollback',
+  );
+  const shown = keys.slice(0, CUSTOM_HINT_MAX).join(', ');
+  return keys.length > CUSTOM_HINT_MAX
+    ? `qabul qilinadi: ${shown}, …`
+    : `qabul qilinadi: ${shown || '—'}`;
+}
+
+/**
+ * Lug'atdan amal; topilmasa — 400 (jim tashlanmaydi). `dictionary` — akkaunt
+ * lug'ati (`request.carrier.status_map`); `null`/berilmagan — standart.
+ * Faqat lug'atning O'Z kalitlari (`constructor` kabi qiymat prototipdan amal
+ * bo'lib qolmaydi).
+ */
 export function courierStatusAction(
   key: string,
-  dictionary: Readonly<
-    Record<string, CourierStatusAction>
-  > = COURIER_STATUS_DEFAULTS,
+  dictionary: CarrierStatusMap | null = null,
 ): CourierStatusAction {
-  const action = dictionary[key];
+  const action = lookupCarrierStatusAction(
+    dictionary ?? COURIER_STATUS_DEFAULTS,
+    key,
+  );
   if (!action) {
     throw new BadRequestException(
-      `status qiymati noma'lum: ${key} (${COURIER_STATUS_HINT})`,
+      `status qiymati noma'lum: ${key.slice(0, 40)} (${statusHint(dictionary)})`,
     );
   }
-  return action;
+  return TO_COURIER_ACTION[action];
 }
 
 /**

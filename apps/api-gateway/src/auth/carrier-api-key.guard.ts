@@ -10,9 +10,17 @@ import {
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout } from 'rxjs';
-import { CARRIER_ERROR_CODES } from '@app/common';
+import {
+  CARRIER_ERROR_CODES,
+  type CarrierStatusMap,
+  sanitizeCarrierStatusMap,
+} from '@app/common';
 import { isIpAllowed, normalizeIp } from './ip-allowlist.util';
 import { CarrierTokenService } from './carrier-token.service';
+import {
+  CarrierRequestJournal,
+  failCarrierRequest,
+} from '../carrier-request-journal';
 
 /**
  * Carrier API autentifikatsiyasi (JWT EMAS) — tashqi yetkazuvchi kompaniya.
@@ -49,15 +57,24 @@ export interface CarrierPrincipal {
    * bazadan o'qiydi — toggle keyingi so'rovdan kuchga kiradi.
    */
   rollback_enabled: boolean;
+  /**
+   * Courier API status lug'ati (`POST /orderstatus/update`); `null` —
+   * standart lug'at. Har so'rovda akkaunt qatoridan (kesh yo'q, rollback
+   * toggle'i kabi) — admin o'zgartirsa keyingi so'rovdan kuchga kiradi.
+   * Yaroqsiz qatorlar tashlanadi (`sanitizeCarrierStatusMap`).
+   */
+  status_map: CarrierStatusMap | null;
 }
 
 export interface CarrierValidation extends Omit<
   CarrierPrincipal,
-  'rollback_enabled'
+  'rollback_enabled' | 'status_map'
 > {
   is_active: boolean;
   /** Eski integration-service javobida yo'q — yopiq (`false`). */
   rollback_enabled?: boolean;
+  /** Eski integration-service javobida yo'q — standart lug'at. */
+  status_map?: unknown;
   ip_allowlist?: string[] | null;
   /** Bog'langan kurier hozir faolmi (integration-service tekshiradi, 30 s kesh). */
   courier_active?: boolean;
@@ -81,10 +98,27 @@ export class CarrierApiKeyGuard implements CanActivate {
   constructor(
     @Inject('INTEGRATION') private readonly integrationClient: ClientProxy,
     @Optional() private readonly tokens?: CarrierTokenService,
+    /**
+     * So'rovlar jurnali (2026-12-03): akkaunt aniqlangach `begin` — javob
+     * tugagach integration'ga `emit`. Noma'lum kalit / imzosiz token —
+     * yozilmaydi. Yo'q bo'lsa (eski test modullari) — jurnal yo'q.
+     */
+    @Optional() private readonly journal?: CarrierRequestJournal,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<GuardRequest>();
+    try {
+      request.carrier = await this.authenticate(request);
+      return true;
+    } catch (error) {
+      // Akkaunt aniqlangan bo'lsa (403 / bekor token) — jurnalda sababi bilan.
+      failCarrierRequest(request, error);
+      throw error;
+    }
+  }
+
+  private async authenticate(request: GuardRequest): Promise<CarrierPrincipal> {
     const apiKey = this.extractApiKey(request);
     let carrier: CarrierValidation | null;
     if (apiKey) {
@@ -92,6 +126,7 @@ export class CarrierApiKeyGuard implements CanActivate {
       if (!carrier) {
         throw new UnauthorizedException('API kalit yaroqsiz');
       }
+      this.journal?.begin(request, carrier.id);
     } else {
       const bearer = this.extractBearer(request);
       if (!bearer) {
@@ -105,6 +140,8 @@ export class CarrierApiKeyGuard implements CanActivate {
           'Token yaroqsiz yoki muddati tugagan — POST /carrier/auth/token orqali yangisini oling',
         );
       }
+      // Imzo to'g'ri — akkaunt ma'lum (bekor qilingan token ham jurnalda).
+      this.journal?.begin(request, claims.sub);
       carrier = await this.resolve('integration.carrier.validate_token', {
         id: claims.sub,
         token_fp: claims.kfp,
@@ -115,8 +152,7 @@ export class CarrierApiKeyGuard implements CanActivate {
         );
       }
     }
-    request.carrier = this.admit(request, carrier);
-    return true;
+    return this.admit(request, carrier);
   }
 
   /** `X-Api-Key` (yoki `/carrier/auth/token` dagi `password`) egasi; topilmasa `null`. */
@@ -202,6 +238,7 @@ export class CarrierApiKeyGuard implements CanActivate {
       courier_user_id: String(carrier.courier_user_id),
       // Faqat aniq `true` (rolling deploy: eski javobda maydon yo'q — o'chiq).
       rollback_enabled: carrier.rollback_enabled === true,
+      status_map: sanitizeCarrierStatusMap(carrier.status_map),
     };
   }
 

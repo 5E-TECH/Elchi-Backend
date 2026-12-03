@@ -34,6 +34,10 @@ import { CarrierAdminGatewayController } from './carrier-admin-gateway.controlle
 import { CarrierAuthGatewayController } from './carrier-auth-gateway.controller';
 import { CarrierOlchaRootGatewayController } from './carrier-olcha-root-gateway.controller';
 import { CarrierTokenService } from './auth/carrier-token.service';
+import {
+  CarrierRequestJournal,
+  CarrierRequestJournalInterceptor,
+} from './carrier-request-journal';
 import { AuthGatewayController } from './auth-gateway.controller';
 import { CatalogGatewayController } from './catalog-gateway.controller';
 import { HealthController } from './health.controller';
@@ -263,6 +267,9 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     CarrierThrottlerGuard,
     // Carrier JWT (`/carrier/auth/token`) — alohida kalit bilan imzolanadi.
     CarrierTokenService,
+    // Carrier so'rovlar jurnali (2026-12-03) — javobdan keyin RMQ emit.
+    CarrierRequestJournal,
+    CarrierRequestJournalInterceptor,
     // ai-parse: foydalanuvchi (JWT sub) bo'yicha alohida 'ai-user' limiti —
     // faqat @UseGuards orqali, global APP_GUARD EMAS.
     UserThrottlerGuard,
