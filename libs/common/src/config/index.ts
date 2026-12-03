@@ -845,6 +845,18 @@ export const integrationValidationSchema = Joi.object({
   INTEGRATION_WEBHOOK_DIGEST_CRON_EXPR: Joi.string()
     .default('0 0 4 * * *')
     .description('Cron expression for the digest. Default: 09:00 Tashkent.'),
+  // Carrier API faolligi (2026-12-03): soatlik «skan bor, natija yo'q»
+  // Telegram ogohlantirishi + 7 kundan eski so'rovlar jurnalini tozalash.
+  CARRIER_ACTIVITY_CRON_ENABLED: Joi.boolean()
+    .truthy('true', '1', 'yes')
+    .falsy('false', '0', 'no')
+    .default(true)
+    .description(
+      'Hourly carrier no-result alert + carrier request log retention purge.',
+    ),
+  CARRIER_ACTIVITY_CRON_EXPR: Joi.string()
+    .default('0 7 * * * *')
+    .description('Cron expression for the carrier activity tick. Default: hourly at :07.'),
 });
 
 export const analyticsValidationSchema = Joi.object({

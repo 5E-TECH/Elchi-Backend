@@ -6,11 +6,15 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import {
   ActivityAction,
   ActivityLogService,
+  CARRIER_COURIER_STATUS_DEFAULTS,
+  type CarrierStatusMap,
   IP_ALLOWLIST_MAX_ENTRIES,
   Roles,
   Status,
   normalizeIpAllowlistRules,
+  parseCarrierStatusMap,
   rmqSend,
+  sanitizeCarrierStatusMap,
 } from '@app/common';
 import { CarrierAccount } from '../entities/carrier-account.entity';
 import { errorRes, successRes } from '../../../../libs/common/helpers/response';
@@ -36,6 +40,12 @@ export type CarrierKeyValidation = {
    * keyingi so'rovdan kuchga kiradi.
    */
   rollback_enabled: boolean;
+  /**
+   * Courier API status lug'ati (`null` — standart lug'at). Har so'rovda
+   * qatordan o'qiladi (kesh yo'q) — admin o'zgartirsa keyingi so'rovdan
+   * kuchga kiradi. Yaroqsiz qatorlar tashlanadi (`sanitizeCarrierStatusMap`).
+   */
+  status_map: CarrierStatusMap | null;
   /**
    * Joriy kalitning BARMOQ IZI — `POST /carrier/auth/token` (Olcha uslubidagi
    * JWT) tokeniga yoziladi. Har Bearer so'rovida `validate_token` uni bazadagi
@@ -69,6 +79,8 @@ type CarrierAccountView = {
   is_active: boolean;
   /** Yashirin rollback ruxsati — faqat admin ko'radi (`/admin/carriers`). */
   rollback_enabled: boolean;
+  /** Status lug'ati; `null` — standart (`CARRIER_COURIER_STATUS_DEFAULTS`). */
+  status_map: CarrierStatusMap | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -76,7 +88,7 @@ type CarrierAccountView = {
 /** `update` da o'zgartirish mumkin bo'lgan ustunlar (kurier va kalit — yo'q). */
 type CarrierAccountEditable = Pick<
   CarrierAccount,
-  'name' | 'ip_allowlist' | 'rollback_enabled'
+  'name' | 'ip_allowlist' | 'rollback_enabled' | 'status_map'
 >;
 
 type IdentityUser = {
@@ -143,6 +155,7 @@ const CARRIER_VALIDATION_SELECT = {
   ip_allowlist: true as never,
   courier_user_id: true,
   rollback_enabled: true,
+  status_map: true as never,
   api_key_hash: true,
 } as const;
 
@@ -262,6 +275,7 @@ export class CarrierAccountService {
       ip_allowlist: row.ip_allowlist ?? null,
       is_active: row.is_active,
       rollback_enabled: row.rollback_enabled === true,
+      status_map: sanitizeCarrierStatusMap(row.status_map),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -303,6 +317,7 @@ export class CarrierAccountService {
         | 'is_active'
         | 'api_key_hash'
         | 'rollback_enabled'
+        | 'status_map'
       >
     >,
   ): Promise<CarrierAccount> {
@@ -564,6 +579,7 @@ export class CarrierAccountService {
         : false,
       // Faqat aniq `true` — eski/yo'q ustun yopiq (rollback o'chiq).
       rollback_enabled: row.rollback_enabled === true,
+      status_map: sanitizeCarrierStatusMap(row.status_map),
       token_fp: carrierTokenFingerprint(row.api_key_hash),
     };
   }
@@ -715,8 +731,31 @@ export class CarrierAccountService {
   }
 
   /**
-   * Nom, IP ro'yxati va rollback ruxsatini yangilaydi (har biri ixtiyoriy,
-   * birga yoki alohida). Kurier bog'lanishi va kalit bu yerda O'ZGARMAYDI:
+   * Bitta akkaunt (admin «Tashqi yetkazuvchi» sahifasi): ro'yxatdagi
+   * ko'rinish + `status_map_defaults` — `status_map: null` bo'lsa UI jadvalni
+   * shu standart qiymatlar bilan ko'rsatadi (saqlanganda butun jadval yoziladi).
+   */
+  async findOne(id: string) {
+    const row = await this.findOrFail(id);
+    return successRes(
+      {
+        ...this.toView(row),
+        status_map_defaults: CARRIER_COURIER_STATUS_DEFAULTS,
+      },
+      200,
+      'carrier account',
+    );
+  }
+
+  /**
+   * Nom, IP ro'yxati, rollback ruxsati va status lug'atini yangilaydi (har
+   * biri ixtiyoriy, birga yoki alohida).
+   *
+   * `status_map` — `{ "<ularning qiymati>": "sold|cancelled|rollback|ack" }`
+   * (≤ 50 qator, kalit 1–32 belgi, kichik harfga keltiriladi) yoki `null`
+   * (standart lug'at); bo'sh obyekt ham `null`. Yaroqsiz — 400, hech narsa
+   * yozilmaydi. `rollback` qatori ish vaqtida `rollback_enabled` ni baribir
+   * talab qiladi. Kurier bog'lanishi va kalit bu yerda O'ZGARMAYDI:
    * kurier almashsa — yangi akkaunt (eski buyurtmalar va kassa eski kurierda
    * qoladi); kalit uchun `rotateKey`.
    *
@@ -730,6 +769,7 @@ export class CarrierAccountService {
       name?: string;
       ip_allowlist?: string[] | null;
       rollback_enabled?: boolean;
+      status_map?: unknown;
     },
     requester?: Requester,
   ) {
@@ -755,6 +795,13 @@ export class CarrierAccountService {
       }
       changed.rollback_enabled = dto.rollback_enabled;
     }
+    if (dto?.status_map !== undefined) {
+      const { map, errors } = parseCarrierStatusMap(dto.status_map);
+      if (errors.length) {
+        this.badRequest(errors.join('; '));
+      }
+      changed.status_map = map;
+    }
     if (!Object.keys(changed).length) {
       this.badRequest("O'zgartirish uchun hech qanday maydon berilmadi");
     }
@@ -770,6 +817,9 @@ export class CarrierAccountService {
     }
     if (changed.rollback_enabled !== undefined) {
       oldValue.rollback_enabled = before.rollback_enabled === true;
+    }
+    if (changed.status_map !== undefined) {
+      oldValue.status_map = sanitizeCarrierStatusMap(before.status_map);
     }
 
     const saved = await this.patch(cleanId, changed);

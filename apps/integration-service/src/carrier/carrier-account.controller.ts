@@ -90,6 +90,14 @@ export class CarrierAccountController {
     return this.executeAndAck(context, () => this.carrierService.list());
   }
 
+  /** Bitta akkaunt + `status_map_defaults` (admin sahifasi). */
+  @MessagePattern({ cmd: 'integration.carrier.find_one' })
+  findOne(@Payload() data: { id?: string }, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.carrierService.findOne(String(data?.id ?? '')),
+    );
+  }
+
   @MessagePattern({ cmd: 'integration.carrier.update' })
   update(
     @Payload()
@@ -98,6 +106,7 @@ export class CarrierAccountController {
       name?: string;
       ip_allowlist?: string[] | null;
       rollback_enabled?: boolean;
+      status_map?: unknown;
       requester?: Requester;
     },
     @Ctx() context: RmqContext,
@@ -109,6 +118,7 @@ export class CarrierAccountController {
           name: data?.name,
           ip_allowlist: data?.ip_allowlist,
           rollback_enabled: data?.rollback_enabled,
+          status_map: data?.status_map,
         },
         data?.requester,
       ),
