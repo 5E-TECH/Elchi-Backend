@@ -23417,6 +23417,274 @@
         "x-roles": null
       }
     },
+    "/carrier/orderstatus/update": {
+      "post": {
+        "description": "Saytlar bilan ishlaydigan Courier API bilan bir xil: `{ order_id, status }`. `order_id` — `qrorder/find` javobidagi `id`. `status`: `12` — kuryer yetkazdi (sotildi), `7` — kuryer qaytardi (bekor), `1` — yetkazilmoqda (holat o‘zgarmaydi). So‘z qiymatlar ham qabul qilinadi: `completed`, `cancelled`, `pending`. Takror yuborish xavfsiz: buyurtma allaqachon shu holatda bo‘lsa, amal qayta bajarilmaydi. Qisman sotish uchun `POST /carrier/orders/{id}/status` (`partly_sold`).",
+        "operationId": "CarrierGatewayController_courierStatusUpdate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "example": {
+                  "order_id": 12345,
+                  "status": 12
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Muvaffaqiyat `{success: true, msg, data}` yoki 400/404 xato `{success: false, msg, status}` (HTTP 200)"
+          },
+          "401": {
+            "description": "Token (yoki X-Api-Key) yuborilmagan yoki yaroqsiz",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akkaunt yoki bog‘langan kurier faol emas, yoki IP ruxsat etilmagan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limit: akkaunt uchun daqiqasiga 120 so‘rov (barcha endpoint birgalikda)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Vaqtinchalik xato (CARRIER_KEY_CHECK_UNAVAILABLE / CARRIER_TEMPORARILY_UNAVAILABLE) — ayni Idempotency-Key bilan qayta urining",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierErrorResponseDto"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Ichki xizmat vaqtida javob bermadi — ayni Idempotency-Key bilan qayta urining",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "carrier-bearer": []
+          },
+          {
+            "carrier-api-key": []
+          }
+        ],
+        "summary": "Buyurtma natijasini yuborish (Courier API)",
+        "tags": [
+          "Carrier"
+        ],
+        "x-roles": null
+      }
+    },
+    "/carrier/payment/update": {
+      "post": {
+        "description": "Courier API bilan bir xil `{ order_id, amount, paid_at }`. Qabul qilinadi va jurnalga yoziladi, lekin pulga TEGMAYDI: Elchi’da pul kuryer kassasi orqali hisoblanadi (Elchi xodimi qabul qiladi).",
+        "operationId": "CarrierGatewayController_courierPaymentUpdate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "example": {
+                  "order_id": 12345,
+                  "amount": 250000,
+                  "paid_at": "2026-12-03 14:30:00"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Muvaffaqiyat `{success: true, msg, data}` yoki 400/404 xato `{success: false, msg, status}` (HTTP 200)"
+          },
+          "401": {
+            "description": "Token (yoki X-Api-Key) yuborilmagan yoki yaroqsiz",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akkaunt yoki bog‘langan kurier faol emas, yoki IP ruxsat etilmagan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limit: akkaunt uchun daqiqasiga 120 so‘rov (barcha endpoint birgalikda)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Vaqtinchalik xato (CARRIER_KEY_CHECK_UNAVAILABLE / CARRIER_TEMPORARILY_UNAVAILABLE) — ayni Idempotency-Key bilan qayta urining",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierErrorResponseDto"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Ichki xizmat vaqtida javob bermadi — ayni Idempotency-Key bilan qayta urining",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "carrier-bearer": []
+          },
+          {
+            "carrier-api-key": []
+          }
+        ],
+        "summary": "Buyurtma puli topshirildi (Courier API, ma’lumot uchun)",
+        "tags": [
+          "Carrier"
+        ],
+        "x-roles": null
+      }
+    },
+    "/carrier/debt/update": {
+      "post": {
+        "description": "Courier API bilan bir xil `{ amount, date }`. Qabul qilinadi va jurnalga yoziladi, pulga tegmaydi.",
+        "operationId": "CarrierGatewayController_courierDebtUpdate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "example": {
+                  "amount": 1500000,
+                  "date": "2026-12-03"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Muvaffaqiyat `{success: true, msg, data}` yoki 400/404 xato `{success: false, msg, status}` (HTTP 200)"
+          },
+          "401": {
+            "description": "Token (yoki X-Api-Key) yuborilmagan yoki yaroqsiz",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akkaunt yoki bog‘langan kurier faol emas, yoki IP ruxsat etilmagan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limit: akkaunt uchun daqiqasiga 120 so‘rov (barcha endpoint birgalikda)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Vaqtinchalik xato (CARRIER_KEY_CHECK_UNAVAILABLE / CARRIER_TEMPORARILY_UNAVAILABLE) — ayni Idempotency-Key bilan qayta urining",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierErrorResponseDto"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Ichki xizmat vaqtida javob bermadi — ayni Idempotency-Key bilan qayta urining",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "carrier-bearer": []
+          },
+          {
+            "carrier-api-key": []
+          }
+        ],
+        "summary": "Umumiy qarzdorlik (Courier API, ma’lumot uchun)",
+        "tags": [
+          "Carrier"
+        ],
+        "x-roles": null
+      }
+    },
     "/carrier/orders/{id}/status": {
       "post": {
         "description": "Kuryeringiz posilkani topshirganda yoki topshira olmaganda shu so‘rovni yuboring — bizda buyurtma holati darhol o‘zgaradi. `sold`, `partly_sold`, `cancelled` — faqat `waiting` holatida (avval `/carrier/scan`). `partly_sold` da `items` buyurtmaning HAR BIR qatorini va undan sotilgan donani o‘z ichiga oladi; `total_price` — mijoz olgan tovarlar qiymati (onlayn to‘langan qism ham ichida). Xato yuborilgan natijani Elchi operatori tuzatadi. Sotuvchi isbot talab qilsa — `multipart/form-data` bilan `proof` fayli: rasm jpeg/png/webp yoki pdf ≤10 MB, video mp4/mov/webm ≤50 MB. Javobda yangilangan buyurtma (`refreshed: false` — holat qabul qilingan, buyurtmani keyinroq o‘qing).",
@@ -24534,6 +24802,214 @@
           }
         ],
         "summary": "QR kod orqali buyurtmani topish (Olcha uslubi) — Olcha manzili",
+        "tags": [
+          "Carrier"
+        ],
+        "x-roles": null
+      }
+    },
+    "/orderstatus/update": {
+      "post": {
+        "description": "Saytlar bilan ishlaydigan Courier API bilan bir xil: `{ order_id, status }`. `order_id` — `qrorder/find` javobidagi `id`. `status`: `12` — kuryer yetkazdi (sotildi), `7` — kuryer qaytardi (bekor), `1` — yetkazilmoqda (holat o‘zgarmaydi). So‘z qiymatlar ham qabul qilinadi: `completed`, `cancelled`, `pending`. Takror yuborish xavfsiz: buyurtma allaqachon shu holatda bo‘lsa, amal qayta bajarilmaydi. Qisman sotish uchun `POST /carrier/orders/{id}/status` (`partly_sold`). Bu — Olcha bilan AYNI manzil (prefikssiz): Olcha bilan ishlaydigan tizim faqat domenni almashtiradi (`https://api.olchamarket.uz` → `https://api.elchipochta.uz`). Ishlashi `/carrier/...` dagi yo‘l bilan bir xil.",
+        "operationId": "CarrierOlchaRootGatewayController_courierStatusUpdate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "example": {
+                  "order_id": 12345,
+                  "status": 12
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Muvaffaqiyat `{success: true, msg, data}` yoki 400/404 xato `{success: false, msg, status}` (HTTP 200)"
+          },
+          "401": {
+            "description": "Token (yoki X-Api-Key) yuborilmagan yoki yaroqsiz",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akkaunt yoki bog‘langan kurier faol emas, yoki IP ruxsat etilmagan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limit: akkaunt uchun daqiqasiga 120 so‘rov (barcha endpoint birgalikda)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "carrier-bearer": []
+          },
+          {
+            "carrier-api-key": []
+          }
+        ],
+        "summary": "Buyurtma natijasini yuborish (Courier API) — Olcha manzili",
+        "tags": [
+          "Carrier"
+        ],
+        "x-roles": null
+      }
+    },
+    "/payment/update": {
+      "post": {
+        "description": "Courier API bilan bir xil `{ order_id, amount, paid_at }`. Qabul qilinadi va jurnalga yoziladi, lekin pulga TEGMAYDI: Elchi’da pul kuryer kassasi orqali hisoblanadi (Elchi xodimi qabul qiladi). Bu — Olcha bilan AYNI manzil (prefikssiz): Olcha bilan ishlaydigan tizim faqat domenni almashtiradi (`https://api.olchamarket.uz` → `https://api.elchipochta.uz`). Ishlashi `/carrier/...` dagi yo‘l bilan bir xil.",
+        "operationId": "CarrierOlchaRootGatewayController_courierPaymentUpdate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "example": {
+                  "order_id": 12345,
+                  "amount": 250000,
+                  "paid_at": "2026-12-03 14:30:00"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Muvaffaqiyat `{success: true, msg, data}` yoki 400/404 xato `{success: false, msg, status}` (HTTP 200)"
+          },
+          "401": {
+            "description": "Token (yoki X-Api-Key) yuborilmagan yoki yaroqsiz",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akkaunt yoki bog‘langan kurier faol emas, yoki IP ruxsat etilmagan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limit: akkaunt uchun daqiqasiga 120 so‘rov (barcha endpoint birgalikda)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "carrier-bearer": []
+          },
+          {
+            "carrier-api-key": []
+          }
+        ],
+        "summary": "Buyurtma puli topshirildi (Courier API, ma’lumot uchun) — Olcha manzili",
+        "tags": [
+          "Carrier"
+        ],
+        "x-roles": null
+      }
+    },
+    "/debt/update": {
+      "post": {
+        "description": "Courier API bilan bir xil `{ amount, date }`. Qabul qilinadi va jurnalga yoziladi, pulga tegmaydi. Bu — Olcha bilan AYNI manzil (prefikssiz): Olcha bilan ishlaydigan tizim faqat domenni almashtiradi (`https://api.olchamarket.uz` → `https://api.elchipochta.uz`). Ishlashi `/carrier/...` dagi yo‘l bilan bir xil.",
+        "operationId": "CarrierOlchaRootGatewayController_courierDebtUpdate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "example": {
+                  "amount": 1500000,
+                  "date": "2026-12-03"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Muvaffaqiyat `{success: true, msg, data}` yoki 400/404 xato `{success: false, msg, status}` (HTTP 200)"
+          },
+          "401": {
+            "description": "Token (yoki X-Api-Key) yuborilmagan yoki yaroqsiz",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akkaunt yoki bog‘langan kurier faol emas, yoki IP ruxsat etilmagan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limit: akkaunt uchun daqiqasiga 120 so‘rov (barcha endpoint birgalikda)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierOlchaErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "carrier-bearer": []
+          },
+          {
+            "carrier-api-key": []
+          }
+        ],
+        "summary": "Umumiy qarzdorlik (Courier API, ma’lumot uchun) — Olcha manzili",
         "tags": [
           "Carrier"
         ],
