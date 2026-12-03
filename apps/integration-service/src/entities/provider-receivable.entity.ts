@@ -49,6 +49,19 @@ export class ProviderReceivable extends BaseEntity {
   })
   status!: ReceivableStatus;
 
+  /**
+   * KOMPANIYA HAQI (migratsiya 267) — shu yetkazilgan posilka uchun kompaniya
+   * oladigan haq (bog'langan kuryer tarifi, `where_deliver` bo'yicha). Kompaniya
+   * bizga `amount − fee` qarzdor: haqni o'zi ushlab qoladi va qolganini
+   * topshiradi. Eski qatorlar 0 — ularning ma'nosi o'zgarmaydi.
+   */
+  @Column({ type: 'numeric', precision: 14, scale: 2, default: 0 })
+  fee!: string;
+
+  /** `courier_tariff` | `unavailable` (tarif o'qilmadi, 0 yozildi) | NULL. */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  fee_source!: string | null;
+
   @Column({ type: 'bigint', nullable: true })
   remittance_id!: string | null;
 
