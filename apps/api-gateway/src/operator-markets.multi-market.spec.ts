@@ -163,13 +163,14 @@ describe('Bitta operator — bir nechta market: gateway doirasi', () => {
         (order.send.mock.calls as unknown[][]).find(
           (args) =>
             (args[0] as { cmd?: string })?.cmd === 'order.status_counts',
-        )?.[1] as { query: { market_id?: string } }
+        )?.[1] as { query: { market_id?: string; market_ids?: string[] } }
       ).query;
 
-    it('ro`yxat doirasi: `market_id` faol marketlardan biri — shu market; begona / taklif / nofaol — 400; tanlovsiz — 400 (asosiyga tushmaydi)', async () => {
+    it('ro`yxat doirasi: `market_id` faol marketlardan biri — shu market; begona / taklif / nofaol — 400; tanlovsiz — HAMMA faol marketlar (3b, D5)', async () => {
       const ok = build();
       await statusCounts(ok.controller, '10');
       expect(countsQuery(ok.order).market_id).toBe('10');
+      expect(countsQuery(ok.order).market_ids).toBeUndefined();
 
       for (const market of ['16', '30', '40']) {
         const { controller, order } = build();
@@ -181,13 +182,17 @@ describe('Bitta operator — bir nechta market: gateway doirasi', () => {
         expect(order.send).not.toHaveBeenCalled();
       }
 
-      const none = build();
-      await expectHttp(
-        statusCounts(none.controller),
-        BadRequestException,
-        OPERATOR_MARKET_AMBIGUOUS_MESSAGE,
-      );
-      expect(none.order.send).not.toHaveBeenCalled();
+      // 3b: filtrsiz — faol marketlarning hammasi (taklif / nofaol yo'q).
+      const all = build();
+      await statusCounts(all.controller);
+      expect(countsQuery(all.order).market_id).toBeUndefined();
+      expect(countsQuery(all.order).market_ids).toEqual(['20', '10']);
+
+      // 1 faol market — avvalgidek `market_id` (servis o'zgarishsiz).
+      const single = build([MULTI[1]]);
+      await statusCounts(single.controller);
+      expect(countsQuery(single.order)).toMatchObject({ market_id: '10' });
+      expect(countsQuery(single.order).market_ids).toBeUndefined();
 
       const unassigned = build([]);
       await expectHttp(
@@ -195,6 +200,41 @@ describe('Bitta operator — bir nechta market: gateway doirasi', () => {
         ForbiddenException,
         'Operator hech qaysi marketga biriktirilmagan',
       );
+    });
+
+    it('3b: qo`shimcha xarajatlar va maxsus toifalar — 2+ da hammasi `market_ids`, 1 da `market_id`, marketsiz — 403', async () => {
+      const multi = build();
+      const requesterOf = (built: ReturnType<typeof build>) =>
+        (
+          built.controller as unknown as {
+            extraCostPageRequester: (u: unknown) => Promise<unknown>;
+          }
+        ).extraCostPageRequester(operator);
+      await expect(requesterOf(multi)).resolves.toMatchObject({
+        id: '55',
+        market_ids: ['20', '10'],
+      });
+      await expect(requesterOf(build([MULTI[0]]))).resolves.toMatchObject({
+        market_id: '20',
+      });
+      await expectHttp(
+        requesterOf(build([])),
+        ForbiddenException,
+        'Operator hech qaysi marketga biriktirilmagan',
+      );
+
+      const cats = build();
+      await cats.controller
+        .setSpecialCategories('900', { special_categories: [] }, req)
+        .catch(() => null);
+      const sent = (cats.order.send.mock.calls as unknown[][]).find(
+        (args) =>
+          (args[0] as { cmd?: string })?.cmd === 'order.special_categories.set',
+      );
+      expect(sent?.[1]).toMatchObject({
+        id: '900',
+        requester: { id: '55', market_ids: ['20', '10'] },
+      });
     });
 
     it('bitta buyurtma: har qanday faol marketidagi — ko`radi; taklif / nofaol / begona — 403', async () => {
@@ -352,6 +392,52 @@ describe('Bitta operator — bir nechta market: gateway doirasi', () => {
       };
     };
 
+    it('3b: «Mahsulotlarim» — 2+ da filtrsiz hammasi (`user_ids`), filtr bilan — o`sha market; begona — 403', async () => {
+      const catalog = makeClient({
+        'catalog.product.find_all': { statusCode: 200, data: [] },
+      });
+      const controller = new CatalogGatewayController(
+        catalog as never,
+        makeClient() as never,
+        identityWith(MULTI) as never,
+      );
+      const query = () =>
+        (
+          (catalog.send.mock.calls as unknown[][]).at(-1)?.[1] as {
+            query: Record<string, unknown>;
+          }
+        ).query;
+
+      await controller.getMyProducts(req);
+      expect(query()).toMatchObject({ user_ids: ['20', '10'] });
+      expect(query().user_id).toBeUndefined();
+
+      await controller.getMyProducts(
+        req,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        '10',
+      );
+      expect(query()).toMatchObject({ user_id: '10' });
+      expect(query().user_ids).toBeUndefined();
+
+      await expectHttp(
+        controller.getMyProducts(
+          req,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          '30',
+        ),
+        ForbiddenException,
+      );
+    });
+
     it('katalog marketi: doiradan tanlov; begona — 403; 2+ da tanlovsiz — 400; marketsiz — 400', async () => {
       await expect(
         build().requireOperatorMarketId(operator, '10'),
@@ -431,23 +517,29 @@ describe('Bitta operator — bir nechta market: gateway doirasi', () => {
   });
 
   describe('search-gateway', () => {
-    it('2+ faol marketda (to`plam qidiruvi hali yo`q) buyurtmalar chiqmaydi — fail-closed; 1 marketda — o`sha', async () => {
+    it('3b: 2+ faol marketda — hammasi `market_ids`; 1 marketda — `market_id`; marketsiz — bo`sh `market_id` (buyurtma chiqmaydi)', async () => {
       const build = (operatorMarkets: unknown[]) =>
         new SearchGatewayController(
           makeClient() as never,
           identityWith(operatorMarkets) as never,
         ) as unknown as {
-          resolveOperatorMarketId: (u: unknown) => Promise<string | null>;
+          resolveOperatorSearchScope: (u: unknown) => Promise<unknown>;
         };
       await expect(
-        build(MULTI).resolveOperatorMarketId(operator),
-      ).resolves.toBe('');
+        build(MULTI).resolveOperatorSearchScope(operator),
+      ).resolves.toEqual({ market_ids: ['20', '10'] });
       await expect(
-        build([MULTI[1]]).resolveOperatorMarketId(operator),
-      ).resolves.toBe('10');
-      await expect(build([]).resolveOperatorMarketId(operator)).resolves.toBe(
-        '',
-      );
+        build([MULTI[1]]).resolveOperatorSearchScope(operator),
+      ).resolves.toEqual({ market_id: '10' });
+      await expect(
+        build([]).resolveOperatorSearchScope(operator),
+      ).resolves.toEqual({ market_id: '' });
+      await expect(
+        build(MULTI).resolveOperatorSearchScope({
+          sub: '1',
+          roles: ['admin'],
+        }),
+      ).resolves.toBeNull();
     });
   });
 });

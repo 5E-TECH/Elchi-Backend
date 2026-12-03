@@ -197,6 +197,43 @@ describe('OrderServiceService filters', () => {
     expect(qb.andWhere).not.toHaveBeenCalledWith('1 = 0');
   });
 
+  it('3b (ega D5): market_ids — 2+ faol marketli operatorning hamma marketlari (yaroqsiz tashlanadi, takrorsiz)', async () => {
+    const { service, qb } = setup();
+
+    await service.findAll({
+      market_ids: ['20', '10', '10', "1' OR '1'='1", ''],
+      page: 1,
+      limit: 10,
+    });
+
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'order.market_id IN (:...scopedMarketIds)',
+      { scopedMarketIds: ['20', '10'] },
+    );
+    const whereCalls = qb.andWhere.mock.calls.map((call) => call[0]);
+    expect(whereCalls).not.toContain('order.market_id = :market_id');
+    expect(whereCalls).not.toContain('1 = 0');
+  });
+
+  it('3b: market_id berilsa market_ids e’tiborsiz; bo‘sh / yaroqsiz market_ids — hech narsa (fail-closed)', async () => {
+    const withId = setup();
+    await withId.service.findAll({
+      market_id: '10',
+      market_ids: ['20'],
+      page: 1,
+      limit: 10,
+    });
+    const calls = withId.qb.andWhere.mock.calls.map((call) => call[0]);
+    expect(calls).toContain('order.market_id = :market_id');
+    expect(calls).not.toContain('order.market_id IN (:...scopedMarketIds)');
+
+    for (const market_ids of [[], ['x']]) {
+      const empty = setup();
+      await empty.service.findAll({ market_ids, page: 1, limit: 10 });
+      expect(empty.qb.andWhere).toHaveBeenCalledWith('1 = 0');
+    }
+  });
+
   it('region_ids: bo‘sh to‘plam — hech qanday qator (fail-closed)', async () => {
     const { service, qb } = setup();
 

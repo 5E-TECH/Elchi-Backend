@@ -792,6 +792,12 @@ export class CatalogServiceService {
 
   async findAll(query: {
     user_id?: string;
+    /**
+     * Bitta operator — bir nechta market (3b, ega D5): 2+ faol marketli
+     * operatorning hamma marketlari (gateway a'zoliklardan qo'yadi).
+     * `user_id` ustun; bo'sh / yaroqsiz ro'yxat — hech narsa.
+     */
+    user_ids?: string[];
     search?: string;
     page?: number;
     limit?: number;
@@ -808,6 +814,19 @@ export class CatalogServiceService {
 
     if (user_id) {
       qb.andWhere('product.user_id = :user_id', { user_id });
+    } else if (Array.isArray(query.user_ids)) {
+      const userIds = [
+        ...new Set(
+          query.user_ids
+            .map((id) => String(id ?? '').trim())
+            .filter((id) => /^\d{1,19}$/.test(id)),
+        ),
+      ];
+      if (userIds.length) {
+        qb.andWhere('product.user_id IN (:...userIds)', { userIds });
+      } else {
+        qb.andWhere('1 = 0');
+      }
     }
 
     if (search) {

@@ -23,6 +23,11 @@ type Doc = {
 };
 
 const SCOPE_TOKENS: Array<[RegExp, string]> = [
+  // 3b: 2+ faol marketli operator — `= ANY(:ids)`.
+  [
+    /doc\.metadata->>'(\w+)' = ANY\(:(\w+)\)/g,
+    "p.$2.includes(doc.metadata?.['$1'] ?? null)",
+  ],
   [/doc\.source <> :(\w+)/g, 'doc.source !== p.$1'],
   [/doc\.source NOT IN \(:\.\.\.(\w+)\)/g, '!p.$1.includes(doc.source)'],
   [
@@ -137,8 +142,35 @@ describe('search.query — market operatori doirasi (ISeuwhfr)', () => {
         requester: { id: '77', roles: ['market_operator'], market_id },
       });
       expect(ids(res)).toEqual(['900']);
-      expect(JSON.stringify(clauses)).not.toContain('operatorMarketId');
+      expect(JSON.stringify(clauses)).not.toContain('operatorMarketIds');
     }
+  });
+
+  it('3b (ega D5): 2+ faol marketli operator — `market_ids` dagi HAMMA marketlar buyurtmalari, boshqasi yo`q; yaroqsiz id lar tashlanadi', async () => {
+    const { service } = setup(DOCS);
+    const res = await service.query({
+      requester: {
+        id: '77',
+        roles: ['market_operator'],
+        market_id: '999',
+        market_ids: ['7', '8', "1' OR '1'='1", null],
+      },
+    });
+    expect(ids(res)).toEqual(['101', '102', '201', '202', '900']);
+
+    const one = setup(DOCS);
+    const res2 = await one.service.query({
+      requester: { id: '77', roles: ['market_operator'], market_ids: ['8'] },
+    });
+    expect(ids(res2)).toEqual(['201', '202', '900']);
+
+    // Bo'sh / hammasi yaroqsiz ro'yxat — `market_id` ga tushadi; u ham
+    // bo'lmasa — buyurtma chiqmaydi.
+    const empty = setup(DOCS);
+    const res3 = await empty.service.query({
+      requester: { id: '77', roles: ['market_operator'], market_ids: ['x'] },
+    });
+    expect(ids(res3)).toEqual(['900']);
   });
 
   it('market_id faqat market_operator rolida hisobga olinadi (market/kuryer — e’tiborsiz)', async () => {
@@ -169,6 +201,6 @@ describe('search.query — market operatori doirasi (ISeuwhfr)', () => {
     await service.query({ requester: { id: '7', roles: ['market'] } });
     const scope = clauses.find((c) => c.sql.includes('orderSource'));
     expect(scope?.params).toEqual({ orderSource: 'order', rid: '7' });
-    expect(scope?.sql).not.toContain('operatorMarketId');
+    expect(scope?.sql).not.toContain('operatorMarketIds');
   });
 });

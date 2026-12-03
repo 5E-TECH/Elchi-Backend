@@ -19,7 +19,8 @@ import {
 import { Roles as RoleEnum } from '@app/common';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import {
-  pickOperatorMarket,
+  operatorReadMarkets,
+  operatorReadMarketsPayload,
   resolveOperatorMarketScope,
 } from './auth/market-operator-market';
 import { Public } from './auth/public.decorator';
@@ -78,16 +79,16 @@ export class SearchGatewayController {
   }
 
   /**
-   * ISeuwhfr — MARKET_OPERATOR qidiruvi faol marketi doirasida: operator
+   * ISeuwhfr — MARKET_OPERATOR qidiruvi faol marketlari doirasida: operator
    * a'zoliklaridan (`auth/market-operator-market.ts`; so'rovdagi qiymatga
-   * ishonilmaydi). Admin/superadmin va boshqa rollar uchun so'ralmaydi
-   * (`null`). Biriktirilmagan / identity javob bermadi / 2+ faol market (hali
-   * to'plam bo'yicha qidiruv yo'q — 3-bosqich) → '' — buyurtmalar chiqmaydi
-   * (fail-closed), qolgan qidiruv ishlayveradi.
+   * ishonilmaydi). 1 faol market — `market_id`; 2+ — hammasi `market_ids`
+   * (3b, ega D5). Admin/superadmin va boshqa rollar uchun so'ralmaydi
+   * (`null`). Biriktirilmagan / identity javob bermadi → `market_id: ''` —
+   * buyurtmalar chiqmaydi (fail-closed), qolgan qidiruv ishlayveradi.
    */
-  private async resolveOperatorMarketId(
+  private async resolveOperatorSearchScope(
     user: JwtUser | undefined,
-  ): Promise<string | null> {
+  ): Promise<{ market_id: string } | { market_ids: string[] } | null> {
     const roles = (user?.roles ?? []).map((role) =>
       String(role ?? '').toLowerCase(),
     );
@@ -98,10 +99,16 @@ export class SearchGatewayController {
     ) {
       return null;
     }
-    const pick = pickOperatorMarket(
+    const read = operatorReadMarkets(
       await resolveOperatorMarketScope(this.identityClient, user?.sub),
     );
-    return pick.ok && MARKET_ID_RE.test(pick.marketId) ? pick.marketId : '';
+    if (!read.ok) {
+      return { market_id: '' };
+    }
+    const payload = operatorReadMarketsPayload(read);
+    return 'market_id' in payload && !MARKET_ID_RE.test(payload.market_id)
+      ? { market_id: '' }
+      : payload;
   }
 
   @Public()
@@ -135,7 +142,7 @@ export class SearchGatewayController {
     @Query('limit') limit?: string,
     @Req() req?: { user: JwtUser },
   ) {
-    const operatorMarketId = await this.resolveOperatorMarketId(req?.user);
+    const operatorScope = await this.resolveOperatorSearchScope(req?.user);
     const logistRegionIds = await this.resolveLogistRegionIds(req?.user);
     // gShYHHGj — ikkinchi qavat: search-service logist natijasini allaqachon
     // {id, source, type, sourceId, title} gacha qisqartiradi; gateway ham
@@ -156,9 +163,7 @@ export class SearchGatewayController {
               id: req?.user?.sub,
               roles: req?.user?.roles ?? [],
               // ISeuwhfr: faqat market operatori uchun (identity'dan).
-              ...(operatorMarketId !== null
-                ? { market_id: operatorMarketId }
-                : {}),
+              ...(operatorScope ?? {}),
               // hGcR8kio: faqat logist uchun (logistics'dan).
               ...(logistRegionIds !== null
                 ? { region_ids: logistRegionIds }

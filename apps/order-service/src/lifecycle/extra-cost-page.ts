@@ -56,7 +56,11 @@ export function parseExtraCostTab(value: unknown): ExtraCostTab | null {
  *  - admin / superadmin va boshqa rollar — 403 (sahifa ularga yo'q).
  */
 export type ExtraCostScope =
-  | { kind: 'market'; marketId: string; readOnly: boolean }
+  /**
+   * `marketIds` — market: o'zi; market operatori — faol marketlari (bitta
+   * operator — bir nechta market, ega D5: hammasi birga, faqat o'qish).
+   */
+  | { kind: 'market'; marketIds: string[]; readOnly: boolean }
   | { kind: 'manager'; userId: string; branchId: string | null }
   | { kind: 'courier'; userId: string };
 
@@ -65,6 +69,8 @@ export type ExtraCostPageRequester = {
   roles?: string[];
   branch_id?: string | null;
   market_id?: string | null;
+  /** 3b: 2+ faol marketli operator — hammasi (gateway a'zoliklardan qo'yadi). */
+  market_ids?: string[] | null;
 };
 
 const forbidden = (message: string): never => {
@@ -79,6 +85,20 @@ const idText = (value: unknown): string => {
   return /^\d+$/.test(raw) ? raw : '';
 };
 
+/**
+ * Market operatori doirasi — gateway qo'ygan `market_ids` (2+ faol market)
+ * yoki `market_id` (bitta). Yaroqsizlari tashlanadi; hech biri — bo'sh.
+ */
+export function operatorScopeMarketIds(
+  requester: { market_id?: unknown; market_ids?: unknown } | null | undefined,
+): string[] {
+  const fromList = Array.isArray(requester?.market_ids)
+    ? (requester.market_ids as unknown[]).map(idText).filter(Boolean)
+    : [];
+  const ids = fromList.length ? fromList : [idText(requester?.market_id)];
+  return [...new Set(ids.filter(Boolean))];
+}
+
 export function resolveExtraCostScope(
   requester: ExtraCostPageRequester | null | undefined,
 ): ExtraCostScope {
@@ -91,14 +111,14 @@ export function resolveExtraCostScope(
     return forbidden(denied);
   }
   if (roles.has(Roles.MARKET)) {
-    return { kind: 'market', marketId: userId, readOnly: false };
+    return { kind: 'market', marketIds: [userId], readOnly: false };
   }
   if (roles.has(Roles.MARKET_OPERATOR)) {
-    const marketId = idText(requester?.market_id);
-    if (!marketId) {
+    const marketIds = operatorScopeMarketIds(requester);
+    if (!marketIds.length) {
       return forbidden('Operator hech qaysi marketga biriktirilmagan');
     }
-    return { kind: 'market', marketId, readOnly: true };
+    return { kind: 'market', marketIds, readOnly: true };
   }
   if (roles.has(Roles.MANAGER)) {
     return {
@@ -117,11 +137,11 @@ export function resolveExtraCostScope(
 export function extraCostScopeWhere(
   scope: ExtraCostScope,
   alias = 'a',
-): { sql: string; params: Record<string, string> } {
+): { sql: string; params: Record<string, string | string[]> } {
   if (scope.kind === 'market') {
     return {
-      sql: `${alias}.market_id = :scopeMarketId`,
-      params: { scopeMarketId: scope.marketId },
+      sql: `${alias}.market_id IN (:...scopeMarketIds)`,
+      params: { scopeMarketIds: scope.marketIds },
     };
   }
   if (scope.kind === 'manager' && scope.branchId) {

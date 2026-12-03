@@ -1079,8 +1079,14 @@ export class OrderServiceController {
   listExtraCostApprovals(
     @Payload()
     data: {
-      // (6QLF7nst) market_id — faqat MARKET_OPERATOR uchun, gateway identity'dan qo'yadi.
-      requester: { id: string; roles?: string[]; market_id?: string | null };
+      // (6QLF7nst) market_id — faqat MARKET_OPERATOR uchun, gateway a'zoliklardan
+      // qo'yadi; 3b: 2+ faol market — `market_ids`.
+      requester: {
+        id: string;
+        roles?: string[];
+        market_id?: string | null;
+        market_ids?: string[] | null;
+      };
       status?: string;
       auto_approved?: boolean;
     },
@@ -1547,7 +1553,12 @@ export class OrderServiceController {
     data: {
       id: string;
       special_categories: unknown;
-      requester: { id: string; roles?: string[]; market_id?: string | null };
+      requester: {
+        id: string;
+        roles?: string[];
+        market_id?: string | null;
+        market_ids?: string[] | null;
+      };
     },
     @Ctx() context: RmqContext,
   ) {

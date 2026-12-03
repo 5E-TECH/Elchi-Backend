@@ -211,3 +211,43 @@ export function pickOperatorMarket(
     ? { ok: true, marketId: scope.active[0] }
     : { ok: false, reason: 'ambiguous' };
 }
+
+export type OperatorReadMarkets =
+  | { ok: true; marketId: string }
+  | { ok: true; marketIds: string[] }
+  | { ok: false; reason: 'unassigned' | 'foreign' };
+
+/**
+ * 3b (ega D5 — operatorga ulangan BARCHA marketlar birga ko'rinadi):
+ * O'QISH doirasi. `requested` (filtr) berilsa — doiradagi o'sha bitta market
+ * (aks holda `foreign`); berilmasa — 1 faol market bo'lsa o'sha (avvalgidek,
+ * servisga `market_id`), 2+ bo'lsa HAMMASI (`marketIds` — servisga
+ * `market_ids`). Faol market yo'q — `unassigned`.
+ *
+ * ⚠️ `market_ids` ni tushunmaydigan eski servis uni e'tiborsiz qoldirib
+ * butun ro'yxatni qaytarardi — shuning uchun `marketIds` faqat 2+ faol
+ * a'zolikda chiqadi (ikkinchi a'zolik yaratish 3b servislari deploy
+ * qilingandan keyin yoqiladi).
+ */
+export function operatorReadMarkets(
+  scope: OperatorMarketScope,
+  requested?: unknown,
+): OperatorReadMarkets {
+  const pick = pickOperatorMarket(scope, requested);
+  if (pick.ok) {
+    return { ok: true, marketId: pick.marketId };
+  }
+  if (pick.reason === 'ambiguous') {
+    return { ok: true, marketIds: [...scope.active] };
+  }
+  return { ok: false, reason: pick.reason };
+}
+
+/** {@link operatorReadMarkets} → servis payload'i (`market_id` yoki `market_ids`). */
+export function operatorReadMarketsPayload(
+  read: Extract<OperatorReadMarkets, { ok: true }>,
+): { market_id: string } | { market_ids: string[] } {
+  return 'marketIds' in read
+    ? { market_ids: read.marketIds }
+    : { market_id: read.marketId };
+}
