@@ -15843,6 +15843,7 @@
             "in": "query",
             "schema": {
               "enum": [
+                "site",
                 "marketplace",
                 "crm",
                 "cargo",
@@ -16838,6 +16839,156 @@
           }
         ],
         "summary": "Retry failed sync jobs for integration",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/sync-events": {
+      "get": {
+        "operationId": "IntegrationGatewayController_syncEvents",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "delivered",
+                "failed",
+                "queued"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Status sync events (queue) by integration id",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/retry-many": {
+      "post": {
+        "operationId": "IntegrationGatewayController_retrySyncMany",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetrySyncManyRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Retry selected failed status sync events",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/status-test": {
+      "post": {
+        "operationId": "IntegrationGatewayController_statusTest",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusTestRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Send one test status update to the site",
         "tags": [
           "Integrations"
         ],
@@ -36971,6 +37122,7 @@
             "type": "string",
             "example": "cargo",
             "enum": [
+              "site",
               "marketplace",
               "crm",
               "cargo",
@@ -37205,6 +37357,7 @@
             "type": "string",
             "example": "cargo",
             "enum": [
+              "site",
               "marketplace",
               "crm",
               "cargo",
@@ -37482,6 +37635,47 @@
             "example": "123"
           }
         }
+      },
+      "RetrySyncManyRequestDto": {
+        "type": "object",
+        "properties": {
+          "queue_ids": {
+            "example": [
+              "12",
+              "13"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "queue_ids"
+        ]
+      },
+      "StatusTestRequestDto": {
+        "type": "object",
+        "properties": {
+          "external_order_id": {
+            "type": "string",
+            "example": "104233",
+            "description": "Saytdagi buyurtma ID"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "sold",
+              "canceled",
+              "rollback"
+            ],
+            "description": "Sukut: waiting («Kutilmoqda»)"
+          }
+        },
+        "required": [
+          "external_order_id"
+        ]
       },
       "QrSearchRequestDto": {
         "type": "object",
