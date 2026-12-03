@@ -269,6 +269,14 @@ const NO_ROLES_WHITELIST: readonly string[] = [
   // va guardlar (`carrier-olcha-root-gateway.controller.ts`).
   'POST /auth/token',
   'POST /qrorder/find',
+  // Courier API (2026-12-03, Toshkent Pochta) — AYNI CarrierApiKeyGuard
+  // (Bearer/kalit), kalit bitta kurierga bog'langan; root va /carrier/.
+  'POST /carrier/orderstatus/update',
+  'POST /carrier/payment/update',
+  'POST /carrier/debt/update',
+  'POST /orderstatus/update',
+  'POST /payment/update',
+  'POST /debt/update',
   // Ochiq narx kalkulyatori (mSkzzNBJ).
   'GET /public/delivery-tariffs',
   'POST /public/delivery-quote',
@@ -297,6 +305,10 @@ const FINANCE_PATH_RE =
 const FINANCE_PATH_EXCEPTIONS = new Set([
   'GET /finance/health',
   'GET /carrier/cashbox',
+  // Courier API `payment/update` — faqat Carrier API kaliti bilan, pulga
+  // tegmaydi (qabul + jurnal); JWT roli bu yo'lga yetmaydi.
+  'POST /carrier/payment/update',
+  'POST /payment/update',
 ]);
 
 describe('gShYHHGj — gateway RBAC xaritasi (metadata’dan avtomatik)', () => {
