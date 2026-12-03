@@ -535,6 +535,8 @@ export class OrderServiceController {
         warehouse_kind?: string;
         fetch_all?: boolean | string;
         fetchAll?: boolean | string;
+        /** Ichki: yengil qatorlar (`LIGHT_ORDER_LIST_COLUMNS`) — logistics skan-qabuli. */
+        light?: boolean | string;
         page?: number;
         limit?: number;
       };

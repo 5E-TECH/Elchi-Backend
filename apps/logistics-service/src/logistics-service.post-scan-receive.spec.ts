@@ -62,6 +62,17 @@ const courierPost = (overrides: Row = {}): Row => ({
 const transferPost = (overrides: Row = {}): Row =>
   courierPost({ courier_id: '0', branch_id: '10', ...overrides });
 
+/** order-service `LIGHT_ORDER_LIST_COLUMNS` (`order.` prefiksisiz) — `order.find_all` `light: true` javobi. */
+const LIGHT_ORDER_KEYS = [
+  'id',
+  'status',
+  'post_id',
+  'return_requested',
+  'branch_id',
+  'holder_type',
+  'holder_branch_id',
+];
+
 const order = (id: string, status: Order_status, overrides: Row = {}): Row => ({
   id,
   status,
@@ -114,7 +125,17 @@ function setup(options: {
               String(row.post_id ?? '') === postId &&
               (!statuses || statuses.includes(String(row.status))),
           );
-          return of({ data: { data: rows.map((row) => ({ ...row })) } });
+          // order-service `light: true` — faqat `LIGHT_ORDER_LIST_COLUMNS` (skan-qabul faqat shularni o'qiydi).
+          const project = (row: Row): Row =>
+            payload.query?.light
+              ? Object.fromEntries(
+                  LIGHT_ORDER_KEYS.filter((key) => key in row).map((key) => [
+                    key,
+                    row[key],
+                  ]),
+                )
+              : { ...row };
+          return of({ data: { data: rows.map(project) } });
         }
         if (pattern.cmd === 'order.update') {
           const id = String(payload.id);
@@ -1038,4 +1059,27 @@ describe('PATCH post/receive/order/:id — holat himoyasi', () => {
       expect(ctx.orders.get('101')?.status).toBe(Order_status.WAITING);
     },
   );
+});
+
+describe('skan-qabul — yengil ro‘yxat (order.find_all light)', () => {
+  it('⭐ ikkala ro‘yxat so‘rovi (qulf ostidagi o‘qish va yozuvdan keyingi qayta o‘qish) `light: true` bilan', async () => {
+    const ctx = setup({ orders: [onTheRoad('101'), onTheRoad('102')] });
+
+    const res = await scan(ctx, USERS.courier44, ['101']);
+
+    expect(res.statusCode).toBe(200);
+    const findAllQueries = ctx.orderClient.send.mock.calls
+      .filter(
+        ([pattern]: [{ cmd: string }]) => pattern.cmd === 'order.find_all',
+      )
+      .map(([, payload]: [unknown, { query: Row }]) => payload.query);
+    expect(findAllQueries).toHaveLength(2);
+    for (const query of findAllQueries) {
+      expect(query).toMatchObject({ post_id: '40', light: true });
+    }
+    // Yengil qatorlar bilan ham natija to'liq (holat, qoldiq soni, pochta holati).
+    expect(res.received_order_ids).toEqual(['101']);
+    expect(res.remaining_count).toBe(1);
+    expect(res.post_status).toBe(Post_status.SENT);
+  });
 });

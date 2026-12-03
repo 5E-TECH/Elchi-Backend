@@ -512,7 +512,32 @@ export type OrderListQuery = {
   limit?: number;
   /** Ichki: sahifa yuqori chegarasi (sukut 100) — PEc4BjVX. */
   max_limit?: number;
+  /**
+   * Ichki (logistics skan-qabuli): YENGIL qatorlar — faqat `LIGHT_ORDER_LIST_COLUMNS`, `items` / `branch`
+   * join'larisiz. Filtrlar, tartib va sahifalash o'zgarmaydi.
+   */
+  light?: boolean | string;
 };
+
+/**
+ * `light` ro'yxati ustunlari — pochta skan-qabuli (logistics `processScanReceive`) faqat shularni o'qiydi: ruxsat
+ * doirasi (`holder_branch_id` / `branch_id`), tasnif (`status`, `return_requested`, `post_id`), LC-11. Prod
+ * (2026-12-03): har skanda pochtaning 1000 tagacha to'liq qatori (`items` + `branch` bilan) ikki marta o'qilardi —
+ * median 435 ms, p95 1,15 s, haftasiga ~12 ta 8 s lik 504.
+ */
+export const LIGHT_ORDER_LIST_COLUMNS = [
+  'order.id',
+  'order.status',
+  'order.post_id',
+  'order.return_requested',
+  'order.branch_id',
+  'order.holder_type',
+  'order.holder_branch_id',
+] as const;
+
+const isTrueFlag = (value: unknown) =>
+  value === true ||
+  (typeof value === 'string' && value.trim().toLowerCase() === 'true');
 
 /** VkKDSNNn: `warehouse_kind` — katta harfga keltirilgan (bo'sh — ''). */
 const normalizeWarehouseKind = (value: string | undefined): string =>
@@ -1122,10 +1147,15 @@ export class OrderServiceService {
     // bo'lib qoladi (yuqoridagi izohga qarang).
     const countQb = qb.clone();
 
-    qb.leftJoinAndSelect('order.items', 'items').leftJoinAndSelect(
-      'order.branch',
-      'branch',
-    );
+    if (isTrueFlag(query.light)) {
+      // Yengil qatorlar: faqat kerakli ustunlar, join'larsiz (mahsulotlar / filial kerak emas).
+      qb.select([...LIGHT_ORDER_LIST_COLUMNS]);
+    } else {
+      qb.leftJoinAndSelect('order.items', 'items').leftJoinAndSelect(
+        'order.branch',
+        'branch',
+      );
+    }
     this.applyOrderListSort(qb, sort, query.courier_hold);
     if (disable_pagination) {
       qb.take(MAX_FETCH_ALL);
