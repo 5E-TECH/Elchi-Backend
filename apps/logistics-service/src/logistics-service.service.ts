@@ -1623,6 +1623,12 @@ export class LogisticsServiceService implements OnModuleInit {
       start_day?: string;
       end_day?: string;
       fetch_all?: boolean;
+      /**
+       * Yengil qatorlar (order-service `LIGHT_ORDER_LIST_COLUMNS`: id, status, post_id, return_requested,
+       * branch_id, holder_type, holder_branch_id) — `items` / `branch` join'larisiz. Eski order-service kalitni
+       * e'tiborsiz qoldiradi (to'liq qator) — deploy tartibi muhim emas.
+       */
+      light?: boolean;
       page?: number;
       limit?: number;
     },
@@ -5960,8 +5966,11 @@ export class LogisticsServiceService implements OnModuleInit {
       this.notFound('Pochta topilmadi');
     }
     const postId = String(post.id);
+    // Yengil qatorlar: bu yerda faqat ruxsat doirasi, holat va pochta kerak — har skanda 1000 tagacha to'liq
+    // qator (mahsulotlar bilan) o'qilmaydi (prod 2026-12-03: median 435 ms, p95 1,15 s, 504 lar).
     const allOrders = await this.findOrders({
       post_id: id,
+      light: true,
       page: 1,
       limit: 1000,
     });
@@ -6354,6 +6363,8 @@ export class LogisticsServiceService implements OnModuleInit {
       return await this.findOrders({
         post_id: postId,
         fetch_all: true,
+        // Faqat holat / pochta / soni kerak (`processScanReceive`) — yengil qatorlar.
+        light: true,
         page: 1,
         limit: 1000,
       });
