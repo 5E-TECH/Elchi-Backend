@@ -68,6 +68,7 @@ const LIGHT_ORDER_KEYS = [
   'status',
   'post_id',
   'return_requested',
+  'return_reason',
   'branch_id',
   'holder_type',
   'holder_branch_id',
@@ -1010,6 +1011,194 @@ describe('bulk himoya (scan yo‘q yo‘l) — sotilgan buyurtma «kutilmoqda» 
       return_requested: true,
     });
     expect(ctx.txManager.query).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Ega talabi 2026-12-04: kuryer pochtasida topilmagan buyurtma kuryerda
+ * «Kutilmoqda» qoladi (WAITING + `return_requested`); kuryer uni keyin topib
+ * skanerlasa so'rov qaytarib olinadi.
+ */
+describe('⭐ 12-04 — «topilmagan» buyurtma kuryerda «Kutilmoqda» qoladi', () => {
+  const courierHeld = (id: string, overrides: Row = {}) =>
+    onTheRoad(id, {
+      holder_type: 'COURIER',
+      holder_branch_id: '10',
+      ...overrides,
+    });
+
+  it('⭐ bulk qabul (kuryer o‘z pochtasi): belgilanmagan yo‘ldagi — WAITING + belgi + filial, kuryerda; pochta RECEIVED', async () => {
+    const ctx = setup({
+      orders: [courierHeld('101'), courierHeld('102')],
+    });
+
+    const res = (await ctx.service.receivePost(USERS.courier44, '40', {
+      order_ids: ['101'],
+    })) as Row;
+
+    expect(res.statusCode).toBe(200);
+    const write102 = ctx.updates().find((payload) => payload.id === '102');
+    expect(write102).toEqual({
+      id: '102',
+      dto: {
+        status: Order_status.WAITING,
+        return_requested: true,
+        branch_id: '10',
+      },
+      requester: {
+        id: '44',
+        roles: ['courier'],
+        note: 'Post received by courier',
+        post_receive_guard: {
+          post_id: '40',
+          status: Order_status.ON_THE_ROAD,
+        },
+        courier_return_hold: { post_id: '40', source: 'post_receive' },
+      },
+    });
+    // Kuryerdan yechilmaydi: dto da courier_id / post_id yo'q.
+    expect(ctx.orders.get('102')).toMatchObject({
+      status: Order_status.WAITING,
+      return_requested: true,
+      post_id: '40',
+    });
+    // Yo'lda hech narsa qolmadi — pochta yopiladi (kuryer filialida).
+    expect(ctx.postState.status).toBe(Post_status.RECEIVED);
+    expect(res.not_received_order_ids).toEqual([]);
+  });
+
+  it('bulk qabul: eski initiate-return sababi belgisiz qolgan bo‘lsa — tozalanadi', async () => {
+    const ctx = setup({
+      orders: [
+        courierHeld('101'),
+        courierHeld('102', { return_reason: 'eski sabab' }),
+      ],
+    });
+
+    await ctx.service.receivePost(USERS.courier44, '40', {
+      order_ids: ['101'],
+    });
+
+    expect(ctx.orders.get('102')).toMatchObject({
+      status: Order_status.WAITING,
+      return_requested: true,
+      return_reason: null,
+    });
+  });
+
+  it('bulk qabul, HQ → filial o‘tkazma pochtasi — avvalgidek: yo‘lda + belgi (hold yo‘q)', async () => {
+    const ctx = setup({
+      post: transferPost(),
+      orders: [
+        onTheRoad('101', { holder_type: 'BRANCH' }),
+        onTheRoad('102', { holder_type: 'BRANCH' }),
+      ],
+    });
+
+    await ctx.service.receivePost(USERS.manager10, '40', {
+      order_ids: ['101'],
+    });
+
+    const write102 = ctx.updates().find((payload) => payload.id === '102');
+    expect(write102?.dto).toEqual(
+      expect.objectContaining({
+        status: Order_status.ON_THE_ROAD,
+        return_requested: true,
+      }),
+    );
+    expect(write102?.requester).not.toHaveProperty('courier_return_hold');
+    expect(ctx.postState.status).toBe(Post_status.SENT);
+  });
+
+  it('⭐ kuryer o‘z «topilmagan» buyurtmasini skanerladi — so‘rov qaytarib olinadi (faqat belgi), received', async () => {
+    const ctx = setup({
+      post: courierPost({ status: Post_status.RECEIVED, branch_id: '10' }),
+      orders: [
+        courierHeld('101', {
+          status: Order_status.WAITING,
+          return_requested: true,
+        }),
+      ],
+    });
+
+    const res = await scan(ctx, USERS.courier44, ['101']);
+
+    expect(res.statusCode).toBe(200);
+    expect(ctx.updates()).toEqual([
+      {
+        id: '101',
+        dto: { return_requested: false },
+        requester: {
+          id: '44',
+          roles: ['courier'],
+          note: 'Courier found the order — return request withdrawn',
+          return_request_review: {
+            post_id: '40',
+            status: Order_status.WAITING,
+            source: 'courier',
+          },
+          courier_return_withdraw: { post_id: '40' },
+        },
+      },
+    ]);
+    expect(ctx.orders.get('101')).toMatchObject({
+      status: Order_status.WAITING,
+      return_requested: false,
+    });
+    expect(res.received_order_ids).toEqual(['101']);
+    expect(res.already_received_order_ids).toEqual([]);
+    expect(res.failures).toEqual([]);
+    expect(ctx.postState.status).toBe(Post_status.RECEIVED);
+  });
+
+  it('so‘rov shu orada ko‘rib chiqilgan (409 review) — not_received, tushunarli xabar', async () => {
+    const ctx = setup({
+      post: courierPost({ status: Post_status.RECEIVED, branch_id: '10' }),
+      orders: [
+        courierHeld('101', {
+          status: Order_status.WAITING,
+          return_requested: true,
+        }),
+      ],
+      updateErrors: {
+        '101': new RpcException({
+          statusCode: 409,
+          reason: 'return_request_review_conflict',
+          message: 'conflict',
+        }),
+      },
+    });
+
+    const res = await scan(ctx, USERS.courier44, ['101']);
+
+    expect(res.received_order_ids).toEqual([]);
+    expect(res.not_received_order_ids).toEqual(['101']);
+    expect(res.failures).toEqual([
+      {
+        order_id: '101',
+        error:
+          "Qaytarish so'rovi shu orada ko'rib chiqilgan yoki buyurtma o'zgargan — sahifani yangilang",
+      },
+    ]);
+  });
+
+  it('marketga qaytarish sababi (initiate-return) bor — skan uni o‘chirmaydi (already_received, yozuv yo‘q)', async () => {
+    const ctx = setup({
+      post: courierPost({ status: Post_status.RECEIVED, branch_id: '10' }),
+      orders: [
+        courierHeld('101', {
+          status: Order_status.WAITING,
+          return_requested: true,
+          return_reason: 'Mijoz rad etdi',
+        }),
+      ],
+    });
+
+    const res = await scan(ctx, USERS.courier44, ['101']);
+
+    expect(ctx.updates()).toEqual([]);
+    expect(res.already_received_order_ids).toEqual(['101']);
+    expect(ctx.orders.get('101')?.return_requested).toBe(true);
   });
 });
 

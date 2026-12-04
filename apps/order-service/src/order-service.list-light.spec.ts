@@ -71,6 +71,7 @@ describe('order.find_all — yengil qatorlar (light)', () => {
       'order.status',
       'order.post_id',
       'order.return_requested',
+      'order.return_reason',
       'order.branch_id',
       'order.holder_type',
       'order.holder_branch_id',

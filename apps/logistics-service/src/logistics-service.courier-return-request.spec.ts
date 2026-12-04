@@ -5,14 +5,16 @@ import { LogisticsServiceService } from './logistics-service.service';
 
 /**
  * Kuryer «Bu buyurtma kelmagan — qaytarish so'rovi» (egasi qarori 2026-11-03,
- * BeePost kabi): yangi (SENT) pochtadagi hali qabul qilinmagan buyurtma yo'lda
- * qoladi, `return_requested` qo'yiladi va «Qaytarish» ro'yxatiga tushadi.
- * Pochta shu yerda yopilmaydi.
+ * BeePost kabi): yangi (SENT) pochtadagi hali qabul qilinmagan buyurtmaga
+ * `return_requested` qo'yiladi va «Qaytarish» ro'yxatiga tushadi.
+ * Ega talabi 2026-12-04: buyurtma KURYERDA «Kutilmoqda» (WAITING) qoladi —
+ * admin tasdiqlasa kuryerdan olinadi, rad etsa kuryer sotadi. Pochtada
+ * yo'ldagi buyurtma qolmasa pochta RECEIVED bo'ladi.
  */
 describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
   type Row = Record<string, unknown>;
 
-  const courier = { id: 'c1', roles: ['courier'] };
+  const courier = { id: 'c1', roles: ['courier'], branch_id: '5' };
   const onTheRoad = (id: string, extra: Row = {}): Row => ({
     id,
     status: Order_status.ON_THE_ROAD,
@@ -20,6 +22,8 @@ describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
     courier_id: 'c1',
     holder_type: 'COURIER',
     holder_courier_id: 'c1',
+    holder_branch_id: '5',
+    branch_id: '5',
     last_handover_by: 'manager-7',
     return_requested: false,
     total_price: 100_000,
@@ -39,10 +43,16 @@ describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
           }
           if (pattern.cmd === 'order.find_all') {
             const query = payload.query ?? {};
+            const statuses =
+              query.status === undefined
+                ? null
+                : Array.isArray(query.status)
+                  ? query.status
+                  : [query.status];
             const rows = [...orders.values()].filter(
               (row) =>
                 String(row.post_id) === String(query.post_id) &&
-                row.status === query.status,
+                (!statuses || statuses.includes(row.status)),
             );
             return of({ data: { data: rows } });
           }
@@ -54,15 +64,27 @@ describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
         },
       ),
     };
+    const post: Row | null =
+      options.post === undefined
+        ? { id: '98', courier_id: 'c1', status: Post_status.SENT }
+        : options.post
+          ? { ...options.post }
+          : null;
     const postRepo = {
-      findOne: jest.fn(() =>
-        Promise.resolve(
-          options.post === undefined
-            ? { id: '98', courier_id: 'c1', status: Post_status.SENT }
-            : options.post,
-        ),
-      ),
-      save: jest.fn((post: Row) => Promise.resolve(post)),
+      findOne: jest.fn(() => Promise.resolve(post ? { ...post } : null)),
+      save: jest.fn((row: Row) => Promise.resolve(row)),
+      // Shartli yopish: `{ id, status: SENT }` mos kelsa yoziladi.
+      update: jest.fn((where: Row, patch: Row) => {
+        if (
+          post &&
+          String(where.id) === String(post.id) &&
+          (where.status === undefined || where.status === post.status)
+        ) {
+          Object.assign(post, patch);
+          return Promise.resolve({ affected: 1 });
+        }
+        return Promise.resolve({ affected: 0 });
+      }),
     };
     const activityLog = {
       log: jest.fn().mockResolvedValue(undefined),
@@ -84,7 +106,7 @@ describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
         .map(
           ([, payload]) => payload as { id: string; dto: Row; requester: Row },
         );
-    return { service, postRepo, activityLog, orders, updates };
+    return { service, postRepo, activityLog, orders, updates, post };
   }
 
   async function expectStatus(promise: Promise<unknown>, status: number) {
@@ -100,7 +122,7 @@ describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
     }
   }
 
-  it('belgi qo‘yiladi, buyurtma yo‘lda qoladi, pochta yopilmaydi', async () => {
+  it('⭐ 12-04: belgi qo‘yiladi, buyurtma kuryerda «Kutilmoqda» qoladi; yo‘ldagi qolsa pochta yopilmaydi', async () => {
     const ctx = setup({ orders: [onTheRoad('101'), onTheRoad('102')] });
 
     const response: any = await ctx.service.requestCourierOrderReturn(
@@ -114,29 +136,72 @@ describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
       post_id: '98',
       return_requested: true,
       already_requested: false,
+      status: Order_status.WAITING,
+      post_status: Post_status.SENT,
       remaining_receivable: 1,
     });
     const [update] = ctx.updates();
-    expect(update.dto).toEqual({ return_requested: true });
+    expect(update.dto).toEqual({
+      status: Order_status.WAITING,
+      return_requested: true,
+      branch_id: '5',
+    });
     expect(update.requester).toEqual(
       expect.objectContaining({
         id: 'c1',
         courier_return_request: { post_id: '98' },
+        courier_return_hold: { post_id: '98', source: 'not_arrived' },
       }),
     );
-    expect(ctx.orders.get('101')?.status).toBe(Order_status.ON_THE_ROAD);
-    expect(ctx.postRepo.save).not.toHaveBeenCalled();
+    // Buyurtma kuryerda (custody o'zgarmaydi — courier_id/post_id yo'q dto da).
+    expect(update.dto).not.toHaveProperty('courier_id');
+    expect(update.dto).not.toHaveProperty('post_id');
+    expect(ctx.orders.get('101')?.status).toBe(Order_status.WAITING);
+    expect(ctx.postRepo.update).not.toHaveBeenCalled();
+    expect(ctx.post?.status).toBe(Post_status.SENT);
     expect(ctx.activityLog.log).toHaveBeenCalledWith(
       expect.objectContaining({
         entity_type: 'Order',
         entity_id: '101',
         action: 'logistics.return_request',
         user_id: 'c1',
+        new_value: { return_requested: true, status: Order_status.WAITING },
       }),
     );
   });
 
-  it('oxirgi qabul qilinadigan buyurtma bo‘lsa — qabul qilinadigan qolmaydi (0)', async () => {
+  it('⭐ 12-04: oxirgi yo‘ldagi buyurtma — pochta RECEIVED (shartli, hisobga tegilmaydi)', async () => {
+    const ctx = setup({
+      orders: [
+        onTheRoad('101'),
+        onTheRoad('102', { status: Order_status.WAITING }),
+      ],
+    });
+    const response: any = await ctx.service.requestCourierOrderReturn(
+      courier,
+      '98',
+      '101',
+    );
+    expect(response.data.remaining_receivable).toBe(0);
+    expect(response.data.post_status).toBe(Post_status.RECEIVED);
+    expect(ctx.postRepo.update).toHaveBeenCalledWith(
+      { id: '98', status: Post_status.SENT },
+      { status: Post_status.RECEIVED },
+    );
+    const [, patch] = ctx.postRepo.update.mock.calls[0];
+    expect(patch).not.toHaveProperty('order_quantity');
+    expect(patch).not.toHaveProperty('post_total_price');
+    expect(ctx.post?.status).toBe(Post_status.RECEIVED);
+    expect(ctx.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity_type: 'Post',
+        entity_id: '98',
+        new_value: { status: Post_status.RECEIVED },
+      }),
+    );
+  });
+
+  it('eski oqim: boshqa buyurtma yo‘lda + belgili — pochta ochiq qoladi, qabul qilinadigan 0', async () => {
     const ctx = setup({
       orders: [onTheRoad('101'), onTheRoad('102', { return_requested: true })],
     });
@@ -146,6 +211,9 @@ describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
       '101',
     );
     expect(response.data.remaining_receivable).toBe(0);
+    // 102 hali ON_THE_ROAD — pochta SENT qoladi (keyingi qabul uni ham ushlaydi).
+    expect(response.data.post_status).toBe(Post_status.SENT);
+    expect(ctx.postRepo.update).not.toHaveBeenCalled();
   });
 
   it('qayta bosish — idempotent, hech narsa yozilmaydi', async () => {
@@ -159,6 +227,50 @@ describe('requestCourierOrderReturn — «Bu buyurtma kelmagan»', () => {
     );
     expect(response.data.already_requested).toBe(true);
     expect(ctx.updates()).toHaveLength(0);
+  });
+
+  it('⭐ 12-04: qayta bosish — buyurtma «Kutilmoqda» + belgi, pochta yopilgan bo‘lsa ham idempotent (200)', async () => {
+    const ctx = setup({
+      post: { id: '98', courier_id: 'c1', status: Post_status.RECEIVED },
+      orders: [
+        onTheRoad('101', {
+          status: Order_status.WAITING,
+          return_requested: true,
+        }),
+      ],
+    });
+    const response: any = await ctx.service.requestCourierOrderReturn(
+      courier,
+      '98',
+      '101',
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.data).toEqual(
+      expect.objectContaining({
+        already_requested: true,
+        status: Order_status.WAITING,
+        post_status: Post_status.RECEIVED,
+      }),
+    );
+    expect(ctx.updates()).toHaveLength(0);
+  });
+
+  it('⭐ 12-04: eski sabab (return_reason) qolgan bo‘lsa — tozalanadi (kelmagan ≠ marketga qaytarish)', async () => {
+    const ctx = setup({
+      orders: [
+        onTheRoad('101', { return_reason: 'eski bekor sababi' }),
+        onTheRoad('102'),
+      ],
+    });
+    await ctx.service.requestCourierOrderReturn(courier, '98', '101');
+    const [update] = ctx.updates();
+    expect(update.dto).toEqual(
+      expect.objectContaining({
+        status: Order_status.WAITING,
+        return_requested: true,
+        return_reason: null,
+      }),
+    );
   });
 
   it('boshqa kuryerning pochtasi — 404', async () => {
