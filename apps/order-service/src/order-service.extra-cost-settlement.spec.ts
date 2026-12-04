@@ -440,7 +440,13 @@ describe('menejer sotuvi — naqd filial kassasida', () => {
       source_id: '7001',
       amount: 40000,
     });
-    expect(String(legs[0].comment)).toContain('Menejer ulushi 40000');
+    // 2026-12-04: izoh kuryer / market oyog'i bilan BIR XIL (BeePost), yaratuvchi — sotgan menejer.
+    const marketLeg = h.cashboxLegs.find(
+      (leg) => leg.cashbox_type === Cashbox_type.FOR_MARKET,
+    );
+    expect(legs[0].comment).toBe(marketLeg?.comment);
+    expect(String(legs[0].comment)).not.toContain('Menejer ulushi');
+    expect(legs[0].created_by).toBe('201');
     // Rollback aynan teskari (kirim 40 000) qilishi uchun imzoli snapshot.
     expect(mocksOf(h.s).updateFull).toHaveBeenCalledWith(
       '7001',
@@ -464,6 +470,12 @@ describe('menejer sotuvi — naqd filial kassasida', () => {
     expect(legs.map((leg) => [leg.operation_type, leg.amount])).toEqual([
       ['expense', 10000],
     ]);
+    // 2026-12-04: kuryer qatoridek — «30000 so'mlik mahsulot sotuvi» (market oyog'i bilan bir xil).
+    expect(legs[0]).toMatchObject({
+      source_type: 'sell',
+      created_by: '201',
+      comment: "30000 so'mlik mahsulot sotuvi",
+    });
     expect(row(h.saved).branch_amount).toBe(-10000);
     expect(branchCashMinusLedger(legs, h.saved)).toBe(0);
   });
@@ -478,6 +490,80 @@ describe('menejer sotuvi — naqd filial kassasida', () => {
       ['income', 210000],
     ]);
     expect(branchCashMinusLedger(legs, h.saved)).toBe(0);
+  });
+
+  /**
+   * FpzBN1uK davomi (2026-12-04, Dilshod: «manager sotsa ham huddi kurier nikidey bo'lishi kerak», «beepost da
+   * qandey bo'lsa huddi shundey»). Menejerning filial qatori kuryer qatoridek: manba «Sotuv», izoh boshqa
+   * oyoqlar bilan bir xil, yaratuvchi — sotgan menejer. «Arzon» sharti (`collectible < marketTariff`) BeePost
+   * `kind` bilan teng: Elchi'da market tarifi kuryer/menejer ulushini doim qoplaydi (`assertTariffCoversShares`).
+   */
+  const legOf = (legs: Record<string, unknown>[], type: Cashbox_type) =>
+    legs.filter((leg) => leg.cashbox_type === type);
+
+  it('⭐ 0 so`mlik tovarni menejer sotsa: filial −40 000 va market −45 000, ikkalasida «0 so`mlik mahsulot sotuvi»', async () => {
+    const h = withManagerTariff(makeService({ isManager: true }), 40000, {
+      total_price: 0,
+    });
+
+    await h.s.sellOrder(h.requester, '7001', { comment: 'Menejer sotdi' });
+
+    expect(legOf(h.cashboxLegs, Cashbox_type.BRANCH)).toEqual([
+      expect.objectContaining({
+        user_id: '77',
+        operation_type: 'expense',
+        source_type: 'sell',
+        amount: 40000,
+        created_by: '201',
+        comment: "0 so'mlik mahsulot sotuvi",
+      }),
+    ]);
+    expect(legOf(h.cashboxLegs, Cashbox_type.FOR_MARKET)).toEqual([
+      expect.objectContaining({
+        operation_type: 'expense',
+        source_type: 'sell',
+        amount: 45000,
+        created_by: '201',
+        comment: "0 so'mlik mahsulot sotuvi",
+      }),
+    ]);
+    expect(legOf(h.cashboxLegs, Cashbox_type.FOR_COURIER)).toHaveLength(0);
+    expect(branchCashMinusLedger(branchLegs(h.cashboxLegs), h.saved)).toBe(0);
+  });
+
+  it('0 so`mlik tovarni kuryer sotsa: kuryer −30 000, market −45 000, izoh bir xil (menejer qatori bilan ayni ko`rinish)', async () => {
+    const { s, requester, cashboxLegs } = makeService();
+    mocksOf(s).findById.mockResolvedValue({ ...ORDER, total_price: 0 });
+
+    await s.sellOrder(requester, '7001', { comment: 'Sotildi' });
+
+    expect(legOf(cashboxLegs, Cashbox_type.FOR_COURIER)).toEqual([
+      expect.objectContaining({
+        operation_type: 'expense',
+        source_type: 'sell',
+        amount: 30000,
+        created_by: '301',
+        comment: "0 so'mlik mahsulot sotuvi",
+      }),
+    ]);
+    expect(legOf(cashboxLegs, Cashbox_type.FOR_MARKET)).toEqual([
+      expect.objectContaining({
+        operation_type: 'expense',
+        amount: 45000,
+        comment: "0 so'mlik mahsulot sotuvi",
+      }),
+    ]);
+    expect(branchLegs(cashboxLegs)).toHaveLength(0);
+  });
+
+  it('tarifdan qimmat sotuvda izoh avvalgidek foydalanuvchiniki (regressiya qo`riqchisi)', async () => {
+    const h = withManagerTariff(makeService({ isManager: true }), 40000);
+
+    await h.s.sellOrder(h.requester, '7001', { comment: 'Menejer sotdi' });
+
+    const comments = h.cashboxLegs.map((leg) => String(leg.comment));
+    expect(comments.every((c) => !c.includes("so'mlik mahsulot"))).toBe(true);
+    expect(new Set(comments).size).toBe(1);
   });
 
   it('HQ menejeri (filial yo`q) — filial kassasiga yozilmaydi', async () => {
