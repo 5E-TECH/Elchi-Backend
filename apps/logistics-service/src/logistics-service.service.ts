@@ -5026,8 +5026,19 @@ export class LogisticsServiceService implements OnModuleInit {
         );
       }
     } else if (post.status === Post_status.SENT && isCourier) {
+      // 2026-12-04: kuryerning «topilmagan» so'rovli buyurtmasi endi kuryerda
+      // «Kutilmoqda» (WAITING + belgi) — qabul ekranining izohi va skan bilan
+      // so'rovni qaytarib olish uchun shu pochtaning bunday qatorlari ham
+      // qaytadi (FE ularni jadvalda emas, izohda ko'rsatadi; ilgari ular
+      // ON_THE_ROAD + belgi bo'lib, shu ro'yxatda kelardi).
       orders = orders.filter(
-        (order) => order.status === Order_status.ON_THE_ROAD,
+        (order) =>
+          order.status === Order_status.ON_THE_ROAD ||
+          (order.status === Order_status.WAITING &&
+            order.return_requested === true &&
+            !String(order.return_reason ?? '').trim() &&
+            order.holder_type === 'COURIER' &&
+            String(order.holder_courier_id ?? '').trim() === postCourierId),
       );
     }
 

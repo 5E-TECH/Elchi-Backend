@@ -35,6 +35,9 @@ Pul oyoqlariga tegilmaydi.
 - ✏️ [gateway] `POST /post/:postId/orders/:orderId/return-request` (kuryer «kelmagan»): buyurtma `waiting` + belgi,
   kuryerda. Javobga `status` (`waiting`) va `post_status` qo'shildi (oxirgi yo'ldagisi bo'lsa pochta `received`).
   Qayta bosish — 200 `already_requested: true` (pochta yopilgan bo'lsa ham). Xabar: «… buyurtma sizda «Kutilmoqda» qoladi».
+- ✏️ [gateway] `GET /post/orders/:id` — kuryer o'z **jo'natilgan** (`sent`) pochtasini ochsa: yo'ldagilar + shu pochtaning
+  kuryerdagi `waiting` + `return_requested` (sababsiz) qatorlari (ilgari ular `on the road` bo'lib shu ro'yxatda edi).
+  FE ularni jadvalda emas, «so'rov yuborilgan» izohida ko'rsatadi; skanerlansa so'rov qaytarib olinadi.
 - ✏️ [gateway] `PATCH /post/receive/:id` `{ scan: true }`: kuryer o'z `waiting` + belgili buyurtmasini skanerlasa —
   so'rov qaytarib olinadi (faqat belgi o'chadi), `received_order_ids` da. Marketga qaytarish sababi (`return_reason`)
   bor qatorga tegilmaydi (`already_received`). So'rov shu orada ko'rib chiqilgan bo'lsa — `not_received` + tushunarli xato.
