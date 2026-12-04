@@ -1496,7 +1496,9 @@ export class LogisticsGatewayController {
 
   // Kuryer «Bu buyurtma kelmagan — qaytarish so'rovi»: yangi pochtadagi hali
   // qabul qilinmagan buyurtma «Qaytarish» ro'yxatiga tushadi (tasdiqlansa —
-  // kelgan omboriga qaytadi). Doira logistics tomonida (o'z SENT pochtasi).
+  // kelgan omboriga qaytadi). Ega talabi 2026-12-04: buyurtma kuryerda
+  // «Kutilmoqda» qoladi, rad etilsa kuryer uni sotadi. Doira logistics
+  // tomonida (o'z SENT pochtasi).
   // Filial menejeri ham (2026-11-04) — faqat o'z filialiga jo'natilgan SENT
   // o'tkazma pochtasida (courier_id '0'); so'rov HQ «Qaytarish»iga tushadi.
   @Post('post/:postId/orders/:orderId/return-request')
@@ -1505,7 +1507,7 @@ export class LogisticsGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      "This order did not arrive — return request (order stays on the road with return_requested). Courier: own SENT post; branch manager: SENT HQ→branch transfer post addressed to the manager's branch",
+      "This order did not arrive — return request. Courier (own SENT post, 2026-12-04): the order stays with the courier as `waiting` + `return_requested` (sellable/cancellable until reviewed; approve takes it back to the warehouse, reject just clears the flag); when no on-the-road order is left the post becomes `received` (`data.post_status`). Repeating the request is idempotent (`data.already_requested`). Branch manager: SENT HQ→branch transfer post addressed to the manager's branch — the order stays on the road with return_requested",
   })
   @ApiParam({
     name: 'postId',
@@ -1667,7 +1669,7 @@ export class LogisticsGatewayController {
   })
   @ApiOkResponse({
     description:
-      "`data.groups[].orders[]` — qaytariladigan buyurtma qatorlari. T9 (HJ5sLHiz): har qatorda `order_number` («EL-…») va `items[].product: {id, name} | null`. HQ doirasida filial o'tkazmasi so'rovlari (menejer «kelmagan» degan / qisman qabulda qolgan) alohida guruhda: `{ courier: null, courier_id: null, source: 'branch_transfer', branch_id }`.",
+      "`data.groups[].orders[]` — qaytariladigan buyurtma qatorlari. T9 (HJ5sLHiz): har qatorda `order_number` («EL-…») va `items[].product: {id, name} | null`. HQ doirasida filial o'tkazmasi so'rovlari (menejer «kelmagan» degan / qisman qabulda qolgan) alohida guruhda: `{ courier: null, courier_id: null, source: 'branch_transfer', branch_id }`. 2026-12-04: kuryer so'rovlari `status: waiting` (kuryerda «Kutilmoqda», sotilishi mumkin); eski qatorlar — `on the road`. Kuryer sotgan / bekor qilgan buyurtma ro'yxatdan chiqadi.",
   })
   async getReturnRequests(@Req() req: { user: JwtUser }) {
     const response = (await this.sendLogisticsWithTimeout(
@@ -1699,7 +1701,7 @@ export class LogisticsGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      "Approve return requests: courier rows go back to the custody stock (own branch for manager/registrator, HQ for SA/admin/HQ registrator); HQ→branch transfer rows (HQ scope) go back to HQ as received in the region's new post, ready to dispatch again. Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were",
+      "Approve return requests: courier rows go back to the custody stock (own branch for manager/registrator, HQ for SA/admin/HQ registrator); HQ→branch transfer rows (HQ scope) go back to HQ as received in the region's new post, ready to dispatch again. Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were. 2026-12-04: courier rows are `waiting` with the courier — a row the courier sold / cancelled meanwhile is skipped (never taken back, money untouched)",
   })
   @ApiBody({ type: ReturnRequestsActionRequestDto })
   approveReturnRequests(
@@ -1730,7 +1732,7 @@ export class LogisticsGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Reject return requests: courier rows stay with the courier, transfer rows stay in the transfer post (same scope as approve). Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were',
+      'Reject return requests: courier rows stay with the courier (2026-12-04: as `waiting` — the courier can sell/cancel them), transfer rows stay in the transfer post (same scope as approve). Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were',
   })
   @ApiBody({ type: ReturnRequestsActionRequestDto })
   rejectReturnRequests(

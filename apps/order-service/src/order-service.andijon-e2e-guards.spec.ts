@@ -277,6 +277,24 @@ describe('T0UGh8bL / PUvKXWVw / pLmAsEsj — bekor qilish', () => {
     );
   });
 
+  it('⭐ 12-04: bekor qilish qaytarish so`rovi belgisini yopadi (sotuv kabi) — keyingi tasdiq 409 oladi', async () => {
+    const { s, requester, updateFull } = makeService();
+
+    await s.cancelOrder(requester, '7001', {
+      reason: CancelReason.CUSTOMER_REFUSED,
+    });
+
+    expect(updateFull).toHaveBeenCalledWith(
+      '7001',
+      expect.objectContaining({
+        status: Order_status.CANCELLED,
+        return_requested: false,
+      }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
   it('reason=OTHER izohsiz — 400; izoh bilan — o`tadi', async () => {
     const first = makeService();
     const error = await rpcError(

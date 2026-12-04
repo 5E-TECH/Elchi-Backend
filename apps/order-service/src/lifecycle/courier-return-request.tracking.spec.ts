@@ -3,7 +3,10 @@ import { Order_status } from '@app/common';
 import {
   BRANCH_RETURN_REQUESTED_TRACKING_ACTION,
   COURIER_RETURN_REQUESTED_TRACKING_ACTION,
+  COURIER_RETURN_WITHDRAWN_TRACKING_ACTION,
   OrderLifecycleService,
+  RETURN_REQUEST_APPROVED_TRACKING_ACTION,
+  RETURN_REQUEST_REJECTED_TRACKING_ACTION,
 } from './order-lifecycle.service';
 
 /**
@@ -512,4 +515,237 @@ describe('return_request_review / post_receive_guard — qulf ostidagi shartli y
     );
     expect(order.status).toBe(Order_status.WAITING);
   });
+});
+
+/**
+ * Ega talabi 2026-12-04: pochtada topilmagan / «kelmagan» buyurtma kuryerda
+ * «Kutilmoqda» (WAITING + belgi) qoladi. Tarix: so'rov (`on the road →
+ * waiting`), so'ng natija — tasdiq (kuryerdan omborga), rad (kuryerda) yoki
+ * kuryer topib qaytarib oldi. Sotuvdan keyingi tasdiq — 409 (pulga tegilmaydi).
+ */
+describe('⭐ 12-04 — so‘rovli buyurtma kuryerda «Kutilmoqda»', () => {
+  const heldWaiting = (extra: Record<string, unknown> = {}) => ({
+    ...onTheRoad(),
+    status: Order_status.WAITING,
+    return_requested: true,
+    ...extra,
+  });
+  const courierReview = {
+    post_id: '98',
+    status: Order_status.WAITING,
+    source: 'courier' as const,
+  };
+  const events = (service: any) =>
+    service.custody.createTrackingEvent.mock.calls.map(
+      ([event]: [Record<string, unknown>]) => event,
+    );
+
+  it.each([
+    [
+      'not_arrived',
+      "Kuryer buyurtma kelmaganini bildirdi — qaytarish so'rovi yuborildi, buyurtma kuryerda «Kutilmoqda» qoldi",
+    ],
+    [
+      'post_receive',
+      "Pochta qabul qilindi, bu buyurtma pochtada topilmadi — qaytarish so'rovi yuborildi, buyurtma kuryerda «Kutilmoqda» qoldi",
+    ],
+  ])(
+    'so‘rov (%s): on the road → waiting, BITTA tarix qatori `courier_return_requested`',
+    async (source, description) => {
+      const order = onTheRoad();
+      const { service, manager } = makeService(order);
+      await service.updateFull(
+        '801',
+        { status: Order_status.WAITING, return_requested: true },
+        {
+          id: 'c1',
+          roles: ['courier'],
+          ...(source === 'not_arrived'
+            ? { courier_return_request: { post_id: '98' } }
+            : {
+                post_receive_guard: {
+                  post_id: '98',
+                  status: Order_status.ON_THE_ROAD,
+                },
+              }),
+          courier_return_hold: { post_id: '98', source },
+        },
+        manager,
+      );
+
+      const written = events(service);
+      expect(written).toHaveLength(1);
+      expect(written[0]).toMatchObject({
+        order_id: '801',
+        from_status: Order_status.ON_THE_ROAD,
+        to_status: Order_status.WAITING,
+        action: COURIER_RETURN_REQUESTED_TRACKING_ACTION,
+        description,
+        metadata: expect.objectContaining({ post_id: '98', source }),
+      });
+      // Kuryerda qoldi.
+      expect(order).toMatchObject({
+        status: Order_status.WAITING,
+        return_requested: true,
+        courier_id: 'c1',
+        post_id: '98',
+      });
+    },
+  );
+
+  it('kuryer topib skanerladi — belgi olinadi, holat o‘zgarmaydi, `courier_return_withdrawn`', async () => {
+    const order = heldWaiting();
+    const { service, manager } = makeService(order);
+    await service.updateFull(
+      '801',
+      { return_requested: false },
+      {
+        id: 'c1',
+        roles: ['courier'],
+        note: 'Courier found the order — return request withdrawn',
+        return_request_review: courierReview,
+        courier_return_withdraw: { post_id: '98' },
+      },
+      manager,
+    );
+    const written = events(service);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({
+      from_status: Order_status.WAITING,
+      to_status: Order_status.WAITING,
+      action: COURIER_RETURN_WITHDRAWN_TRACKING_ACTION,
+      old_value: { return_requested: true },
+      new_value: { return_requested: false },
+      metadata: { post_id: '98' },
+    });
+    expect(order).toMatchObject({
+      status: Order_status.WAITING,
+      return_requested: false,
+      courier_id: 'c1',
+    });
+  });
+
+  it('admin rad etdi — buyurtma kuryerda «Kutilmoqda», `return_request_rejected`', async () => {
+    const order = heldWaiting();
+    const { service, manager } = makeService(order);
+    await service.updateFull(
+      '801',
+      { return_requested: false },
+      {
+        id: '2',
+        roles: ['admin'],
+        note: "Qaytarish so'rovi rad etildi",
+        return_request_review: courierReview,
+      },
+      manager,
+    );
+    const written = events(service);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({
+      action: RETURN_REQUEST_REJECTED_TRACKING_ACTION,
+      description: "Qaytarish so'rovi rad etildi",
+      changed_by: '2',
+    });
+    expect(order).toMatchObject({
+      status: Order_status.WAITING,
+      return_requested: false,
+      courier_id: 'c1',
+      post_id: '98',
+    });
+  });
+
+  it('admin tasdiqladi — kuryerdan yechildi (courier/post null, filial), `return_request_approved`', async () => {
+    const order = heldWaiting();
+    const { service, manager } = makeService(order);
+    service.resolveHolderFromState = jest.fn().mockResolvedValue({
+      holder_type: 'BRANCH',
+      holder_branch_id: '10',
+      holder_courier_id: null,
+    });
+    await service.updateFull(
+      '801',
+      {
+        status: Order_status.WAITING,
+        return_requested: false,
+        courier_id: null,
+        assigned_at: null,
+        post_id: null,
+        branch_id: '10',
+      },
+      {
+        id: '2',
+        roles: ['admin'],
+        note: "Qaytarish so'rovi tasdiqlandi — buyurtma omborga qaytarildi",
+        return_request_review: courierReview,
+      },
+      manager,
+    );
+    const approved = events(service).filter(
+      (event: Record<string, unknown>) =>
+        event.action === RETURN_REQUEST_APPROVED_TRACKING_ACTION,
+    );
+    expect(approved).toHaveLength(1);
+    expect(approved[0]).toMatchObject({
+      from_status: Order_status.WAITING,
+      to_status: Order_status.WAITING,
+      metadata: { post_id: '98' },
+    });
+    expect(order).toMatchObject({
+      status: Order_status.WAITING,
+      return_requested: false,
+      courier_id: null,
+      post_id: null,
+      holder_type: 'BRANCH',
+    });
+  });
+
+  it.each([
+    [
+      'sotilgan (sotuv belgini yopgan)',
+      { status: Order_status.SOLD, return_requested: false },
+    ],
+    [
+      'bekor qilingan',
+      { status: Order_status.CANCELLED, return_requested: false },
+    ],
+    ['kuryer topib qaytarib olgan', { return_requested: false }],
+  ])(
+    '⭐ kuryer %s — keyingi tasdiq 409, hech narsa yozilmaydi (pulga tegilmaydi)',
+    async (_label, lockedExtra) => {
+      const { service, manager } = makeService(
+        heldWaiting(),
+        heldWaiting(lockedExtra),
+      );
+      const error = await (async () => {
+        try {
+          await service.updateFull(
+            '801',
+            {
+              status: Order_status.WAITING,
+              return_requested: false,
+              courier_id: null,
+              assigned_at: null,
+              post_id: null,
+              branch_id: '10',
+            },
+            {
+              id: '2',
+              roles: ['admin'],
+              return_request_review: courierReview,
+            },
+            manager,
+          );
+          return null;
+        } catch (err: any) {
+          return err?.getError?.();
+        }
+      })();
+      expect(error).toMatchObject({
+        statusCode: 409,
+        reason: 'return_request_review_conflict',
+      });
+      expect(service.custody.createTrackingEvent).not.toHaveBeenCalled();
+      expect(service.enqueueFinanceOnStatusChange).not.toHaveBeenCalled();
+    },
+  );
 });
