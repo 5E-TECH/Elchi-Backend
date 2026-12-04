@@ -1819,18 +1819,6 @@ export class OrderLifecycleService {
     );
   }
 
-  /** FpzBN1uK — menejer ulushining kassadan olingan qismi uchun izoh. */
-  private managerShareShortfallComment(params: {
-    saleComment: string;
-    collectible: number;
-    managerShare: number;
-  }): string {
-    const note = `Menejer ulushi ${params.managerShare} so'm, yig'ilgan ${params.collectible} so'm — yetmagan ${
-      params.managerShare - params.collectible
-    } so'm filial kassasidan`;
-    return params.saleComment ? `${params.saleComment} · ${note}` : note;
-  }
-
   private resolveSaleActorShare(
     isManagerSale: boolean,
     financialActor: { compensation_mode?: string | null } | null | undefined,
@@ -13074,10 +13062,14 @@ export class OrderLifecycleService {
        * darvozasining KALITI — dublikat bo'lsa skanerlash BOSHQA
        * buyurtmaga tushib ketardi.
        */
-      const qrRaw = this.getFieldValue(
-        ext,
-        fieldMapping.qr_code_field ?? 'qr_code',
-      );
+      /**
+       * Xaritasiz sayt: `qr_code`, bo'lmasa Beepost hujjatidagi `qrCode`
+       * (Adosh formati) — Beepost'ga ulangan sayt o'zgarishsiz ishlasin.
+       */
+      const qrRaw = fieldMapping.qr_code_field
+        ? this.getFieldValue(ext, fieldMapping.qr_code_field)
+        : (this.getFieldValue(ext, 'qr_code') ??
+          this.getFieldValue(ext, 'qrCode'));
       const providedQr = qrRaw == null ? '' : String(qrRaw).trim();
       if (providedQr) {
         const clash = await this.orderRepo.findOne({
@@ -13793,6 +13785,9 @@ export class OrderLifecycleService {
        * yoziladi. FpzBN1uK: yig'ilgan pul menejer ulushidan kam bo'lsa —
        * yetmagan qism filial kassasidan CHIQIM (kuryerdagi `courierExpense`
        * kabi), aks holda kassa «Qabul qilinishi kerak» dan ko'p ko'rinadi.
+       * Qator kuryer qatoridek: manba «Sotuv», izoh boshqa oyoqlar bilan bir
+       * xil (`saleComment`: «0 so'mlik mahsulot sotuvi» …), yaratuvchi —
+       * sotgan menejer (2026-12-04, BeePost bilan bir xil).
        */
       if (managerBranchCash > 0 && settlementBranchId) {
         await pay({
@@ -13814,11 +13809,7 @@ export class OrderLifecycleService {
           source_type: Source_type.SELL,
           source_id: String(order.id),
           created_by: String(requester.id),
-          comment: this.managerShareShortfallComment({
-            saleComment,
-            collectible,
-            managerShare: courierShare,
-          }),
+          comment: saleComment,
         });
       }
 
@@ -15713,6 +15704,9 @@ export class OrderLifecycleService {
        * yoziladi. FpzBN1uK: yig'ilgan pul menejer ulushidan kam bo'lsa —
        * yetmagan qism filial kassasidan CHIQIM (kuryerdagi `courierExpense`
        * kabi), aks holda kassa «Qabul qilinishi kerak» dan ko'p ko'rinadi.
+       * Qator kuryer qatoridek: manba «Sotuv», izoh boshqa oyoqlar bilan bir
+       * xil (`saleComment`: «0 so'mlik mahsulot sotuvi» …), yaratuvchi —
+       * sotgan menejer (2026-12-04, BeePost bilan bir xil).
        */
       if (managerBranchCash > 0 && settlementBranchId) {
         await pay({
@@ -15734,11 +15728,7 @@ export class OrderLifecycleService {
           source_type: Source_type.SELL,
           source_id: String(order.id),
           created_by: String(requester.id),
-          comment: this.managerShareShortfallComment({
-            saleComment,
-            collectible,
-            managerShare: courierShare,
-          }),
+          comment: saleComment,
         });
       }
 

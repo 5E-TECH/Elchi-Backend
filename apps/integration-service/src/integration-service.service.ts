@@ -46,6 +46,13 @@ import {
   orderIntakeClosedPartnerMessage,
   readOrderIntakeClosed,
   SsrfRedirectBlockedError,
+  DEFAULT_PARTNER_KIND,
+  PARTNER_KINDS,
+  PARTNER_STATUS_MAP_CATALOG,
+  PartnerKind,
+  isPartnerKind,
+  normalizePartnerStatusMap,
+  toPartnerStatus,
 } from '@app/common';
 import {
   ExternalIntegration,
@@ -287,6 +294,13 @@ type ExternalUpdateConfig = {
   method?: HttpMethod;
   order_id_field?: string;
   status_field?: string;
+  /**
+   * Buyurtma ID so'rov TANASIDA ham yuborilsinmi (Beepost hujjati:
+   * `include_order_id_in_body`). Sukut `true` — Courier API (Lidershop,
+   * Alion) `{ order_id, status }` talab qiladi. `false` — faqat `{status}`,
+   * ID yo'lda (`/orders/{id}/status`).
+   */
+  include_order_id_in_body?: boolean;
   use_auth?: boolean;
   query_template?: Record<string, unknown>;
   body_template?: Record<string, unknown>;
@@ -316,6 +330,18 @@ type StatusQueryConfig = {
 };
 
 type StatusSyncConfig = {
+  /**
+   * Saytga status yuborish yoqilganmi. `false` — navbatga HECH NARSA
+   * yozilmaydi (ilgari o'chiq saytda ham har status xato qator bo'lib
+   * yig'ilardi). Berilmagan — eski yozuvlar: endpoint bo'lsa yoqilgan.
+   */
+  enabled?: boolean;
+  /**
+   * Operator «Yuborilsin»ni o'chirgan hodisalar (`sold`, `canceled`,
+   * `rollback`, `waiting`). Qiymati xaritada saqlanib qoladi — qayta
+   * yoqilganda yo'qolmaydi.
+   */
+  skip_actions?: string[];
   auth?: AuthConfig;
   external_search?: ExternalSearchConfig;
   external_update?: ExternalUpdateConfig;
@@ -512,6 +538,29 @@ export class IntegrationServiceService {
   }
 
   /**
+   * Webhook imzo kaliti (avto). Ilgari operator kalitni o'zi o'ylab yozardi
+   * (qisqa, takroriy, chatda yuborilgan). Endi yaratishda berilmasa shu
+   * yerda yaratiladi va yaratish javobida BIR MARTA ko'rsatiladi; bazada —
+   * AES-shifrlangan (qo'lda berilgani kabi).
+   */
+  private generatePartnerWebhookSecret(): string {
+    return `whsec_${randomBytes(32).toString('hex')}`;
+  }
+
+  /** `kind` maydoni: berilmasa — sukut, noma'lum qiymat — 400. */
+  private resolvePartnerKind(
+    raw: unknown,
+    fallback: PartnerKind = DEFAULT_PARTNER_KIND,
+  ): PartnerKind {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const kind = toText(raw).trim();
+    if (!isPartnerKind(kind)) {
+      this.badRequest(`kind faqat: ${PARTNER_KINDS.join(' | ')}`);
+    }
+    return kind;
+  }
+
+  /**
    * Tashqi hamkorning `X-Api-Key` kalitini tekshiradi (gateway guardidan
    * chaqiriladi). Kalit hash bo'yicha topiladi. `is_active` ham qaytadi —
    * guard qaror qiladi: topilmasa 401, faol emas 403, aks holda o'tadi.
@@ -560,6 +609,7 @@ export class IntegrationServiceService {
    */
   async createPartner(dto: {
     name?: string;
+    kind?: string | null;
     webhook_url?: string | null;
     webhook_secret?: string | null;
     sandbox_webhook_url?: string | null;
@@ -570,6 +620,7 @@ export class IntegrationServiceService {
     if (!dto?.name?.trim()) {
       this.badRequest('name majburiy');
     }
+    const kind = this.resolvePartnerKind(dto.kind);
     // SSRF himoyasi: webhook_url ichki/loopback/metadata host'ga yo'naltirmasin —
     // C2.3 outbound webhook dispatcher aynan shu URL'ga POST qiladi.
     if (dto.webhook_url) {
@@ -584,15 +635,17 @@ export class IntegrationServiceService {
      * Shart YOZISH vaqtida tekshiriladi — o'shanda operator ekranda
      * sababni ko'radi.
      */
-    if (
-      String(dto.webhook_url ?? '').trim() &&
-      !String(dto.webhook_secret ?? '').trim()
-    ) {
-      this.badRequest(
-        '`webhook_url` berilgan bo‘lsa `webhook_secret` ham shart — ' +
-          'imzosiz (bo‘sh kalitli) webhook qabul qiluvchida 401 bo‘ladi.',
-      );
-    }
+    /**
+     * 2026-12-03 (Integratsiyalar qayta dizayni): sekret berilmasa (yoki
+     * bo'sh bo'lsa) — AVTO yaratiladi va javobda bir marta qaytadi. Shu bois
+     * «manzil bor, sekret yo'q» holati yaratishda endi umuman yuzaga
+     * kelmaydi. Qo'lda berilgan sekret avvalgidek qabul qilinadi.
+     */
+    const explicitSecret = String(dto.webhook_secret ?? '').trim();
+    const generatedSecret = explicitSecret
+      ? null
+      : this.generatePartnerWebhookSecret();
+    const webhookSecret = explicitSecret || generatedSecret!;
     /**
      * ⚠️ SANDBOX MAYDONLARI YARATISHDA HAM SAQLANADI.
      *
@@ -609,9 +662,10 @@ export class IntegrationServiceService {
     const saved = await this.partnerRepo.save(
       this.partnerRepo.create({
         name: dto.name.trim(),
+        kind,
         api_key_hash: this.hashApiKey(apiKey),
         webhook_url: dto.webhook_url ?? null,
-        webhook_secret: this.encryptCredential(dto.webhook_secret ?? null),
+        webhook_secret: this.encryptCredential(webhookSecret),
         sandbox_webhook_url: dto.sandbox_webhook_url ?? null,
         sandbox_webhook_secret: this.encryptCredential(
           dto.sandbox_webhook_secret ?? null,
@@ -636,16 +690,29 @@ export class IntegrationServiceService {
       entity_type: 'Partner',
       entity_id: String(saved.id),
       action: ActivityAction.CREATED,
-      new_value: { name: saved.name, is_active: saved.is_active },
+      new_value: {
+        name: saved.name,
+        kind: saved.kind ?? kind,
+        is_active: saved.is_active,
+        // Sir QIYMATI emas — faqat avto yaratilgani.
+        webhook_secret_generated: Boolean(generatedSecret),
+      },
       ...this.auditActor(dto?.requester),
     });
 
-    // api_key faqat SHU javobda — keyin qayta ko'rsatilmaydi.
+    // api_key (va avto sekret) faqat SHU javobda — keyin qayta ko'rsatilmaydi.
     return successRes(
       {
         id: saved.id,
         name: saved.name,
+        kind: saved.kind ?? kind,
         api_key: apiKey,
+        /**
+         * Faqat AVTO yaratilganda qaytadi (qo'lda berilganini operator
+         * biladi — javobda takrorlash uni yana bir joyda qoldirardi).
+         */
+        ...(generatedSecret ? { webhook_secret: generatedSecret } : {}),
+        webhook_secret_generated: Boolean(generatedSecret),
         is_active: saved.is_active,
       },
       201,
@@ -679,6 +746,8 @@ export class IntegrationServiceService {
       sandbox_webhook_secret?: string | null;
       sandbox_enabled?: boolean;
       ip_allowlist?: string[] | null;
+      kind?: string;
+      status_map?: Record<string, unknown> | null;
     },
     requester?: { id?: string; roles?: string[] } | null,
   ) {
@@ -698,6 +767,30 @@ export class IntegrationServiceService {
       }
       partner.name = name;
       changed.name = name;
+    }
+
+    // Tur — qaysi tabda turishi (API'ga ta'sir qilmaydi).
+    if (dto.kind !== undefined) {
+      partner.kind = this.resolvePartnerKind(dto.kind, partner.kind);
+      changed.kind = partner.kind;
+    }
+
+    /**
+     * STATUS LUG'ATI — butun lug'at almashtiriladi (qismlab emas): ekran
+     * jadvalni to'liq yuboradi, bo'sh qiymat = «sozlanmagan». `null` / `{}`
+     * — lug'at o'chadi (bugungi xatti-harakat). Xato — 400, hech narsa
+     * saqlanmaydi.
+     */
+    if (dto.status_map !== undefined) {
+      const result = normalizePartnerStatusMap(dto.status_map);
+      if (!result.ok) {
+        this.badRequest(result.message);
+      }
+      changed.status_map = {
+        old: partner.status_map ?? null,
+        new: result.map,
+      };
+      partner.status_map = result.map;
     }
 
     if (dto.webhook_url !== undefined) {
@@ -919,14 +1012,53 @@ export class IntegrationServiceService {
       {
         id: partner.id,
         name: partner.name,
+        kind: partner.kind ?? DEFAULT_PARTNER_KIND,
         webhook_url: partner.webhook_url,
         sandbox_webhook_url: partner.sandbox_webhook_url,
         sandbox_enabled: partner.sandbox_enabled,
         is_active: partner.is_active,
+        status_map: partner.status_map ?? {},
         requeued_webhooks: requeued,
       },
       200,
       'partner updated',
+    );
+  }
+
+  /**
+   * Bitta hamkor (admin sahifasi) — SIRLARSIZ: kalit hash va sekretlar
+   * qaytmaydi, faqat «sozlanganmi» bayroqlari. `status_map_catalog` —
+   * lug'at jadvalining qatorlari (bizning 10 ta chiquvchi statusimiz),
+   * frontend ro'yxatni o'zi yozmasin.
+   */
+  async getPartner(id: string) {
+    const partnerId = String(id ?? '').trim();
+    const partner = /^\d{1,18}$/.test(partnerId)
+      ? await this.partnerRepo.findOne({
+          where: { id: partnerId, isDeleted: false },
+        })
+      : null;
+    if (!partner) {
+      this.notFound('Partner topilmadi');
+    }
+    return successRes(
+      {
+        id: String(partner.id),
+        name: partner.name,
+        kind: partner.kind ?? DEFAULT_PARTNER_KIND,
+        is_active: partner.is_active,
+        webhook_url: partner.webhook_url ?? null,
+        has_webhook_secret: Boolean(partner.webhook_secret),
+        sandbox_webhook_url: partner.sandbox_webhook_url ?? null,
+        sandbox_enabled: Boolean(partner.sandbox_enabled),
+        has_sandbox_secret: Boolean(partner.sandbox_webhook_secret),
+        ip_allowlist: partner.ip_allowlist ?? null,
+        status_map: partner.status_map ?? {},
+        status_map_catalog: PARTNER_STATUS_MAP_CATALOG,
+        created_at: partner.createdAt,
+      },
+      200,
+      'partner',
     );
   }
 
@@ -1001,12 +1133,22 @@ export class IntegrationServiceService {
    * "tirikmi yoki webhooklari jimgina yiqilyaptimi" degan savolga javob
    * bera olmasdi.
    */
-  async listPartners() {
+  async listPartners(query?: { kind?: string | null }) {
+    /**
+     * `?kind=` — «Biz yetkazamiz» (`delivery_service`) va «Marketplace'lar»
+     * (`marketplace`) tablari. Berilmasa — hammasi; noma'lum — 400.
+     */
+    const rawKind = query?.kind;
+    const kind =
+      rawKind === undefined || rawKind === null || rawKind === ''
+        ? null
+        : this.resolvePartnerKind(rawKind);
     const partners = await this.partnerRepo.find({
-      where: { isDeleted: false },
+      where: { isDeleted: false, ...(kind ? { kind } : {}) },
       select: {
         id: true,
         name: true,
+        kind: true,
         webhook_url: true,
         /**
          * ⚠️ SANDBOX MAYDONLARI RO'YXATDA HAM QAYTADI.
@@ -1355,6 +1497,8 @@ export class IntegrationServiceService {
         }
       }
 
+      await this.refreshPartnerSellerName(existing, dto.name);
+
       return successRes(
         {
           elchi_market_id: existing.elchi_market_id,
@@ -1408,6 +1552,8 @@ export class IntegrationServiceService {
           partner_id: partnerId,
           external_seller_id: externalSellerId,
           elchi_market_id: String(elchiMarketId),
+          // Hamkor tomonidagi nom («Ulardagi sotuvchi», migratsiya 266).
+          seller_name: dto.name.trim(),
         }),
       );
     } catch {
@@ -1445,6 +1591,30 @@ export class IntegrationServiceService {
     );
   }
 
+  /**
+   * Takroriy `POST /partner/markets` da hamkor yuborgan sotuvchi nomi
+   * saqlanganidan farq qilsa — yangilanadi (market nomiga TEGILMAYDI).
+   * Eng yaxshi harakat: xato idempotent javobni buzmaydi.
+   */
+  private async refreshPartnerSellerName(
+    ref: PartnerMarketRef,
+    rawName: unknown,
+  ): Promise<void> {
+    const name = toText(rawName).trim().slice(0, 255);
+    if (!name || !ref?.id || ref.seller_name === name) return;
+    try {
+      await this.partnerMarketRefRepo.update(
+        { id: ref.id },
+        { seller_name: name },
+      );
+    } catch (error) {
+      this.logger?.warn(
+        `partner_market_ref ${ref.id}: seller_name yangilanmadi: ` +
+          `${(error as Error)?.message ?? error}`,
+      );
+    }
+  }
+
   /** Deterministik, unique market username (idempotency uchun ham foydali). */
   private buildMarketUsername(
     partnerId: string,
@@ -1478,7 +1648,16 @@ export class IntegrationServiceService {
         return {
           ref_id: String(ref.id),
           external_seller_id: ref.external_seller_id,
+          /** Hamkor tomonidagi nom (migratsiya 266); eski qatorlarda null. */
+          seller_name: ref.seller_name ?? null,
           elchi_market_id: String(ref.elchi_market_id),
+          /**
+           * «Sotuvchilar» tabi uchun: `linked` — market bor; `missing` —
+           * identity javob berdi, market yo'q (o'chirilgan) = amalda
+           * bog'lanmagan; `unknown` — identity javob bermadi.
+           */
+          market_status:
+            markets === null ? 'unknown' : market ? 'linked' : 'missing',
           market_name: market?.name ?? null,
           phone_number: market?.phone_number ?? null,
           tariff_home: market ? this.nullableNumber(market.tariff_home) : null,
@@ -1491,6 +1670,180 @@ export class IntegrationServiceService {
       200,
       'partner markets',
     );
+  }
+
+  /**
+   * «HISOB-KITOB» TABI (2026-12-03) — hamkor marketlari bo'yicha balans.
+   *
+   * Yangi pul hisobi YO'Q: har market uchun finance'ning mavjud
+   * `finance.cashbox.market_balances` (FOR_MARKET kassasi qoldig'i —
+   * «To'lovlar» sahifasi ham shuni ishlatadi) olinadi va faqat yig'iladi:
+   *   musbat qoldiq — biz marketga qarzdormiz (`we_owe`);
+   *   manfiy qoldiq — market bizga qarzdor (`they_owe`).
+   * «Biz ularga berishimiz kerak» = `totals.we_owe`.
+   *
+   * Oxirgi to'lov — hamkorga yuborilgan `settlement.payment` hodisalaridan
+   * (outbox, shu servisning o'z jadvali): `paid_at` va `amount`. Bu
+   * «hamkorga xabar qilingan oxirgi to'lov»; hodisa joriy qilinishidan
+   * oldingi to'lovlar ko'rinmaydi — bo'lmasa `null`.
+   *
+   * FAIL-SOFT: finance javob bermasa marketlar baribir qaytadi, `balance`
+   * va jami summalar `null`, `finance_available: false`. Identity javob
+   * bermasa — faqat `market_name` null.
+   */
+  async getPartnerBalance(partnerIdRaw: string) {
+    const partnerId = await this.requirePartnerId(partnerIdRaw);
+    const refs = await this.partnerMarketRefRepo.find({
+      where: { partner_id: partnerId, isDeleted: false },
+      order: { createdAt: 'DESC', id: 'DESC' },
+    });
+    const marketIds = [
+      ...new Set(refs.map((ref) => String(ref.elchi_market_id))),
+    ];
+    const [markets, balances, payments] = await Promise.all([
+      this.findPartnerMarketsByIds(marketIds),
+      this.loadPartnerMarketBalances(marketIds),
+      this.loadLastSettlementPayments(partnerId),
+    ]);
+    const financeAvailable = balances !== null;
+    const round = (n: number) => Math.round(n * 100) / 100;
+
+    let weOwe = 0;
+    let theyOwe = 0;
+    let net = 0;
+    let lastPaymentAt: number | null = null;
+    const rows = refs.map((ref) => {
+      const marketId = String(ref.elchi_market_id);
+      const balance = balances ? (balances.get(marketId) ?? 0) : null;
+      if (balance !== null) {
+        net += balance;
+        if (balance > 0) weOwe += balance;
+        else theyOwe -= balance;
+      }
+      const payment = payments.get(marketId) ?? null;
+      if (
+        payment &&
+        (lastPaymentAt === null || payment.paid_at > lastPaymentAt)
+      ) {
+        lastPaymentAt = payment.paid_at;
+      }
+      return {
+        ref_id: String(ref.id),
+        external_seller_id: ref.external_seller_id,
+        seller_name: ref.seller_name ?? null,
+        elchi_market_id: marketId,
+        market_name: markets?.get(marketId)?.name ?? null,
+        balance: balance === null ? null : round(balance),
+        we_owe: balance === null ? null : round(Math.max(balance, 0)),
+        they_owe: balance === null ? null : round(Math.max(-balance, 0)),
+        last_payment_at: payment
+          ? new Date(payment.paid_at).toISOString()
+          : null,
+        last_payment_amount: payment?.amount ?? null,
+      };
+    });
+
+    return successRes(
+      {
+        partner_id: partnerId,
+        finance_available: financeAvailable,
+        totals: {
+          markets: rows.length,
+          we_owe: financeAvailable ? round(weOwe) : null,
+          they_owe: financeAvailable ? round(theyOwe) : null,
+          net: financeAvailable ? round(net) : null,
+          last_payment_at:
+            lastPaymentAt === null
+              ? null
+              : new Date(lastPaymentAt).toISOString(),
+        },
+        markets: rows,
+      },
+      200,
+      'partner balance',
+    );
+  }
+
+  /**
+   * FOR_MARKET qoldiqlari (finance, ≤ 500 id bir chaqiruvda — bo'laklab).
+   * Bitta bo'lak ham javob bermasa — `null` (yarim summa ko'rsatilmaydi).
+   */
+  private async loadPartnerMarketBalances(
+    marketIds: string[],
+  ): Promise<Map<string, number> | null> {
+    const result = new Map<string, number>();
+    if (!marketIds.length) return result;
+    const chunks: string[][] = [];
+    for (let i = 0; i < marketIds.length; i += 500) {
+      chunks.push(marketIds.slice(i, i + 500));
+    }
+    const replies = await Promise.all(
+      chunks.map((chunk) =>
+        this.rmqRequest<{
+          data?: { items?: Array<{ market_id?: unknown; balance?: unknown }> };
+        }>(
+          this.financeClient,
+          { cmd: 'finance.cashbox.market_balances' },
+          { market_ids: chunk },
+          8000,
+        ),
+      ),
+    );
+    for (const reply of replies) {
+      if (!Array.isArray(reply?.data?.items)) return null;
+      for (const row of reply.data.items) {
+        const balance = Number(row?.balance);
+        result.set(
+          String(row?.market_id),
+          Number.isFinite(balance) ? balance : 0,
+        );
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Har market bo'yicha hamkorga xabar qilingan OXIRGI to'lov
+   * (`settlement.payment` outbox qatorlari, yangi → eski, 2000 tagacha).
+   * O'qib bo'lmasa — bo'sh (to'lov sanasi ko'rsatilmaydi, xato emas).
+   */
+  private async loadLastSettlementPayments(
+    partnerId: string,
+  ): Promise<Map<string, { paid_at: number; amount: number | null }>> {
+    const out = new Map<string, { paid_at: number; amount: number | null }>();
+    try {
+      const rows = await this.partnerWebhookOutboxRepo.find({
+        where: {
+          partner_id: partnerId,
+          event_type: 'settlement.payment',
+          isDeleted: false,
+        },
+        select: { id: true, payload: true, createdAt: true },
+        order: { createdAt: 'DESC' },
+        take: 2000,
+      });
+      for (const row of rows) {
+        const marketId = toText(row.payload?.market_id).trim();
+        if (!marketId) continue;
+        const paidAt =
+          Number(row.payload?.paid_at) ||
+          new Date(row.createdAt ?? 0).getTime();
+        if (!Number.isFinite(paidAt) || paidAt <= 0) continue;
+        const prev = out.get(marketId);
+        if (!prev || paidAt > prev.paid_at) {
+          out.set(marketId, {
+            paid_at: paidAt,
+            amount: nullableMoney(row.payload?.amount),
+          });
+        }
+      }
+    } catch (error) {
+      this.logger?.warn(
+        `partner ${partnerId}: oxirgi to'lovlarni o'qib bo'lmadi: ` +
+          `${(error as Error)?.message ?? error}`,
+      );
+    }
+    return out;
   }
 
   /**
@@ -1513,10 +1866,22 @@ export class IntegrationServiceService {
    */
   async linkPartnerMarket(dto: {
     partner_id?: string;
+    mode?: string;
     external_seller_id?: string;
     elchi_market_id?: string | number;
+    name?: string;
+    phone?: string;
+    tariff_home?: number;
+    tariff_center?: number;
     requester?: { id?: string; roles?: string[] } | null;
   }) {
+    const mode = toText(dto?.mode).trim() || 'link';
+    if (mode === 'create') {
+      return this.createPartnerSellerMarket(dto);
+    }
+    if (mode !== 'link') {
+      this.badRequest("mode faqat 'link' yoki 'create'");
+    }
     const partnerId = await this.requirePartnerId(dto?.partner_id);
     const externalSellerId = String(dto?.external_seller_id ?? '').trim();
     const marketId = String(dto?.elchi_market_id ?? '').trim();
@@ -1628,6 +1993,123 @@ export class IntegrationServiceService {
       },
       201,
       sameSeller ? 'partner market link restored' : 'partner market linked',
+    );
+  }
+
+  /**
+   * «Sotuvchini marketga bog'lash» → «Yangi market yaratish» (2026-12-03).
+   *
+   * Hamkor sotuvchisi uchun Elchi'da YANGI market ochadi — Hamkor API'ning
+   * `POST /partner/markets` (provisionPartnerMarket) bilan AYNI yo'l: market
+   * + kassa, deterministik username `mp<partner>_<seller>`, ref. Keyin
+   * hamkorning o'z chaqiruvi idempotent (200) bo'ladi.
+   *
+   * Tekshiruv: hamkor yo'q → 404; sotuvchi faol bog'langan → 409
+   * PARTNER_SELLER_TAKEN; bog'lanishi yopilgan (o'chirilgan ref) → 409
+   * PARTNER_SELLER_DETACHED + eski `elchi_market_id` — yangi market
+   * ochilmaydi (username eski marketniki), «Mavjud marketga» rejimida qayta
+   * bog'lanadi.
+   */
+  private async createPartnerSellerMarket(dto: {
+    partner_id?: string;
+    external_seller_id?: string;
+    elchi_market_id?: string | number;
+    name?: string;
+    phone?: string;
+    tariff_home?: number;
+    tariff_center?: number;
+    requester?: { id?: string; roles?: string[] } | null;
+  }) {
+    const partnerId = await this.requirePartnerId(dto?.partner_id);
+    const externalSellerId = toText(dto?.external_seller_id).trim();
+    if (!externalSellerId || externalSellerId.length > 100) {
+      this.badRequest('external_seller_id 1..100 belgi bo‘lishi kerak');
+    }
+    if (toText(dto?.elchi_market_id).trim()) {
+      this.badRequest(
+        '«Yangi market» rejimida elchi_market_id berilmaydi — mavjud marketga ' +
+          "bog'lash uchun mode: 'link'",
+      );
+    }
+    const name = toText(dto?.name).trim();
+    if (!name || name.length > 255) {
+      this.badRequest('name 1..255 belgi bo‘lishi kerak');
+    }
+    const phone = toText(dto?.phone).trim();
+    if (!phone) {
+      this.badRequest('phone majburiy');
+    }
+    const tariff = (value: unknown, field: string): number | undefined => {
+      if (value === undefined || value === null || value === '') {
+        return undefined;
+      }
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0) {
+        this.badRequest(`${field} 0 yoki musbat son bo‘lishi kerak`);
+      }
+      return n;
+    };
+    const tariffHome = tariff(dto?.tariff_home, 'tariff_home');
+    const tariffCenter = tariff(dto?.tariff_center, 'tariff_center');
+
+    const sameSeller = await this.partnerMarketRefRepo.findOne({
+      where: { partner_id: partnerId, external_seller_id: externalSellerId },
+    });
+    if (sameSeller && !sameSeller.isDeleted) {
+      this.partnerMarketConflict(
+        PARTNER_MARKET_ERROR_CODES.SELLER_TAKEN,
+        'Bu sotuvchi shu hamkorda allaqachon bog‘langan',
+      );
+    }
+    if (sameSeller) {
+      throw new RpcException({
+        ...errorRes(
+          `Bu sotuvchi ilgari #${sameSeller.elchi_market_id} marketiga ` +
+            "bog'langan edi — yangi market ochilmaydi. «Mavjud marketga» " +
+            "rejimida qayta bog'lang.",
+          409,
+        ),
+        code: PARTNER_MARKET_ERROR_CODES.SELLER_DETACHED,
+        elchi_market_id: String(sameSeller.elchi_market_id),
+      });
+    }
+
+    const provisioned = (await this.provisionPartnerMarket({
+      partner_id: partnerId,
+      external_seller_id: externalSellerId,
+      name,
+      phone,
+      tariff_home: tariffHome,
+      tariff_center: tariffCenter,
+      requester: dto?.requester ?? null,
+    })) as { statusCode?: number; data?: { elchi_market_id?: string } };
+    // 200 — poyga: shu orada hamkorning o'zi ochib qo'ydi.
+    if (provisioned?.statusCode !== 201) {
+      this.partnerMarketConflict(
+        PARTNER_MARKET_ERROR_CODES.SELLER_TAKEN,
+        'Bu sotuvchi shu hamkorda allaqachon bog‘langan',
+      );
+    }
+    const marketId = String(provisioned.data?.elchi_market_id ?? '');
+    const ref = await this.partnerMarketRefRepo.findOne({
+      where: {
+        partner_id: partnerId,
+        external_seller_id: externalSellerId,
+        isDeleted: false,
+      },
+    });
+    return successRes(
+      {
+        ref_id: ref ? String(ref.id) : null,
+        external_seller_id: externalSellerId,
+        seller_name: name,
+        elchi_market_id: marketId,
+        tariff_home: tariffHome ?? 0,
+        tariff_center: tariffCenter ?? 0,
+        created_market: true,
+      },
+      201,
+      'partner market created',
     );
   }
 
@@ -2686,6 +3168,17 @@ export class IntegrationServiceService {
 
     const newStatus = String(dto?.new_status ?? dto?.action ?? '');
     const codCollected = Number(dto?.cod_collected ?? 0);
+    /**
+     * STATUS LUG'ATI (2026-12-03). Hamkorda shu status uchun o'z qiymati
+     * bo'lsa — `partner_status` maydoni QO'SHILADI; `status` (bizning kod)
+     * O'ZGARMAYDI. Lug'atsiz hamkor (Beepost) uchun tana bayt-baytga
+     * avvalgidek. Qiymat navbatga qo'yilganda yoziladi: imzo va admin
+     * monitori aynan yuborilgan tanani ko'radi.
+     */
+    const partnerStatus = toPartnerStatus(
+      await this.loadPartnerStatusMap(String(ref.partner_id)),
+      newStatus,
+    );
     const payload = {
       event: 'shipment.status_changed',
       // Hodisaning unikal id'si — qabul qiluvchi TAKRORNI shu bo'yicha ajratadi.
@@ -2697,6 +3190,7 @@ export class IntegrationServiceService {
       external_order_id: ref.external_order_id,
       shipment_id: orderId,
       status: newStatus,
+      ...(partnerStatus !== null ? { partner_status: partnerStatus } : {}),
       /**
        * ⚠️ ILGARI BU MAYDON MATEMATIK JIHATDAN HAR DOIM 0 EDI (audit F1).
        *
@@ -2830,6 +3324,29 @@ export class IntegrationServiceService {
         return successRes({ skipped: 'duplicate' }, 200, 'dedup');
       }
       throw new RpcException(errorRes('Webhook navbatga qo‘yib bo‘lmadi', 500));
+    }
+  }
+
+  /**
+   * Hamkorning status lug'ati (chiquvchi webhook uchun). Fail-soft: o'qib
+   * bo'lmasa `null` — webhook bizning `status` bilan baribir ketadi (u
+   * asosiy maydon), faqat `partner_status` qo'shilmaydi; hodisa yo'qolmaydi.
+   */
+  private async loadPartnerStatusMap(
+    partnerId: string,
+  ): Promise<Record<string, string> | null> {
+    try {
+      const partner = await this.partnerRepo.findOne({
+        where: { id: partnerId, isDeleted: false },
+        select: { id: true, status_map: true },
+      });
+      return partner?.status_map ?? null;
+    } catch (error) {
+      this.logger?.warn(
+        `partner ${partnerId}: status lug'atini o'qib bo'lmadi — ` +
+          `partner_status qo'shilmaydi: ${(error as Error)?.message ?? error}`,
+      );
+      return null;
     }
   }
 
@@ -5307,6 +5824,7 @@ export class IntegrationServiceService {
   private normalizeCategory(value: unknown): IntegrationCategory {
     const v = toText(value).toLowerCase().trim();
     const allowed: IntegrationCategory[] = [
+      'site',
       'marketplace',
       'crm',
       'cargo',
@@ -6313,6 +6831,18 @@ export class IntegrationServiceService {
      * OLDIN saqlab qolinadi (rotatsiya oynasi uchun kerak).
      */
     const before_webhook_secret = row.webhook_secret;
+    if (
+      (dto as Record<string, unknown>).status_sync_config !== undefined &&
+      (dto as Record<string, unknown>).status_sync_config !== null
+    ) {
+      dto = {
+        ...dto,
+        status_sync_config: this.mergeSyncConfig(
+          row.status_sync_config,
+          (dto as Record<string, unknown>).status_sync_config,
+        ),
+      } as Partial<ExternalIntegration>;
+    }
 
     Object.assign(row, dto);
 
@@ -6697,7 +7227,115 @@ export class IntegrationServiceService {
   }
 
   async externalRequest(input: ExternalRequestInput) {
+    if (input?.endpoint) {
+      const integration = await this.findActiveBySlug(input.slug);
+      this.assertIntegrationHostEndpoint(integration, input.endpoint);
+    }
     return this.executeExternalRequest(input);
+  }
+
+  /**
+   * MIJOZ BERGAN ENDPOINT FAQAT ULANISH HOSTIGA (2026-12-03).
+   *
+   * `search-by-qr` va `:slug/request` registratorga ham ochiq va `endpoint`
+   * ni so'rovdan oladi. To'liq manzil (`https://boshqa-host/...`) berilsa,
+   * so'rov saytning KALITI yoki TOKENI bilan o'sha hostga ketardi — ya'ni
+   * registrator sayt kalitini istalgan serverga yubora olardi. Endi to'liq
+   * manzil faqat ulanishning o'z hostida (API manzili bilan bir xil origin)
+   * qabul qilinadi; nisbiy yo'l avvalgidek.
+   */
+  private assertIntegrationHostEndpoint(
+    integration: ExternalIntegration,
+    endpoint: string,
+  ): void {
+    const raw = toText(endpoint).trim();
+    if (!/^https?:\/\//i.test(raw)) return;
+    const base = toText(integration.api_url || integration.base_url).trim();
+    let same = false;
+    try {
+      same = !!base && new URL(raw).origin === new URL(base).origin;
+    } catch {
+      same = false;
+    }
+    if (!same) {
+      this.badRequest(
+        "endpoint faqat ulanishning o'z manzilida bo'lishi mumkin (nisbiy yo'l yoki API manzili bilan bir xil host)",
+      );
+    }
+  }
+
+  /**
+   * QR QIDIRUV STANDART YO'LI — Beepost hujjati va Courier API:
+   * `POST {api_url}/qrorder/find`. API manzilining o'zi shu bilan tugasa —
+   * to'liq manzil (yo'l ikki marta qo'shilmasin). Ilgari endpoint
+   * sozlanmagan saytda backend 400 berardi va frontend o'zi `/qrorder/find`
+   * ni yuborishga majbur edi.
+   */
+  /**
+   * `searchByQr` javobidan saytning buyurtmasini ochadi.
+   *
+   * ⚠️ Ilgari `scan-intake` `successRes` qobig'ini (`{ integration, request,
+   * raw, data }`) buyurtma deb olardi va har skan `phone_missing` bilan
+   * o'tib ketardi. Qatlamlar: `successRes.data` → `{ data }` (response_path
+   * qo'llangan qiymat) → saytning o'z qobig'i `{ success, msg, data }`
+   * (Courier API / Beepost). `success:false` — topilmadi.
+   */
+  private unwrapSiteOrderResponse(found: unknown): unknown {
+    const isRecord = (v: unknown): v is Record<string, unknown> =>
+      !!v && typeof v === 'object' && !Array.isArray(v);
+    let value: unknown =
+      isRecord(found) && 'data' in found ? found.data : found;
+    if (isRecord(value) && 'raw' in value && 'data' in value) {
+      value = value.data;
+    }
+    for (let depth = 0; depth < 3 && isRecord(value); depth += 1) {
+      if (value.success === false) return null;
+      const looksLikeOrder = 'id' in value || 'phone' in value;
+      if (looksLikeOrder || !('data' in value)) break;
+      value = value.data;
+    }
+    return value ?? null;
+  }
+
+  /**
+   * `status_sync_config` YANGILANISHI — QISMLAB BIRLASHTIRISH (2026-12-03).
+   *
+   * Ilgari `Object.assign` butun obyektni almashtirardi: Sozlamalarda faqat
+   * status yo'li saqlansa, API orqali qo'yilgan `external_search` (QR
+   * qidiruv) va `auth` (token yo'li) jimgina o'chib ketardi. Endi har bir
+   * ma'lum qism (`auth`, `external_search`, `external_update`,
+   * `status_query`) o'z kalitlari bo'yicha birlashtiriladi; qolgan yuqori
+   * kalitlar (`enabled`, `skip_actions`) almashtiriladi. Qismni o'chirish
+   * uchun `null` yuboriladi.
+   */
+  private mergeSyncConfig(current: unknown, patch: unknown): unknown {
+    const isRecord = (v: unknown): v is Record<string, unknown> =>
+      !!v && typeof v === 'object' && !Array.isArray(v);
+    if (!isRecord(patch)) return patch;
+    const base: Record<string, unknown> = isRecord(current)
+      ? { ...current }
+      : {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) {
+        delete base[key];
+      } else if (
+        ['auth', 'external_search', 'external_update', 'status_query'].includes(
+          key,
+        ) &&
+        isRecord(value) &&
+        isRecord(base[key])
+      ) {
+        base[key] = { ...base[key], ...value };
+      } else {
+        base[key] = value;
+      }
+    }
+    return base;
+  }
+
+  private defaultQrSearchEndpoint(integration: ExternalIntegration): string {
+    const base = toText(integration.api_url || integration.base_url).trim();
+    return /\/qrorder\/find\/?$/i.test(base) ? base : '/qrorder/find';
   }
 
   /**
@@ -6749,11 +7387,7 @@ export class IntegrationServiceService {
      * qo'riqchisi ishlamasdi va bo'sh buyurtma yaratishga ketardi.
      * Kalit MAVJUDLIGI bo'yicha tekshiramiz.
      */
-    const envelope = found as { data?: unknown } | null;
-    const raw =
-      envelope && typeof envelope === 'object' && 'data' in envelope
-        ? envelope.data
-        : envelope;
+    const raw = this.unwrapSiteOrderResponse(found);
     if (!raw || (Array.isArray(raw) && !raw.length)) {
       this.notFound('Bu QR bo‘yicha saytda buyurtma topilmadi');
     }
@@ -6823,7 +7457,13 @@ export class IntegrationServiceService {
       'POST'
     ).toUpperCase() as HttpMethod;
     const qrField = input.qr_field ?? searchConfig.qr_field ?? 'qr_code';
-    const endpoint = input.endpoint ?? searchConfig.endpoint;
+    if (input.endpoint) {
+      this.assertIntegrationHostEndpoint(integration, input.endpoint);
+    }
+    const endpoint =
+      input.endpoint ??
+      searchConfig.endpoint ??
+      this.defaultQrSearchEndpoint(integration);
     const responsePath = input.response_path ?? searchConfig.response_path;
 
     const context = { qr_code: input.qr_code };
@@ -6984,29 +7624,112 @@ export class IntegrationServiceService {
     );
   }
 
+  /**
+   * SAYTGA KETADIGAN STATUS QIYMATI (Beepost hujjati, 2026-12-03).
+   *
+   * Tartib: 1) xaritada HODISA kaliti (`sold`, `canceled`, `rollback`,
+   * `waiting` — Beepost formasidagi kalitlar); 2) xaritada ELCHI HOLATI
+   * kodi (eski 13 qatorli xarita: `sold`, `cancelled`, `waiting`…);
+   * 3) Beepost standart qiymati (`completed`, `cancelled`, `returned`,
+   * `pending`); 4) xom hodisa.
+   *
+   * ⚠️ NEGA HODISA BIRINCHI. Qaytarish (`rollback`) buyurtmani `waiting` ga
+   * o'tkazadi. Ilgari holat kodi birinchi qidirilardi va xaritadagi `waiting`
+   * kaliti «Qaytarildi» qiymatini bosib ketardi — sayt `returned` o'rniga
+   * `pending` olardi. Hodisa kaliti bo'lmagan eski xaritalarda natija
+   * o'zgarmaydi (2-qadam ishlaydi).
+   */
   private resolveExternalStatus(
     integration: ExternalIntegration,
     action: string,
     newStatus?: string,
   ): string {
-    const mapping = integration.status_mapping ?? {};
-    const candidates = [newStatus, action].filter(Boolean) as string[];
+    const mapping = (integration.status_mapping ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const lookup = (key?: string): string | null => {
+      if (!key) return null;
+      for (const candidate of [key, key.toLowerCase(), key.toUpperCase()]) {
+        const value = mapping[candidate];
+        if (value !== undefined && value !== null && toText(value) !== '') {
+          return toText(value);
+        }
+      }
+      return null;
+    };
+    return (
+      lookup(action) ??
+      lookup(newStatus) ??
+      IntegrationServiceService.SITE_DEFAULT_STATUS[
+        String(action ?? '').toLowerCase()
+      ] ??
+      String(action || newStatus || '')
+    );
+  }
 
-    for (const candidate of candidates) {
-      if (mapping[candidate]) {
-        return String(mapping[candidate]);
-      }
-      const lower = candidate.toLowerCase();
-      if (mapping[lower]) {
-        return String(mapping[lower]);
-      }
-      const upper = candidate.toUpperCase();
-      if (mapping[upper]) {
-        return String(mapping[upper]);
-      }
+  /**
+   * Beepost hujjatidagi standart qiymatlar (`DEFAULT_STATUS_MAPPING`). Sayt
+   * xaritasida yo'q bo'lsa shular ketadi — Elchi'ning ichki kodlari
+   * (`returned_to_market`) saytga chiqmaydi.
+   */
+  private static readonly SITE_DEFAULT_STATUS: Record<string, string> = {
+    sold: 'completed',
+    canceled: 'cancelled',
+    rollback: 'returned',
+    waiting: 'pending',
+    paid: 'paid',
+  };
+
+  /**
+   * SAYTGA YUBORILMAYDIGAN HODISALAR (ega qarori, 2026-12-03). «To'landi»
+   * marketga pul o'tkazilganini bildiradi; saytga faqat sotildi, bekor,
+   * qaytarildi va kutilmoqda ketadi.
+   */
+  private static readonly NEVER_SENT_SYNC_ACTIONS = new Set(['paid']);
+
+  /**
+   * Status navbatga qo'yilmasligi sababi yoki `null` (yuboriladi).
+   *
+   *  - `disabled`    — status yuborish o'chiq (`status_sync_config.enabled`);
+   *  - `no_endpoint` — status yo'li sozlanmagan (ilgari har hodisa xato qator
+   *                    bo'lib yig'ilardi);
+   *  - `not_sent`    — «To'landi»: saytga yuborilmaydi;
+   *  - `action_off`  — operator shu statusni o'chirgan;
+   *  - `duplicate`   — shu buyurtma uchun oxirgi hodisa ham aynan shu edi.
+   *    Bekor posilka 3 bosqichdan o'tadi (bekor → pochtaga → marketga),
+   *    «mijoz kutilmoqda» bir necha marta takrorlanadi — sayt bitta xabar
+   *    oladi. Qaytarishdan keyingi yangi bekor YUBORILADI (oxirgi hodisa
+   *    `rollback` bo'ladi).
+   */
+  private async syncSkipReason(
+    integration: ExternalIntegration,
+    action: string,
+    orderId: string,
+  ): Promise<string | null> {
+    const config = this.toSyncConfig(integration);
+    if (config.enabled === false) return 'disabled';
+    if (!toText(config.external_update?.endpoint).trim()) return 'no_endpoint';
+    const normalized = action.toLowerCase();
+    if (IntegrationServiceService.NEVER_SENT_SYNC_ACTIONS.has(normalized)) {
+      return 'not_sent';
     }
-
-    return String(newStatus ?? action);
+    const off = Array.isArray(config.skip_actions)
+      ? config.skip_actions.map((a) => toText(a).toLowerCase())
+      : [];
+    if (off.includes(normalized)) return 'action_off';
+    const last = await this.syncQueueRepo.findOne({
+      where: {
+        integration_id: String(integration.id),
+        order_id: String(orderId),
+        isDeleted: false,
+      },
+      order: { createdAt: 'DESC' },
+    });
+    if (last && toText(last.action).toLowerCase() === normalized) {
+      return 'duplicate';
+    }
+    return null;
   }
 
   async enqueueSync(input: {
@@ -7064,6 +7787,25 @@ export class IntegrationServiceService {
         operator,
         integration_id: input?.integration_id ?? null,
       });
+    }
+
+    if (!isGenericAction) {
+      const skip = await this.syncSkipReason(
+        integration,
+        String(input.action),
+        String(input.order_id),
+      );
+      if (skip) {
+        this.logger.log(
+          `status navbatga qo'yilmadi (${skip}): integration=${integration.id} ` +
+            `order=${input.order_id} action=${input.action}`,
+        );
+        return successRes(
+          { skipped: true, reason: skip },
+          200,
+          `sync skipped: ${skip}`,
+        );
+      }
     }
 
     const externalStatus = isGenericAction
@@ -7135,6 +7877,120 @@ export class IntegrationServiceService {
       select: { id: true },
     });
     return (rows ?? []).map((row) => String(row.id));
+  }
+
+  /**
+   * SAYTGA STATUS SO'ROVI — navbat (`processQueueItem`) va «Status sinovi»
+   * (`testStatusUpdate`) AYNI qoidadan quriladi: sinovda ko'rgan narsa jonli
+   * oqimda ham shunday ketadi.
+   */
+  private buildStatusUpdateRequest(
+    integration: ExternalIntegration,
+    input: {
+      endpoint: string;
+      action: string;
+      entity_type?: string | null;
+      entity_id?: string | null;
+      order_id?: string | null;
+      external_order_id?: string | null;
+      external_status?: string | null;
+      new_status?: string | null;
+      payload?: Record<string, unknown>;
+    },
+  ) {
+    const updateConfig = this.toSyncConfig(integration).external_update ?? {};
+    const method = (updateConfig.method ?? 'POST').toUpperCase() as HttpMethod;
+    /**
+     * STANDART MAYDON — `order_id` (2026-12-03).
+     *
+     * Hamkorlarga berilgan yo'riqnoma (eski tizim hujjati) va Courier API
+     * Swagger'i (Lidershop, Alion) `{ order_id, status }` talab qiladi. Yangi
+     * tizimda standart `id` bo'lib qolgan edi: Lidershop 789 so'rovning
+     * HAMMASIGA `{"success":false,"msg":"order_id kiritilmagan"}` qaytargan
+     * (HTTP 200 bo'lgani uchun "yetkazildi" ko'rinardi), Alion — 400. Boshqa
+     * nom kerak bo'lsa `order_id_field` / `status_field` bilan almashtiriladi;
+     * bo'sh satr standartga qaytadi (forma bo'sh maydonni `""` yuboradi).
+     */
+    const orderIdField =
+      toText(updateConfig.order_id_field).trim() || 'order_id';
+    const statusField = toText(updateConfig.status_field).trim() || 'status';
+    const isGenericAction = ['create', 'update', 'delete'].includes(
+      String(input.action),
+    );
+    const payload = {
+      ...((input.payload ?? {}) as Record<string, string>),
+      ...(isGenericAction ? {} : { external_status: input.external_status }),
+    } as Record<string, string>;
+    const queryFromTemplate =
+      (this.interpolate(updateConfig.query_template ?? {}, payload) as Record<
+        string,
+        unknown
+      >) ?? {};
+    const bodyFromTemplate =
+      (this.interpolate(updateConfig.body_template ?? {}, payload) as Record<
+        string,
+        unknown
+      >) ?? {};
+
+    const externalOrderId =
+      input.external_order_id ?? input.order_id ?? input.entity_id;
+    const externalStatus =
+      input.external_status ?? input.new_status ?? input.action;
+    /** Beepost `include_order_id_in_body` — sukut `true` (Courier API). */
+    const idInBody = updateConfig.include_order_id_in_body !== false;
+
+    const params =
+      method === 'GET'
+        ? isGenericAction
+          ? {
+              ...queryFromTemplate,
+              entity_type: input.entity_type,
+              entity_id: input.entity_id,
+              action: input.action,
+            }
+          : {
+              ...queryFromTemplate,
+              [orderIdField]: externalOrderId,
+              [statusField]: externalStatus,
+            }
+        : queryFromTemplate;
+    const body =
+      method === 'GET'
+        ? undefined
+        : isGenericAction
+          ? {
+              ...bodyFromTemplate,
+              entity_type: input.entity_type,
+              entity_id: input.entity_id,
+              action: input.action,
+              ...(input.payload ?? {}),
+            }
+          : {
+              ...bodyFromTemplate,
+              /**
+               * Raqamli qiymat SON bo'lib ketadi (`"43296"` → `43296`,
+               * `"12"` → `12`): Courier API sxemasida ikkalasi ham `integer`.
+               * Hex ID (Inhayat) va status nomlari (`completed`) — satr.
+               */
+              ...(idInBody
+                ? { [orderIdField]: this.standardSyncValue(externalOrderId) }
+                : {}),
+              [statusField]: this.standardSyncValue(externalStatus),
+            };
+
+    return {
+      endpoint: this.renderStatusUpdateEndpoint(
+        input.endpoint,
+        toText(externalOrderId),
+        payload,
+      ),
+      method,
+      params,
+      body,
+      headers: updateConfig.headers ?? undefined,
+      use_auth: updateConfig.use_auth ?? true,
+      response_path: updateConfig.response_path,
+    };
   }
 
   private async processQueueItem(queue: SyncQueue): Promise<SyncQueue> {
@@ -7213,21 +8069,6 @@ export class IntegrationServiceService {
       return queue;
     }
 
-    const method = (updateConfig.method ?? 'POST').toUpperCase() as HttpMethod;
-    /**
-     * STANDART MAYDON — `order_id` (2026-12-03).
-     *
-     * Hamkorlarga berilgan yo'riqnoma (eski tizim hujjati) va Courier API
-     * Swagger'i (Lidershop, Alion) `{ order_id, status }` talab qiladi. Yangi
-     * tizimda standart `id` bo'lib qolgan edi: Lidershop 789 so'rovning
-     * HAMMASIGA `{"success":false,"msg":"order_id kiritilmagan"}` qaytargan
-     * (HTTP 200 bo'lgani uchun "yetkazildi" ko'rinardi), Alion — 400. Boshqa
-     * nom kerak bo'lsa `order_id_field` / `status_field` bilan almashtiriladi;
-     * bo'sh satr standartga qaytadi (forma bo'sh maydonni `""` yuboradi).
-     */
-    const orderIdField =
-      toText(updateConfig.order_id_field).trim() || 'order_id';
-    const statusField = toText(updateConfig.status_field).trim() || 'status';
     const isGenericAction = ['create', 'update', 'delete'].includes(
       String(queue.action),
     );
@@ -7247,78 +8088,23 @@ export class IntegrationServiceService {
         queue.new_status ?? undefined,
       );
     }
-    const payload = {
-      ...((queue.payload ?? {}) as Record<string, string>),
-      ...(isGenericAction ? {} : { external_status: queue.external_status }),
-    } as Record<string, string>;
-    const queryFromTemplate =
-      (this.interpolate(updateConfig.query_template ?? {}, payload) as Record<
-        string,
-        unknown
-      >) ?? {};
-    const bodyFromTemplate =
-      (this.interpolate(updateConfig.body_template ?? {}, payload) as Record<
-        string,
-        unknown
-      >) ?? {};
-
-    const externalOrderId =
-      queue.external_order_id ?? queue.order_id ?? queue.entity_id;
-    const externalStatus =
-      queue.external_status ?? queue.new_status ?? queue.action;
-
-    const params =
-      method === 'GET'
-        ? isGenericAction
-          ? {
-              ...queryFromTemplate,
-              entity_type: queue.entity_type,
-              entity_id: queue.entity_id,
-              action: queue.action,
-            }
-          : {
-              ...queryFromTemplate,
-              [orderIdField]: externalOrderId,
-              [statusField]: externalStatus,
-            }
-        : queryFromTemplate;
-    const body =
-      method === 'GET'
-        ? undefined
-        : isGenericAction
-          ? {
-              ...bodyFromTemplate,
-              entity_type: queue.entity_type,
-              entity_id: queue.entity_id,
-              action: queue.action,
-              ...(queue.payload ?? {}),
-            }
-          : {
-              ...bodyFromTemplate,
-              /**
-               * Raqamli qiymat SON bo'lib ketadi (`"43296"` → `43296`,
-               * `"12"` → `12`): Courier API sxemasida ikkalasi ham `integer`.
-               * Hex ID (Inhayat) va status nomlari (`completed`) — satr.
-               */
-              [orderIdField]: this.standardSyncValue(externalOrderId),
-              [statusField]: this.standardSyncValue(externalStatus),
-            };
+    const request = this.buildStatusUpdateRequest(integration, {
+      endpoint,
+      action: String(queue.action),
+      entity_type: queue.entity_type,
+      entity_id: queue.entity_id,
+      order_id: queue.order_id,
+      external_order_id: queue.external_order_id,
+      external_status: queue.external_status,
+      new_status: queue.new_status,
+      payload: (queue.payload ?? {}) as Record<string, unknown>,
+    });
 
     try {
       const requestResult = await this.executeExternalRequest({
         slug: integration.slug,
-        endpoint: this.renderStatusUpdateEndpoint(
-          endpoint,
-          toText(externalOrderId),
-          payload,
-        ),
-        method,
-        params,
-        body,
-        headers: updateConfig.headers ?? undefined,
-        use_auth: updateConfig.use_auth ?? true,
+        ...request,
         timeout_ms: 30000,
-        response_path: updateConfig.response_path,
       });
 
       /**
@@ -7816,6 +8602,204 @@ export class IntegrationServiceService {
         });
       }
     }
+  }
+
+  /**
+   * «STATUS SINOVI» — sayt sahifasidagi «Ulanishni tekshirish» 3-qadami.
+   *
+   * Saytga HAQIQIY so'rov yuboradi, navbatsiz va hisobsiz: jonli oqim bilan
+   * AYNI qoidadan (`buildStatusUpdateRequest`) quriladi. Sukut hodisa —
+   * `waiting` («Kutilmoqda»): buyurtmani yopmaydigan xavfsiz status.
+   * O'chiq status yuborish (`enabled=false`) sinovga to'sqinlik qilmaydi —
+   * operator yoqishdan oldin sinab ko'radi.
+   */
+  async testStatusUpdate(input: {
+    integration_id: string;
+    external_order_id: string;
+    action?: string;
+  }) {
+    const integration = await this.integrationRepo.findOne({
+      where: { id: String(input.integration_id), isDeleted: false },
+    });
+    if (!integration) this.notFound('integration not found');
+    const externalOrderId = toText(input.external_order_id).trim();
+    if (!externalOrderId) this.badRequest('external_order_id majburiy');
+    const endpoint = toText(
+      this.toSyncConfig(integration).external_update?.endpoint,
+    ).trim();
+    if (!endpoint) this.badRequest("status yo'li sozlanmagan");
+    const action = toText(input.action).trim().toLowerCase() || 'waiting';
+    const externalStatus = this.resolveExternalStatus(integration, action);
+    const request = this.buildStatusUpdateRequest(integration, {
+      endpoint,
+      action,
+      external_order_id: externalOrderId,
+      external_status: externalStatus,
+      payload: {
+        external_order_id: externalOrderId,
+        external_status: externalStatus,
+        action,
+      },
+    });
+    const sentRequest = {
+      method: request.method,
+      endpoint: request.endpoint,
+      body: request.body ?? null,
+    };
+    try {
+      const result = await this.executeExternalRequest({
+        slug: integration.slug,
+        ...request,
+        timeout_ms: 15000,
+      });
+      const raw = (result as { data?: { raw?: unknown } } | null)?.data?.raw;
+      const rejection = this.partnerBodyRejection(raw);
+      if (rejection) {
+        return successRes({
+          ok: false,
+          request: sentRequest,
+          error: rejection.message,
+          response: raw ?? null,
+        });
+      }
+      return successRes({
+        ok: true,
+        request: sentRequest,
+        error: null,
+        response: raw ?? null,
+      });
+    } catch (error: unknown) {
+      const { message, response } = this.describeSyncFailure(error);
+      return successRes({
+        ok: false,
+        request: sentRequest,
+        error: message,
+        response,
+      });
+    }
+  }
+
+  /**
+   * SAYT SAHIFASI «STATUS YUBORISH» TABI — navbat hodisalari (har biri bir
+   * marta, yakuniy holati bilan), filtr va sanoqlar.
+   *
+   *  `delivered` — yetdi (`completed`, eski `success`);
+   *  `failed`    — yetmadi (`failed`, `permanently_failed`);
+   *  `queued`    — navbatda (`pending`, `processing`).
+   * `superseded` (yangirog'i yetgani uchun yuborilmagan) ro'yxatga
+   * kirmaydi — bu ichki holat.
+   */
+  async listSyncEvents(input: {
+    integration_id: string;
+    status?: string;
+    page?: number | string;
+    limit?: number | string;
+  }) {
+    const groups: Record<string, string[]> = {
+      delivered: ['completed', 'success'],
+      failed: ['failed', 'permanently_failed'],
+      queued: ['pending', 'processing'],
+    };
+    const visible = [...groups.delivered, ...groups.failed, ...groups.queued];
+    const integrationId = String(input.integration_id);
+    const filter = toText(input.status).trim().toLowerCase();
+    const statuses = groups[filter] ?? visible;
+    const page = Math.max(1, Number(input.page ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(input.limit ?? 20) || 20));
+    const [items, total] = await this.syncQueueRepo.findAndCount({
+      where: {
+        integration_id: integrationId,
+        isDeleted: false,
+        status: In(statuses) as any,
+      },
+      order: { createdAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    const count = (list: string[]) =>
+      this.syncQueueRepo.count({
+        where: {
+          integration_id: integrationId,
+          isDeleted: false,
+          status: In(list) as any,
+        },
+      });
+    const [delivered, failed, queued] = await Promise.all([
+      count(groups.delivered),
+      count(groups.failed),
+      count(groups.queued),
+    ]);
+    return successRes({
+      items: items.map((row) => ({
+        id: String(row.id),
+        order_id: row.order_id ?? null,
+        external_order_id: row.external_order_id ?? null,
+        action: row.action,
+        new_status: row.new_status ?? null,
+        external_status: row.external_status ?? null,
+        status: row.status,
+        attempts: Number(row.attempts ?? 0),
+        max_attempts: Number(row.max_attempts ?? 4),
+        last_error: row.last_error ?? null,
+        synced_at: row.synced_at ?? null,
+        next_retry_at: row.next_retry_at ?? null,
+        created_at: (row as { createdAt?: Date }).createdAt ?? null,
+      })),
+      counts: { all: delivered + failed + queued, delivered, failed, queued },
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    });
+  }
+
+  /**
+   * TANLANGANLARNI QAYTA YUBORISH — «Status yuborish» tabidagi belgilangan
+   * qatorlar. Har biri yagona qayta urinish qoidasi bilan (urinishlar
+   * noldan); yangirog'i yetgan hodisa navbatda `superseded` bo'ladi.
+   */
+  async retrySyncQueueMany(input: {
+    integration_id: string;
+    queue_ids: unknown;
+  }) {
+    const ids = Array.isArray(input.queue_ids)
+      ? [...new Set(input.queue_ids.map((id) => toText(id).trim()))].filter(
+          Boolean,
+        )
+      : [];
+    if (!ids.length) this.badRequest('queue_ids majburiy');
+    if (ids.length > 200) this.badRequest('bir martada 200 tagacha');
+    const rows = await this.syncQueueRepo.find({
+      where: {
+        id: In(ids),
+        integration_id: String(input.integration_id),
+        status: In(['failed', 'permanently_failed']) as any,
+        isDeleted: false,
+      },
+    });
+    for (const row of rows) {
+      this.restartSyncAttempts(row);
+      await this.syncQueueRepo.save(row);
+    }
+    if (rows.length) {
+      await this.activityLog.log({
+        entity_type: 'ExternalIntegration',
+        entity_id: String(input.integration_id),
+        action: ActivityAction.EXTERNAL_SYNC,
+        new_value: { retried: rows.length },
+        metadata: { queue_ids: rows.map((row) => String(row.id)) },
+      });
+      await this.processPendingSyncQueue(
+        Math.min(rows.length, 50),
+        String(input.integration_id),
+      );
+    }
+    return successRes({
+      requeued: rows.length,
+      skipped: ids.length - rows.length,
+    });
   }
 
   async retrySyncQueue(queue_id?: string, integration_id?: string) {

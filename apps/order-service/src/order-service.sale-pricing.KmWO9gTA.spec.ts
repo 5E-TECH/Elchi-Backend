@@ -1327,3 +1327,87 @@ describe('KmWO9gTA — TC14: foyda hisoboti ataylab solishtirildi', () => {
     // snapshot ustunlaridan, ya'ni hisobot == daftar saqlanadi.
   });
 });
+
+/**
+ * FpzBN1uK davomi (2026-12-04, Dilshod: «manager sotsa ham huddi kurier nikidey bo'lishi kerak»). Menejer
+ * QISMAN sotganda ham filial qatori kuryer / market qatoridek: manba «Sotuv», izoh bir xil («… qisman
+ * sotuvi»), yaratuvchi — sotgan menejer. Ilgari izohga « · Menejer ulushi …» qo'shilardi.
+ */
+describe('FpzBN1uK davomi — menejer qisman sotuvida filial qatori kuryer qatoridek', () => {
+  const MANAGER = { id: '201', roles: ['manager'], branch_id: '77' };
+  const managerWorld = (totalPrice: number) => {
+    const w = makeSaleWorld();
+    (w.s.lookup.getUserById as jest.Mock).mockResolvedValue({
+      id: '201',
+      branch_id: '77',
+      can_add_extra_cost: true,
+      can_sell_cancel: true,
+      tariff_center: 40000,
+      tariff_home: 40000,
+    });
+    return {
+      w,
+      partly: {
+        order_item_info: [
+          { product_id: '4', quantity: 1 },
+          { product_id: '5', quantity: 1 },
+        ],
+        totalPrice,
+      },
+    };
+  };
+  const sellLegs = (legs: Leg[]) =>
+    legs
+      .filter((leg) => leg.source_type === 'sell')
+      .map((leg) => [
+        leg.cashbox_type,
+        leg.operation_type,
+        leg.amount,
+        leg.created_by,
+        leg.comment,
+      ]);
+
+  it('⭐ 0 so`mlik qisman sotuv: market −45 000, filial −40 000, ikkalasi «0 so`mlik mahsulot qisman sotuvi»', async () => {
+    const { w, partly } = managerWorld(0);
+    await w.s.partlySellOrder(MANAGER, '7001', partly);
+
+    expect(sellLegs(w.legs)).toEqual([
+      [
+        Cashbox_type.FOR_MARKET,
+        'expense',
+        45000,
+        '201',
+        "0 so'mlik mahsulot qisman sotuvi",
+      ],
+      [
+        Cashbox_type.BRANCH,
+        'expense',
+        40000,
+        '201',
+        "0 so'mlik mahsulot qisman sotuvi",
+      ],
+    ]);
+  });
+
+  it('tarifdan arzon qisman sotuv (30 000 < 40 000): filial −10 000 «30000 so`mlik mahsulot qisman sotuvi»', async () => {
+    const { w, partly } = managerWorld(30000);
+    await w.s.partlySellOrder(MANAGER, '7001', partly);
+
+    expect(sellLegs(w.legs)).toEqual([
+      [
+        Cashbox_type.FOR_MARKET,
+        'expense',
+        15000,
+        '201',
+        "30000 so'mlik mahsulot qisman sotuvi",
+      ],
+      [
+        Cashbox_type.BRANCH,
+        'expense',
+        10000,
+        '201',
+        "30000 so'mlik mahsulot qisman sotuvi",
+      ],
+    ]);
+  });
+});

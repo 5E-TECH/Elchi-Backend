@@ -1,5 +1,5 @@
 import { Column, Entity, Index } from 'typeorm';
-import { BaseEntity } from '@app/common';
+import { BaseEntity, type CarrierStatusMap } from '@app/common';
 
 /**
  * TASHQI YETKAZUVCHI (carrier) AKKAUNTI — Carrier API (`/carrier/*`) kaliti.
@@ -62,4 +62,21 @@ export class CarrierAccount extends BaseEntity {
    */
   @Column({ type: 'boolean', default: false })
   rollback_enabled!: boolean;
+
+  /**
+   * Courier API «status lug'ati» (migratsiya 263): kompaniya qiymati (kichik
+   * harf) → `sold | cancelled | rollback | ack`. `null` — standart lug'at
+   * (`CARRIER_COURIER_STATUS_DEFAULTS`); saqlangan lug'at standartni TO'LIQ
+   * almashtiradi. `rollback` qatori baribir `rollback_enabled` ni talab
+   * qiladi. Har so'rovda qatordan o'qiladi (kesh yo'q).
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  status_map!: CarrierStatusMap | null;
+
+  /**
+   * «Skan bor, natija yo'q» Telegram ogohlantirishi yuborilgan Toshkent kuni
+   * (`YYYY-MM-DD`) — kuniga bitta xabar (`CarrierActivityService`).
+   */
+  @Column({ type: 'date', nullable: true })
+  no_result_alert_on!: string | null;
 }

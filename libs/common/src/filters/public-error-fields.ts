@@ -188,6 +188,8 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   // (T1 K1 s6xY4f5C) hamkor sotuvchisi / market allaqachon bog'langan — 409.
   [PARTNER_MARKET_ERROR_CODES.SELLER_TAKEN]: [],
   [PARTNER_MARKET_ERROR_CODES.MARKET_TAKEN]: [],
+  // «Yangi market yaratish» — sotuvchi ilgari bog'langan edi: eski market id.
+  [PARTNER_MARKET_ERROR_CODES.SELLER_DETACHED]: ['elchi_market_id'],
   // (BE-B) avto-yopilgan ASOSIY kassa smenasiga karta rasmini keyin yuklash:
   // 400 MAIN_ONLY, 409 NOT_AUTO_CLOSED / EXPIRED (`deadline` — ISO, oyna
   // qachon tugagan), 404 CARD_NOT_IN_SHIFT.

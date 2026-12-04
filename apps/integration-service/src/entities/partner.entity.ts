@@ -1,5 +1,6 @@
 import { Column, Entity, Index } from 'typeorm';
 import { BaseEntity } from '@app/common';
+import type { PartnerKind, PartnerStatusMap } from '@app/common';
 
 /**
  * Tashqi hamkor (birinchi navbatda Elchi Marketplace) — Elchi Partner API'dan
@@ -15,6 +16,24 @@ import { BaseEntity } from '@app/common';
 export class Partner extends BaseEntity {
   @Column({ type: 'varchar' })
   name!: string;
+
+  /**
+   * Hamkor turi (migratsiya 265): `delivery_service` — «Biz yetkazamiz»
+   * (Beepost kabi), `marketplace` — «Marketplace'lar» (ko'p sotuvchi). API
+   * ikkalasi uchun bir xil; tur faqat admin panelidagi tabni belgilaydi.
+   */
+  @Column({ type: 'varchar', default: 'delivery_service' })
+  kind!: PartnerKind;
+
+  /**
+   * Ikki tomonlama status lug'ati (migratsiya 265):
+   * `{ "<bizning status>": "<ularning qiymati>" }`. Chiquvchi webhookda
+   * `partner_status` maydoni bo'lib ketadi, kiruvchi qiymat esa bizning
+   * statusga qaytariladi. NULL / bo'sh = bugungi xatti-harakat.
+   * Tekshiruv: `normalizePartnerStatusMap` (libs/common).
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  status_map!: PartnerStatusMap | null;
 
   /** API kalitning hash'i (kalitning o'zi saqlanmaydi). Kirishda hash solishtiriladi. */
   @Column({ type: 'varchar', unique: true })

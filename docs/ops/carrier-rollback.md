@@ -24,6 +24,13 @@
   akkauntlar ham.
 - Elchi operatorining ichki paneldagi rollback'i (`/orders/...`) bunga
   **bog'liq emas** — toggle faqat Carrier API'ga tegishli.
+- **Courier API (`POST /orderstatus/update`) va status lug'ati
+  (2026-12-03):** standart lug'atda `returned` → rollback; admin akkaunt
+  lug'atida (`PATCH /admin/carriers/:id { status_map }`) istalgan qiymatni
+  `"rollback"` ga moslashi mumkin. Lug'at qatori toggle'ni **chetlab
+  o'tmaydi**: `rollback_enabled = false` bo'lsa bunday qiymat ham noma'lum
+  status kabi 400; xato matnidagi «qabul qilinadi» ro'yxatida rollback
+  qatorlari ko'rsatilmaydi.
 
 ## 2. O'chiq bo'lganda kompaniya nimani ko'radi
 

@@ -15843,6 +15843,7 @@
             "in": "query",
             "schema": {
               "enum": [
+                "site",
                 "marketplace",
                 "crm",
                 "cargo",
@@ -16838,6 +16839,156 @@
           }
         ],
         "summary": "Retry failed sync jobs for integration",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/sync-events": {
+      "get": {
+        "operationId": "IntegrationGatewayController_syncEvents",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "delivered",
+                "failed",
+                "queued"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Status sync events (queue) by integration id",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/retry-many": {
+      "post": {
+        "operationId": "IntegrationGatewayController_retrySyncMany",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetrySyncManyRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Retry selected failed status sync events",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/status-test": {
+      "post": {
+        "operationId": "IntegrationGatewayController_statusTest",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusTestRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Send one test status update to the site",
         "tags": [
           "Integrations"
         ],
@@ -22696,7 +22847,7 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "{ id, name, kind, api_key, webhook_secret?, webhook_secret_generated, is_active }"
           }
         },
         "security": [
@@ -22704,7 +22855,7 @@
             "bearer": []
           }
         ],
-        "summary": "Hamkor yaratish (API kalit BIR MARTA qaytadi)",
+        "summary": "Hamkor yaratish (API kalit BIR MARTA qaytadi). `webhook_secret` berilmasa avto yaratiladi va javobda `webhook_secret` (bir marta) + `webhook_secret_generated: true`.",
         "tags": [
           "Partners (admin)"
         ],
@@ -22715,7 +22866,20 @@
       },
       "get": {
         "operationId": "PartnerAdminGatewayController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "delivery_service",
+                "marketplace"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -22726,7 +22890,7 @@
             "bearer": []
           }
         ],
-        "summary": "Hamkorlar ro‘yxati (sirlarsiz)",
+        "summary": "Hamkorlar ro‘yxati (sirlarsiz). `?kind=delivery_service` — «Biz yetkazamiz», `?kind=marketplace` — «Marketplace'lar»; noma’lum → 400.",
         "tags": [
           "Partners (admin)"
         ],
@@ -22954,7 +23118,7 @@
             "description": "Hamkor yoki market topilmadi (o‘chirilgan / market emas)"
           },
           "409": {
-            "description": "`code`: PARTNER_SELLER_TAKEN — sotuvchi shu hamkorda bog‘langan; PARTNER_MARKET_TAKEN — market boshqa hamkorga bog‘langan"
+            "description": "`code`: PARTNER_SELLER_TAKEN — sotuvchi shu hamkorda bog‘langan; PARTNER_MARKET_TAKEN — market boshqa hamkorga bog‘langan; PARTNER_SELLER_DETACHED (`mode: create`) — sotuvchi ilgari `elchi_market_id` marketiga bog‘langan edi, «link» bilan qayta bog‘lang"
           }
         },
         "security": [
@@ -22962,7 +23126,50 @@
             "bearer": []
           }
         ],
-        "summary": "Hamkor sotuvchisini mavjud Elchi marketiga bog‘lash. Market tarifi o‘zgarmaydi. O‘chirilgan bog‘lanish bo‘lsa — tiklanadi.",
+        "summary": "Hamkor sotuvchisini Elchi marketiga bog‘lash. `mode: link` (sukut) — MAVJUD market (`elchi_market_id`), tarifi o‘zgarmaydi, o‘chirilgan bog‘lanish tiklanadi. `mode: create` — YANGI market (`name`, `phone`, `tariff_home`, `tariff_center`).",
+        "tags": [
+          "Partners (admin)"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/admin/partners/{id}/balance": {
+      "get": {
+        "operationId": "PartnerAdminGatewayController_balance",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerBalanceResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hamkor topilmadi"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Hamkor marketlari balansi: har market qoldig‘i, jami «biz ularga berishimiz kerak» (`totals.we_owe`), oxirgi to‘lov. Finance javob bermasa `finance_available: false`, summalar null.",
         "tags": [
           "Partners (admin)"
         ],
@@ -23006,6 +23213,47 @@
       }
     },
     "/admin/partners/{id}": {
+      "get": {
+        "operationId": "PartnerAdminGatewayController_getOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerDetailResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hamkor topilmadi"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bitta hamkor (sirlarsiz): kind, webhook sozlamalari bayroqlari, `status_map` va lug'at jadvali qatorlari (`status_map_catalog`).",
+        "tags": [
+          "Partners (admin)"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      },
       "patch": {
         "operationId": "PartnerAdminGatewayController_update",
         "parameters": [
@@ -23038,7 +23286,7 @@
             "bearer": []
           }
         ],
-        "summary": "Hamkor sozlamalari: webhook manzili/sekreti, SANDBOX manzili, IP ro'yxati, nom. API kalit BU YERDA o‘zgarmaydi — buning uchun rotate-key bor. `webhook_url` qo‘yilganda sozlama yo‘qligi tufayli kutib turgan hodisalar avtomatik navbatga qaytariladi (`requeued_webhooks`).",
+        "summary": "Hamkor sozlamalari: webhook manzili/sekreti, SANDBOX manzili, IP ro'yxati, nom, tur (`kind`), status lug'ati (`status_map` — butun lug'at almashadi; noma'lum kalit / takroriy qiymat → 400). API kalit BU YERDA o‘zgarmaydi — buning uchun rotate-key bor. `webhook_url` qo‘yilganda sozlama yo‘qligi tufayli kutib turgan hodisalar avtomatik navbatga qaytariladi (`requeued_webhooks`).",
         "tags": [
           "Partners (admin)"
         ],
@@ -24356,7 +24604,7 @@
     },
     "/admin/carriers": {
       "post": {
-        "description": "Kurier — faqat HQ kuryeri (HQ `branch_users`, rol COURIER; ega qarori 2026-11-15); aks holda 400 `data.reason = courier_not_hq` (`details: { courier_id, branch_id | null }`). Filial xizmati javob bermasa — 503 (kuryer HQ’da ekanini tekshirib bo‘lmadi, qayta urinish). Mavjud akkauntlar (rotate-key / status) bu tekshiruvdan o‘tmaydi.",
+        "description": "Kuryer — `courier_id` (MAVJUD HQ kuryeri) YOKI `courier` (YANGI kuryer shu amalda HQ’da yaratiladi) — aniq bittasi, aks holda 400. Mavjud kurier — faqat HQ kuryeri (HQ `branch_users`, rol COURIER; ega qarori 2026-11-15); aks holda 400 `data.reason = courier_not_hq` (`details: { courier_id, branch_id | null }`). Filial xizmati javob bermasa — 503 (kuryer HQ’da ekanini tekshirib bo‘lmadi, qayta urinish). Mavjud akkauntlar (rotate-key / status) bu tekshiruvdan o‘tmaydi. Yangi kuryer: telefon band — 400 `data.reason = courier_phone_taken`; boshqa kuryer xatosi — 400 `courier_invalid`; akkaunt yaratilmasa kuryer o‘chiriladi. Javobda `courier_created: true`. Identity javob bermasa — 503 (kuryer yaratilgan bo‘lishi mumkin: kuryerlar ro‘yxatini tekshiring).",
         "operationId": "CarrierAdminGatewayController_create",
         "parameters": [],
         "requestBody": {
@@ -24412,8 +24660,40 @@
       }
     },
     "/admin/carriers/{id}": {
+      "get": {
+        "description": "Ro‘yxatdagi ko‘rinish (`status_map` — saqlangan lug‘at yoki `null`) va `status_map_defaults` — `status_map: null` bo‘lsa «Status lug‘ati» jadvali shu qiymatlar bilan ochiladi.",
+        "operationId": "CarrierAdminGatewayController_findOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bitta carrier akkaunt (kalitsiz) + standart status lug‘ati",
+        "tags": [
+          "Carriers (admin)"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      },
       "patch": {
-        "description": "`rollback_enabled` (ixtiyoriy, alohida yoki name/ip_allowlist bilan birga) — kompaniya `status: rollback` yubora oladimi; sukut false, keyingi so‘rovdan kuchga kiradi, activity-log’ga eski → yangi qiymat yoziladi. Kompaniyaga berilgan hujjatda rollback YASHIRIN — yoqishdan oldin docs/ops/carrier-rollback.md.",
+        "description": "`rollback_enabled` (ixtiyoriy, alohida yoki name/ip_allowlist bilan birga) — kompaniya `status: rollback` yubora oladimi; sukut false, keyingi so‘rovdan kuchga kiradi, activity-log’ga eski → yangi qiymat yoziladi. Kompaniyaga berilgan hujjatda rollback YASHIRIN — yoqishdan oldin docs/ops/carrier-rollback.md. `status_map` — Courier API status lug‘ati (to‘liq jadval yoki `null` = standart); yaroqsiz — 400.",
         "operationId": "CarrierAdminGatewayController_update",
         "parameters": [
           {
@@ -24445,7 +24725,144 @@
             "bearer": []
           }
         ],
-        "summary": "Nom, IP ro‘yxati va rollback ruxsatini yangilash. Kurier va kalit bu yerda o‘zgarmaydi.",
+        "summary": "Nom, IP ro‘yxati, rollback ruxsati va status lug‘atini yangilash. Kurier va kalit bu yerda o‘zgarmaydi.",
+        "tags": [
+          "Carriers (admin)"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/admin/carriers/{id}/requests": {
+      "get": {
+        "description": "Kompaniya bizga yuborgan har bir Carrier API so‘rovi: vaqt, amal turi (`kind`), yo‘l naqshi, mantiqiy javob kodi, xato kodi va sabab. Shaxsiy ma’lumot (tana, telefon, ism, QR, kalit) yozilmaydi. `only_errors=true` — faqat javob kodi ≥ 400; `kind` — amal turi bo‘yicha.",
+        "operationId": "CarrierAdminGatewayController_requests",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 50,
+              "type": "number"
+            }
+          },
+          {
+            "name": "only_errors",
+            "required": false,
+            "in": "query",
+            "description": "Faqat xatolar (javob kodi ≥ 400).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "token",
+                "qr",
+                "status",
+                "returns",
+                "orders",
+                "cashbox",
+                "scan",
+                "payment",
+                "debt",
+                "ping",
+                "other"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierRequestLogPageResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "So‘rovlar jurnali (oxirgi 7 kun, eng yangisi birinchi)",
+        "tags": [
+          "Carriers (admin)"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/admin/carriers/{id}/activity": {
+      "get": {
+        "description": "`kinds.<token|qr|status|returns|orders|cashbox|scan|payment|debt|ping|other>` — `count_24h`, `count_7d`, `errors_24h`, `errors_7d` (javob ≥ 400), `last_request_at`; `total` — jami. `no_result_alert` — 24 soatda QR/skan bor, natija (`status`) yo‘q (Telegram ogohlantirishi bilan bir xil qoida).",
+        "operationId": "CarrierAdminGatewayController_activity",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierActivityResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Faollik: har amal bo‘yicha 24 soat / 7 kun soni, xatolar, oxirgi so‘rov",
         "tags": [
           "Carriers (admin)"
         ],
@@ -37447,6 +37864,7 @@
             "type": "string",
             "example": "cargo",
             "enum": [
+              "site",
               "marketplace",
               "crm",
               "cargo",
@@ -37681,6 +38099,7 @@
             "type": "string",
             "example": "cargo",
             "enum": [
+              "site",
               "marketplace",
               "crm",
               "cargo",
@@ -37958,6 +38377,47 @@
             "example": "123"
           }
         }
+      },
+      "RetrySyncManyRequestDto": {
+        "type": "object",
+        "properties": {
+          "queue_ids": {
+            "example": [
+              "12",
+              "13"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "queue_ids"
+        ]
+      },
+      "StatusTestRequestDto": {
+        "type": "object",
+        "properties": {
+          "external_order_id": {
+            "type": "string",
+            "example": "104233",
+            "description": "Saytdagi buyurtma ID"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "sold",
+              "canceled",
+              "rollback"
+            ],
+            "description": "Sukut: waiting («Kutilmoqda»)"
+          }
+        },
+        "required": [
+          "external_order_id"
+        ]
       },
       "QrSearchRequestDto": {
         "type": "object",
@@ -40118,13 +40578,22 @@
             "type": "string",
             "example": "Elchi Marketplace"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "delivery_service",
+              "marketplace"
+            ],
+            "default": "delivery_service",
+            "description": "Hamkor turi: `delivery_service` — «Biz yetkazamiz» (Beepost kabi), `marketplace` — «Marketplace'lar» (ko'p sotuvchi). API ikkalasi uchun bir xil; faqat admin panelidagi tabni belgilaydi."
+          },
           "webhook_url": {
             "type": "string",
             "example": "https://marketplace.example.uz/webhooks/elchi"
           },
           "webhook_secret": {
             "type": "string",
-            "description": "Chiquvchi webhook HMAC sekret (AES bilan shifrlab saqlanadi)"
+            "description": "Chiquvchi webhook HMAC sekret (AES bilan shifrlab saqlanadi). BERILMASA — avto yaratiladi (`whsec_…`) va yaratish javobida `webhook_secret` sifatida BIR MARTA qaytadi."
           },
           "sandbox_webhook_url": {
             "type": "string",
@@ -40174,6 +40643,21 @@
             "nullable": true,
             "example": 20000
           },
+          "seller_name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Uy jihozlari",
+            "description": "Hamkor tomonidagi sotuvchi nomi (`POST /partner/markets` dagi `name`). Eski qatorlarda va «Mavjud marketga» bog‘langanda null — UI market nomini ko‘rsatadi."
+          },
+          "market_status": {
+            "type": "string",
+            "enum": [
+              "linked",
+              "missing",
+              "unknown"
+            ],
+            "description": "`linked` — market bor; `missing` — market topilmadi (o‘chirilgan) = amalda bog‘lanmagan; `unknown` — identity javob bermadi"
+          },
           "market_name": {
             "type": "string",
             "nullable": true,
@@ -40194,6 +40678,8 @@
           "elchi_market_id",
           "tariff_home",
           "tariff_center",
+          "seller_name",
+          "market_status",
           "market_name",
           "phone_number",
           "created_at"
@@ -40223,9 +40709,171 @@
           "data"
         ]
       },
+      "PartnerBalanceTotalsDto": {
+        "type": "object",
+        "properties": {
+          "markets": {
+            "type": "number",
+            "example": 7
+          },
+          "we_owe": {
+            "type": "number",
+            "nullable": true,
+            "example": 18400000,
+            "description": "«Biz ularga berishimiz kerak» — musbat qoldiqlar yig‘indisi"
+          },
+          "they_owe": {
+            "type": "number",
+            "nullable": true,
+            "example": 200000
+          },
+          "net": {
+            "type": "number",
+            "nullable": true,
+            "example": 18200000
+          },
+          "last_payment_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "markets",
+          "we_owe",
+          "they_owe",
+          "net",
+          "last_payment_at"
+        ]
+      },
+      "PartnerBalanceMarketDto": {
+        "type": "object",
+        "properties": {
+          "ref_id": {
+            "type": "string",
+            "example": "12"
+          },
+          "external_seller_id": {
+            "type": "string",
+            "example": "seller_1182"
+          },
+          "seller_name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Moda House"
+          },
+          "elchi_market_id": {
+            "type": "string",
+            "example": "500"
+          },
+          "market_name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Moda House (EM)"
+          },
+          "balance": {
+            "type": "number",
+            "nullable": true,
+            "example": 3400000,
+            "description": "FOR_MARKET kassasi qoldig‘i: musbat — biz marketga qarzdormiz, manfiy — market bizga. Finance javob bermasa null."
+          },
+          "we_owe": {
+            "type": "number",
+            "nullable": true,
+            "example": 3400000
+          },
+          "they_owe": {
+            "type": "number",
+            "nullable": true,
+            "example": 0
+          },
+          "last_payment_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Hamkorga xabar qilingan oxirgi to‘lov (settlement.payment)"
+          },
+          "last_payment_amount": {
+            "type": "number",
+            "nullable": true,
+            "example": 1250000
+          }
+        },
+        "required": [
+          "ref_id",
+          "external_seller_id",
+          "seller_name",
+          "elchi_market_id",
+          "market_name",
+          "balance",
+          "we_owe",
+          "they_owe",
+          "last_payment_at",
+          "last_payment_amount"
+        ]
+      },
+      "PartnerBalanceDto": {
+        "type": "object",
+        "properties": {
+          "partner_id": {
+            "type": "string",
+            "example": "3"
+          },
+          "finance_available": {
+            "type": "boolean",
+            "example": true,
+            "description": "false — finance javob bermadi: balance/jami summalar null"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/PartnerBalanceTotalsDto"
+          },
+          "markets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerBalanceMarketDto"
+            }
+          }
+        },
+        "required": [
+          "partner_id",
+          "finance_available",
+          "totals",
+          "markets"
+        ]
+      },
+      "PartnerBalanceResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "partner balance"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PartnerBalanceDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
       "LinkPartnerMarketRequestDto": {
         "type": "object",
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "link",
+              "create"
+            ],
+            "default": "link",
+            "description": "`link` — mavjud marketga bog'lash; `create` — yangi market yaratish"
+          },
           "external_seller_id": {
             "type": "string",
             "example": "shop-9",
@@ -40234,15 +40882,34 @@
           "elchi_market_id": {
             "type": "string",
             "example": "1234",
-            "description": "Elchi’dagi MAVJUD market id’si (faqat raqam)"
+            "description": "Elchi’dagi MAVJUD market id’si (faqat raqam). `link` da majburiy, `create` da berilmaydi."
+          },
+          "name": {
+            "type": "string",
+            "example": "Uy jihozlari (EM)",
+            "description": "Yangi market nomi (`create` da majburiy, 1..255)"
+          },
+          "phone": {
+            "type": "string",
+            "example": "+998903001212",
+            "description": "Yangi market telefoni (`create` da majburiy)"
+          },
+          "tariff_home": {
+            "type": "number",
+            "example": 25000,
+            "description": "Uyga yetkazish tarifi (so‘m, `create`; berilmasa 0)"
+          },
+          "tariff_center": {
+            "type": "number",
+            "example": 15000,
+            "description": "Punktgacha tarif (so‘m, `create`; berilmasa 0)"
           }
         },
         "required": [
-          "external_seller_id",
-          "elchi_market_id"
+          "external_seller_id"
         ]
       },
-      "PartnerMarketLinkDto": {
+      "PartnerMarketCreatedDto": {
         "type": "object",
         "properties": {
           "ref_id": {
@@ -40266,6 +40933,15 @@
             "type": "number",
             "nullable": true,
             "example": 20000
+          },
+          "seller_name": {
+            "type": "string",
+            "nullable": true,
+            "example": "Uy jihozlari (EM)"
+          },
+          "created_market": {
+            "type": "boolean",
+            "example": true
           }
         },
         "required": [
@@ -40273,7 +40949,9 @@
           "external_seller_id",
           "elchi_market_id",
           "tariff_home",
-          "tariff_center"
+          "tariff_center",
+          "seller_name",
+          "created_market"
         ]
       },
       "PartnerMarketLinkResponseDto": {
@@ -40285,10 +40963,147 @@
           },
           "message": {
             "type": "string",
-            "example": "partner market linked"
+            "example": "partner market linked",
+            "description": "'partner market linked' | 'partner market link restored' | 'partner market created' (mode=create)"
           },
           "data": {
-            "$ref": "#/components/schemas/PartnerMarketLinkDto"
+            "description": "`link` — `ref_id, external_seller_id, elchi_market_id, tariff_home, tariff_center`; `create` — yana `seller_name`, `created_market: true`",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PartnerMarketCreatedDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "PartnerStatusCatalogEntryDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "on the road",
+            "description": "Lug‘at kaliti (webhookdagi `status`)"
+          },
+          "key": {
+            "type": "string",
+            "example": "on_the_road",
+            "description": "Slug (i18n / URL)"
+          },
+          "meaning_uz": {
+            "type": "string",
+            "example": "Yo'lda — filiallar orasida"
+          }
+        },
+        "required": [
+          "code",
+          "key",
+          "meaning_uz"
+        ]
+      },
+      "PartnerDetailDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "3"
+          },
+          "name": {
+            "type": "string",
+            "example": "Elchi Marketplace"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "delivery_service",
+              "marketplace"
+            ]
+          },
+          "is_active": {
+            "type": "boolean",
+            "example": true
+          },
+          "webhook_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_webhook_secret": {
+            "type": "boolean",
+            "example": true
+          },
+          "sandbox_webhook_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "sandbox_enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "has_sandbox_secret": {
+            "type": "boolean",
+            "example": false
+          },
+          "ip_allowlist": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status_map": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "sold": "5"
+            },
+            "description": "Saqlangan lug'at; `{}` — lug'at yo'q"
+          },
+          "status_map_catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerStatusCatalogEntryDto"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "is_active",
+          "webhook_url",
+          "has_webhook_secret",
+          "sandbox_webhook_url",
+          "sandbox_enabled",
+          "has_sandbox_secret",
+          "ip_allowlist",
+          "status_map",
+          "status_map_catalog",
+          "created_at"
+        ]
+      },
+      "PartnerDetailResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "partner"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PartnerDetailDto"
           }
         },
         "required": [
@@ -40303,6 +41118,28 @@
           "name": {
             "type": "string",
             "example": "BeePost"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "delivery_service",
+              "marketplace"
+            ],
+            "description": "Hamkor turi: `delivery_service` — «Biz yetkazamiz» (Beepost kabi), `marketplace` — «Marketplace'lar» (ko'p sotuvchi). API ikkalasi uchun bir xil; faqat admin panelidagi tabni belgilaydi."
+          },
+          "status_map": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "nullable": true,
+            "example": {
+              "sold": "5",
+              "cancelled": "7",
+              "on_the_road": "2"
+            },
+            "description": "Status lug'ati `{ \"<bizning status>\": \"<ularning qiymati>\" }`. Kalitlar: received, on the road, waiting, waiting_customer, sold, paid, partly_paid, cancelled, cancelled (sent), returned_to_market (slug ham bo'ladi: `on_the_road`, `cancelled_sent`). Qiymat 1..64 belgi (son ham), bo'sh qiymat — «sozlanmagan» (qator olib tashlanadi), qiymatlar takrorlanmasin. `null` yoki `{}` — lug'at o'chadi. Chiquvchi `shipment.status_changed` da `partner_status` maydoni bo‘lib ketadi (`status` o‘zgarmaydi)."
           },
           "webhook_url": {
             "type": "string",
@@ -41308,6 +42145,36 @@
           "data"
         ]
       },
+      "CreateCarrierCourierDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Samarqand Ekspress kuryeri",
+            "description": "Kuryer ismi. Berilmasa — «<kompaniya nomi> kuryeri»."
+          },
+          "phone": {
+            "type": "string",
+            "example": "+998972140866",
+            "description": "Kuryer telefoni (O‘zbekiston raqami). Band bo‘lsa — 400 `data.reason = courier_phone_taken`."
+          },
+          "tariff_home": {
+            "type": "number",
+            "example": 30000,
+            "description": "Kompaniya haqi: uyga yetkazilgan har sotuv uchun (so‘m)."
+          },
+          "tariff_center": {
+            "type": "number",
+            "example": 25000,
+            "description": "Kompaniya haqi: markazga (punktga) yetkazilgan har sotuv uchun (so‘m)."
+          }
+        },
+        "required": [
+          "phone",
+          "tariff_home",
+          "tariff_center"
+        ]
+      },
       "CreateCarrierAccountRequestDto": {
         "type": "object",
         "properties": {
@@ -41318,7 +42185,15 @@
           "courier_id": {
             "type": "string",
             "example": "55",
-            "description": "Bog‘lanadigan KURIER user id (POST /couriers bilan oldindan ochilgan, faol). Barcha Carrier API amallari shu kurier nomidan bajariladi; bitta kurier — bitta carrier."
+            "description": "MAVJUD HQ kurieri user id (faol). Barcha Carrier API amallari shu kurier nomidan bajariladi; bitta kurier — bitta carrier. `courier` bilan BIRGA berilmaydi — aniq bittasi majburiy."
+          },
+          "courier": {
+            "description": "YANGI kuryer — akkaunt bilan birga HQ filialida yaratiladi (parol SMS yuborilmaydi: kompaniya Elchi’ga API kalit bilan ulanadi). `courier_id` bilan birga berilmaydi. Akkaunt yaratilmasa kuryer o‘chiriladi (yetim qolmaydi).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CreateCarrierCourierDto"
+              }
+            ]
           },
           "ip_allowlist": {
             "example": [
@@ -41334,8 +42209,256 @@
           }
         },
         "required": [
-          "name",
-          "courier_id"
+          "name"
+        ]
+      },
+      "CarrierRequestLogItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "1024"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "token",
+              "qr",
+              "status",
+              "returns",
+              "orders",
+              "cashbox",
+              "scan",
+              "payment",
+              "debt",
+              "ping",
+              "other"
+            ],
+            "example": "status"
+          },
+          "method": {
+            "type": "string",
+            "example": "POST"
+          },
+          "path": {
+            "type": "string",
+            "example": "/orderstatus/update",
+            "description": "Yo‘l naqshi (query’siz), masalan `/carrier/orders/:id/status`."
+          },
+          "status_code": {
+            "type": "number",
+            "example": 400,
+            "description": "Mantiqiy javob kodi (Olcha yo‘llarida HTTP 200 ichidagi 400/404 ham shu yerda 400/404). 499 — mijoz ulanishni uzdi."
+          },
+          "error_code": {
+            "type": "object",
+            "example": "CARRIER_COURIER_INACTIVE",
+            "nullable": true
+          },
+          "message": {
+            "type": "object",
+            "example": "status qiymati noma'lum: delivered (12 — kuryer yetkazdi, …)",
+            "nullable": true,
+            "description": "Sabab yoki izoh (≤ 300 belgi). Shaxsiy ma’lumot yozilmaydi."
+          },
+          "duration_ms": {
+            "type": "number",
+            "example": 182
+          },
+          "createdAt": {
+            "type": "string",
+            "example": "2026-12-03T09:12:03.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "method",
+          "path",
+          "status_code",
+          "duration_ms",
+          "createdAt"
+        ]
+      },
+      "CarrierPageMetaDto": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "number",
+            "example": 1
+          },
+          "limit": {
+            "type": "number",
+            "example": 50
+          },
+          "total": {
+            "type": "number",
+            "example": 1128
+          },
+          "totalPages": {
+            "type": "number",
+            "example": 23
+          }
+        },
+        "required": [
+          "page",
+          "limit",
+          "total",
+          "totalPages"
+        ]
+      },
+      "CarrierRequestLogPageDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarrierRequestLogItemDto"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/CarrierPageMetaDto"
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
+      },
+      "CarrierRequestLogPageResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "carrier requests"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CarrierRequestLogPageDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "CarrierActivityWindowDto": {
+        "type": "object",
+        "properties": {
+          "since_24h": {
+            "type": "string",
+            "example": "2026-12-02T10:00:00.000Z"
+          },
+          "since_7d": {
+            "type": "string",
+            "example": "2026-11-26T10:00:00.000Z"
+          }
+        },
+        "required": [
+          "since_24h",
+          "since_7d"
+        ]
+      },
+      "CarrierKindActivityDto": {
+        "type": "object",
+        "properties": {
+          "count_24h": {
+            "type": "number",
+            "example": 163
+          },
+          "count_7d": {
+            "type": "number",
+            "example": 901
+          },
+          "errors_24h": {
+            "type": "number",
+            "example": 2
+          },
+          "errors_7d": {
+            "type": "number",
+            "example": 4
+          },
+          "last_request_at": {
+            "type": "object",
+            "example": "2026-12-03T09:52:08.000Z",
+            "nullable": true
+          }
+        },
+        "required": [
+          "count_24h",
+          "count_7d",
+          "errors_24h",
+          "errors_7d"
+        ]
+      },
+      "CarrierActivityDto": {
+        "type": "object",
+        "properties": {
+          "carrier_id": {
+            "type": "string",
+            "example": "1"
+          },
+          "generated_at": {
+            "type": "string",
+            "example": "2026-12-03T10:00:00.000Z"
+          },
+          "window": {
+            "$ref": "#/components/schemas/CarrierActivityWindowDto"
+          },
+          "kinds": {
+            "type": "object",
+            "description": "Har amal turi (token, qr, status, returns, orders, cashbox, scan, payment, debt, ping, other) — hammasi doim bor (0 bilan).",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CarrierKindActivityDto"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/CarrierKindActivityDto"
+          },
+          "no_result_alert": {
+            "type": "boolean",
+            "example": true,
+            "description": "24 soatda QR/skan (`qr` + `scan`) > 0 va natija (`status`) = 0 — «Natija kelmayapti»."
+          },
+          "no_result_alert_sent_on": {
+            "type": "object",
+            "example": "2026-12-03",
+            "nullable": true,
+            "description": "Oxirgi «natija yo‘q» Telegram ogohlantirishi yuborilgan Toshkent kuni."
+          }
+        },
+        "required": [
+          "carrier_id",
+          "generated_at",
+          "window",
+          "kinds",
+          "total",
+          "no_result_alert"
+        ]
+      },
+      "CarrierActivityResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "carrier activity"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CarrierActivityDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
         ]
       },
       "UpdateCarrierAccountRequestDto": {
@@ -41359,6 +42482,26 @@
             "type": "boolean",
             "example": true,
             "description": "Kompaniya `status: rollback` (yuborilgan sold/cancelled ni waiting ga qaytarish) yubora oladimi. Sukut false (yangi va mavjud akkauntlar). O‘chiq bo‘lsa rollback noma’lum status kabi 400 bilan rad etiladi. Keyingi so‘rovdan kuchga kiradi. Kompaniyaga berilgan hujjatda rollback ko‘rsatilmaydi."
+          },
+          "status_map": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "sold",
+                "cancelled",
+                "rollback",
+                "ack"
+              ]
+            },
+            "example": {
+              "12": "sold",
+              "completed": "sold",
+              "cancelled": "cancelled",
+              "pending": "ack"
+            },
+            "description": "Status lug'ati: { \"<ularning qiymati>\": \"sold\" | \"cancelled\" | \"rollback\" | \"ack\" }. ≤ 50 qator, kalit 1–32 belgi (kichik harfga keltiriladi). Saqlangan lug‘at standartni TO‘LIQ almashtiradi; `null` yoki `{}` — standart lug‘at (`status_map_defaults`). `rollback` qatori faqat `rollback_enabled: true` akkauntda ishlaydi (aks holda noma’lum status kabi 400). Keyingi so‘rovdan kuchga kiradi."
           }
         }
       },

@@ -162,7 +162,10 @@ describe('T1 K1 — listPartnerMarkets', () => {
       {
         ref_id: '2',
         external_seller_id: 'shop-2',
+        // 2026-12-03: hamkordagi nom (migratsiya 266) va market holati.
+        seller_name: null,
         elchi_market_id: '777',
+        market_status: 'missing',
         market_name: null,
         phone_number: null,
         tariff_home: null,
@@ -172,7 +175,9 @@ describe('T1 K1 — listPartnerMarkets', () => {
       {
         ref_id: '1',
         external_seller_id: 'shop-1',
+        seller_name: null,
         elchi_market_id: '500',
+        market_status: 'linked',
         market_name: 'Zamon Store',
         phone_number: '+998901234567',
         tariff_home: 30000,
