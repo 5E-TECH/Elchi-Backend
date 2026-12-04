@@ -14548,11 +14548,15 @@ export class OrderLifecycleService {
            */
           to_be_paid: 0,
           return_reason: cancelReason,
-          // 2026-12-04 (sotuvdagi fix3 C13 bilan bir xil): bekor qilingan
-          // buyurtmada ko'rib chiqilmagan qaytarish so'rovi qolmaydi — kuryer
-          // «topilmagan» buyurtmani o'zi bekor qilsa so'rov yopiladi. Qolsa,
-          // rollback (bekor → kutilmoqda) uni «Qaytarish»ga qaytarardi.
-          return_requested: false,
+          // 2026-12-04 (sotuvdagi fix3 C13 kabi): kuryer «pochtada topilmagan»
+          // (sababsiz) so'rovli buyurtmani o'zi bekor qilsa — so'rov yopiladi;
+          // qolsa, rollback (bekor → kutilmoqda) uni «Qaytarish»ga qaytarardi.
+          // Marketga qaytarish niyati (initiate-return, sababli belgi) —
+          // avvalgidek saqlanadi (menejer «Marketga topshirildi» yo'li).
+          ...(order.return_requested === true &&
+          !String(order.return_reason ?? '').trim()
+            ? { return_requested: false }
+            : {}),
           ...(proofFiles.length ? { proof_files: proofFiles } : {}),
         },
         { id: requester.id, roles: requester.roles, note: 'Order canceled' },

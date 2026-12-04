@@ -41,7 +41,8 @@ Pul oyoqlariga tegilmaydi.
 - ✏️ «Qaytarish» ro'yxati (`GET /post/return-requests/list`) — kuryer qatorlari endi `status: waiting` bo'ladi.
   Tasdiq — kuryerdan yechiladi (avvalgidek omborga); rad — kuryerda `waiting` qoladi, kuryer sotadi/bekor qiladi.
   Kuryer sotgan/bekor qilgan bo'lsa tasdiq o'sha qatorni o'tkazib yuboradi (409 qulf ostida), pulga tegilmaydi.
-- ✏️ [order] Bekor qilish (`cancel`) ham `return_requested` ni yopadi (sotuv kabi).
+- ✏️ [order] Bekor qilish (`cancel`) kuryerdagi «topilmagan» so'rovni (sababsiz belgi) yopadi (sotuv kabi);
+  marketga qaytarish niyati (initiate-return, sababli belgi) — o'zgarmaydi.
 - ✏️ [order] «Marketga topshirildi» (to'g'ridan-to'g'ri, batchsiz): kuryer qo'lidagi belgili buyurtma uchun faqat
   `return_reason` (initiate-return) bo'lsa — «topilmagan» so'rovida 400.
 - 🆕 Tarix (tracking) action'lari: `courier_return_requested` endi `on the road → waiting` ham bo'ladi
