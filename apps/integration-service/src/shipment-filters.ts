@@ -44,9 +44,10 @@ export const SHIPMENT_FILTER_SQL: Record<
   Exclude<ShipmentFilter, 'all'>,
   string
 > = {
-  // Tashuvchiga hali qabul qilinmagan va xato ham yo'q (navbatda).
+  // Tashuvchiga hali qabul qilinmagan va xato ham yo'q (navbatda). 2-xil:
+  // o'tkazib yuborilgan (`skipped` — posilka kuryerdan olindi) navbat emas.
   not_sent:
-    's.external_ref IS NULL AND s.tracking_number IS NULL AND s.last_error IS NULL',
+    "s.external_ref IS NULL AND s.tracking_number IS NULL AND s.last_error IS NULL AND COALESCE(s.dispatch_state, '') <> 'skipped'",
   // Xato MATNI bor — "yiqilgan" ning yagona ishonchli belgisi.
   failed: 's.last_error IS NOT NULL',
   delivered: 's.internal_status IN (:...delivered)',

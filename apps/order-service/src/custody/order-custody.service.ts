@@ -4,7 +4,13 @@ import { Repository } from 'typeorm';
 import { OrderHolderType } from '../entities/order.entity';
 import { OrderTracking } from '../entities/order-tracking.entity';
 import { OrderCustodyEvent } from '../entities/order-custody-event.entity';
-import { Order_status, Roles } from '@app/common';
+import {
+  CARRIER_DISPATCH_CANCEL_STATUSES,
+  CARRIER_DISPATCH_ORDER_STATUS_EVENT,
+  OutboxService,
+  Order_status,
+  Roles,
+} from '@app/common';
 import { OrderTelegramCardPublisher } from '../notification/order-telegram-card.publisher';
 import { OrderNotificationService } from '../notification/order-notification.service';
 
@@ -31,6 +37,10 @@ export class OrderCustodyService {
     // Ixtiyoriy: eski spec'lar custody'ni 3 argument bilan quradi.
     @Optional()
     private readonly telegramCards?: OrderTelegramCardPublisher,
+    // (2026-12-03) 2-xil yetkazuvchi: bekor/yopiq holat → kompaniyaga bekor
+    // so'rovi signali (outbox). Ixtiyoriy: eski spec'lar.
+    @Optional()
+    private readonly outbox?: OutboxService,
   ) {}
 
   inferTrackingAction(
@@ -255,6 +265,47 @@ export class OrderCustodyService {
         to_status: data.to_status,
       },
       repository?.manager,
+    );
+    await this.signalCarrierOrderStatus(data, repository);
+  }
+
+  /**
+   * «TASHQI YETKAZUVCHI, 2-XIL» (2026-12-03): buyurtma bekor / yopiq holatga
+   * KIRDI — integration-service posilka 2-xil kompaniyada ochiq bo'lsa unga
+   * bekor so'rovi yuboradi. Har holat o'zgarishi shu yerdan o'tadi
+   * (lifecycle, transfer-batch, `updateFull`), shuning uchun bitta nuqta
+   * yetarli. Faqat bekor oilasiga KIRISH (ichida o'tish — `cancelled` →
+   * `cancelled (sent)` — signal emas). Kompaniyaning o'z webhooki keltirgan
+   * bekor ham shu yerdan o'tadi — integration-service uni posilkaning ichki
+   * holatidan taniydi va qayta yubormaydi.
+   */
+  private async signalCarrierOrderStatus(
+    data: {
+      order_id: string;
+      from_status: Order_status | null;
+      to_status: Order_status;
+    },
+    repository?: Repository<OrderTracking>,
+  ): Promise<void> {
+    if (!this.outbox) return;
+    const to = String(data.to_status ?? '');
+    const from = String(data.from_status ?? '');
+    if (
+      from === to ||
+      !CARRIER_DISPATCH_CANCEL_STATUSES.includes(to) ||
+      CARRIER_DISPATCH_CANCEL_STATUSES.includes(from)
+    ) {
+      return;
+    }
+    await this.outbox.enqueue(
+      'INTEGRATION',
+      CARRIER_DISPATCH_ORDER_STATUS_EVENT,
+      {
+        order_id: String(data.order_id),
+        from_status: data.from_status ?? null,
+        to_status: to,
+      },
+      repository?.manager ? { manager: repository.manager } : {},
     );
   }
 

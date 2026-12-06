@@ -1,15 +1,23 @@
-import { Controller } from '@nestjs/common';
+import { Controller, Logger } from '@nestjs/common';
 import {
   Ctx,
+  EventPattern,
   MessagePattern,
   Payload,
   RmqContext,
 } from '@nestjs/microservices';
-import { RmqService, executeAndAck } from '@app/common';
+import {
+  CARRIER_DISPATCH_COURIER_CHANGED_EVENT,
+  CARRIER_DISPATCH_ORDER_STATUS_EVENT,
+  RmqService,
+  executeAndAck,
+} from '@app/common';
 import { IntegrationServiceService } from './integration-service.service';
 
 @Controller()
 export class IntegrationServiceController {
+  private readonly logger = new Logger(IntegrationServiceController.name);
+
   constructor(
     private readonly rmqService: RmqService,
     private readonly integrationService: IntegrationServiceService,
@@ -718,6 +726,75 @@ export class IntegrationServiceController {
   ) {
     return this.executeAndAck(context, () =>
       this.integrationService.scanIntake(data),
+    );
+  }
+
+  /**
+   * 2-xil yetkazuvchi — order-service hodisalari (outbox `emit`, javobsiz).
+   * Faqat navbatga yozadi; xato yutiladi (logga) va DOIM ack — qayta
+   * yetkazish shart emas: qayta biriktirish yoki «Qayta yuborish» tiklaydi.
+   */
+  @EventPattern({ cmd: CARRIER_DISPATCH_COURIER_CHANGED_EVENT })
+  async onCarrierCourierChanged(
+    @Payload() data: Record<string, unknown>,
+    @Ctx() context: RmqContext,
+  ): Promise<void> {
+    try {
+      await this.integrationService.onCarrierCourierChanged(data ?? {});
+    } catch (error) {
+      this.logger.warn(
+        `courier_changed (order ${String(data?.order_id)}): ${
+          (error as Error)?.message ?? String(error)
+        }`,
+      );
+    } finally {
+      this.rmqService.ack(context);
+    }
+  }
+
+  @EventPattern({ cmd: CARRIER_DISPATCH_ORDER_STATUS_EVENT })
+  async onCarrierOrderStatus(
+    @Payload() data: Record<string, unknown>,
+    @Ctx() context: RmqContext,
+  ): Promise<void> {
+    try {
+      await this.integrationService.onCarrierOrderStatusChanged(data ?? {});
+    } catch (error) {
+      this.logger.warn(
+        `order_status (order ${String(data?.order_id)}): ${
+          (error as Error)?.message ?? String(error)
+        }`,
+      );
+    } finally {
+      this.rmqService.ack(context);
+    }
+  }
+
+  /** Yiqilgan jo'natish / bekor so'rovlarini qayta navbatga (admin). */
+  @MessagePattern({ cmd: 'integration.shipment.retry_failed' })
+  retryFailedShipments(
+    @Payload()
+    data: {
+      integration_id?: string;
+      order_ids?: string[];
+      requester?: { id?: string; roles?: string[] } | null;
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.retryFailedShipments(data ?? {}),
+    );
+  }
+
+  /** Webhook sekretini yangilash — yangisi faqat javobda (admin). */
+  @MessagePattern({ cmd: 'integration.webhook_secret.rotate' })
+  rotateWebhookSecret(
+    @Payload()
+    data: { id?: string; requester?: { id?: string; roles?: string[] } | null },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.rotateWebhookSecret(data ?? {}),
     );
   }
 

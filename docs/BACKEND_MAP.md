@@ -1335,6 +1335,96 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
     have been created — check the courier list»). Response adds
     `courier_created: true` and `courier_name`; audit `new_value.courier_created`.
 
+- **2-xil tashqi yetkazuvchi — «biz ularga jo'natamiz» (2026-12-06, migratsiya
+  268):** LDG/FCargo kabi kompaniya Elchi'da BITTA HQ kuryeri bo'lib turadi;
+  posilka shu kuryerga biriktirilsa Elchi uni kompaniya API'siga AVTOMATIK
+  jo'natadi, kompaniya statusni HMAC webhook bilan qaytaradi.
+  - **Ma'lumot:** `external_integrations.courier_user_id` (bigint, o'chirilmaganlar
+    orasida noyob), `dispatch_alert_at` / `signature_alert_at` (admin Telegram
+    toshqinsizligi); `provider_shipments.dispatch_state` (`queued | sent | failed
+    | skipped | cancel_pending | cancelled | cancel_failed`, NULL — eski qatorlar),
+    `next_attempt_at` (qisman indeks), `cancel_attempts`;
+    `provider_receivables.fee` (NOT NULL DEFAULT 0) + `fee_source`
+    (`courier_tariff | unavailable | NULL`).
+  - **Shablonlar** (`dispatch_config.template`, `src/dispatch/dispatch-templates.ts`,
+    sof funksiyalar): `custom` (sukut — eski `endpoint/body_template/response_paths`,
+    + ixtiyoriy `cancel`), `ldg` (BeePost `ldg-cargo` dan: `POST /orders` +
+    `X-API-Key`/`X-Tenant-Domain`/`Idempotency-Key`, sender/package/payer, SOATO
+    satr, `cod_amount = total − paid_online`; javob `data.order_id`/`tracking_number`,
+    `success:false` → 422, «already exists» → `sent`; bekor `POST /orders/{id}/cancel`;
+    holat `GET /orders/{id}` → `data.status.code`; imzo `X-FCargo-Signature
+    t=,d=,v1=,v2=` = HMAC(`t.d.body`), ±300 s; chuqur maydon qidiruvi; `webhook.test`),
+    `elchi_standard` (bizning kontrakt — `docs/public/DISPATCH_API.md`: `POST
+    /shipments` Bearer, `POST /shipments/{ref}/cancel`, `GET /shipments/{ref}`;
+    webhook `X-Elchi-Timestamp` + `X-Elchi-Signature` = HMAC(`ts.body`), ±300 s,
+    `X-Elchi-Delivery-Id`; statuslar `accepted|in_transit|out_for_delivery|delivered|
+    returned|cancelled`). Shablonda status lug'ati, imzo sarlavhalari va webhook
+    sekreti (yaratishda generatsiya, javobda BIR MARTA `webhook_secret`) avtomatik;
+    `sandbox` + `sandbox_api_url`; `auto_dispatch` / `auto_retry` (sukut true).
+    Tahrirlashda shablon sozlamasi mavjudining USTIGA yoziladi (`custom` —
+    avvalgidek almashtiriladi). Solishtiruvchi (`reconcile`) shablonda `status_query`
+    siz ishlaydi.
+  - **Status → buyurtma:** sukut lug'at — `CREATED/NEW → on the road`;
+    `RECEIVED/IN_TRANSIT/OUT_FOR_DELIVERY/"8" → waiting` (action `receive`:
+    kuryer nomidan `logistics.post.receive_order`); `DELIVERED → sold` (`sell`);
+    `CANCELLED → cancelled` (`cancel`); `RETURNED → cancelled (sent)` (action
+    `return_to_sender` = `order.provider.mark cancel` + kuryer nomidan
+    `logistics.post.cancel.create`). CLOSED hech qachon (faqat skaner). Shablonli
+    ulanishda yakunlangan posilka oraliq status bilan orqaga qaytmaydi.
+  - **Kuryer:** create/PATCH `courier_user_id` (mavjud HQ kuryeri: faol, HQ'da,
+    1-xil Carrier API akkauntiga bog'lanmagan — `CarrierAccountService.
+    assertLinkableCourier`, `CARRIER_LINK_PROVIDER` tokeni) YOKI `courier {name?,
+    phone, tariff_home, tariff_center}` (1-xil bilan AYNI `identity.courier.create`;
+    ulanish yozilmasa kuryer `identity.user.delete` bilan qaytariladi). PATCH
+    `courier_user_id: null` — uzish. Teskarisi: 2-xil ulanishga bog'langan kuryerga
+    Carrier API akkaunti ochilmaydi (409). Role `carrier` shart.
+  - **Avtomatik jo'natish (hodisalar):** order-service outbox `emit`
+    (fire-and-forget) — `integration.dispatch.courier_changed {order_id,
+    courier_id, previous_courier_id, status}` (`OrderLifecycleService.updateFull`
+    — barcha `order.update`, ya'ni logistics pochta jo'natish / kuryer almashtirish
+    / assign-to-courier / dispatch-to-courier / skan-biriktirish — va `create`,
+    o'sha tranzaksiyada; boshqa joy `courier_id` yozmaydi) va
+    `integration.dispatch.order_status {order_id, from_status, to_status}`
+    (`OrderCustodyService.createTrackingEvent`, faqat `cancelled | cancelled
+    (sent) | closed | returned_to_market` ga KIRISH). integration-service
+    (`@EventPattern`, doim ack) faqat navbatga yozadi (bog'langan kuryerlar 30 s
+    kesh): idempotent buyurtma+ulanish bo'yicha (`queued`/ochiq `sent` — hech
+    narsa; `failed` — qayta navbat; yakunlangan/qaytgan — yangi raund, yangi
+    `Idempotency-Key`, eski raqamlar `meta.previous`); posilka kuryerdan olinsa
+    yoki buyurtma bekor bo'lsa — `cancel_pending` (yuborilmagan — `skipped`;
+    kompaniya o'zi yakunlagan — hech narsa, aks sado yo'q). Boshqa 2-xil
+    kompaniyaga o'tsa — avval bekor, keyin `meta.next_dispatch` bo'yicha yangi.
+  - **Ishchi** `DispatchQueueScheduler` (`DISPATCH_QUEUE_CRON_EXPR` sukut har
+    20 s, `DISPATCH_QUEUE_BATCH_SIZE` 30, `DISPATCH_QUEUE_CRON_ENABLED`) + hodisadan
+    keyin 1,5 s: qatorni shartli UPDATE bilan 5 daqiqaga band qiladi (ko'p
+    replika), buyurtmani qayta o'qiydi (kuryer/holat mos bo'lmasa `skipped`),
+    `dispatchShipment` (shablon yoki `custom`). Xato: 5xx/408/425/429/tarmoq —
+    qayta (2,4,6… daqiqa ≤ 30, `DISPATCH_RETRY_DELAY_MS`), 429 urinishga sanalmaydi;
+    boshqa 4xx va bizning 400 — darhol `failed`; `DISPATCH_MAX_ATTEMPTS` (8) dan
+    keyin `failed`. Bekor ham shunday (`cancel_failed`; bekor yo'li yo'q —
+    darhol `cancel_failed`).
+  - **Kompaniya haqi:** sotuvda `fee` = bog'langan kuryer tarifi
+    (`identity.courier.find_by_ids`; `where_deliver = center` → `tariff_center`,
+    aks holda `tariff_home`; `order.provider.mark` javobiga `where_deliver`
+    qo'shildi), COD dan oshmaydi; o'qilmasa 0 + `unavailable`. `receivable.balance`
+    → `outstanding_amount` (yalpi COD, o'zgarmagan) + `fee_amount` +
+    `net_outstanding_amount` (= ular bizga qarzdor), `payable_amount =
+    max(0, net − avans)`; remittance FIFO qatorni NETTO (`amount − fee`) bilan
+    yopadi; MAIN kassaga — avvalgidek kelgan summa. `outstanding_total` ga
+    `fee_amount`/`net_outstanding_amount` qo'shildi (finance hamon yalpini o'qiydi).
+    Sotuv foydasi (`sell_profit`) va order settlement o'zgarmagan (haq u yerda yo'q).
+  - **Ogohlantirish:** jo'natish/bekor yakuniy yiqilganda — ulanish bo'yicha 30
+    daqiqada bitta xabar; webhook imzosi rad etilganda (har qanday ulanish) — soatiga
+    bitta; shartli UPDATE bilan band (`updatedAt` tegilmaydi), yuborilmasa bo'shatiladi.
+  - **Yangi yo'llar:** `POST /integrations/:id/shipments/retry {order_ids?}` →
+    `integration.shipment.retry_failed` (`failed`→`queued`, `cancel_failed`→
+    `cancel_pending`, urinishlar 0); `POST /integrations/:id/webhook-secret/rotate`
+    → `integration.webhook_secret.rotate` (yangi sekret faqat javobda, eskisi
+    rotatsiya oynasida). Detal/ro'yxat javobiga: `inbound_webhook_path`,
+    `inbound_webhook_url` (`PUBLIC_API_BASE_URL` bo'lsa), `dispatch_template`,
+    `has_api_key`, `readiness[]`; detalga `linked_courier {id,name,tariff_home,
+    tariff_center}`, `dispatch_summary {sent_24h, open, delivered_7d, failed, queued}`.
+
 ### investor-service (`investor_schema`)
 - **Entities:** `investor`, `investment`, `profit_share`.
 - **Patterns:** investor CRUD, investment CRUD + find_by_investor, profit
@@ -2163,6 +2253,13 @@ Sync queue processes provider order feeds. COD `provider_receivable` accrues;
 to `integration.webhook.receive`, which verifies the **HMAC** with the per-provider
 secret (secret never reaches the gateway).
 **Details:** memory `pcs_parity_initiative.md`.
+
+**2-xil yetkazuvchi (2026-12-06):** dispatch endi avtomatik — posilka
+kompaniyaga bog'langan HQ kuryeriga biriktirilsa (order-service outbox
+`integration.dispatch.courier_changed`) navbatga tushadi va kompaniya API'siga
+ketadi; Elchi bekor qilsa — bekor so'rovi. Shablonlar `ldg` / `elchi_standard`
+(kompaniyalar uchun hujjat: `docs/public/DISPATCH_API.md`) / `custom`. Tafsilot —
+§3 integration-service, «2-xil tashqi yetkazuvchi».
 
 **Carrier API (`/carrier/*`, 2026-11-10)** — the opposite of the dispatch
 flow above: the external company pulls from US, acting as one courier.
