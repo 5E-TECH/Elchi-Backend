@@ -1041,6 +1041,17 @@ interface DistrictRehomeResult {
   skipped: Array<{ order_id: string; reason: string }>;
 }
 
+/** `rehomeDistrictOpenOrders` chaqiruvchisi — audit `metadata.source`. */
+type DistrictRehomeSource =
+  'district_update' | 'manual' | 'new_posts_self_heal';
+
+/**
+ * «Yangi pochtalar» o'zini tiklashi (`healMisplacedNewPostOrders`) bitta
+ * chaqiruvda ko'pi bilan shuncha tumanni ko'chiradi — qolgani keyingi
+ * yuklashda (fon ishi cheklansin).
+ */
+const MISPLACED_REHOME_MAX_DISTRICTS = 20;
+
 /** `rehomeDistrictOpenOrders` — bitta buyurtma ko'chishi (kompensatsiya uchun). */
 interface DistrictRehomeMove {
   id: string;
@@ -3889,13 +3900,26 @@ export class LogisticsServiceService implements OnModuleInit {
           ).map((post) => String(post.id))
         : [],
     );
+    const unpostedOrders = orphanOrders.filter((order) => {
+      const postId = String(order.post_id ?? '').trim();
+      return !postId || !existingPostIds.has(postId);
+    });
+    /**
+     * ⚠️ YETIM BUYURTMA TUMANINING XIZMAT VILOYATI POCHTASIGA (prod
+     * 2026-12-06). Ilgari `order.region_id` bo'yicha yig'ilardi. Filial
+     * partiyasi bilan HQ'ga kelgan buyurtma (qabulda pochtasiz RECEIVED)
+     * shu yerga tushadi, uning `region_id` si esa yaratishda berilgan
+     * GEOGRAFIK viloyat (masalan, Xorazmga o'tkazilgan To'rtko'l — 14
+     * Qoraqalpog'iston). Natijada u eski viloyat pochtasiga yig'ilib, hech
+     * qaysi filialga jo'natilmasdi (qamrov 409 / LC-09). Endi HQ qabuli
+     * bilan bir xil: tuman bor — `assigned_region ?? region_id`, yo'q —
+     * `order.region_id`. Viloyat aniqlanmasa — avvalgidek olinmaydi (va HQ
+     * so'ralmaydi: viloyat lokal, HQ — RPC).
+     */
+    const orphanRegionById =
+      await this.resolveOrderServiceRegionIds(unpostedOrders);
     const candidates = await this.filterHqCustodyOrphans(
-      orphanOrders.filter((order) => {
-        const postId = String(order.post_id ?? '').trim();
-        return (
-          Boolean(order.region_id) && (!postId || !existingPostIds.has(postId))
-        );
-      }),
+      unpostedOrders.filter((order) => orphanRegionById.has(String(order.id))),
     );
 
     const byRegion = new Map<
@@ -3904,7 +3928,7 @@ export class LogisticsServiceService implements OnModuleInit {
     >();
 
     for (const order of candidates) {
-      const regionId = String(order.region_id);
+      const regionId = orphanRegionById.get(String(order.id))!;
       const current = byRegion.get(regionId) ?? {
         regionId,
         branchIds: new Set<string>(),
@@ -3987,6 +4011,10 @@ export class LogisticsServiceService implements OnModuleInit {
           limit: 100,
         })
       : [];
+    // Tuman boshqa viloyatga o'tkazilgach eski viloyat pochtasida qolib
+    // ketganlar — FONDA tumanning xizmat viloyati pochtasiga (javobni
+    // kutdirmaydi, gateway 8 s; keyingi yuklashda to'g'ri pochtada).
+    this.scheduleMisplacedNewPostHeal(allPosts, postOrders);
     const orderStatsByPostId = new Map<
       string,
       { count: number; total: number }
@@ -4041,6 +4069,185 @@ export class LogisticsServiceService implements OnModuleInit {
     });
 
     return successRes(filteredPosts, 200, 'All new posts');
+  }
+
+  /**
+   * Buyurtmaning XIZMAT viloyati — u qaysi viloyat pochtasiga tushishi kerak:
+   * tuman qatori bor — `assigned_region ?? region_id` (HQ qabuli
+   * `receiveNewOrders` va qamrov `effectiveOrderRegionId` bilan bir xil);
+   * tumansiz yoki tuman topilmasa — `order.region_id`. Tumanlar bitta lokal
+   * so'rov bilan. Aniqlanmagan buyurtma natijada yo'q.
+   */
+  private async resolveOrderServiceRegionIds(
+    orders: readonly OrderRow[],
+  ): Promise<Map<string, string>> {
+    const districtIds = Array.from(
+      new Set(
+        orders
+          .map((order) => canonicalBigintId(order.district_id))
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const districts = districtIds.length
+      ? await this.districtRepo.find({ where: { id: In(districtIds) } })
+      : [];
+    const districtById = new Map(
+      districts.map((district) => [
+        canonicalBigintId(district.id) ?? String(district.id),
+        district,
+      ]),
+    );
+    const result = new Map<string, string>();
+    for (const order of orders) {
+      const districtId = canonicalBigintId(order.district_id);
+      const regionId = effectiveOrderRegionId({
+        district: (districtId && districtById.get(districtId)) || null,
+        orderRegionId: order.region_id,
+      });
+      if (regionId) {
+        result.set(String(order.id), regionId);
+      }
+    }
+    return result;
+  }
+
+  /** Fondagi «Yangi pochtalar» o'zini tiklashi — bir jarayonda bittadan. */
+  private misplacedNewPostHeal: Promise<unknown> | null = null;
+
+  /**
+   * `healMisplacedNewPostOrders` ni fonda ishga tushiradi (bittasi ishlayotgan
+   * bo'lsa — yangisi boshlanmaydi). Xato faqat log: `newPosts` javobiga ta'sir
+   * qilmaydi.
+   */
+  private scheduleMisplacedNewPostHeal(
+    posts: readonly Post[],
+    orders: readonly OrderRow[],
+  ): void {
+    if (this.misplacedNewPostHeal || !orders.length) {
+      return;
+    }
+    this.misplacedNewPostHeal = this.healMisplacedNewPostOrders(posts, orders)
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `newPosts: noto'g'ri viloyat pochtasidagi buyurtmalarni tiklab bo'lmadi: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      })
+      .finally(() => {
+        this.misplacedNewPostHeal = null;
+      });
+  }
+
+  /**
+   * ⚠️ «YANGI POCHTALAR» O'ZINI TIKLASHI — TUMANI BOSHQA VILOYATGA O'TGAN
+   * BUYURTMALAR (prod 2026-12-06).
+   *
+   * Tuman boshqa xizmat viloyatiga o'tkazilgach (PATCH /district/:id,
+   * birlashtirish) HQ'ning eski viloyat NEW pochtasida qolgan buyurtma hech
+   * qaysi filialga jo'natilmaydi: eski filialga qamrov (409
+   * `district_not_served_by_branch`), yangi filialga LC-09 (pochta hududi)
+   * yo'l bermaydi — HQ'da qotib qoladi. PATCH endi o'zi ko'chiradi; bu esa
+   * qolganlari uchun: ko'chirish yiqilgan, tuzatishdan oldin o'tkazilgan
+   * tumanlar, birlashtirish.
+   *
+   * Nomzod — NEW pochtadagi, `districtRehomeSkipReason` o'tkazgan (RECEIVED,
+   * partiyasiz, kuryersiz) va HQ omboridagi (LC-03) buyurtma, tumanining
+   * xizmat viloyati (`assigned_region ?? region_id`) pochta viloyatiga teng
+   * emas. Har bunday tuman uchun `rehomeDistrictOpenOrders` (idempotent,
+   * yiqilsa kompensatsiya; buyurtma `region_id` si o'zgarmaydi) — bitta
+   * chaqiruvda ko'pi bilan `MISPLACED_REHOME_MAX_DISTRICTS` ta. HQ
+   * aniqlanmasa — xato, hech narsa ko'chmaydi.
+   */
+  private async healMisplacedNewPostOrders(
+    posts: readonly Post[],
+    orders: readonly OrderRow[],
+  ): Promise<{ district_ids: string[]; moved: number }> {
+    const result = { district_ids: [] as string[], moved: 0 };
+    const postRegionById = new Map<string, string | null>(
+      posts
+        .filter((post) => post.status === Post_status.NEW)
+        .map((post) => [String(post.id), canonicalBigintId(post.region_id)]),
+    );
+    const candidates = orders.filter(
+      (order) =>
+        postRegionById.has(String(order.post_id ?? '').trim()) &&
+        !!canonicalBigintId(order.district_id) &&
+        districtRehomeSkipReason(order) === null,
+    );
+    if (!candidates.length) {
+      return result;
+    }
+
+    const districtIds = Array.from(
+      new Set(candidates.map((order) => canonicalBigintId(order.district_id)!)),
+    );
+    const districts = await this.districtRepo.find({
+      where: { id: In(districtIds) },
+    });
+    const districtById = new Map(
+      districts.map((district) => [
+        canonicalBigintId(district.id) ?? String(district.id),
+        district,
+      ]),
+    );
+    const misplaced = candidates.filter((order) => {
+      const district = districtById.get(canonicalBigintId(order.district_id)!);
+      const targetRegionId = effectiveDistrictRegionId(district);
+      return (
+        !!targetRegionId &&
+        targetRegionId !==
+          postRegionById.get(String(order.post_id ?? '').trim())
+      );
+    });
+    if (!misplaced.length) {
+      return result;
+    }
+
+    // Faqat HQ omboridagilar — rehome ham shuni talab qiladi (LC-03); aks
+    // holda har yuklashda bekorga qayta urinilardi.
+    const hqBranchId = await this.findHqBranchId();
+    const misplacedDistrictIds = Array.from(
+      new Set(
+        misplaced
+          .filter((order) => this.isInHqCustody(order, hqBranchId))
+          .map((order) => canonicalBigintId(order.district_id)!),
+      ),
+    ).slice(0, MISPLACED_REHOME_MAX_DISTRICTS);
+
+    for (const districtId of misplacedDistrictIds) {
+      const district = districtById.get(districtId);
+      if (!district) {
+        continue;
+      }
+      try {
+        const rehome = await this.rehomeDistrictOpenOrders(
+          district,
+          undefined,
+          'new_posts_self_heal',
+        );
+        if (rehome.moved) {
+          result.moved += rehome.moved;
+          result.district_ids.push(districtId);
+          this.logger.warn(
+            `newPosts: tuman #${districtId} — ${rehome.moved} ta buyurtma ` +
+              `boshqa viloyat pochtasidan xizmat viloyati #${rehome.target_region_id} ` +
+              `pochtasiga ko'chirildi (${rehome.order_ids.slice(0, 20).join(', ')})`,
+          );
+        }
+      } catch (error) {
+        this.logger.warn(
+          `newPosts: tuman #${districtId} buyurtmalari ko'chirilmadi: ${
+            error instanceof Error
+              ? error.message
+              : String(
+                  (error as { message?: unknown } | null)?.message ?? error,
+                )
+          }`,
+        );
+      }
+    }
+    return result;
   }
 
   async rejectedPosts(requester?: RequesterContext) {
@@ -12363,26 +12570,28 @@ export class LogisticsServiceService implements OnModuleInit {
       district.serving_branch_id = null;
     }
 
+    const serviceRegionChanged =
+      effectiveDistrictRegionId(district) !== beforeRegionId;
+
     // Tuman qamrovi imtiyozlari (ega qarori): xizmat viloyati o'zgarsa (xizmat
     // filiali bo'shashi ham shu holatda) — hozir eski filial / uning kuryeri
     // qo'lidagi ochiq buyurtmalar eski filialda tugaydi. Tuman SAQLANISHIDAN
     // OLDIN; xato — 503, tuman o'zgarmaydi (fail closed). Saqlash keyin
     // yiqilsa ortiqcha imtiyoz zararsiz (filial baribir xizmat qiladi).
-    const coverageMoves: CoverageDistrictMove[] =
-      effectiveDistrictRegionId(district) !== beforeRegionId
-        ? [
-            {
-              district_id: String(district.id),
-              before: beforeCoverage,
-              after: {
-                id: district.id,
-                region_id: district.region_id,
-                assigned_region: district.assigned_region,
-                serving_branch_id: district.serving_branch_id,
-              },
+    const coverageMoves: CoverageDistrictMove[] = serviceRegionChanged
+      ? [
+          {
+            district_id: String(district.id),
+            before: beforeCoverage,
+            after: {
+              id: district.id,
+              region_id: district.region_id,
+              assigned_region: district.assigned_region,
+              serving_branch_id: district.serving_branch_id,
             },
-          ]
-        : [];
+          },
+        ]
+      : [];
     const coverageCreated = coverageMoves.length
       ? await this.snapshotCoverageExemptions({
           moves: coverageMoves,
@@ -12445,16 +12654,31 @@ export class LogisticsServiceService implements OnModuleInit {
       serving_branch_cleared: servingBranchCleared,
       ...(coverageSummary ? { coverage_exemptions: coverageSummary } : {}),
     };
-    // Ixtiyoriy (ega qarori): HQ NEW pochtalaridagi shu tuman ochiq
-    // buyurtmalarini yangi xizmat viloyati pochtasiga ko'chirish — tuman
-    // SAQLANGANDAN keyin. Ko'chirish yiqilsa ham tuman o'zgarishi saqlangan:
-    // PATCH muvaffaqiyatli qaytadi, xato `rehome_error` da — admin alohida
-    // `logistics.district.rehome_open_orders` bilan qayta urinadi (idempotent).
-    if (dto?.rehome_open_orders === true) {
+    /**
+     * ⚠️ XIZMAT VILOYATI O'ZGARSA — HQ'DAGI OCHIQ BUYURTMALAR HAM KO'CHADI
+     * (prod 2026-12-06, ega: «tuman buyurtmalari o'tkazilgan viloyatga
+     * ketishi kerak»). Ilgari bu faqat `rehome_open_orders: true` da edi,
+     * frontend esa faqat `{ assigned_region }` yuborardi: eski viloyat NEW
+     * pochtasidagi buyurtmalar eski filialga (qamrov, 409) ham, yangi
+     * filialga (LC-09 pochta hududi) ham jo'natilmay HQ'da qotib qolardi.
+     * Endi sukut — ko'chirish; faqat aniq `false` o'chiradi. Viloyat amalda
+     * o'zgarmagan bo'lsa — faqat aniq `true` da (avvalgidek).
+     *
+     * Tuman SAQLANGANDAN keyin. Ko'chirish yiqilsa ham tuman o'zgarishi
+     * saqlangan: PATCH muvaffaqiyatli qaytadi, xato `rehome_error` da;
+     * qolganlarini «Yangi pochtalar» o'zini tiklashi
+     * (`healMisplacedNewPostOrders`) yoki admin
+     * `logistics.district.rehome_open_orders` bilan oladi (idempotent).
+     */
+    const shouldRehome =
+      dto?.rehome_open_orders === true ||
+      (dto?.rehome_open_orders !== false && serviceRegionChanged);
+    if (shouldRehome) {
       try {
         responseData.rehome = await this.rehomeDistrictOpenOrders(
           saved,
           requester,
+          'district_update',
         );
       } catch (error) {
         const downstream: unknown =
@@ -12509,7 +12733,11 @@ export class LogisticsServiceService implements OnModuleInit {
     if (!district) {
       this.notFound('Tuman topilmadi');
     }
-    const result = await this.rehomeDistrictOpenOrders(district, requester);
+    const result = await this.rehomeDistrictOpenOrders(
+      district,
+      requester,
+      'manual',
+    );
     return successRes(
       result,
       200,
@@ -12548,6 +12776,8 @@ export class LogisticsServiceService implements OnModuleInit {
   private async rehomeDistrictOpenOrders(
     district: District,
     requester?: RequesterContext,
+    /** Audit uchun: kim/nima chaqirdi (`district_update`, `manual`, `new_posts_self_heal`). */
+    source?: DistrictRehomeSource,
   ): Promise<DistrictRehomeResult> {
     const districtId = String(district.id);
     const targetRegionId = effectiveDistrictRegionId(district);
@@ -12743,6 +12973,7 @@ export class LogisticsServiceService implements OnModuleInit {
         to_post_ids: result.to_post_ids,
         deleted_post_ids: result.deleted_post_ids,
         skipped_count: result.skipped.length,
+        ...(source ? { source } : {}),
       },
     });
 

@@ -23,6 +23,35 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-06 — Tuman boshqa viloyatga o'tkazilsa, HQ'dagi buyurtmalari ham yangi viloyat pochtasiga ko'chadi (prod xatosi)
+
+Deploy: **logistics-service** + **api-gateway**. Migratsiya, env, backfill yo'q. Pul oyoqlariga tegilmaydi.
+
+**Xato (prod, ~10 kun).** «Hududlar» sahifasida tuman boshqa viloyatga o'tkazilganda frontend faqat
+`PATCH /district/:id { assigned_region }` yuboradi. Shu tumanning HQ'da qabul qilingan (eski viloyat YANGI
+pochtasida turgan) buyurtmalari joyida qolardi va hech qaysi filialga jo'natilmasdi: eski viloyat filialiga
+409 `district_not_served_by_branch` (tuman endi u viloyatniki emas), yangi viloyat filialiga esa pochta
+hududi (LC-09) yo'l bermasdi. Ko'chirish yo'li (`rehome_open_orders: true` /
+`POST /district/:id/rehome-open-orders`) bor edi, lekin hech qayerda chaqirilmasdi.
+
+**Endi:**
+- ✏️ `PATCH /district/:id` — xizmat viloyati amalda o'zgarsa, `rehome_open_orders` berilmasa ham shu tuman
+  ochiq HQ buyurtmalari yangi viloyat YANGI pochtasiga ko'chadi. Natija `data.rehome` da
+  (`{ moved, order_ids, from_post_ids, to_post_id, skipped }`), xato bo'lsa `data.rehome_error`
+  (tuman baribir saqlangan, PATCH 200). `rehome_open_orders: false` — ko'chirmaslik.
+  Buyurtma viloyati (`region_id`) o'zgarmaydi (ega qarori).
+- 🟢 `GET /post/new` («Yangi pochtalar») — pochtasiz (filial partiyasi bilan HQ'ga kelgan) buyurtmalar endi
+  `order.region_id` emas, tumanning XIZMAT viloyati pochtasiga yig'iladi. Prod'da aynan shu yo'l bilan
+  Xorazmga o'tkazilgan Qoraqalpog'iston tumanlari buyurtmalari Qoraqalpog'iston pochtasiga tushib qotgan
+  (menejer yaratgan buyurtmada `region_id` — geografik viloyat).
+- 🟢 `GET /post/new` — boshqa viloyat pochtasida qolib ketgan shunday buyurtmalarni
+  fonda o'zi to'g'ri viloyat pochtasiga ko'chiradi (javobni kutdirmaydi; sahifani yangilaganda to'g'ri
+  pochtada). Tuzatishdan oldin o'tkazilgan tumanlar ham shu yo'l bilan tuzaladi. Audit:
+  `logistics.post_rehome_district_orders`, `metadata.source = new_posts_self_heal`.
+
+**Frontend:** majburiy o'zgarish yo'q. Ixtiyoriy — tuman ko'chirilgach `data.rehome.moved > 0` bo'lsa
+«N ta buyurtma yangi viloyat pochtasiga ko'chirildi» deb ko'rsatish; `data.rehome_error` bo'lsa ogohlantirish.
+
 ### 2026-12-04 — Kuryer pochtasida topilmagan buyurtma kuryerda «Kutilmoqda» qoladi (ega talabi, kartasiz)
 
 Deploy: **logistics-service** + **order-service** + **api-gateway** (birga). Migratsiya, env, backfill yo'q.
