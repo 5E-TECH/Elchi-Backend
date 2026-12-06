@@ -9650,7 +9650,11 @@ export class IntegrationServiceService {
         where: { id: integrationId, isDeleted: false },
       });
       if (!integration?.slug) return null;
-      const res = await this.fetchNeverSent(integration, { page: 1, limit: 1 });
+      const res = await this.fetchNeverSent(
+        integration,
+        { page: 1, limit: 1 },
+        3000,
+      );
       return res.total;
     } catch {
       return null;
@@ -9715,6 +9719,8 @@ export class IntegrationServiceService {
   private async fetchNeverSent(
     integration: ExternalIntegration,
     opts: { page?: number; limit?: number; all?: boolean; max?: number },
+    /** Ro'yxat / navbatga qo'yish — 15 s; «Status yuborish» tabi sanog'i — 3 s. */
+    ttlMs = 15_000,
   ): Promise<{
     total: number;
     items: Array<{
@@ -9737,7 +9743,7 @@ export class IntegrationServiceService {
         exclude_ids: excludeIds,
         ...opts,
       },
-      15_000,
+      ttlMs,
     );
     if (!res?.data || !Array.isArray(res.data.items)) {
       throw new RpcException(
