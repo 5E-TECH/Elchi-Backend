@@ -36,6 +36,7 @@ import { CarrierAdminNotifier } from './carrier/carrier-admin-notifier';
 import { SyncQueueScheduler } from './sync-queue.scheduler';
 import { ReconcileScheduler } from './reconcile.scheduler';
 import { PartnerWebhookDigestScheduler } from './partner-webhook-digest.scheduler';
+import { DispatchQueueScheduler } from './dispatch/dispatch-queue.scheduler';
 
 @Module({
   imports: [
@@ -97,6 +98,7 @@ import { PartnerWebhookDigestScheduler } from './partner-webhook-digest.schedule
     SyncQueueScheduler,
     ReconcileScheduler,
     PartnerWebhookDigestScheduler,
+    DispatchQueueScheduler,
   ],
 })
 export class IntegrationServiceModule {}

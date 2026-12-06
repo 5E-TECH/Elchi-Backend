@@ -403,6 +403,8 @@ type StatusQueryConfig = {
   headers?: Record<string, string>;
   status_path?: string;
   timeout_ms?: number;
+  /** Ichki: shablon sinov rejimi bosh manzili (`sandbox_api_url`). */
+  base_url?: string | null;
 };
 
 type StatusSyncConfig = {
@@ -6273,9 +6275,30 @@ export class IntegrationServiceService {
     // must never leave the service, even to a SUPERADMIN read. Expose only
     // whether one is configured.
     safe.has_webhook_secret = !!safe.webhook_secret;
+    const hasApiKey = !!row.api_key;
     delete safe.webhook_secret;
     delete safe.webhook_secret_previous;
     safe.credentials = this.maskCredentials(safe.credentials);
+    /**
+     * 2-xil yetkazuvchi: kompaniya status yuboradigan manzil (biz beramiz),
+     * shablon va «Tayyorlik» bandlari (dizayn `carrier2-detail`). Sekret
+     * qiymatlari qaytmaydi — faqat bayroqlar.
+     */
+    if (typeof safe.slug === 'string' && safe.slug) {
+      safe.inbound_webhook_path = `/webhooks/${safe.slug}`;
+      safe.inbound_webhook_url = this.inboundWebhookUrl(safe.slug);
+    }
+    safe.dispatch_template = dispatchTemplateOf(safe.dispatch_config);
+    safe.has_api_key = hasApiKey;
+    if (safe.dispatch_template !== 'custom' || safe.courier_user_id) {
+      safe.readiness = readinessChecklist({
+        dispatch_config: safe.dispatch_config ?? null,
+        has_api_key: hasApiKey,
+        has_webhook_secret: safe.has_webhook_secret,
+        courier_user_id: safe.courier_user_id ?? null,
+        is_active: safe.is_active === true,
+      });
+    }
 
     return {
       ...safe,
@@ -6617,7 +6640,31 @@ export class IntegrationServiceService {
       this.badRequest('integration slug already exists');
     }
 
-    const baseUrl = String((dto as any).base_url ?? dto.api_url ?? '').trim();
+    /**
+     * 2-XIL YETKAZUVCHI SHABLONI (2026-12-03). `ldg` / `elchi_standard`
+     * tanlansa operator faqat kalit, tenant (LDG), jo'natuvchi, haq va sinov
+     * rejimini kiritadi; qolgani (manzil, status lug'ati, imzo sarlavhalari,
+     * webhook sekreti) shablondan to'ldiriladi.
+     */
+    const dispatchConfig = this.normalizeDispatchConfigOrFail(
+      dto.dispatch_config,
+      null,
+    );
+    const template = dispatchTemplateOf(dispatchConfig);
+    if (template !== 'custom') {
+      const role = (dto as any).role;
+      if (role !== undefined && role !== null && role !== 'carrier') {
+        this.badRequest(
+          `"${template}" shabloni faqat yetkazuvchi (role=carrier) uchun`,
+        );
+      }
+    }
+
+    const baseUrl = String(
+      (dto as any).base_url ??
+        dto.api_url ??
+        (template === 'ldg' ? LDG_DEFAULT_API_URL : ''),
+    ).trim();
     if (!baseUrl) {
       this.badRequest('base_url is required');
     }
@@ -6669,15 +6716,44 @@ export class IntegrationServiceService {
     }
     this.assertSafeConfigFields(dto as Record<string, unknown>);
     this.assertInboundOrderConfig(dto as Record<string, unknown>);
+    if (dispatchConfig?.sandbox_api_url) {
+      await this.assertOutboundUrlSafe(dispatchConfig.sandbox_api_url);
+    }
+    const webhookDefaults = defaultWebhookSettings(template);
+    // Shablonli ulanish: sekret berilmasa YARATILADI (faqat shu javobda ochiq).
+    const providedSecret =
+      String(
+        (dto as { webhook_secret?: string | null }).webhook_secret ?? '',
+      ).trim() || null;
+    const generatedSecret =
+      template !== 'custom' && !providedSecret ? generateWebhookSecret() : null;
+    const courierRole =
+      template !== 'custom'
+        ? 'carrier'
+        : this.normalizeRole((dto as any).role);
+    if (
+      ((dto as any).courier_user_id ?? (dto as any).courier) !== undefined &&
+      ((dto as any).courier_user_id ?? (dto as any).courier) !== null &&
+      courierRole !== 'carrier'
+    ) {
+      this.badRequest("Kuryer faqat yetkazuvchi (role=carrier) ulanishga bog'lanadi");
+    }
 
     const entity = this.integrationRepo.create({
       name: name || slug,
       slug,
       type: integrationType,
-      role: this.normalizeRole((dto as any).role),
-      category: this.normalizeCategory((dto as any).category),
+      role: courierRole,
+      category: this.normalizeCategory(
+        (dto as any).category ?? (template !== 'custom' ? 'cargo' : undefined),
+      ),
       integration_mode: this.normalizeIntegrationMode(
-        (dto as any).integration_mode,
+        (dto as any).integration_mode ??
+          (template === 'elchi_standard'
+            ? 'spec'
+            : template === 'ldg'
+              ? 'adapter'
+              : undefined),
       ),
       base_url: baseUrl,
       credentials: this.normalizeCredentialsForStorage(mergedCredentials),
@@ -6709,18 +6785,32 @@ export class IntegrationServiceService {
         bo'lardi — sababi esa hech qayerda ko'rinmasdi.
       */
       webhook_secret: this.encryptCredential(
-        (dto as { webhook_secret?: string | null }).webhook_secret ?? null,
+        generatedSecret ??
+          (dto as { webhook_secret?: string | null }).webhook_secret ??
+          null,
       ),
       // Rotatsiya oynasi TIZIM tomonidan boshqariladi — yaratishda bo'sh.
       webhook_secret_previous: null,
       webhook_secret_previous_at: null,
-      webhook_signature_header: dto.webhook_signature_header ?? null,
+      webhook_signature_header:
+        dto.webhook_signature_header ??
+        webhookDefaults?.webhook_signature_header ??
+        null,
       webhook_signature_prefix: dto.webhook_signature_prefix ?? null,
-      webhook_algorithm: dto.webhook_algorithm ?? null,
-      webhook_id_header: dto.webhook_id_header ?? null,
-      inbound_status_mapping: dto.inbound_status_mapping ?? null,
-      webhook_payload_paths: dto.webhook_payload_paths ?? null,
-      dispatch_config: dto.dispatch_config ?? null,
+      webhook_algorithm:
+        dto.webhook_algorithm ?? webhookDefaults?.webhook_algorithm ?? null,
+      webhook_id_header:
+        dto.webhook_id_header ?? webhookDefaults?.webhook_id_header ?? null,
+      inbound_status_mapping:
+        dto.inbound_status_mapping ??
+        defaultInboundStatusMapping(template) ??
+        null,
+      webhook_payload_paths:
+        dto.webhook_payload_paths ??
+        webhookDefaults?.webhook_payload_paths ??
+        null,
+      dispatch_config: dispatchConfig,
+      courier_user_id: null,
       inbound_order_config: dto.inbound_order_config ?? null,
       payment_config: dto.payment_config ?? null,
 
@@ -6730,7 +6820,39 @@ export class IntegrationServiceService {
 
     this.assertInboundOrderPrereqs(entity);
 
-    const saved = await this.integrationRepo.save(entity);
+    // Kuryer — HAMMA tekshiruvdan KEYIN (oddiy xatoda kuryer yaratilmaydi),
+    // ulanish yozilishidan OLDIN (yozuv yiqilsa yangi kuryer o'chiriladi).
+    const courierLink = await this.resolveCourierLink(
+      dto as Record<string, unknown>,
+      entity.name,
+      null,
+    );
+    if (courierLink) entity.courier_user_id = courierLink.courier_user_id;
+
+    let saved: ExternalIntegration;
+    try {
+      saved = await this.integrationRepo.save(entity);
+    } catch (error) {
+      if (courierLink?.created) {
+        await this.carrierAccounts
+          ?.compensateLinkedCourier(
+            courierLink.courier_user_id,
+            entity.name,
+            ((dto as any)?.requester ?? null) as {
+              id?: string;
+              roles?: string[];
+            } | null,
+          )
+          .catch(() => undefined);
+      }
+      if (this.isUniqueViolation(error)) {
+        this.conflict(
+          "Ulanish yozilmadi: slug yoki kuryer allaqachon boshqa ulanishda — qayta urinib ko'ring",
+        );
+      }
+      throw error;
+    }
+    this.invalidateLinkedCarrierCache();
     const [enriched] = await this.attachMarkets([saved as any]);
 
     // Never log credentials/api keys — only non-secret identity of the row.
@@ -6745,12 +6867,28 @@ export class IntegrationServiceService {
         status: saved.status,
         is_active: saved.is_active,
       },
-      metadata: { market_id: saved.market_id ?? null, provider: saved.slug },
+      metadata: {
+        market_id: saved.market_id ?? null,
+        provider: saved.slug,
+        dispatch_template: template,
+        courier_user_id: saved.courier_user_id ?? null,
+        courier_created: courierLink?.created === true,
+      },
       ...this.auditActor((dto as any)?.requester),
     });
 
     return successRes(
-      this.sanitizeIntegrationRow(enriched),
+      {
+        ...this.sanitizeIntegrationRow(enriched),
+        ...(courierLink
+          ? {
+              courier_name: courierLink.name,
+              courier_created: courierLink.created,
+            }
+          : {}),
+        // Faqat SHU javobda — keyin hech qachon ko'rsatilmaydi (rotate bilan yangisi).
+        ...(generatedSecret ? { webhook_secret: generatedSecret } : {}),
+      },
       201,
       'integration created',
     );
@@ -6876,7 +7014,20 @@ export class IntegrationServiceService {
       this.notFound('integration not found');
     }
     const [enriched] = await this.attachMarketsAndImports([row as any]);
-    return successRes(this.sanitizeIntegrationRow(enriched));
+    const view = this.sanitizeIntegrationRow(enriched);
+    /**
+     * 2-xil yetkazuvchi sahifasi (dizayn `carrier2-detail`): bog'langan kuryer
+     * (ism, kompaniya haqi = tarif) va posilka KPI'lari. Fail-soft.
+     */
+    if (row.courier_user_id || dispatchTemplateOf(row.dispatch_config) !== 'custom') {
+      const [courier, summary] = await Promise.all([
+        this.linkedCourierView(row.courier_user_id).catch(() => null),
+        this.dispatchSummary(String(row.id)).catch(() => null),
+      ]);
+      view.linked_courier = courier;
+      view.dispatch_summary = summary;
+    }
+    return successRes(view);
   }
 
   async updateIntegration(id: string, dto: Partial<ExternalIntegration>) {
@@ -6910,6 +7061,8 @@ export class IntegrationServiceService {
       is_active: r.is_active,
       auth_type: r.auth_type,
       market_id: r.market_id ?? null,
+      courier_user_id: r.courier_user_id ?? null,
+      dispatch_template: dispatchTemplateOf(r.dispatch_config),
     });
     const before = auditSnapshot(row);
     /**
@@ -6917,6 +7070,25 @@ export class IntegrationServiceService {
      * OLDIN saqlab qolinadi (rotatsiya oynasi uchun kerak).
      */
     const before_webhook_secret = row.webhook_secret;
+    /**
+     * 2-xil yetkazuvchi: shablon sozlamasi mavjudining USTIGA yoziladi
+     * (`normalizeDispatchConfig`), kuryer bog'lash alohida tekshiriladi —
+     * `Object.assign` ularni xom holida yozmasin.
+     */
+    const beforeDispatchConfig = row.dispatch_config;
+    const beforeCourierId = row.courier_user_id ?? null;
+    const courierPatch: Record<string, unknown> = {};
+    if ((dto as any).courier_user_id !== undefined || (dto as any).courier !== undefined) {
+      courierPatch.courier_user_id = (dto as any).courier_user_id;
+      courierPatch.courier = (dto as any).courier;
+      courierPatch.requester = (dto as any).requester;
+    }
+    {
+      const rest = { ...(dto as Record<string, unknown>) };
+      delete rest.courier_user_id;
+      delete rest.courier;
+      dto = rest as Partial<ExternalIntegration>;
+    }
     if (
       (dto as Record<string, unknown>).status_sync_config !== undefined &&
       (dto as Record<string, unknown>).status_sync_config !== null
@@ -6931,6 +7103,47 @@ export class IntegrationServiceService {
     }
 
     Object.assign(row, dto);
+    if ((dto as Record<string, unknown>).dispatch_config !== undefined) {
+      row.dispatch_config =
+        (dto as Record<string, unknown>).dispatch_config === null
+          ? null
+          : this.normalizeDispatchConfigOrFail(
+              (dto as Record<string, unknown>).dispatch_config,
+              beforeDispatchConfig,
+            );
+    }
+    const updatedTemplate = dispatchTemplateOf(row.dispatch_config);
+    let generatedSecret: string | null = null;
+    if (updatedTemplate !== 'custom') {
+      if (row.role && row.role !== 'carrier' && (dto as any).role !== undefined) {
+        this.badRequest(
+          `"${updatedTemplate}" shabloni faqat yetkazuvchi (role=carrier) uchun`,
+        );
+      }
+      // Shablonga o'tkazilganda bo'sh joylar shablondan to'ldiriladi
+      // (operator yozgan qiymat USTIGA yozilmaydi).
+      const defaults = defaultWebhookSettings(updatedTemplate);
+      row.webhook_signature_header ??= defaults?.webhook_signature_header ?? null;
+      row.webhook_id_header ??= defaults?.webhook_id_header ?? null;
+      row.webhook_algorithm ??= defaults?.webhook_algorithm ?? null;
+      row.webhook_payload_paths ??= defaults?.webhook_payload_paths ?? null;
+      if (
+        !row.inbound_status_mapping ||
+        !Object.keys(row.inbound_status_mapping).length
+      ) {
+        row.inbound_status_mapping = defaultInboundStatusMapping(updatedTemplate);
+      }
+      if (
+        !before_webhook_secret &&
+        (dto as { webhook_secret?: unknown }).webhook_secret === undefined
+      ) {
+        generatedSecret = generateWebhookSecret();
+        (dto as { webhook_secret?: string }).webhook_secret = generatedSecret;
+      }
+    }
+    if (row.dispatch_config?.sandbox_api_url) {
+      await this.assertOutboundUrlSafe(row.dispatch_config.sandbox_api_url);
+    }
 
     /**
      * Rol/kategoriya/rejim — `Object.assign`dan KEYIN normallashtiriladi.
@@ -7081,7 +7294,62 @@ export class IntegrationServiceService {
     this.assertInboundOrderConfig(dto as Record<string, unknown>);
     // Yakuniy holat bo'yicha — `Object.assign` dan KEYIN.
     this.assertInboundOrderPrereqs(row);
-    const saved = await this.integrationRepo.save(row);
+
+    // Kuryer: `null` — uzish; id — mavjud HQ kuryeri; `courier` — yangisi.
+    let courierLink: {
+      courier_user_id: string;
+      name: string | null;
+      created: boolean;
+    } | null = null;
+    if (Object.keys(courierPatch).length) {
+      if (courierPatch.courier_user_id === null && courierPatch.courier == null) {
+        row.courier_user_id = null;
+      } else {
+        if (row.role && row.role !== 'carrier') {
+          this.badRequest(
+            "Kuryer faqat yetkazuvchi (role=carrier) ulanishga bog'lanadi",
+          );
+        }
+        if (
+          courierPatch.courier == null &&
+          idText(courierPatch.courier_user_id) === idText(beforeCourierId)
+        ) {
+          // O'zgarmagan — qayta tekshirilmaydi.
+        } else {
+          courierLink = await this.resolveCourierLink(
+            courierPatch,
+            row.name,
+            String(row.id),
+          );
+          if (courierLink) row.courier_user_id = courierLink.courier_user_id;
+        }
+      }
+    }
+
+    let saved: ExternalIntegration;
+    try {
+      saved = await this.integrationRepo.save(row);
+    } catch (error) {
+      if (courierLink?.created) {
+        await this.carrierAccounts
+          ?.compensateLinkedCourier(
+            courierLink.courier_user_id,
+            row.name,
+            (courierPatch.requester ?? null) as {
+              id?: string;
+              roles?: string[];
+            } | null,
+          )
+          .catch(() => undefined);
+      }
+      if (this.isUniqueViolation(error)) {
+        this.conflict(
+          "Saqlanmadi: slug yoki kuryer allaqachon boshqa ulanishda — qayta urinib ko'ring",
+        );
+      }
+      throw error;
+    }
+    this.invalidateLinkedCarrierCache();
     const [enriched] = await this.attachMarkets([saved as any]);
 
     await this.activityLog.logChange({
@@ -7095,7 +7363,17 @@ export class IntegrationServiceService {
     });
 
     return successRes(
-      this.sanitizeIntegrationRow(enriched),
+      {
+        ...this.sanitizeIntegrationRow(enriched),
+        ...(courierLink
+          ? {
+              courier_name: courierLink.name,
+              courier_created: courierLink.created,
+            }
+          : {}),
+        // Shablonga o'tkazilganda yaratilgan sekret — faqat shu javobda.
+        ...(generatedSecret ? { webhook_secret: generatedSecret } : {}),
+      },
       200,
       'integration updated',
     );
@@ -7121,6 +7399,7 @@ export class IntegrationServiceService {
     row.status = 'inactive';
     const saved = await this.integrationRepo.save(row);
     this.clearTokenCache(saved.id);
+    this.invalidateLinkedCarrierCache();
 
     await this.activityLog.log({
       entity_type: 'ExternalIntegration',
@@ -8291,6 +8570,27 @@ export class IntegrationServiceService {
   private statusQueryConfig(
     integration: ExternalIntegration,
   ): StatusQueryConfig | null {
+    /**
+     * Shablonli ulanish (LDG `GET /orders/{id}` → `data.status.code`; Elchi
+     * standarti `GET /shipments/{external_ref}` → `status`) — so'rov kodda,
+     * operator `status_query` yozmaydi. Kalit sarlavhada (`use_auth: false`).
+     */
+    const template = dispatchTemplateOf(integration.dispatch_config);
+    if (template !== 'custom') {
+      const q = templateStatusQuery(template, integration.dispatch_config ?? {}, {
+        api_key: this.decryptCredential(integration.api_key),
+      });
+      return q
+        ? {
+            endpoint: q.endpoint,
+            method: q.method,
+            use_auth: false,
+            headers: q.headers,
+            status_path: q.status_path,
+            base_url: q.base_url,
+          }
+        : null;
+    }
     const cfg = this.toSyncConfig(integration).status_query;
     return cfg?.endpoint?.trim() && cfg?.status_path?.trim() ? cfg : null;
   }
@@ -8488,6 +8788,7 @@ export class IntegrationServiceService {
             ? this.interpolate(cfg.body_template, ctx)
             : undefined,
           timeout_ms: cfg.timeout_ms,
+          base_url: cfg.base_url ?? null,
         })) as { data?: { raw?: unknown } };
         // FAQAT holat o'qiladi — javobdagi summalar daftarga tegmaydi.
         const providerStatus = this.stringifyPath(
@@ -9217,20 +9518,36 @@ export class IntegrationServiceService {
     const signature = headers[signatureHeader] ?? '';
     const algorithm = (integration.webhook_algorithm ??
       'sha256') as HmacAlgorithm;
+    // ⚠️ Eski sekret FAQAT rotatsiya oynasi OCHIQ bo'lsa sinaladi (Q82QPgih).
+    // Oyna yopiq (yoki vaqt yo'q) bo'lsa `null` uzatiladi — sizib chiqqan
+    // eski sekret endi abadiy amal qilmaydi.
+    const previousSecret = this.isWebhookPreviousSecretWithinWindow(integration)
+      ? this.decryptCredential(integration.webhook_secret_previous)
+      : null;
 
-    const verification = verifyHmacSignature({
-      rawBody,
-      signature,
-      secret,
-      // ⚠️ Eski sekret FAQAT rotatsiya oynasi OCHIQ bo'lsa sinaladi (Q82QPgih).
-      // Oyna yopiq (yoki vaqt yo'q) bo'lsa `null` uzatiladi — sizib chiqqan
-      // eski sekret endi abadiy amal qilmaydi.
-      previousSecret: this.isWebhookPreviousSecretWithinWindow(integration)
-        ? this.decryptCredential(integration.webhook_secret_previous)
-        : null,
-      stripPrefix: integration.webhook_signature_prefix ?? undefined,
-      algorithm,
-    });
+    /**
+     * 2-xil SHABLON imzosi (2026-12-03): LDG `X-FCargo-Signature`
+     * (`t.d.body`), Elchi standarti `X-Elchi-Timestamp` + `X-Elchi-Signature`
+     * (`timestamp.body`) — ikkalasida vaqt ±300 s (eski xabarni qayta
+     * yuborish rad etiladi). `custom` — avvalgi umumiy HMAC(body).
+     */
+    const template = dispatchTemplateOf(integration.dispatch_config);
+    const verification =
+      template !== 'custom'
+        ? verifyTemplateSignature(template, {
+            rawBody,
+            headers,
+            secret,
+            previousSecret,
+          })
+        : verifyHmacSignature({
+            rawBody,
+            signature,
+            secret,
+            previousSecret,
+            stripPrefix: integration.webhook_signature_prefix ?? undefined,
+            algorithm,
+          });
 
     /**
      * ⚠️ SARLAVHA QIYMATI KESILADI (adversarial topilma).
@@ -9241,8 +9558,12 @@ export class IntegrationServiceService {
      * qaytaradi va oqim davom etardi: ya'ni audit yozuvi ham, replay
      * himoyasi ham JIMGINA o'chib qolardi.
      */
-    const deliveryId = integration.webhook_id_header
-      ? this.clampHeader(headers[integration.webhook_id_header.toLowerCase()])
+    const deliveryIdHeader =
+      integration.webhook_id_header ??
+      defaultWebhookSettings(template)?.webhook_id_header ??
+      null;
+    const deliveryId = deliveryIdHeader
+      ? this.clampHeader(headers[deliveryIdHeader.toLowerCase()])
       : null;
     const parsed = this.tryParseJson(rawBody.toString('utf8'));
     const eventType = this.clampHeader(
@@ -9265,6 +9586,11 @@ export class IntegrationServiceService {
       this.logger.warn(
         `webhook signature rejected for ${integration.slug}: ${verification.reason}`,
       );
+      // Admin Telegram — ulanish bo'yicha soatiga bitta; javobni kutdirmaydi.
+      void this.alertRejectedSignature(
+        integration,
+        String(verification.reason ?? 'invalid'),
+      ).catch(() => undefined);
       return { ok: false, code: 401, reason: 'invalid_signature' };
     }
 
@@ -10229,11 +10555,16 @@ export class IntegrationServiceService {
       | 'no_shipment'
       | 'unmapped'
       | 'unchanged'
-      | 'updated';
+      | 'updated'
+      | 'test_event';
     internal_status?: string;
     action?: string;
     order_id?: string;
   }> {
+    const template = dispatchTemplateOf(integration.dispatch_config);
+    if (template !== 'custom') {
+      return this.applyTemplateWebhookToShipment(integration, template, parsed);
+    }
     const paths = integration.webhook_payload_paths;
     if (!paths || !parsed) return { outcome: 'no_paths' };
 
@@ -10266,6 +10597,87 @@ export class IntegrationServiceService {
       shipment,
       providerStatus,
       trackingNumber,
+    );
+  }
+
+  /**
+   * Shablonli ulanish webhooki: maydonlar kodda o'qiladi (LDG — chuqur
+   * qidiruv, BeePost `extractPackageRef`). Posilka kompaniya raqami / kuzatuv
+   * kodi bo'yicha, topilmasa BIZNING buyurtma id'si (`external_order_id` /
+   * `order_id`) bo'yicha topiladi va raqamlari to'ldiriladi — «allaqachon
+   * bor» bo'lib qolgan posilka ham shu yerda bog'lanadi.
+   */
+  private async applyTemplateWebhookToShipment(
+    integration: ExternalIntegration,
+    template: ReturnType<typeof dispatchTemplateOf>,
+    parsed: Record<string, unknown> | null,
+  ): Promise<{
+    outcome:
+      | 'no_status'
+      | 'no_shipment'
+      | 'unmapped'
+      | 'unchanged'
+      | 'updated'
+      | 'test_event';
+    internal_status?: string;
+    action?: string;
+    order_id?: string;
+  }> {
+    const ref = extractTemplateWebhookRef(template, parsed);
+    if (ref.test) return { outcome: 'test_event' };
+    if (!ref.status) return { outcome: 'no_status' };
+    let shipment = await this.findShipmentByRef({
+      external_ref: ref.external_ref,
+      tracking_number: ref.tracking_number,
+      integration_id: String(integration.id),
+    });
+    if (!shipment && idText(ref.order_id)) {
+      shipment = await this.shipmentRepo.findOne({
+        where: {
+          order_id: idText(ref.order_id)!,
+          integration_id: String(integration.id),
+          isDeleted: false,
+        },
+      });
+    }
+    if (!shipment) {
+      this.logger.warn(
+        `webhook for ${integration.slug}: no shipment for ref=${ref.external_ref} tracking=${ref.tracking_number} order=${ref.order_id}`,
+      );
+      return { outcome: 'no_shipment' };
+    }
+    const patch: Pick<
+      Partial<ProviderShipment>,
+      | 'external_ref'
+      | 'tracking_number'
+      | 'dispatch_state'
+      | 'next_attempt_at'
+      | 'last_error'
+    > = {};
+    if (!shipment.external_ref && ref.external_ref) {
+      patch.external_ref = ref.external_ref;
+    }
+    if (!shipment.tracking_number && ref.tracking_number) {
+      patch.tracking_number = ref.tracking_number;
+    }
+    if (Object.keys(patch).length) {
+      if (
+        shipment.dispatch_state === 'queued' ||
+        shipment.dispatch_state === 'failed'
+      ) {
+        // Kompaniyada BOR ekan — qayta yuborilmaydi.
+        patch.dispatch_state = 'sent';
+        patch.next_attempt_at = null;
+        patch.last_error = null;
+      }
+      await this.shipmentRepo.update({ id: shipment.id }, patch);
+      Object.assign(shipment, patch);
+    }
+    return this.applyProviderStatusToShipment(
+      integration,
+      shipment,
+      ref.status,
+      ref.tracking_number,
     );
   }
 
@@ -10303,6 +10715,32 @@ export class IntegrationServiceService {
       return { outcome: 'unmapped', order_id: shipment.order_id };
     }
 
+    /**
+     * ⚠️ ORQAGA QAYTMAYDI (shablonli ulanish, BeePost `LDG_FINAL_ORDER_STATUSES`):
+     * kechikkan / tartibsiz oraliq status (masalan DELIVERED dan keyin
+     * IN_TRANSIT) yakunlangan posilkani «tiriltirmaydi» — faqat kompaniya
+     * statusi yoziladi. Yakuniy amal (sell/cancel) baribir o'tadi: uning
+     * order-service tomoni idempotent va sotilganni bekor qilmaydi.
+     */
+    if (
+      dispatchTemplateOf(integration.dispatch_config) !== 'custom' &&
+      SHIPMENT_TERMINAL_INTERNAL_STATUSES.has(
+        String(shipment.internal_status ?? ''),
+      ) &&
+      !PROVIDER_ORDER_ACTIONS.has(String(mapped.action ?? ''))
+    ) {
+      await this.upsertShipment({
+        order_id: shipment.order_id,
+        integration_id: String(integration.id),
+        provider_status: providerStatus,
+      });
+      return {
+        outcome: 'unchanged',
+        internal_status: shipment.internal_status ?? undefined,
+        order_id: shipment.order_id,
+      };
+    }
+
     // Idempotent: if the internal status is unchanged, just refresh the raw
     // provider status and stop — no churn, no duplicate order-driving.
     if (shipment.internal_status === mapped.status) {
@@ -10338,23 +10776,61 @@ export class IntegrationServiceService {
       metadata: { provider: integration.slug, action: mapped.action ?? null },
     });
 
+    /**
+     * 2-xil: kompaniya posilkani qabul qildi (`receive`) — bog'langan kuryer
+     * nomidan skan-qabul (`on the road` → `waiting`), Carrier API `scan` bilan
+     * bir xil. Pul yo'q, best-effort.
+     */
+    if (mapped.action === 'receive') {
+      await this.actAsLinkedCourier(integration, 'receive', shipment.order_id);
+    }
+
+    /**
+     * Kompaniya yakuniy holat aytdi — navbatdagi bekor so'rovi endi ortiqcha
+     * (sotildi — bekor o'tmaydi; bekor/qaytdi — allaqachon bekor).
+     */
+    if (
+      shipment.dispatch_state === 'cancel_pending' &&
+      PROVIDER_ORDER_ACTIONS.has(String(mapped.action ?? ''))
+    ) {
+      await this.shipmentRepo.update(
+        { id: shipment.id },
+        {
+          dispatch_state: mapped.action === 'sell' ? 'sent' : 'cancelled',
+          next_attempt_at: null,
+        },
+      );
+    }
+
+    // `return_to_sender` (2-xil, «qaytdi»): buyurtma tomonida — bekor.
+    const orderAction =
+      mapped.action === 'return_to_sender' ? 'cancel' : mapped.action;
+
     // Terminal action (sell/cancel/return) → drive the order's status. The
     // order side is status-only (no cashbox) and idempotent, so a best-effort
     // call is safe: if it fails, the shipment status is already recorded and a
     // later webhook / reconcile re-drives it. Never let it fail the webhook.
-    if (mapped.action && ['sell', 'cancel', 'return'].includes(mapped.action)) {
+    if (orderAction && ['sell', 'cancel', 'return'].includes(orderAction)) {
       let markResult: {
-        data?: { total_price?: number; cod_collected?: number };
+        data?: {
+          total_price?: number;
+          cod_collected?: number;
+          where_deliver?: string;
+        };
       } | null = null;
       try {
         markResult = await this.rmqRequest<{
-          data?: { total_price?: number; cod_collected?: number };
+          data?: {
+            total_price?: number;
+            cod_collected?: number;
+            where_deliver?: string;
+          };
         }>(
           this.orderClient,
           { cmd: 'order.provider.mark' },
           {
             order_id: shipment.order_id,
-            action: mapped.action,
+            action: orderAction,
             provider_slug: integration.slug,
             external_ref: shipment.external_ref,
           },
@@ -10369,7 +10845,7 @@ export class IntegrationServiceService {
       // collected is owed back to Elchi); a 'cancel'/'return' voids any pending
       // receivable. Best-effort — never fail the webhook over it.
       try {
-        if (mapped.action === 'sell') {
+        if (orderAction === 'sell') {
           /**
            * ⚠️ NOL SUMMALI QARZ YOZILMAYDI.
            *
@@ -10432,12 +10908,20 @@ export class IntegrationServiceService {
               metadata: { provider: integration.slug },
             });
           } else {
+            // 2-xil: kompaniya haqi (bog'langan kuryer tarifi). Kuryersiz — 0.
+            const fee = await this.resolveCarrierFee(
+              integration,
+              String(shipment.order_id),
+              markData?.where_deliver,
+            );
             await this.recordProviderReceivable({
               integration_id: String(integration.id),
               order_id: shipment.order_id,
               provider_slug: integration.slug,
               external_ref: shipment.external_ref,
               amount: codAmount,
+              fee: fee.fee,
+              fee_source: fee.source,
             });
           }
         } else {
@@ -10451,6 +10935,19 @@ export class IntegrationServiceService {
           `provider receivable update failed for order ${shipment.order_id}: ${(err as Error).message}`,
         );
       }
+    }
+
+    /**
+     * 2-xil «qaytdi»: posilka bizga qaytmoqda — kuryer nomidan qaytarish
+     * pochtasi (Carrier API `returns` kabi) → `cancelled (sent)`; HQ uni
+     * odatdagidek qabul qiladi. CLOSED faqat skanerdan.
+     */
+    if (mapped.action === 'return_to_sender') {
+      await this.actAsLinkedCourier(
+        integration,
+        'return_post',
+        shipment.order_id,
+      );
     }
 
     return {
@@ -12923,6 +13420,20 @@ export class IntegrationServiceService {
     );
   }
 
+  /** `dispatch_config` → tekshirilgan sozlama; xato — 400. `undefined`/`null` → `null`. */
+  private normalizeDispatchConfigOrFail(
+    raw: unknown,
+    current: ExternalIntegration['dispatch_config'],
+  ): ExternalIntegration['dispatch_config'] {
+    if (raw === undefined || raw === null) return null;
+    try {
+      return normalizeDispatchConfig(raw, current);
+    } catch (error) {
+      if (error instanceof DispatchConfigError) this.badRequest(error.message);
+      throw error;
+    }
+  }
+
   /** Kompaniya status yuboradigan to'liq manzil (`PUBLIC_API_BASE_URL` bo'lsa). */
   private inboundWebhookUrl(slug: string): string | null {
     const base = String(process.env.PUBLIC_API_BASE_URL ?? '').trim();
@@ -13066,10 +13577,23 @@ export class IntegrationServiceService {
     provider_slug?: string | null;
     external_ref?: string | null;
     amount: number;
+    /**
+     * 2-xil: kompaniya haqi (shu posilka uchun). Berilmasa 0 — eski ma'no.
+     * COD dan oshmaydi: kompaniya o'z haqini yig'ilgan naqddan ushlaydi.
+     */
+    fee?: number | null;
+    fee_source?: string | null;
   }): Promise<ProviderReceivable | null> {
     const amount = Number(input.amount ?? 0);
     if (!input.integration_id || !input.order_id || !(amount > 0)) {
       return null;
+    }
+    const rawFee = Number(input.fee ?? 0);
+    const fee = Number.isFinite(rawFee) && rawFee > 0 ? Math.min(rawFee, amount) : 0;
+    if (Number.isFinite(rawFee) && rawFee > amount) {
+      this.logger.warn(
+        `provider fee ${rawFee} > COD ${amount} (order ${input.order_id}) — qarzda COD gacha kesildi, farq qo'lda hisoblanadi`,
+      );
     }
 
     const existing = await this.receivableRepo.findOne({
@@ -13089,6 +13613,10 @@ export class IntegrationServiceService {
       }
       existing.status = ReceivableStatus.PENDING;
       existing.amount = amount.toFixed(2);
+      if (input.fee !== undefined) {
+        existing.fee = fee.toFixed(2);
+        existing.fee_source = input.fee_source ?? null;
+      }
       existing.provider_slug = input.provider_slug ?? existing.provider_slug;
       existing.external_ref = input.external_ref ?? existing.external_ref;
       existing.remittance_id = null;
@@ -13101,6 +13629,8 @@ export class IntegrationServiceService {
         provider_slug: input.provider_slug ?? null,
         external_ref: input.external_ref ?? null,
         amount: amount.toFixed(2),
+        fee: fee.toFixed(2),
+        fee_source: input.fee_source ?? null,
         status: ReceivableStatus.PENDING,
       });
       saved = await this.receivableRepo.save(created);
@@ -13110,11 +13640,17 @@ export class IntegrationServiceService {
       entity_type: 'ProviderReceivable',
       entity_id: String(saved.id ?? input.order_id),
       action: ActivityAction.PAYMENT,
-      new_value: { amount: saved.amount, status: saved.status },
+      new_value: {
+        amount: saved.amount,
+        fee: saved.fee ?? '0.00',
+        status: saved.status,
+      },
       metadata: {
         integration_id: String(input.integration_id),
         order_id: String(input.order_id),
         amount,
+        fee,
+        fee_source: input.fee_source ?? null,
       },
     });
 
@@ -13172,12 +13708,19 @@ export class IntegrationServiceService {
       where.status = query.status as ReceivableStatus;
     }
 
-    const [items, total] = await this.receivableRepo.findAndCount({
+    const [rows, total] = await this.receivableRepo.findAndCount({
       where,
       order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
     });
+    // 2-xil: «bizga berishi kerak» = COD − kompaniya haqi (eski qatorlarda haq 0).
+    const items = rows.map((row) => ({
+      ...row,
+      net_amount: IntegrationServiceService.fromTiyin(
+        IntegrationServiceService.receivableNetTiyin(row),
+      ),
+    }));
 
     return successRes(
       {
@@ -13409,15 +13952,21 @@ export class IntegrationServiceService {
     const raw = await this.receivableRepo
       .createQueryBuilder('r')
       .select('COALESCE(SUM(r.amount), 0)', 'sum')
+      .addSelect('COALESCE(SUM(r.fee), 0)', 'fee')
       .addSelect('COUNT(r.id)', 'count')
       .where('r.is_deleted = false')
       .andWhere('r.status = :status', { status: ReceivableStatus.PENDING })
-      .getRawOne<{ sum: string; count: string }>();
+      .getRawOne<{ sum: string; fee?: string; count: string }>();
 
+    // `outstanding_amount` — avvalgidek YALPI (finance balans formulasi uni
+    // daftardagi `provider_held` bilan solishtiradi). Kompaniya haqi alohida.
+    const feeAmount = Number(raw?.fee ?? 0);
     return successRes(
       {
         outstanding_amount: Number(raw?.sum ?? 0),
         outstanding_count: Number(raw?.count ?? 0),
+        fee_amount: feeAmount,
+        net_outstanding_amount: Number(raw?.sum ?? 0) - feeAmount,
       },
       200,
       'Provider outstanding total',
@@ -13431,11 +13980,12 @@ export class IntegrationServiceService {
     const raw = await this.receivableRepo
       .createQueryBuilder('r')
       .select('COALESCE(SUM(r.amount), 0)', 'sum')
+      .addSelect('COALESCE(SUM(r.fee), 0)', 'fee')
       .addSelect('COUNT(r.id)', 'count')
       .where('r.integration_id = :id', { id: String(integration_id) })
       .andWhere('r.is_deleted = false')
       .andWhere('r.status = :status', { status: ReceivableStatus.PENDING })
-      .getRawOne<{ sum: string; count: string }>();
+      .getRawOne<{ sum: string; fee?: string; count: string }>();
 
     /**
      * utIffRFx 4-band — hamkor avansi (avvalgi to'lovlarning qarzga
@@ -13443,7 +13993,16 @@ export class IntegrationServiceService {
      * `payable_amount = max(0, outstanding − advance)`. Shu summa kelsa
      * barcha PENDING qatorlar yopiladi; undan ortig'i yangi avans bo'ladi.
      */
-    const outstandingTiyin = IntegrationServiceService.toTiyin(raw?.sum ?? 0);
+    /**
+     * 2-xil (migratsiya 268) — KOMPANIYA HAQI. `outstanding_amount` avvalgidek
+     * kompaniya mijozlardan yig'gan naqd (COD, yalpi); `fee_amount` — shu
+     * posilkalar uchun ularning haqi; «ular bizga qarzdor» =
+     * `net_outstanding_amount = outstanding − fee`. To'lanishi kerak summa
+     * endi NETTO dan hisoblanadi. Eski qatorlarda haq 0 — natija o'zgarmaydi.
+     */
+    const grossTiyin = IntegrationServiceService.toTiyin(raw?.sum ?? 0);
+    const feeTiyin = IntegrationServiceService.toTiyin(raw?.fee ?? 0);
+    const outstandingTiyin = grossTiyin - feeTiyin;
     const advanceTiyin = Math.max(
       0,
       await this.computeRemittanceAdvance(
@@ -13457,6 +14016,9 @@ export class IntegrationServiceService {
         integration_id: String(integration_id),
         outstanding_amount: Number(raw?.sum ?? 0),
         outstanding_count: Number(raw?.count ?? 0),
+        fee_amount: IntegrationServiceService.fromTiyin(feeTiyin),
+        net_outstanding_amount:
+          IntegrationServiceService.fromTiyin(outstandingTiyin),
         advance_balance: IntegrationServiceService.fromTiyin(advanceTiyin),
         payable_amount: IntegrationServiceService.fromTiyin(
           Math.max(0, outstandingTiyin - advanceTiyin),
@@ -13571,7 +14133,9 @@ export class IntegrationServiceService {
         const now = new Date();
 
         for (const row of pending) {
-          const rowTiyin = IntegrationServiceService.toTiyin(row.amount);
+          // 2-xil: qator NETTO (COD − kompaniya haqi) bilan yopiladi — kompaniya
+          // haqini o'zida qoldirib topshiradi. Eski qatorlarda haq 0.
+          const rowTiyin = IntegrationServiceService.receivableNetTiyin(row);
           // When settling by explicit ids, settle each in full. Otherwise stop
           // once the remitted amount (+ avans) is exhausted (FIFO, full rows
           // only).
@@ -13799,6 +14363,18 @@ export class IntegrationServiceService {
       };
     }
     return {};
+  }
+
+  /** Qarz qatori NETTO (tiyinda): `amount − fee`, manfiy emas. */
+  private static receivableNetTiyin(row: {
+    amount?: unknown;
+    fee?: unknown;
+  }): number {
+    return Math.max(
+      0,
+      IntegrationServiceService.toTiyin(row.amount) -
+        IntegrationServiceService.toTiyin(row.fee ?? 0),
+    );
   }
 
   /** utIffRFx 4-band — pul tiyinda (butun son), suzuvchi nuqta xatosiz. */
