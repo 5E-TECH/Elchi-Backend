@@ -334,6 +334,18 @@ export const gatewayValidationSchema = Joi.object({
     .description(
       "AI buyurtma kill switch. false — ai-parse 'disabled' qaytaradi, ai-confirm ishlayveradi.",
     ),
+  /**
+   * AI hamyon (ega 2026-12-06): `true` — market/market operatori uchun
+   * ai-parse darvozasi (rejim, balans, kunlik limit) va ai-confirm'da har
+   * yaratilgan buyurtmadan yechish. `false` (sukut) — avvalgidek, hech
+   * narsa tekshirilmaydi va yechilmaydi ("qorong'i" reliz; BE+bot+FE
+   * chiqqach koordinator yoqadi). Faqat api-gateway o'qiydi.
+   */
+  AI_BILLING_ENABLED: Joi.boolean()
+    .truthy('true', '1', 'yes')
+    .falsy('false', '0', 'no')
+    .empty('')
+    .default(false),
   // `ai-parse` uchun FOYDALANUVCHI (JWT sub) bo'yicha limit: TTL oynasida nechta
   // so'rov. Bu global per-IP THROTTLE_* ni o'zgartirmaydi — alohida 'ai-user'
   // throttler (UserThrottlerGuard) ishlatadi.
@@ -1157,6 +1169,17 @@ export const aiValidationSchema = Joi.object({
    * narx `ai_order_draft_item.applied_price_uzs` ga muzlatiladi.
    */
   AI_PRICE_PER_ORDER: Joi.number().min(0).empty('').optional(),
+  /**
+   * AI hamyon (ega 2026-12-06) sukutlari — market yozuvida o'z qiymati
+   * bo'lmasa shular:
+   *  - kassa rejimi: market qarzi shundan oshsa AI to'xtaydi (so'm);
+   *  - kunlik tahlil limiti = BASE + PER_ORDER × bugun yaratilgan;
+   *  - kam balans ogohlantirishi: shuncha buyurtma narxidan kam qolganda.
+   */
+  AI_WALLET_DEBT_LIMIT_UZS: Joi.number().min(0).empty('').default(500_000),
+  AI_PARSE_DAILY_BASE: Joi.number().integer().min(0).empty('').default(30),
+  AI_PARSE_DAILY_PER_ORDER: Joi.number().integer().min(0).empty('').default(3),
+  AI_LOW_BALANCE_ORDERS: Joi.number().integer().min(1).empty('').default(10),
   // NFiXfmq6 marja paneli alertlari (hardcode emas): kesh hit-rate shu
   // ulushdan pastga tushsa; bitta market kunlik xarajati o'zining boshqa
   // kunlardagi o'rtachasidan shu karradan oshsa; market marjasi shu
@@ -1239,6 +1262,9 @@ export const aiValidationSchema = Joi.object({
     .empty('')
     .default(4),
   RABBITMQ_FINANCE_QUEUE: Joi.string().empty('').default('finance_queue'),
+  // AI hamyon tiklovchisi: band qilingan pul buyurtmasi yaratilganmi
+  // (`order.ai_confirm.completed`, faqat o'qish).
+  RABBITMQ_ORDER_QUEUE: Joi.string().empty('').default('order_queue'),
   RABBITMQ_ANALYTICS_QUEUE: Joi.string().empty('').default('analytics_queue'),
   RABBITMQ_BRANCH_QUEUE: Joi.string().empty('').default('branch_queue'),
   // ai-service navbatining prefetch'i (faqat kanal QoS). Bir vaqtda nechta

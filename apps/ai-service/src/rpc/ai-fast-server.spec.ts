@@ -4,6 +4,7 @@ import { join } from 'path';
 import { PATTERN_METADATA } from '@nestjs/microservices/constants';
 import { AI_FAST_PATTERNS } from '@app/common';
 import { AiServiceController } from '../ai-service.controller';
+import { AiWalletController } from '../wallet/ai-wallet.controller';
 import { AiFastRmqServer } from './ai-fast-server';
 
 /**
@@ -33,13 +34,13 @@ describe('AiFastRmqServer (AI ack B1)', () => {
   });
 
   it('har tez naqshga ai-service controller’da handler bor (eski navbatda ham)', () => {
-    const proto = AiServiceController.prototype as unknown as Record<
-      string,
-      unknown
-    >;
-    const cmds = Object.getOwnPropertyNames(proto)
-      .flatMap((name) => {
-        const fn = proto[name];
+    // AI hamyon naqshlari alohida controller'da (AiWalletController).
+    const cmds = [AiServiceController, AiWalletController]
+      .flatMap((ctor) => {
+        const proto = ctor.prototype as unknown as Record<string, unknown>;
+        return Object.getOwnPropertyNames(proto).map((name) => proto[name]);
+      })
+      .flatMap((fn) => {
         if (typeof fn !== 'function') return [];
         const patterns = Reflect.getMetadata(PATTERN_METADATA, fn) as
           { cmd?: string }[] | undefined;

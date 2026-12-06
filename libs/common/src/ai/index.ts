@@ -7,6 +7,7 @@ export * from './order-extract.contract';
 export * from './product-disambiguate.contract';
 export * from './ai-status.contract';
 export * from './ai-draft.contract';
+export * from './ai-wallet.contract';
 export * from './district-pick.contract';
 export * from './balance-screenshot.contract';
 export * from './receipt-extract.contract';

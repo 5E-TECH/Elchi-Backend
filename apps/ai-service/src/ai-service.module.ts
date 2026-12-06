@@ -37,6 +37,9 @@ import { AiUsageService } from './usage/ai-usage.service';
 import { AdvisorModule } from './advisor/advisor.module';
 import { AiConfigModule } from './ai-config/ai-config.module';
 import { AiRuntimeProvider } from './ai-config/ai-runtime.provider';
+import { AiWalletController } from './wallet/ai-wallet.controller';
+import { AiWalletReconciler } from './wallet/ai-wallet.reconciler';
+import { AiWalletService } from './wallet/ai-wallet.service';
 
 /**
  * ai-service — Anthropic'ni chaqiradigan YAGONA jarayon (ANTHROPIC_API_KEY
@@ -73,6 +76,9 @@ import { AiRuntimeProvider } from './ai-config/ai-runtime.provider';
     RmqModule.register({ name: 'FINANCE' }),
     RmqModule.register({ name: 'ANALYTICS' }),
     RmqModule.register({ name: 'BRANCH' }),
+    // AI hamyon tiklovchisi: band qilingan yechimning buyurtmasi yaratilganmi
+    // (`order.ai_confirm.completed`, faqat o'qish).
+    RmqModule.register({ name: 'ORDER' }),
     // Xarajat jurnali (sink) va global kunlik shift (budget guard) portlari.
     ClaudeModule.forRoot({
       imports: [AiUsageModule, AiConfigModule],
@@ -87,7 +93,8 @@ import { AiRuntimeProvider } from './ai-config/ai-runtime.provider';
     // «AI kalit va modellar» — ai.config.* (ai_config_queue, DLX'siz).
     AiConfigModule,
   ],
-  controllers: [AiServiceController],
+  // AiWalletController — AI hamyon (ega 2026-12-06): darvoza, yechim, admin.
+  controllers: [AiServiceController, AiWalletController],
   providers: [
     OrderExtractService,
     ProductDisambiguateService,
@@ -108,6 +115,10 @@ import { AiRuntimeProvider } from './ai-config/ai-runtime.provider';
       useFactory: (config: ConfigService) => AiImageStore.fromConfig(config),
     },
     AiImageSweeper,
+    // AI hamyon (oldindan to'lov / kassadan) va natijasi noma'lum yechimlar
+    // tiklovchisi.
+    AiWalletService,
+    AiWalletReconciler,
   ],
 })
 export class AiServiceModule {}
