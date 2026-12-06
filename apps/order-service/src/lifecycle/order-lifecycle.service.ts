@@ -12882,7 +12882,7 @@ export class OrderLifecycleService {
   async receiveExternalOrders(dto: {
     integration_id: string;
     orders: any[];
-    options?: { strict?: boolean };
+    options?: { strict?: boolean; normalized?: boolean };
   }) {
     const strict = Boolean(dto?.options?.strict);
     const integration = await this.lookup.getIntegrationById(
@@ -12892,10 +12892,17 @@ export class OrderLifecycleService {
       this.badRequest('Integration is inactive');
     }
 
-    const fieldMapping = (integration?.field_mapping ?? {}) as Record<
-      string,
-      string
-    >;
+    /**
+     * `normalized` — CRM ulagichi (amoCRM / Bitrix24, 2026-12-06) bitimni
+     * O'ZI xaritalab, sukut kalitlarida (`full_name`, `phone`, `district`
+     * — Elchi tuman id'si, `total_price`, `items[{name, quantity}]`)
+     * yuboradi. Ulanishning `field_mapping` i (eski umumiy CRM / sayt
+     * yo'li uchun) bu yerda qo'llanmaydi — aks holda kalitlar ikki marta
+     * almashtirilib, maydonlar bo'sh o'qilardi.
+     */
+    const fieldMapping = (
+      dto?.options?.normalized ? {} : (integration?.field_mapping ?? {})
+    ) as Record<string, string>;
     const marketId = integration?.market_id
       ? String(integration.market_id)
       : '';

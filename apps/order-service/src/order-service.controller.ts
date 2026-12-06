@@ -1811,7 +1811,12 @@ export class OrderServiceController {
 
   @MessagePattern({ cmd: 'order.receive_external' })
   receiveExternalOrders(
-    @Payload() data: { integration_id: string; orders: any[] },
+    @Payload()
+    data: {
+      integration_id: string;
+      orders: any[];
+      options?: { strict?: boolean; normalized?: boolean };
+    },
     @Ctx() context: RmqContext,
   ) {
     // Tashqi sayt importi / CRM webhook — yangi buyurtma; qabul yopiq — 409
