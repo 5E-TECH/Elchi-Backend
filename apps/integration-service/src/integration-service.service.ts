@@ -7032,7 +7032,10 @@ export class IntegrationServiceService {
     // Kuryer — HAMMA tekshiruvdan KEYIN (oddiy xatoda kuryer yaratilmaydi),
     // ulanish yozilishidan OLDIN (yozuv yiqilsa yangi kuryer o'chiriladi).
     const courierLink = await this.resolveCourierLink(dto, entity.name, null);
-    if (courierLink) entity.courier_user_id = courierLink.courier_user_id;
+    if (courierLink) {
+      entity.courier_user_id = courierLink.courier_user_id;
+      entity.courier_linked_at = new Date();
+    }
 
     let saved: ExternalIntegration;
     try {
@@ -7575,6 +7578,7 @@ export class IntegrationServiceService {
         courierPatch.courier == null
       ) {
         row.courier_user_id = null;
+        row.courier_linked_at = null;
       } else {
         if (row.role && row.role !== 'carrier') {
           this.badRequest(
@@ -7592,7 +7596,10 @@ export class IntegrationServiceService {
             row.name,
             String(row.id),
           );
-          if (courierLink) row.courier_user_id = courierLink.courier_user_id;
+          if (courierLink) {
+            row.courier_user_id = courierLink.courier_user_id;
+            row.courier_linked_at = new Date();
+          }
         }
       }
     }
@@ -14756,7 +14763,8 @@ export class IntegrationServiceService {
    * kompaniyaga ketsin: har faol (`is_active`), avtomatik jo'natishi yoqiq
    * (`auto_dispatch`) va kuryeri bog'langan ulanish uchun — shu kuryerga
    * biriktirilgan, hali «yo'lda» (kompaniya qabul qilmagan), `lookbackHours`
-   * ichida biriktirilgan (va ulanish yaratilgandan keyin) buyurtmalardan
+   * ichida biriktirilgan (ulanish yaratilgandan va kuryer bog'langandan —
+   * `courier_linked_at` — keyin) buyurtmalardan
    * `provider_shipments` da UMUMAN qatori yo'qlari navbatga qo'yiladi
    * (`enqueueAutoDispatch`, sabab `sweep`). Qatori borlari (yuborilgan,
    * xato, o'tkazib yuborilgan, boshqa ulanishniki) TEGILMAYDI — ular hodisa
@@ -14785,13 +14793,24 @@ export class IntegrationServiceService {
       if (!autoDispatchEnabled(integration.dispatch_config)) continue;
       const courierId = idText(integration.courier_user_id);
       if (!courierId) continue;
+      // Kuryer bog'langan payt (migratsiya 271): mavjud HQ kuryeri keyinroq
+      // bog'lansa, uning qo'lida ilgaridan turgan posilkalar kompaniyaga
+      // ketmasin. Vaqt yo'q — tekshiruv o'tkazib yuboriladi (xavfsiz tomon).
+      const linkedAt = integration.courier_linked_at
+        ? new Date(integration.courier_linked_at).getTime()
+        : NaN;
+      if (!Number.isFinite(linkedAt)) continue;
       out.integrations += 1;
       const lookbackStart = Date.now() - lookbackHours * 60 * 60 * 1000;
       const createdAt = new Date(
         (integration as { createdAt?: Date | string }).createdAt ?? 0,
       ).getTime();
       const since = new Date(
-        Math.max(lookbackStart, Number.isFinite(createdAt) ? createdAt : 0),
+        Math.max(
+          lookbackStart,
+          Number.isFinite(createdAt) ? createdAt : 0,
+          linkedAt,
+        ),
       );
       const res = await this.rmqRequest<{ data?: { ids?: unknown } }>(
         this.orderClient,

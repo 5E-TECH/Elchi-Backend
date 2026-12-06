@@ -426,6 +426,13 @@ export class ExternalIntegration extends BaseEntity {
   @Column({ type: 'bigint', nullable: true })
   courier_user_id!: string | null;
 
+  /**
+   * Kuryer bog'langan (almashtirilgan) payt — migratsiya 271. Davriy navbat
+   * tekshiruvi faqat shundan keyingi biriktirishlarni yuboradi.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  courier_linked_at!: Date | null;
+
   /** Oxirgi «jo'natish yiqildi» admin ogohlantirishi (toshqinsiz, migratsiya 268). */
   @Column({ type: 'timestamptz', nullable: true })
   dispatch_alert_at!: Date | null;

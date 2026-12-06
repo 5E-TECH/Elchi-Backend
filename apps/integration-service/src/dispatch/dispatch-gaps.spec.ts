@@ -33,6 +33,7 @@ const LDG: Row = {
   api_url: 'https://api.fcargo.uz/api/client/v1',
   base_url: 'https://api.fcargo.uz/api/client/v1',
   createdAt: new Date('2026-12-01T00:00:00Z'),
+  courier_linked_at: new Date('2026-12-01T00:00:00Z'),
   dispatch_config: {
     template: 'ldg',
     tenant_domain: 'elchi',
@@ -392,6 +393,34 @@ describe('sweepCarrierDispatch — hodisa yo`qolsa navbatga', () => {
     );
   });
 
+  it('⭐ mavjud kuryer keyin bog`langan — undan oldingi biriktirishlar ko`rilmaydi', async () => {
+    const send = jest.fn(() => of({ data: { ids: [] } }));
+    const linked = {
+      ...LDG,
+      courier_linked_at: new Date(Date.now() - 600_000),
+    };
+    const s = svc({
+      orderClient: { send },
+      linkedCarrierIntegrations: links([linked]),
+    });
+    await s.sweepCarrierDispatch({ lookbackHours: 72 });
+    const [, payload] = send.mock.calls[0] as unknown as [Row, Row];
+    expect(new Date(payload.assigned_since).getTime()).toBe(
+      linked.courier_linked_at.getTime(),
+    );
+  });
+
+  it('bog`lash vaqti yo`q — tekshiruv o`tkazib yuboriladi (xavfsiz tomon)', async () => {
+    const send = jest.fn(() => of({ data: { ids: ['11'] } }));
+    const s = svc({
+      orderClient: { send },
+      linkedCarrierIntegrations: links([{ ...LDG, courier_linked_at: null }]),
+    });
+    const res = await s.sweepCarrierDispatch();
+    expect(res.integrations).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('avtomatik jo`natish o`chiq / ulanish o`chiq — tekshirilmaydi', async () => {
     const send = jest.fn(() => of({ data: { ids: ['11'] } }));
     const s = svc({
@@ -573,6 +602,45 @@ describe('updateIntegration — kalit almashtirilganda eskisi qolmaydi', () => {
     );
     // Shablon maydonlari buzilmadi.
     expect(out.inbound_status_mapping).toEqual(row.inbound_status_mapping);
+  });
+
+  it('⭐ kuryer bog`lansa / almashtirilsa — courier_linked_at yoziladi; uzilsa — null', async () => {
+    const base = { ...LDG, courier_linked_at: null, isDeleted: false };
+    const linked = updateSvc({ ...base });
+    linked.s.resolveCourierLink = jest.fn().mockResolvedValue({
+      courier_user_id: '777',
+      name: 'Kuryer',
+      created: false,
+    });
+    const before = Date.now();
+    await linked.s.updateIntegration('7', { courier_user_id: '777' });
+    const out = linked.saved.at(-1)!;
+    expect(out.courier_user_id).toBe('777');
+    expect(new Date(out.courier_linked_at).getTime()).toBeGreaterThanOrEqual(
+      before,
+    );
+
+    const unlinked = updateSvc({
+      ...base,
+      courier_linked_at: new Date('2026-12-01T00:00:00Z'),
+    });
+    await unlinked.s.updateIntegration('7', { courier_user_id: null });
+    const off = unlinked.saved.at(-1)!;
+    expect(off.courier_user_id).toBeNull();
+    expect(off.courier_linked_at).toBeNull();
+  });
+
+  it('ayni kuryer qayta yuborilsa — bog`lash vaqti o`zgarmaydi', async () => {
+    const at = new Date('2026-12-01T00:00:00Z');
+    const { s, saved } = updateSvc({
+      ...LDG,
+      courier_linked_at: at,
+      isDeleted: false,
+    });
+    s.resolveCourierLink = jest.fn();
+    await s.updateIntegration('7', { courier_user_id: '604' });
+    expect(s.resolveCourierLink).not.toHaveBeenCalled();
+    expect(saved.at(-1)!.courier_linked_at).toBe(at);
   });
 
   it('kalitsiz PATCH — saqlangan kalit o`zgarmaydi', async () => {
