@@ -9250,9 +9250,76 @@ export class IntegrationServiceService {
     const visible = [...groups.delivered, ...groups.failed, ...groups.queued];
     const integrationId = String(input.integration_id);
     const filter = toText(input.status).trim().toLowerCase();
-    const statuses = groups[filter] ?? visible;
     const page = Math.max(1, Number(input.page ?? 1) || 1);
     const limit = Math.min(100, Math.max(1, Number(input.limit ?? 20) || 20));
+    const count = (list: string[]) =>
+      this.syncQueueRepo.count({
+        where: {
+          integration_id: integrationId,
+          isDeleted: false,
+          status: In(list) as any,
+        },
+      });
+    /**
+     * «Yuborilmagan eski» (dizayn `site-sync` 5-filtri) — navbat qatori EMAS:
+     * navbatda umuman yozuvi yo'q yakuniy buyurtmalar (`listNeverSentSync`).
+     * Qatorlar shu ro'yxat shaklida (`id: null`, `status: 'never_sent'`),
+     * qo'shimcha `would_send` / `skip_reason`. Boshqa filtrlarda sanoq
+     * fail-soft: order-service javob bermasa `counts.never_sent = null`.
+     */
+    if (filter === 'never_sent') {
+      const list = (await this.listNeverSentSync({
+        integration_id: integrationId,
+        page,
+        limit,
+      })) as {
+        data: {
+          total: number;
+          items: Array<Record<string, any>>;
+          blocked_reason: string | null;
+        };
+      };
+      const [delivered, failed, queued] = await Promise.all([
+        count(groups.delivered),
+        count(groups.failed),
+        count(groups.queued),
+      ]);
+      const total = list.data.total;
+      return successRes({
+        items: list.data.items.map((row) => ({
+          id: null,
+          order_id: row.order_id,
+          external_order_id: row.external_order_id,
+          action: row.action,
+          new_status: row.status,
+          external_status: row.external_status,
+          status: 'never_sent',
+          attempts: 0,
+          max_attempts: 0,
+          last_error: null,
+          synced_at: null,
+          next_retry_at: null,
+          created_at: row.updated_at,
+          would_send: row.would_send,
+          skip_reason: row.skip_reason,
+        })),
+        counts: {
+          all: delivered + failed + queued,
+          delivered,
+          failed,
+          queued,
+          never_sent: total,
+        },
+        blocked_reason: list.data.blocked_reason,
+        meta: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        },
+      });
+    }
+    const statuses = groups[filter] ?? visible;
     const [items, total] = await this.syncQueueRepo.findAndCount({
       where: {
         integration_id: integrationId,
@@ -9263,18 +9330,11 @@ export class IntegrationServiceService {
       skip: (page - 1) * limit,
       take: limit,
     });
-    const count = (list: string[]) =>
-      this.syncQueueRepo.count({
-        where: {
-          integration_id: integrationId,
-          isDeleted: false,
-          status: In(list) as any,
-        },
-      });
-    const [delivered, failed, queued] = await Promise.all([
+    const [delivered, failed, queued, neverSent] = await Promise.all([
       count(groups.delivered),
       count(groups.failed),
       count(groups.queued),
+      this.countNeverSent(integrationId),
     ]);
     return successRes({
       items: items.map((row) => ({
@@ -9292,7 +9352,13 @@ export class IntegrationServiceService {
         next_retry_at: row.next_retry_at ?? null,
         created_at: (row as { createdAt?: Date }).createdAt ?? null,
       })),
-      counts: { all: delivered + failed + queued, delivered, failed, queued },
+      counts: {
+        all: delivered + failed + queued,
+        delivered,
+        failed,
+        queued,
+        never_sent: neverSent,
+      },
       meta: {
         page,
         limit,
@@ -9346,6 +9412,474 @@ export class IntegrationServiceService {
     return successRes({
       requeued: rows.length,
       skipped: ids.length - rows.length,
+    });
+  }
+
+  // ==================== Sayt: yuborilmagan eski buyurtmalar ====================
+
+  /** Bitta «Navbatga qo'shish» bosishida ko'pi bilan shuncha buyurtma. */
+  static readonly NEVER_SENT_ENQUEUE_MAX = 1000;
+
+  /**
+   * Shu ulanish navbatida (`sync_queue`) yozuvi BOR buyurtmalar — har qanday
+   * holatda (yetgan, yiqilgan, `superseded`, navbatda). «Yuborilmagan eski»
+   * = yakuniy holatdagi buyurtma, bu ro'yxatda YO'Q.
+   */
+  private async syncedOrderIds(integrationId: string): Promise<string[]> {
+    const rows = await this.syncQueueRepo
+      .createQueryBuilder('q')
+      .select('DISTINCT q.order_id', 'order_id')
+      .where('q.integration_id = :integrationId', { integrationId })
+      .andWhere('q.order_id IS NOT NULL')
+      .andWhere('q.isDeleted = false')
+      .getRawMany<{ order_id: unknown }>();
+    return (rows ?? [])
+      .map((row) => idText(row.order_id))
+      .filter((id): id is string => Boolean(id));
+  }
+
+  /**
+   * Butun ulanish bo'yicha nega yuborilmaydi (`null` — yuboriladi):
+   * `inactive` — ulanish o'chiq (navbat to'xtatilgan), `disabled` — status
+   * yuborish o'chiq, `no_endpoint` — status yo'li sozlanmagan.
+   */
+  private neverSentBlockedReason(
+    integration: ExternalIntegration,
+  ): 'inactive' | 'disabled' | 'no_endpoint' | null {
+    if (integration.is_active === false) return 'inactive';
+    const config = this.toSyncConfig(integration);
+    if (config.enabled === false) return 'disabled';
+    if (
+      !crmProviderOf(integration) &&
+      !toText(config.external_update?.endpoint).trim()
+    ) {
+      return 'no_endpoint';
+    }
+    return null;
+  }
+
+  /** Bitta hodisa nega yuborilmaydi (operator o'chirgan / CRM bosqichi yo'q). */
+  private neverSentActionSkip(
+    integration: ExternalIntegration,
+    action: string,
+  ): 'action_off' | 'no_stage' | null {
+    const config = this.toSyncConfig(integration);
+    const off = Array.isArray(config.skip_actions)
+      ? config.skip_actions.map((a) => toText(a).toLowerCase())
+      : [];
+    if (off.includes(action)) return 'action_off';
+    if (
+      crmProviderOf(integration) &&
+      !crmResultPlanned(integration.crm_config, action)
+    ) {
+      return 'no_stage';
+    }
+    return null;
+  }
+
+  private static readonly NEVER_SENT_BLOCKED_MESSAGES: Record<
+    'inactive' | 'disabled' | 'no_endpoint',
+    string
+  > = {
+    inactive:
+      "Ulanish o'chiq (to'xtatilgan) — navbatga qo'yilgan status yuborilmaydi. Avval ulanishni yoqing.",
+    disabled:
+      "Saytga status yuborish o'chiq — avval sayt sozlamalarida «Status yuborish»ni yoqing.",
+    no_endpoint:
+      "Saytning status yo'li (manzili) sozlanmagan — avval sayt sozlamalarida status yo'lini kiriting.",
+  };
+
+  private async findIntegrationOrFail(
+    id: unknown,
+  ): Promise<ExternalIntegration> {
+    const integrationId = idText(id);
+    const integration = integrationId
+      ? await this.integrationRepo.findOne({
+          where: { id: integrationId, isDeleted: false },
+        })
+      : null;
+    if (!integration) this.notFound('integration not found');
+    return integration;
+  }
+
+  /** `counts.never_sent` — fail-soft: ulanish yo'q / order-service javob bermasa `null`. */
+  private async countNeverSent(integrationId: string): Promise<number | null> {
+    try {
+      const integration = await this.integrationRepo.findOne({
+        where: { id: integrationId, isDeleted: false },
+      });
+      if (!integration?.slug) return null;
+      const res = await this.fetchNeverSent(integration, { page: 1, limit: 1 });
+      return res.total;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * «YUBORILMAGAN ESKI BUYURTMALAR» (dizayn `site-sync`, Beepost «Eski
+   * buyurtmalar»). Shu saytdan olingan, sotilgan yoki bekor qilingan, lekin
+   * navbatda bu ulanish uchun HECH QANDAY yozuvi yo'q buyurtmalar — odatda
+   * status yuborish keyinroq yoqilganda shunday bo'ladi.
+   *
+   * Har qatorda saytga nima ketishi (`action`, `external_status`) va
+   * ketadimi (`would_send`, aks holda `skip_reason`). Butun ulanish
+   * to'silgan bo'lsa — `blocked_reason` (navbatga qo'shish 409 beradi).
+   * order-service javob bermasa — 503.
+   */
+  async listNeverSentSync(input: {
+    integration_id: string;
+    page?: number | string;
+    limit?: number | string;
+  }) {
+    const integration = await this.findIntegrationOrFail(input.integration_id);
+    const page = Math.max(1, Math.trunc(Number(input.page ?? 1)) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Math.trunc(Number(input.limit ?? 20)) || 20),
+    );
+    const res = await this.fetchNeverSent(integration, { page, limit });
+    const blocked = this.neverSentBlockedReason(integration);
+    const items = res.items.map((row) => {
+      const skip = blocked ?? this.neverSentActionSkip(integration, row.action);
+      return {
+        order_id: row.order_id,
+        order_number: row.order_number,
+        external_order_id: row.external_id,
+        status: row.status,
+        action: row.action,
+        external_status: this.resolveExternalStatus(
+          integration,
+          row.action,
+          row.status,
+        ),
+        updated_at: row.updated_at,
+        would_send: !skip,
+        skip_reason: skip,
+      };
+    });
+    return successRes({
+      total: res.total,
+      items,
+      blocked_reason: blocked,
+      meta: {
+        page,
+        limit,
+        total: res.total,
+        totalPages: Math.max(1, Math.ceil(res.total / limit)),
+      },
+    });
+  }
+
+  private async fetchNeverSent(
+    integration: ExternalIntegration,
+    opts: { page?: number; limit?: number; all?: boolean; max?: number },
+  ): Promise<{
+    total: number;
+    items: Array<{
+      order_id: string;
+      order_number: string | null;
+      external_id: string;
+      status: string;
+      action: 'sold' | 'canceled';
+      updated_at: string | null;
+    }>;
+  }> {
+    const excludeIds = await this.syncedOrderIds(String(integration.id));
+    const res = await this.rmqRequest<{
+      data?: { total?: unknown; items?: unknown };
+    }>(
+      this.orderClient,
+      { cmd: 'order.external.unsynced_terminal' },
+      {
+        slug: integration.slug,
+        exclude_ids: excludeIds,
+        ...opts,
+      },
+      15_000,
+    );
+    if (!res?.data || !Array.isArray(res.data.items)) {
+      throw new RpcException(
+        errorRes(
+          "Buyurtmalar xizmati javob bermadi — keyinroq qayta urinib ko'ring",
+          503,
+        ),
+      );
+    }
+    const items = (res.data.items as Array<Record<string, unknown>>)
+      .map((row) => ({
+        order_id: idText(row.order_id) ?? '',
+        order_number: toText(row.order_number) || null,
+        external_id: toText(row.external_id).trim(),
+        status: toText(row.status),
+        action: (row.action === 'sold' ? 'sold' : 'canceled') as
+          | 'sold'
+          | 'canceled',
+        updated_at: toText(row.updated_at) || null,
+      }))
+      .filter((row) => row.order_id && row.external_id);
+    return { total: Number(res.data.total ?? 0) || 0, items };
+  }
+
+  /**
+   * «N TASINI NAVBATGA QO'SHISH». Yuborilmagan eski buyurtmalarni oddiy
+   * status hodisasi sifatida navbatga yozadi (jonli oqim bilan AYNI qator:
+   * `external_status` sayt lug'atidan, 4 urinish) — yuborishni navbat
+   * ishchisi qiladi (har 30 s partiya).
+   *
+   * Qoidalar:
+   *  - ulanish o'chiq / status yuborish o'chiq / status yo'li yo'q — 409
+   *    (`data.reason`), hech narsa yozilmaydi;
+   *  - operator o'chirgan hodisa (`skip_actions`) va CRM'da bosqichi
+   *    tanlanmagani yozilmaydi (`skipped`);
+   *  - bekor — buyurtmaga BITTA `canceled` (bekor bosqichlari alohida
+   *    yuborilmaydi), sotilgan / to'langan — bitta `sold` («To'landi»
+   *    hodisasi saytga ketmaydi);
+   *  - IDEMPOTENT: navbatda yozuvi bor buyurtma hech qachon qayta
+   *    qo'yilmaydi; ikki parallel bosish — ikkinchisi 409 (ulanish qulfi);
+   *  - bitta chaqiruvda ko'pi bilan `NEVER_SENT_ENQUEUE_MAX` (1000) ta,
+   *    qolgani `remaining` — qayta bosish keyingilarini qo'yadi.
+   */
+  async enqueueNeverSentSync(input: {
+    integration_id: string;
+    limit?: number | string;
+    requester?: { id?: string; roles?: string[] } | null;
+  }) {
+    const integration = await this.findIntegrationOrFail(input.integration_id);
+    const blocked = this.neverSentBlockedReason(integration);
+    if (blocked) {
+      throw new RpcException(
+        errorRes(
+          IntegrationServiceService.NEVER_SENT_BLOCKED_MESSAGES[blocked],
+          409,
+          { reason: blocked },
+        ),
+      );
+    }
+    const max = Math.min(
+      IntegrationServiceService.NEVER_SENT_ENQUEUE_MAX,
+      Math.max(
+        1,
+        Math.trunc(
+          Number(input.limit ?? IntegrationServiceService.NEVER_SENT_ENQUEUE_MAX),
+        ) || IntegrationServiceService.NEVER_SENT_ENQUEUE_MAX,
+      ),
+    );
+
+    // Ikki parallel bosish bitta buyurtmani ikki marta qo'ymasin — ulanish
+    // bo'yicha sessiya qulfi (bir ulanishda bir vaqtda bitta to'ldirish).
+    const queryRunner =
+      this.syncQueueRepo.manager.connection.createQueryRunner();
+    await queryRunner.connect();
+    let locked = false;
+    try {
+      const lockRows = await queryRunner.query(
+        'SELECT pg_try_advisory_lock(hashtext($1)::bigint) AS acquired',
+        [`never-sent:${String(integration.id)}`],
+      );
+      locked = Boolean(lockRows?.[0]?.acquired);
+      if (!locked) {
+        throw new RpcException(
+          errorRes(
+            "Shu sayt uchun eski buyurtmalar hozir navbatga qo'yilmoqda — biroz kutib qayta urinib ko'ring",
+            409,
+            { reason: 'busy' },
+          ),
+        );
+      }
+
+      const candidates = await this.fetchNeverSent(integration, {
+        all: true,
+        max,
+      });
+      const skipped = { action_off: 0, no_stage: 0, already_queued: 0 };
+      const eligible = candidates.items.filter((row) => {
+        const skip = this.neverSentActionSkip(integration, row.action);
+        if (skip) skipped[skip] += 1;
+        return !skip;
+      });
+
+      // Ro'yxat olingandan keyin jonli hodisa yozilgan bo'lishi mumkin —
+      // oxirgi tekshiruv (bitta so'rov).
+      const fresh = eligible.length
+        ? await this.syncQueueRepo.find({
+            where: {
+              integration_id: String(integration.id),
+              order_id: In(eligible.map((row) => row.order_id)),
+              isDeleted: false,
+            },
+            select: { id: true, order_id: true },
+          })
+        : [];
+      const taken = new Set(fresh.map((row) => idText(row.order_id)));
+      const toQueue = eligible.filter((row) => !taken.has(row.order_id));
+      skipped.already_queued = eligible.length - toQueue.length;
+
+      const rows = toQueue.map((row) => {
+        const externalStatus = this.resolveExternalStatus(
+          integration,
+          row.action,
+          row.status,
+        );
+        return this.syncQueueRepo.create({
+          order_id: row.order_id,
+          integration_id: String(integration.id),
+          action: row.action,
+          entity_type: null,
+          entity_id: null,
+          old_status: null,
+          new_status: row.status,
+          external_status: externalStatus,
+          payload: {
+            order_id: row.order_id,
+            external_order_id: row.external_id,
+            external_status: String(externalStatus),
+            action: row.action,
+            old_status: '',
+            new_status: row.status,
+          },
+          status: 'pending',
+          attempts: 0,
+          retry_count: 0,
+          max_attempts: 4,
+          external_order_id: row.external_id,
+          last_error: null,
+          last_response: null,
+          synced_at: null,
+          next_retry_at: null,
+        });
+      });
+      for (let i = 0; i < rows.length; i += 200) {
+        await this.syncQueueRepo.save(rows.slice(i, i + 200));
+      }
+
+      const remaining = Math.max(0, candidates.total - candidates.items.length);
+      await this.activityLog.log({
+        entity_type: 'ExternalIntegration',
+        entity_id: String(integration.id),
+        action: ActivityAction.EXTERNAL_SYNC,
+        new_value: { never_sent_queued: rows.length },
+        metadata: {
+          provider: integration.slug,
+          skipped,
+          remaining,
+          order_ids: rows.slice(0, 20).map((row) => String(row.order_id)),
+        },
+        ...this.auditActor(input.requester),
+      });
+
+      return successRes(
+        {
+          queued: rows.length,
+          skipped,
+          remaining,
+          limit: max,
+        },
+        200,
+        rows.length
+          ? `${rows.length} ta buyurtma navbatga qo'yildi`
+          : "Navbatga qo'yiladigan buyurtma yo'q",
+      );
+    } finally {
+      if (locked) {
+        await queryRunner
+          .query('SELECT pg_advisory_unlock_all()')
+          .catch(() => undefined);
+      }
+      await queryRunner.release();
+    }
+  }
+
+  /**
+   * SAYT — «OLINGAN BUYURTMALAR» (dizayn `site-detail`: «Oxirgi olingan
+   * buyurtmalar» va «Hammasi»). Shu saytdan olingan buyurtmalar, eng
+   * yangisi birinchi; `today=true` — bugungi ish kuni (Toshkent). Har qatorga
+   * shu buyurtmaning OXIRGI navbat hodisasi (`sync`, yo'q bo'lsa `null`).
+   * Sanoqlar (`imported_orders`) — ulanish tafsilotida.
+   */
+  async listSiteOrders(input: {
+    integration_id: string;
+    page?: number | string;
+    limit?: number | string;
+    today?: unknown;
+  }) {
+    const integration = await this.findIntegrationOrFail(input.integration_id);
+    const page = Math.max(1, Math.trunc(Number(input.page ?? 1)) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Math.trunc(Number(input.limit ?? 20)) || 20),
+    );
+    const today =
+      input.today === true ||
+      String(input.today ?? '').trim().toLowerCase() === 'true';
+    const res = await this.rmqRequest<{
+      data?: { total?: unknown; items?: unknown };
+    }>(
+      this.orderClient,
+      { cmd: 'order.external.orders' },
+      { slug: integration.slug, page, limit, today },
+      8000,
+    );
+    if (!res?.data || !Array.isArray(res.data.items)) {
+      throw new RpcException(
+        errorRes(
+          "Buyurtmalar xizmati javob bermadi — keyinroq qayta urinib ko'ring",
+          503,
+        ),
+      );
+    }
+    const orders = res.data.items as Array<Record<string, unknown>>;
+    const orderIds = orders
+      .map((row) => idText(row.order_id))
+      .filter((id): id is string => Boolean(id));
+    const latest = new Map<string, SyncQueue>();
+    if (orderIds.length) {
+      const queueRows = await this.syncQueueRepo.find({
+        where: {
+          integration_id: String(integration.id),
+          order_id: In(orderIds),
+          isDeleted: false,
+        },
+        order: { createdAt: 'DESC', id: 'DESC' },
+      });
+      for (const row of queueRows) {
+        const key = idText(row.order_id);
+        if (key && !latest.has(key)) latest.set(key, row);
+      }
+    }
+    const total = Number(res.data.total ?? 0) || 0;
+    return successRes({
+      items: orders.map((row) => {
+        const orderId = idText(row.order_id) ?? '';
+        const sync = latest.get(orderId);
+        return {
+          order_id: orderId,
+          order_number: toText(row.order_number) || null,
+          external_order_id: toText(row.external_id) || null,
+          status: toText(row.status),
+          total_price: Number(row.total_price ?? 0),
+          created_at: toText(row.created_at) || null,
+          sync: sync
+            ? {
+                id: String(sync.id),
+                action: sync.action,
+                external_status: sync.external_status ?? null,
+                status: sync.status,
+                attempts: Number(sync.attempts ?? 0),
+                max_attempts: Number(sync.max_attempts ?? 4),
+                last_error: sync.last_error ?? null,
+                synced_at: sync.synced_at ?? null,
+                created_at: (sync as { createdAt?: Date }).createdAt ?? null,
+              }
+            : null,
+        };
+      }),
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
     });
   }
 

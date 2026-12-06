@@ -49,13 +49,18 @@ import {
   CreateIntegrationRequestDto,
   CreateRemittanceRequestDto,
   DispatchShipmentRequestDto,
+  EnqueueNeverSentRequestDto,
   ExternalRequestDto,
   FilterSyncHistoryQueryDto,
   IntegrationHealthcheckRequestDto,
+  IntegrationPageQueryDto,
+  NeverSentEnqueueResponseDto,
+  NeverSentListResponseDto,
   QrSearchRequestDto,
   RetryFailedShipmentsRequestDto,
   RetrySyncManyRequestDto,
   RetrySyncRequestDto,
+  SiteOrdersQueryDto,
   StartSyncRequestDto,
   StatusTestRequestDto,
   SyncEventsQueryDto,
@@ -68,6 +73,11 @@ import {
 const PROVIDER_RPC_TIMEOUT_MS = 65_000;
 /** Posilkalar jadvalidagi buyurtma xulosalari — tez javob, aks holda jadval xulosasiz. */
 const ORDER_SUMMARY_TIMEOUT_MS = 8_000;
+/**
+ * Sayt «Yuborilmagan eski» / «Olingan buyurtmalar»: integration → order-service
+ * (≤ 15 s) + navbat so'rovi; tashqi tarmoq yo'q.
+ */
+const SITE_SYNC_TIMEOUT_MS = 30_000;
 
 interface ShipmentListResponse {
   data?: { items?: Array<Record<string, unknown>> } & Record<string, unknown>;
@@ -795,6 +805,106 @@ export class IntegrationGatewayController {
         { integration_id: id, queue_ids: dto.queue_ids },
       )
       .pipe(timeout(PROVIDER_RPC_TIMEOUT_MS));
+  }
+
+  /**
+   * SAYT «YUBORILMAGAN ESKI BUYURTMALAR» (dizayn `site-sync`): shu saytdan
+   * olingan, sotilgan yoki bekor qilingan, lekin navbatda bu ulanish uchun
+   * hech qanday yozuvi yo'q buyurtmalar. Har qatorga buyurtma xulosasi
+   * (mijoz, telefon, summa) qo'shiladi.
+   */
+  @Get(':id/sync/never-sent')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'Sayt: navbatga hech qachon tushmagan yakuniy buyurtmalar',
+    description:
+      'Yakuniy holat: sotilgan / to‘langan / qisman to‘langan (saytga `sold`) va bekor / bekor (jo‘natilgan) / marketga qaytarilgan / yopilgan (`canceled`). ' +
+      '«To‘landi» hodisasining o‘zi saytga ketmaydi. `would_send=false` bo‘lsa sababi `skip_reason` da; butun ulanish to‘silgan bo‘lsa `blocked_reason`. ' +
+      'order-service javob bermasa — 503.',
+  })
+  @ApiOkResponse({ type: NeverSentListResponseDto })
+  async neverSentSync(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Query() query: IntegrationPageQueryDto,
+  ) {
+    const response = await firstValueFrom(
+      this.integrationClient
+        .send<ShipmentListResponse>(
+          { cmd: 'integration.sync.never_sent' },
+          { integration_id: id, page: query.page, limit: query.limit },
+        )
+        .pipe(timeout(SITE_SYNC_TIMEOUT_MS)),
+    );
+    return this.attachOrderSummaries(response);
+  }
+
+  /**
+   * «N TASINI NAVBATGA QO'SHISH» — yuborilmagan eski buyurtmalar oddiy
+   * status hodisasi bo'lib navbatga tushadi (yuborishni navbat ishchisi
+   * qiladi). Idempotent; bitta chaqiruvda ≤ 1000.
+   */
+  @Post(':id/sync/never-sent/enqueue')
+  @HttpCode(200)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'Sayt: yuborilmagan eski buyurtmalarni navbatga qo‘yish',
+    description:
+      '409 (`data.reason`): `inactive` — ulanish o‘chiq, `disabled` — status yuborish o‘chiq, `no_endpoint` — status yo‘li sozlanmagan, ' +
+      '`busy` — shu sayt uchun boshqa navbatga qo‘yish ishlayapti. Operator o‘chirgan hodisa (`skip_actions`) qo‘yilmaydi. ' +
+      'Navbatda yozuvi bor buyurtma hech qachon qayta qo‘yilmaydi (ikki marta bosish — ikkinchisida `queued: 0`).',
+  })
+  @ApiBody({ type: EnqueueNeverSentRequestDto, required: false })
+  @ApiOkResponse({ type: NeverSentEnqueueResponseDto })
+  enqueueNeverSentSync(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Body() dto: EnqueueNeverSentRequestDto = {},
+    @Req() req: { user?: { sub?: string; roles?: string[] } },
+  ) {
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.sync.never_sent.enqueue' },
+        {
+          integration_id: id,
+          limit: dto?.limit,
+          requester: this.auditActor(req),
+        },
+      )
+      .pipe(timeout(PROVIDER_RPC_TIMEOUT_MS));
+  }
+
+  /**
+   * SAYT «OLINGAN BUYURTMALAR» (dizayn `site-detail`: «Oxirgi olingan
+   * buyurtmalar», «Hammasi»). Har qatorda oxirgi status hodisasi (`sync`)
+   * va buyurtma xulosasi (`order`). Sanoqlar — `GET /integrations/:id`
+   * `imported_orders` (`today`, `total`).
+   */
+  @Get(':id/orders')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'Sayt: shu saytdan olingan buyurtmalar (eng yangisi birinchi)',
+    description:
+      '`today=true` — bugungi ish kuni (Toshkent). Qator: `order_id`, `order_number`, `external_order_id`, `status`, `total_price`, `created_at`, ' +
+      '`sync` (shu buyurtmaning oxirgi navbat hodisasi: `action`, `external_status`, `status`, `attempts`, `last_error`, `synced_at` yoki `null`), ' +
+      '`order` (mijoz, telefon, hudud — javob bo‘lmasa `null`).',
+  })
+  async siteOrders(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Query() query: SiteOrdersQueryDto,
+  ) {
+    const response = await firstValueFrom(
+      this.integrationClient
+        .send<ShipmentListResponse>(
+          { cmd: 'integration.site.orders' },
+          {
+            integration_id: id,
+            page: query.page,
+            limit: query.limit,
+            today: query.today === 'true',
+          },
+        )
+        .pipe(timeout(SITE_SYNC_TIMEOUT_MS)),
+    );
+    return this.attachOrderSummaries(response);
   }
 
   /**
