@@ -36,6 +36,11 @@ import { CarrierAdminNotifier } from './carrier/carrier-admin-notifier';
 import { SyncQueueScheduler } from './sync-queue.scheduler';
 import { ReconcileScheduler } from './reconcile.scheduler';
 import { PartnerWebhookDigestScheduler } from './partner-webhook-digest.scheduler';
+import { CrmDealEvent } from './entities/crm-deal-event.entity';
+import { CrmController } from './crm/crm.controller';
+import { CrmService } from './crm/crm.service';
+import { CrmScheduler } from './crm/crm.scheduler';
+import { CrmAdapterFactory } from './crm/crm-adapter.factory';
 import { DispatchQueueScheduler } from './dispatch/dispatch-queue.scheduler';
 import { CARRIER_LINK_PROVIDER } from './dispatch/carrier-link.token';
 
@@ -83,12 +88,15 @@ import { CARRIER_LINK_PROVIDER } from './dispatch/carrier-link.token';
       PartnerWebhookOutbox,
       CarrierAccount,
       CarrierRequestLog,
+      // CRM ulagichlari (amoCRM / Bitrix24) — bitimlar jurnali (migratsiya 270).
+      CrmDealEvent,
     ]),
   ],
   controllers: [
     IntegrationServiceController,
     CarrierAccountController,
     CarrierActivityController,
+    CrmController,
   ],
   providers: [
     IntegrationServiceService,
@@ -99,6 +107,9 @@ import { CARRIER_LINK_PROVIDER } from './dispatch/carrier-link.token';
     SyncQueueScheduler,
     ReconcileScheduler,
     PartnerWebhookDigestScheduler,
+    CrmAdapterFactory,
+    CrmService,
+    CrmScheduler,
     DispatchQueueScheduler,
     // 2-xil yetkazuvchi kuryerini bog'lash (1-xil bilan AYNI identity/branch).
     { provide: CARRIER_LINK_PROVIDER, useExisting: CarrierAccountService },

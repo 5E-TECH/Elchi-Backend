@@ -1,5 +1,6 @@
 import { Column, Entity, Index } from 'typeorm';
 import { BaseEntity } from '@app/common';
+import type { StoredCrmConfig } from '../crm/crm.types';
 
 export type AuthType = 'api_key' | 'login';
 /** TRANSPORT — qanday gaplashamiz. Rol EMAS (`IntegrationRole`ga qara). */
@@ -399,6 +400,20 @@ export class ExternalIntegration extends BaseEntity {
     status_map?: Record<string, string[]>;
     amount_in_tiyin?: boolean;
   } | null;
+
+  /**
+   * CRM ULAGICHI (amoCRM / Kommo, Bitrix24) — migratsiya 269.
+   *
+   * `inbound_order_config` dan farqi: u xabar ichidan JSON yo'l bilan o'qiydi
+   * (dasturchi uchun), bu esa CRM'ning O'Z API'si bilan ishlaydi — bitim
+   * API'dan o'qiladi, natija bitim bosqichiga qaytadi. Batafsil:
+   * `src/crm/crm.types.ts` (`StoredCrmConfig`), `docs/public/CRM_GUIDE.md`.
+   *
+   * ⚠️ Sirlar shifrlangan va javobga chiqmaydi (`sanitizeCrmConfig`).
+   * `null` — oddiy (CRM ulagichisiz) ulanish.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  crm_config!: StoredCrmConfig | null;
 
   /**
    * «TASHQI YETKAZUVCHI, 2-XIL» (migratsiya 268) — ulanish Elchi'da BITTA HQ

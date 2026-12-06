@@ -61,7 +61,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **finance-service** | `finance_schema` | `cashbox`, `cashbox_history`, `shift`, `user_salary`, `operator_earning`, `operator_payment`, `financial_balance_history`, `payment_corrections` (T6), `cashbox_receipts` (T3) | Cashboxes (main/courier/market/branch), payments, shifts, salaries, operator earnings, company P&L ledger |
 | **branch-service** | `branch_schema` | `branch`, `branch_config`, `branch_user` | Branch tree (HQ→regional→pickup), per-branch config (ownership/compensation), branch staff, transfer-batch orchestration, branch analytics/dashboard |
 | **investor-service** | `investor_schema` | `investor`, `investment`, `profit_share` | Investor capital, investments, profit-share calculation/payout |
-| **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts`, `carrier_request_logs`, `partners` (+`partner_*_refs`, `partner_webhook_outbox`) | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier) |
+| **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts`, `carrier_request_logs`, `partners` (+`partner_*_refs`, `partner_webhook_outbox`), `inbound_deal_refs`, `crm_deal_events` | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier); CRM connectors (amoCRM / Bitrix24) |
 | **notification-service** | `notification_schema` | `telegram_market`, `notification` | Per-user in-app notification inbox (dispatch/list/read/unread) + realtime socket.io push + Telegram group notifications (configs, connect-by-token, send) |
 | **analytics-service** | — (no DB; aggregator) | — | Dashboards, KPI, revenue, reports — **reads other services** (order/finance/branch/identity) via RMQ; stores nothing |
 | **file-service** | `file_schema` (only the ownership registry; objects in MinIO) | `file_objects` | Upload/download (signed URLs), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
@@ -1125,6 +1125,82 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   (+ buyurtma xulosasi), `POST :id/retry-many`. `category='site'` (migratsiya
   262: market bog'langan, dispatch/CRM bo'lmagan ulanishlar). Hujjat:
   `docs/public/SITE_INTEGRATION.md`.
+- **CRM ulagichlari — amoCRM / Kommo, Bitrix24 (2026-12-06, Integratsiyalar
+  qayta dizayni 4-bosqich).** Kod: `src/crm/` (adapterlar provayderga xos
+  hamma narsani yashiradi: `amocrm.adapter.ts`, `bitrix24.adapter.ts`,
+  `crm-adapter.ts` interfeysi; `crm-http.ts` — `fetchPinned`, 15 s, host
+  bo'yicha oraliq amoCRM 150 ms / Bitrix24 500 ms, 429 va Bitrix
+  `QUERY_LIMIT_EXCEEDED` da `Retry-After`/1s·n kutib ≤2 qayta urinish).
+  **Sozlama** `external_integrations.crm_config` jsonb (migratsiya 269):
+  `provider`, `base_url` (amoCRM — faqat `*.amocrm.ru|.amocrm.com|.kommo.com`;
+  Bitrix24 — havolaning sirsiz portali), `token` (amoCRM uzoq muddatli) /
+  `webhook_url` (Bitrix24 `…/rest/<user>/<kalit>/`), `pipeline_id` /
+  `category_id`, `create_stage_id`, `field_map` (`customer_name, phone,
+  extra_phone, address, district, region, total_price, items, comment` →
+  havola: `lead.price`, `lead.cf.<id>`, `contact.PHONE`, `contact.PHONE.2`,
+  `deal.OPPORTUNITY`, `deal.UF_CRM_…`, `contact.FULL_NAME`, `products`),
+  `district_value_map` (CRM qiymati matni yoki ro'yxat id'si → Elchi tuman
+  id), `result_stage_map {sold, canceled, rollback, waiting}` (null —
+  o'zgartirmaslik; `paid` rad etiladi), `add_note` (sukut true),
+  `inbound_token`, `bitrix_application_token`, `webhook_destination`,
+  `webhook_installed_at`. Sirlar AES (`enc:` — `encryptCredential` bilan
+  bir format, `crm-secret.ts`), javobda faqat `has_*` + `ready`
+  (`sanitizeCrmConfig`). `POST/PATCH /integrations` `crm_config` ni
+  qismlab birlashtiradi (xaritalarda `null`/`''` — kalitni o'chiradi;
+  `rotate_inbound_token: true`), berilsa `role=source`, `category=crm`,
+  `base_url` CRM'dan; create DTO'da `type/base_url/credentials/status`
+  `crm_config` bilan ixtiyoriy.
+  **Usta** (gateway `CrmGatewayController`, SA/ADMIN): `POST
+  /integrations/crm/connect-test` (yozuvsiz; CRM rad etsa ham 200 `{ok:false,
+  error}`), `GET :id/crm/pipelines|fields|district-suggestions`, `POST
+  :id/crm/preview` (buyurtma YARATILMAYDI), `POST|DELETE
+  :id/crm/install-webhook` (amoCRM — `POST /api/v4/webhooks`
+  `add_lead,status_lead`; Bitrix24 — qo'lda: manzil + yo'riqnoma),
+  `GET :id/crm/summary|deal-events`, `POST
+  :id/crm/deal-events/:eventId/reprocess`. Kiruvchi manzil =
+  `PUBLIC_API_BASE_URL/webhooks/crm/<slug>/<inbound_token>` (env yo'q →
+  install 503).
+  **Kiruvchi** `POST /webhooks/crm/:slug/:token` (@Public, `@Throttle`
+  `CRM_WEBHOOK_THROTTLE_LIMIT` sukut 300/daq; xom tana ≤ 64 KB —
+  `crm-webhook-body.ts` umumiy parserdan OLDIN, Express `parameterLimit`
+  ga urilmasin) → `integration.crm.webhook.receive`: slug+kalit doimiy
+  vaqtda (yo'q/xato — 404), o'chiq/`webhook_enabled=false` — 200
+  `inactive`; form-urlencoded yoki JSON (`crm-webhook-parse.ts`, prototip
+  kalitlari tashlanadi, ≤100 bitim); amoCRM `account[subdomain]` mos emas —
+  403, Bitrix24 `auth[application_token]` (saqlangan bo'lsa) — 401,
+  `auth[domain]` — 403. amoCRM xabaridagi voronka/bosqich API'siz saralanadi
+  (boshqa voronka — yozilmaydi, boshqa bosqich — `ignored/wrong_stage`).
+  Qolgani `pending` qator + FONDA (ulanish bo'yicha ketma-ket, ≤500 navbat)
+  `processDeal`: `getDeal` (kontakt, telefonlar, ro'yxat matni, mahsulotlar)
+  → voronka/bosqich → `buildCrmOrderDraft` (tuman: xarita → SOATO → ANIQ va
+  yagona nom, viloyat bilan ajratish; taxmin YO'Q) → `inbound_deal_refs`
+  claim → `order.receive_external {options:{strict:true, normalized:true}}`
+  (order-service: `normalized` — ulanish `field_mapping` i qo'llanmaydi;
+  `operator=external_<slug>`, `external_id=bitim id`, market — ulanishniki).
+  **`crm_deal_events`** (migratsiya 270, bitta bitim — bitta qator,
+  UNIQUE (integration_id, deal_id); `pending|created|skipped|ignored`,
+  `reason`, `detail` ≤300, `meta` {district_value, field_ref}, `order_id`;
+  `created` ALMASHTIRILMAYDI; telefon/manzil YOZILMAYDI). Sabablar:
+  `phone_missing|phone_invalid|district_missing|district_unresolved|
+  price_missing|price_invalid` (0 ham), order-service'niki
+  (`customer_create_failed`, `region_*`), `api_error`, `intake_closed`,
+  `order_error`, `order_timeout` (claim saqlanadi), `duplicate`,
+  `wrong_stage|wrong_pipeline|deal_not_found` (ignored). `CrmScheduler`
+  (`CRM_CRON_EXPR` sukut har daqiqa, `CRM_CRON_ENABLED`): 5 daq osilgan
+  `pending` + `api_error|intake_closed|order_error` 15 daq·2ⁿ⁻¹ (≤6 s, ≤8
+  urinish) qayta; 30 kundan eski qatorlar soatiga tozalanadi.
+  **Natija CRM'ga:** status navbati o'zgarmagan (`queueExternalStatusSync` →
+  `enqueueSync`); `syncSkipReason` CRM'da manzil talab qilmaydi, qo'shimcha
+  `no_stage` (bosqich null va izoh o'chiq); `paid` — `not_sent`, takror —
+  `duplicate`. `processQueueItem` CRM'da `buildStatusUpdateRequest` /
+  `executeExternalRequest` O'RNIGA `CrmService.sendResult`: `moveDeal`
+  (amoCRM `PATCH /api/v4/leads/{id}` `{status_id, pipeline_id}`; Bitrix24
+  `crm.deal.update {STAGE_ID}`) + `add_note` bo'lsa izoh «Elchi #<order>:
+  sotildi, 250 000 so'm» (summa `order.find_by_id`; amoCRM notes `common`,
+  Bitrix24 `crm.timeline.comment.add`); `external_status` = bosqich yoki
+  `note`; xato `CrmApiError` → odatdagi qayta urinish. Hujjat:
+  `docs/public/CRM_GUIDE.md`. Eski umumiy CRM yo'li (`/webhooks/:slug` +
+  HMAC + `inbound_order_config`) — «Boshqa CRM», o'zgarmagan.
 - **Hamkorlar — «Biz yetkazamiz» / «Marketplace'lar» (2026-12-03,
   Integratsiyalar qayta dizayni 3-bosqich).** `partners.kind`
   (`delivery_service` | `marketplace`, migratsiya 265, NOT NULL sukut
@@ -2449,7 +2525,7 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 | Public HTTP routes | `apps/api-gateway/src/*-gateway.controller.ts` |
 | Auth guards / JWT | `apps/api-gateway/src/auth/`, `apps/identity-service` |
 | Realtime (socket.io) | `apps/api-gateway/src/realtime/` |
-| Inbound webhooks | `apps/api-gateway/src/webhook-gateway.controller.ts` + `integration-service` |
+| Inbound webhooks | `apps/api-gateway/src/webhook-gateway.controller.ts` + `integration-service` (CRM: `src/crm/`) |
 | CSP violation reports (`POST /csp-report`, @Public, log-only `event: csp_violation`) | `apps/api-gateway/src/csp-report/` |
 | All enums / state machines | `libs/common/enums/index.ts` |
 | Env contracts (Joi) | `libs/common/src/config/index.ts` |

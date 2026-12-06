@@ -112,11 +112,19 @@ export function scrubLogArgs(args: unknown[]): unknown[] {
 const LOG_URL_TOKEN_RE =
   /^((?:\/v\d+)?\/(?:sms\/stop|scan|orders\/qr-code|files\/signed))\/[^/]+/i;
 
+/**
+ * CRM ulagichi (amoCRM / Bitrix24, 2026-12-06): `/webhooks/crm/<slug>/<kalit>`
+ * — kalit yagona himoya (amoCRM xabarlari imzosiz), logda `***`.
+ */
+const LOG_URL_CRM_WEBHOOK_RE = /^((?:\/v\d+)?\/webhooks\/crm\/[^/]+)\/[^/]+/i;
+
 export function sanitizeLogUrl(url: string | undefined): string | undefined {
   if (typeof url !== 'string') return url;
   const cut = url.search(/[?#]/);
   const path = cut === -1 ? url : url.slice(0, cut);
-  return path.replace(LOG_URL_TOKEN_RE, '$1/***');
+  return path
+    .replace(LOG_URL_TOKEN_RE, '$1/***')
+    .replace(LOG_URL_CRM_WEBHOOK_RE, '$1/***');
 }
 
 @Module({})
