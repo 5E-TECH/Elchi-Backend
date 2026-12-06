@@ -87,6 +87,7 @@ import {
   resolveExtraCostAutoApproveMinutes,
   WAREHOUSE_ERROR_CODES,
   ORDER_ROLLBACK_ERROR_CODES,
+  CARRIER_DISPATCH_COURIER_CHANGED_EVENT,
 } from '@app/common';
 
 import type { EntityManager } from 'typeorm';
@@ -10792,6 +10793,8 @@ export class OrderLifecycleService {
         { order: saved, previous_courier_id: null },
         queryRunner.manager,
       );
+      // 2-xil yetkazuvchi: kuryer bilan yaratilgan buyurtma (shu tranzaksiyada).
+      await this.signalCarrierCourierChange(saved, null, queryRunner.manager);
 
       await this.syncOrderToSearch(saved, queryRunner.manager);
       await queryRunner.commitTransaction();
@@ -12882,7 +12885,7 @@ export class OrderLifecycleService {
   async receiveExternalOrders(dto: {
     integration_id: string;
     orders: any[];
-    options?: { strict?: boolean };
+    options?: { strict?: boolean; normalized?: boolean };
   }) {
     const strict = Boolean(dto?.options?.strict);
     const integration = await this.lookup.getIntegrationById(
@@ -12892,10 +12895,17 @@ export class OrderLifecycleService {
       this.badRequest('Integration is inactive');
     }
 
-    const fieldMapping = (integration?.field_mapping ?? {}) as Record<
-      string,
-      string
-    >;
+    /**
+     * `normalized` — CRM ulagichi (amoCRM / Bitrix24, 2026-12-06) bitimni
+     * O'ZI xaritalab, sukut kalitlarida (`full_name`, `phone`, `district`
+     * — Elchi tuman id'si, `total_price`, `items[{name, quantity}]`)
+     * yuboradi. Ulanishning `field_mapping` i (eski umumiy CRM / sayt
+     * yo'li uchun) bu yerda qo'llanmaydi — aks holda kalitlar ikki marta
+     * almashtirilib, maydonlar bo'sh o'qilardi.
+     */
+    const fieldMapping = (
+      dto?.options?.normalized ? {} : (integration?.field_mapping ?? {})
+    ) as Record<string, string>;
     const marketId = integration?.market_id
       ? String(integration.market_id)
       : '';
@@ -14857,6 +14867,52 @@ export class OrderLifecycleService {
   }
 
   /**
+   * «TASHQI YETKAZUVCHI, 2-XIL» — kuryer o'zgarishi signali (2026-12-03).
+   *
+   * QAYERDAN. Buyurtmaga kuryer (`courier_id`) yozadigan YAGONA ikki nuqta:
+   * `updateFull` (barcha `order.update` RPC'lari — logistics: pochtani
+   * kuryerga jo'natish, pochta kuryerini almashtirish, `assignOrdersToCourier`,
+   * `dispatch-to-courier`, kuryer skan-biriktirishi, qaytarish oqimlari) va
+   * `create` (kuryer bilan yaratish). Ikkalasida ham shu tranzaksiyada.
+   *
+   * NIMA. Faqat kuryer HAQIQATAN o'zgarganda (`'0'` — kuryersiz pochta —
+   * «yo'q» hisoblanadi) outbox'ga `integration.dispatch.courier_changed`.
+   * Qaysi kuryer kompaniyaga bog'langanini order-service BILMAYDI (tranzaksiya
+   * ichida RPC taqiq) — integration-service o'zi tekshiradi (30 s kesh).
+   *
+   * Fire-and-forget (`emit`): integration-service yiqilsa ham hodisa brokerda
+   * kutadi va ketma-ket outbox pul hodisalarini kechiktirmaydi.
+   */
+  private async signalCarrierCourierChange(
+    order: Pick<Order, 'id' | 'courier_id' | 'status'>,
+    previousCourierId: string | null | undefined,
+    manager: EntityManager,
+  ): Promise<void> {
+    const real = (value: unknown): string | null => {
+      const id =
+        typeof value === 'string' || typeof value === 'number'
+          ? String(value).trim()
+          : '';
+      return /^\d+$/.test(id) && id !== '0' ? id : null;
+    };
+    const next = real(order.courier_id);
+    const prev = real(previousCourierId);
+    // Outbox'siz quriladigan eski speclar (pozitsion konstruktor) — jim.
+    if (next === prev || !this.outbox) return;
+    await this.outbox.enqueue(
+      'INTEGRATION',
+      CARRIER_DISPATCH_COURIER_CHANGED_EVENT,
+      {
+        order_id: String(order.id),
+        courier_id: next,
+        previous_courier_id: prev,
+        status: order.status ?? null,
+      },
+      { manager },
+    );
+  }
+
+  /**
    * Apply a terminal status reported by an external delivery provider.
    *
    * STATUS-ONLY by design: this moves the order to the mapped status and
@@ -15177,6 +15233,8 @@ export class OrderLifecycleService {
         // Moslik uchun qoladi: eski integration-service kargo qarzini shu
         // summadan yozardi.
         total_price: Number(updated.total_price ?? 0),
+        // 2-xil yetkazuvchi: kompaniya haqi `where_deliver` bo'yicha (kuryer tarifi).
+        where_deliver: updated.where_deliver ?? null,
         /**
          * fix3c (MONEY-01) — KARGO HAQIQATAN YIG'GAN NAQD (COD): sotuv
          * snapshoti `sale_collectible_amount` bilan bir xil, dispatchda
@@ -17505,6 +17563,9 @@ export class OrderLifecycleService {
         { order, previous_courier_id: previousCourierId },
         manager,
       );
+      // 2-xil yetkazuvchi (2026-12-03): kuryer o'zgardi — integration-service
+      // bog'langan kompaniyaga jo'natadi / bekor qiladi (outbox, shu tranzaksiyada).
+      await this.signalCarrierCourierChange(order, previousCourierId, manager);
 
       // Atomic search index update: enqueue the outbox event in the same
       // transaction so the search publisher only sees committed state.

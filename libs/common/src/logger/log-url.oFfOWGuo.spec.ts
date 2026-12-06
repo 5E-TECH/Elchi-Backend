@@ -13,6 +13,12 @@ describe('oFfOWGuo — logdagi URL: query yo‘q, token maskalangan', () => {
     // kiZgTybn — smena rasmi havolasi (300 s bearer token).
     ['/files/signed/AbC-_123xyz', '/files/signed/***'],
     ['/v1/files/signed/AbC-_123xyz', '/v1/files/signed/***'],
+    // CRM ulagichi — maxfiy havola kaliti (amoCRM / Bitrix24).
+    [
+      '/webhooks/crm/mebel-amo/inb0und-Secret_123',
+      '/webhooks/crm/mebel-amo/***',
+    ],
+    ['/v1/webhooks/crm/bx/tok?x=1', '/v1/webhooks/crm/bx/***'],
   ])('%s → %s', (input, expected) => {
     expect(sanitizeLogUrl(input)).toBe(expected);
   });
@@ -23,6 +29,7 @@ describe('oFfOWGuo — logdagi URL: query yo‘q, token maskalangan', () => {
     '/scanner/x',
     '/sms/templates',
     '/files/view/products-1.png',
+    '/webhooks/mebel-amo',
     '/',
   ])('oddiy yo‘l o‘zgarmaydi: %s', (url) => {
     expect(sanitizeLogUrl(url)).toBe(url);

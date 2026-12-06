@@ -17,6 +17,7 @@ import {
   setupGatewaySwagger,
 } from './gateway-http.setup';
 import { applyOldMailsBodyLimit } from './order-export/old-mails-body-limit';
+import { applyCrmWebhookBodyParser } from './crm-webhook-body';
 import { CARRIER_SWAGGER_PATH, setupCarrierSwagger } from './carrier-swagger';
 import {
   RpcExceptionFilter,
@@ -82,6 +83,8 @@ async function bootstrap() {
   app.enableCors(gatewayCorsDelegate());
   // «Eski pochtalar» eksporti tanasi (10 000 qator) — faqat shu yo'lda.
   applyOldMailsBodyLimit(app);
+  // CRM webhooklari (amoCRM / Bitrix24) — xom tana, 64 KB (crm-webhook-body.ts).
+  applyCrmWebhookBodyParser(app);
 
   app.useGlobalPipes(
     // (ZDweRm02) class-validator standart xabarlari — o'zbekcha.

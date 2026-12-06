@@ -676,6 +676,9 @@ describe('utIffRFx 4-band — qoldiq hamkor avansi bo`lib keyingi to`lovda ishla
       integration_id: '2',
       outstanding_amount: 2_000_000,
       outstanding_count: 1,
+      // 2-xil (migratsiya 268): kompaniya haqi yo'q — netto = yalpi.
+      fee_amount: 0,
+      net_outstanding_amount: 2_000_000,
       advance_balance: 800_000,
       payable_amount: 1_200_000,
     });

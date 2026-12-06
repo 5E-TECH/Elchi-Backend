@@ -262,10 +262,16 @@ const MARKET_CREATOR = { id: MARKET_ID, roles: ['market'] };
         )
       )[0] as Row;
 
+    /**
+     * ⚠️ `ORDER BY e.id` (jadval ustuni, bigint). `SELECT id::text … ORDER BY
+     * id` chiqish ustuniga (MATN) qarab saralardi: "10" < "3" — outbox'ga
+     * boshqa maqsadli hodisa qo'shilib id 9 dan oshsa tartib «almashardi».
+     */
     const pendingCatalog = async (): Promise<Row[]> =>
       orderDb.query(
-        `SELECT id::text, pattern, payload, scheduled_at FROM "${ORDER}".outbox_events
-          WHERE target = 'CATALOG' AND status = 'pending' ORDER BY id`,
+        `SELECT e.id::text AS id, e.pattern, e.payload, e.scheduled_at
+           FROM "${ORDER}".outbox_events e
+          WHERE e.target = 'CATALOG' AND e.status = 'pending' ORDER BY e.id`,
       );
 
     /** Outbox ichki konteksti (`_audit_ctx`) handler'ga yuborilmaydi. */
@@ -280,9 +286,10 @@ const MARKET_CREATOR = { id: MARKET_ID, roles: ['market'] };
       opts: { patterns?: string[]; markPublished?: boolean } = {},
     ) => {
       const due: Row[] = await orderDb.query(
-        `SELECT id::text, pattern, payload FROM "${ORDER}".outbox_events
-          WHERE target = 'CATALOG' AND status = 'pending' AND scheduled_at <= now()
-          ORDER BY scheduled_at, id`,
+        `SELECT e.id::text AS id, e.pattern, e.payload
+           FROM "${ORDER}".outbox_events e
+          WHERE e.target = 'CATALOG' AND e.status = 'pending' AND e.scheduled_at <= now()
+          ORDER BY e.scheduled_at, e.id`,
       );
       const sent: string[] = [];
       for (const event of due) {

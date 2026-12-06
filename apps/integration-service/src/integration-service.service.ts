@@ -63,7 +63,34 @@ import {
 import { SyncQueue } from './entities/sync-queue.entity';
 import { SyncHistory } from './entities/sync-history.entity';
 import { ProviderWebhookLog } from './entities/provider-webhook-log.entity';
-import { ProviderShipment } from './entities/provider-shipment.entity';
+import {
+  ProviderShipment,
+  type ShipmentDispatchState,
+} from './entities/provider-shipment.entity';
+import {
+  CARRIER_LINK_PROVIDER,
+  type CarrierLinkProvider,
+} from './dispatch/carrier-link.token';
+import {
+  autoDispatchEnabled,
+  autoRetryEnabled,
+  buildCancelRequest,
+  buildCreateRequest,
+  defaultInboundStatusMapping,
+  defaultWebhookSettings,
+  dispatchTemplateOf,
+  DispatchConfigError,
+  extractTemplateWebhookRef,
+  generateWebhookSecret,
+  isAlreadyExistsMessage,
+  LDG_DEFAULT_API_URL,
+  normalizeDispatchConfig,
+  parcelFromOrder,
+  parseCreateResponse,
+  readinessChecklist,
+  templateStatusQuery,
+  verifyTemplateSignature,
+} from './dispatch/dispatch-templates';
 import {
   ProviderReceivable,
   ReceivableStatus,
@@ -80,6 +107,16 @@ import { PaymentTransaction } from './entities/payment-transaction.entity';
 import { PartnerProductRef } from './entities/partner-product-ref.entity';
 import { PartnerWebhookOutbox } from './entities/partner-webhook-outbox.entity';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
+import { CrmService } from './crm/crm.service';
+import {
+  buildCrmConfigForStorage,
+  CrmConfigError,
+  crmProviderOf,
+  crmResultPlanned,
+  crmResultStage,
+  sanitizeCrmConfig,
+} from './crm/crm-config';
+import { CrmSecretBox } from './crm/crm-secret';
 
 /**
  * SOTUV HOLATLARI — bu holatlarda mijozdan pul yig'ilgan bo'ladi.
@@ -114,6 +151,70 @@ const toText = (value: unknown): string => {
   if (typeof value === 'object') return '';
   return String(value as string | number | boolean | bigint | symbol);
 };
+
+/** Musbat BIGINT id (satr) yoki `null`; `'0'` (kuryersiz pochta) — `null`. */
+const idText = (value: unknown): string | null => {
+  const s =
+    typeof value === 'string' || typeof value === 'number'
+      ? String(value).trim()
+      : '';
+  return /^[1-9]\d{0,18}$/.test(s) ? s : null;
+};
+
+/** RMQ `requester` → audit uchun `{ id, roles }` (shakli noto'g'ri — `null`). */
+const asRequester = (
+  value: unknown,
+): { id?: string; roles?: string[] } | null => {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as { id?: unknown; roles?: unknown };
+  return {
+    id:
+      typeof v.id === 'string' || typeof v.id === 'number'
+        ? String(v.id)
+        : undefined,
+    roles: Array.isArray(v.roles)
+      ? v.roles.filter((r): r is string => typeof r === 'string')
+      : undefined,
+  };
+};
+
+/** Kompaniyaga jo'natsa bo'ladigan buyurtma holatlari (kuryer qo'lida). */
+const CARRIER_DISPATCHABLE_ORDER_STATUSES = new Set<string>([
+  Order_status.RECEIVED,
+  Order_status.ON_THE_ROAD,
+  Order_status.WAITING,
+  Order_status.WAITING_CUSTOMER,
+]);
+
+/** Elchi'da shu holatga o'tgan buyurtma — 2-xil kompaniyaga bekor so'rovi. */
+const CARRIER_CANCEL_ORDER_STATUSES = new Set<string>([
+  Order_status.CANCELLED,
+  Order_status.CANCELLED_SENT,
+  Order_status.CLOSED,
+  Order_status.RETURNED_TO_MARKET,
+]);
+
+/** Posilkaning yakuniy ichki holatlari (kompaniya tomonida tugagan). */
+const SHIPMENT_TERMINAL_INTERNAL_STATUSES = new Set<string>([
+  Order_status.SOLD,
+  Order_status.PAID,
+  Order_status.PARTLY_PAID,
+  Order_status.CANCELLED,
+  Order_status.CANCELLED_SENT,
+  Order_status.CLOSED,
+  Order_status.RETURNED_TO_MARKET,
+]);
+
+/** Buyurtma holatini yurituvchi kompaniya amallari (`order.provider.mark`). */
+const PROVIDER_ORDER_ACTIONS = new Set<string>([
+  'sell',
+  'cancel',
+  'return',
+  'return_to_sender',
+]);
+
+/** Navbat qatorini «band qilish» muddati (jarayon yiqilsa qayta olinadi). */
+const DISPATCH_CLAIM_LEASE_MS = 5 * 60_000;
 
 import {
   normalizeInboundStatusMap,
@@ -258,6 +359,11 @@ type ExternalRequestInput = {
   use_auth?: boolean;
   timeout_ms?: number;
   response_path?: string;
+  /**
+   * Bosh manzil o'rniga (faqat ichki: shablon sinov rejimi —
+   * `dispatch_config.sandbox_api_url`). SSRF tekshiruvi baribir ishlaydi.
+   */
+  base_url?: string | null;
 };
 
 type QrSearchInput = {
@@ -327,6 +433,8 @@ type StatusQueryConfig = {
   headers?: Record<string, string>;
   status_path?: string;
   timeout_ms?: number;
+  /** Ichki: shablon sinov rejimi bosh manzili (`sandbox_api_url`). */
+  base_url?: string | null;
 };
 
 type StatusSyncConfig = {
@@ -507,7 +615,45 @@ export class IntegrationServiceService {
     @Optional()
     @Inject('LOGISTICS')
     private readonly logisticsClient?: ClientProxy,
+    /**
+     * 2-xil yetkazuvchi (2026-12-03): kuryerni ulanish bilan birga yaratish
+     * yoki mavjud HQ kuryerini tekshirish — 1-xil (Carrier API) bilan AYNI
+     * identity/branch buyruqlari. Ixtiyoriy: eski speclar buzilmasin.
+     */
+    @Optional()
+    @Inject(CARRIER_LINK_PROVIDER)
+    private readonly carrierAccounts?: CarrierLinkProvider,
+    /**
+     * CRM ulagichi (amoCRM / Bitrix24, 2026-12-06) — status navbati CRM
+     * ulanishida natijani shu orqali bitim bosqichiga qaytaradi. Oxirida va
+     * `@Optional()`: pozitsion konstruktorli eski speclar buzilmasin.
+     */
+    @Optional()
+    private readonly crmService?: CrmService,
   ) {}
+
+  /** `crm_config` sirlari — `encryptCredential` bilan AYNI format. */
+  private readonly crmSecretBox = new CrmSecretBox();
+
+  /**
+   * `crm_config` ni tekshirib BAZA shakliga keltiradi (sirlar shifrlanadi).
+   * Noto'g'ri qiymat — 400, hech narsa yozilmaydi.
+   */
+  private buildCrmConfig(
+    input: unknown,
+    existing: ExternalIntegration['crm_config'],
+  ): NonNullable<ExternalIntegration['crm_config']> {
+    try {
+      return buildCrmConfigForStorage(
+        input,
+        existing ?? null,
+        this.crmSecretBox,
+      );
+    } catch (error) {
+      if (error instanceof CrmConfigError) this.badRequest(error.message);
+      throw error;
+    }
+  }
 
   private badRequest(message: string): never {
     throw new RpcException(errorRes(message, 400));
@@ -5187,6 +5333,7 @@ export class IntegrationServiceService {
       'webhook_payload_paths',
       'inbound_order_config',
       'payment_config',
+      'crm_config',
     ];
     for (const f of fields) {
       if (typeof dto[f] !== 'undefined') {
@@ -6190,9 +6337,36 @@ export class IntegrationServiceService {
     // must never leave the service, even to a SUPERADMIN read. Expose only
     // whether one is configured.
     safe.has_webhook_secret = !!safe.webhook_secret;
+    const hasApiKey = !!row.api_key;
     delete safe.webhook_secret;
     delete safe.webhook_secret_previous;
     safe.credentials = this.maskCredentials(safe.credentials);
+    // CRM ulagichi: kalit / webhook havolasi / maxfiy havola kaliti — faqat
+    // `has_*` belgisi (`sanitizeCrmConfig`).
+    if ('crm_config' in safe) {
+      safe.crm_config = sanitizeCrmConfig(safe.crm_config);
+    }
+
+    /**
+     * 2-xil yetkazuvchi: kompaniya status yuboradigan manzil (biz beramiz),
+     * shablon va «Tayyorlik» bandlari (dizayn `carrier2-detail`). Sekret
+     * qiymatlari qaytmaydi — faqat bayroqlar.
+     */
+    if (typeof safe.slug === 'string' && safe.slug) {
+      safe.inbound_webhook_path = `/webhooks/${safe.slug}`;
+      safe.inbound_webhook_url = this.inboundWebhookUrl(safe.slug);
+    }
+    safe.dispatch_template = dispatchTemplateOf(safe.dispatch_config);
+    safe.has_api_key = hasApiKey;
+    if (safe.dispatch_template !== 'custom' || safe.courier_user_id) {
+      safe.readiness = readinessChecklist({
+        dispatch_config: safe.dispatch_config ?? null,
+        has_api_key: hasApiKey,
+        has_webhook_secret: safe.has_webhook_secret,
+        courier_user_id: safe.courier_user_id ?? null,
+        is_active: safe.is_active === true,
+      });
+    }
 
     return {
       ...safe,
@@ -6407,7 +6581,10 @@ export class IntegrationServiceService {
   private async executeExternalRequest(input: ExternalRequestInput) {
     const integration = await this.findActiveBySlug(input.slug);
     const method = (input.method ?? 'POST').toUpperCase() as HttpMethod;
-    const url = this.buildExternalUrl(integration.api_url, input.endpoint);
+    const url = this.buildExternalUrl(
+      input.base_url?.trim() || integration.api_url,
+      input.endpoint,
+    );
     const useAuth = input.use_auth ?? true;
 
     const headers: Record<string, string> = {
@@ -6531,7 +6708,48 @@ export class IntegrationServiceService {
       this.badRequest('integration slug already exists');
     }
 
-    const baseUrl = String((dto as any).base_url ?? dto.api_url ?? '').trim();
+    /**
+     * CRM ULAGICHI (amoCRM / Bitrix24). Manzil CRM sozlamasidan olinadi
+     * (Bitrix24 havolasining sirsiz qismi), rol va toifa — `source` / `crm`.
+     */
+    const crmInput = (dto as { crm_config?: unknown }).crm_config;
+    const crmConfig =
+      crmInput !== undefined && crmInput !== null
+        ? this.buildCrmConfig(crmInput, null)
+        : null;
+
+    /**
+     * 2-XIL YETKAZUVCHI SHABLONI (2026-12-03). `ldg` / `elchi_standard`
+     * tanlansa operator faqat kalit, tenant (LDG), jo'natuvchi, haq va sinov
+     * rejimini kiritadi; qolgani (manzil, status lug'ati, imzo sarlavhalari,
+     * webhook sekreti) shablondan to'ldiriladi.
+     */
+    const dispatchConfig = this.normalizeDispatchConfigOrFail(
+      dto.dispatch_config,
+      null,
+    );
+    const template = dispatchTemplateOf(dispatchConfig);
+    if (template !== 'custom') {
+      const role = (dto as any).role;
+      if (role !== undefined && role !== null && role !== 'carrier') {
+        this.badRequest(
+          `"${template}" shabloni faqat yetkazuvchi (role=carrier) uchun`,
+        );
+      }
+    }
+
+    if (crmConfig && template !== 'custom') {
+      this.badRequest(
+        "CRM ulagichi va yetkazuvchi shabloni bitta ulanishda bo'lmaydi",
+      );
+    }
+
+    const baseUrl = String(
+      (dto as any).base_url ??
+        dto.api_url ??
+        crmConfig?.base_url ??
+        (template === 'ldg' ? LDG_DEFAULT_API_URL : ''),
+    ).trim();
     if (!baseUrl) {
       this.badRequest('base_url is required');
     }
@@ -6583,15 +6801,47 @@ export class IntegrationServiceService {
     }
     this.assertSafeConfigFields(dto as Record<string, unknown>);
     this.assertInboundOrderConfig(dto as Record<string, unknown>);
+    if (dispatchConfig?.sandbox_api_url) {
+      await this.assertOutboundUrlSafe(dispatchConfig.sandbox_api_url);
+    }
+    const webhookDefaults = defaultWebhookSettings(template);
+    // Shablonli ulanish: sekret berilmasa YARATILADI (faqat shu javobda ochiq).
+    const providedSecret =
+      String(
+        (dto as { webhook_secret?: string | null }).webhook_secret ?? '',
+      ).trim() || null;
+    const generatedSecret =
+      template !== 'custom' && !providedSecret ? generateWebhookSecret() : null;
+    const courierRole =
+      template !== 'custom' ? 'carrier' : this.normalizeRole((dto as any).role);
+    if (
+      ((dto as any).courier_user_id ?? (dto as any).courier) !== undefined &&
+      ((dto as any).courier_user_id ?? (dto as any).courier) !== null &&
+      courierRole !== 'carrier'
+    ) {
+      this.badRequest(
+        "Kuryer faqat yetkazuvchi (role=carrier) ulanishga bog'lanadi",
+      );
+    }
 
     const entity = this.integrationRepo.create({
       name: name || slug,
       slug,
       type: integrationType,
-      role: this.normalizeRole((dto as any).role),
-      category: this.normalizeCategory((dto as any).category),
+      role: crmConfig ? 'source' : courierRole,
+      category: crmConfig
+        ? 'crm'
+        : this.normalizeCategory(
+            (dto as any).category ??
+              (template !== 'custom' ? 'cargo' : undefined),
+          ),
       integration_mode: this.normalizeIntegrationMode(
-        (dto as any).integration_mode,
+        (dto as any).integration_mode ??
+          (template === 'elchi_standard'
+            ? 'spec'
+            : template === 'ldg'
+              ? 'adapter'
+              : undefined),
       ),
       base_url: baseUrl,
       credentials: this.normalizeCredentialsForStorage(mergedCredentials),
@@ -6623,20 +6873,35 @@ export class IntegrationServiceService {
         bo'lardi — sababi esa hech qayerda ko'rinmasdi.
       */
       webhook_secret: this.encryptCredential(
-        (dto as { webhook_secret?: string | null }).webhook_secret ?? null,
+        generatedSecret ??
+          (dto as { webhook_secret?: string | null }).webhook_secret ??
+          null,
       ),
       // Rotatsiya oynasi TIZIM tomonidan boshqariladi — yaratishda bo'sh.
       webhook_secret_previous: null,
       webhook_secret_previous_at: null,
-      webhook_signature_header: dto.webhook_signature_header ?? null,
+      webhook_signature_header:
+        dto.webhook_signature_header ??
+        webhookDefaults?.webhook_signature_header ??
+        null,
       webhook_signature_prefix: dto.webhook_signature_prefix ?? null,
-      webhook_algorithm: dto.webhook_algorithm ?? null,
-      webhook_id_header: dto.webhook_id_header ?? null,
-      inbound_status_mapping: dto.inbound_status_mapping ?? null,
-      webhook_payload_paths: dto.webhook_payload_paths ?? null,
-      dispatch_config: dto.dispatch_config ?? null,
+      webhook_algorithm:
+        dto.webhook_algorithm ?? webhookDefaults?.webhook_algorithm ?? null,
+      webhook_id_header:
+        dto.webhook_id_header ?? webhookDefaults?.webhook_id_header ?? null,
+      inbound_status_mapping:
+        dto.inbound_status_mapping ??
+        defaultInboundStatusMapping(template) ??
+        null,
+      webhook_payload_paths:
+        dto.webhook_payload_paths ??
+        webhookDefaults?.webhook_payload_paths ??
+        null,
+      dispatch_config: dispatchConfig,
+      courier_user_id: null,
       inbound_order_config: dto.inbound_order_config ?? null,
       payment_config: dto.payment_config ?? null,
+      crm_config: crmConfig,
 
       last_sync_at: null,
       total_synced_orders: 0,
@@ -6644,7 +6909,32 @@ export class IntegrationServiceService {
 
     this.assertInboundOrderPrereqs(entity);
 
-    const saved = await this.integrationRepo.save(entity);
+    // Kuryer — HAMMA tekshiruvdan KEYIN (oddiy xatoda kuryer yaratilmaydi),
+    // ulanish yozilishidan OLDIN (yozuv yiqilsa yangi kuryer o'chiriladi).
+    const courierLink = await this.resolveCourierLink(dto, entity.name, null);
+    if (courierLink) entity.courier_user_id = courierLink.courier_user_id;
+
+    let saved: ExternalIntegration;
+    try {
+      saved = await this.integrationRepo.save(entity);
+    } catch (error) {
+      if (courierLink?.created) {
+        await this.carrierAccounts
+          ?.compensateLinkedCourier(
+            courierLink.courier_user_id,
+            entity.name,
+            asRequester((dto as Record<string, unknown>).requester),
+          )
+          .catch(() => undefined);
+      }
+      if (this.isUniqueViolation(error)) {
+        this.conflict(
+          "Ulanish yozilmadi: slug yoki kuryer allaqachon boshqa ulanishda — qayta urinib ko'ring",
+        );
+      }
+      throw error;
+    }
+    this.invalidateLinkedCarrierCache();
     const [enriched] = await this.attachMarkets([saved as any]);
 
     // Never log credentials/api keys — only non-secret identity of the row.
@@ -6659,12 +6949,28 @@ export class IntegrationServiceService {
         status: saved.status,
         is_active: saved.is_active,
       },
-      metadata: { market_id: saved.market_id ?? null, provider: saved.slug },
+      metadata: {
+        market_id: saved.market_id ?? null,
+        provider: saved.slug,
+        dispatch_template: template,
+        courier_user_id: saved.courier_user_id ?? null,
+        courier_created: courierLink?.created === true,
+      },
       ...this.auditActor((dto as any)?.requester),
     });
 
     return successRes(
-      this.sanitizeIntegrationRow(enriched),
+      {
+        ...this.sanitizeIntegrationRow(enriched),
+        ...(courierLink
+          ? {
+              courier_name: courierLink.name,
+              courier_created: courierLink.created,
+            }
+          : {}),
+        // Faqat SHU javobda — keyin hech qachon ko'rsatilmaydi (rotate bilan yangisi).
+        ...(generatedSecret ? { webhook_secret: generatedSecret } : {}),
+      },
       201,
       'integration created',
     );
@@ -6790,7 +7096,23 @@ export class IntegrationServiceService {
       this.notFound('integration not found');
     }
     const [enriched] = await this.attachMarketsAndImports([row as any]);
-    return successRes(this.sanitizeIntegrationRow(enriched));
+    const view = this.sanitizeIntegrationRow(enriched);
+    /**
+     * 2-xil yetkazuvchi sahifasi (dizayn `carrier2-detail`): bog'langan kuryer
+     * (ism, kompaniya haqi = tarif) va posilka KPI'lari. Fail-soft.
+     */
+    if (
+      row.courier_user_id ||
+      dispatchTemplateOf(row.dispatch_config) !== 'custom'
+    ) {
+      const [courier, summary] = await Promise.all([
+        this.linkedCourierView(row.courier_user_id).catch(() => null),
+        this.dispatchSummary(String(row.id)).catch(() => null),
+      ]);
+      view.linked_courier = courier;
+      view.dispatch_summary = summary;
+    }
+    return successRes(view);
   }
 
   async updateIntegration(id: string, dto: Partial<ExternalIntegration>) {
@@ -6824,6 +7146,8 @@ export class IntegrationServiceService {
       is_active: r.is_active,
       auth_type: r.auth_type,
       market_id: r.market_id ?? null,
+      courier_user_id: r.courier_user_id ?? null,
+      dispatch_template: dispatchTemplateOf(r.dispatch_config),
     });
     const before = auditSnapshot(row);
     /**
@@ -6831,6 +7155,28 @@ export class IntegrationServiceService {
      * OLDIN saqlab qolinadi (rotatsiya oynasi uchun kerak).
      */
     const before_webhook_secret = row.webhook_secret;
+    /**
+     * 2-xil yetkazuvchi: shablon sozlamasi mavjudining USTIGA yoziladi
+     * (`normalizeDispatchConfig`), kuryer bog'lash alohida tekshiriladi —
+     * `Object.assign` ularni xom holida yozmasin.
+     */
+    const beforeDispatchConfig = row.dispatch_config;
+    const beforeCourierId = row.courier_user_id ?? null;
+    const courierPatch: Record<string, unknown> = {};
+    if (
+      (dto as any).courier_user_id !== undefined ||
+      (dto as any).courier !== undefined
+    ) {
+      courierPatch.courier_user_id = (dto as any).courier_user_id;
+      courierPatch.courier = (dto as any).courier;
+      courierPatch.requester = (dto as any).requester;
+    }
+    {
+      const rest = { ...(dto as Record<string, unknown>) };
+      delete rest.courier_user_id;
+      delete rest.courier;
+      dto = rest;
+    }
     if (
       (dto as Record<string, unknown>).status_sync_config !== undefined &&
       (dto as Record<string, unknown>).status_sync_config !== null
@@ -6844,7 +7190,87 @@ export class IntegrationServiceService {
       } as Partial<ExternalIntegration>;
     }
 
+    /**
+     * CRM ULAGICHI — `Object.assign` XOM qiymatni (ochiq kalit bilan)
+     * yozib yubormasin: avval tekshirib shifrlanadi, keyin qo'yiladi.
+     * Qismlab birlashtiriladi (kalit berilmasa — saqlangani qoladi);
+     * `null` — CRM ulagichini olib tashlash.
+     */
+    const crmInput = (dto as { crm_config?: unknown }).crm_config;
+    let nextCrmConfig: ExternalIntegration['crm_config'] | undefined;
+    if (crmInput !== undefined) {
+      nextCrmConfig =
+        crmInput === null
+          ? null
+          : this.buildCrmConfig(crmInput, row.crm_config);
+      dto = { ...dto };
+      delete (dto as { crm_config?: unknown }).crm_config;
+    }
+
     Object.assign(row, dto);
+    if ((dto as Record<string, unknown>).dispatch_config !== undefined) {
+      row.dispatch_config =
+        (dto as Record<string, unknown>).dispatch_config === null
+          ? null
+          : this.normalizeDispatchConfigOrFail(
+              (dto as Record<string, unknown>).dispatch_config,
+              beforeDispatchConfig,
+            );
+    }
+    const updatedTemplate = dispatchTemplateOf(row.dispatch_config);
+    let generatedSecret: string | null = null;
+    if (updatedTemplate !== 'custom') {
+      if (
+        row.role &&
+        row.role !== 'carrier' &&
+        (dto as any).role !== undefined
+      ) {
+        this.badRequest(
+          `"${updatedTemplate}" shabloni faqat yetkazuvchi (role=carrier) uchun`,
+        );
+      }
+      // Shablonga o'tkazilganda bo'sh joylar shablondan to'ldiriladi
+      // (operator yozgan qiymat USTIGA yozilmaydi).
+      const defaults = defaultWebhookSettings(updatedTemplate);
+      row.webhook_signature_header ??=
+        defaults?.webhook_signature_header ?? null;
+      row.webhook_id_header ??= defaults?.webhook_id_header ?? null;
+      row.webhook_algorithm ??= defaults?.webhook_algorithm ?? null;
+      row.webhook_payload_paths ??= defaults?.webhook_payload_paths ?? null;
+      if (
+        !row.inbound_status_mapping ||
+        !Object.keys(row.inbound_status_mapping).length
+      ) {
+        row.inbound_status_mapping =
+          defaultInboundStatusMapping(updatedTemplate);
+      }
+      if (
+        !before_webhook_secret &&
+        (dto as { webhook_secret?: unknown }).webhook_secret === undefined
+      ) {
+        generatedSecret = generateWebhookSecret();
+        (dto as { webhook_secret?: string }).webhook_secret = generatedSecret;
+      }
+    }
+    if (row.dispatch_config?.sandbox_api_url) {
+      await this.assertOutboundUrlSafe(row.dispatch_config.sandbox_api_url);
+    }
+
+    if (nextCrmConfig !== undefined) {
+      row.crm_config = nextCrmConfig;
+      if (nextCrmConfig) {
+        row.role = 'source';
+        row.category = 'crm';
+        if (
+          typeof (dto as any).base_url === 'undefined' &&
+          typeof dto.api_url === 'undefined' &&
+          nextCrmConfig.base_url
+        ) {
+          row.base_url = nextCrmConfig.base_url;
+          row.api_url = nextCrmConfig.base_url;
+        }
+      }
+    }
 
     /**
      * Rol/kategoriya/rejim — `Object.assign`dan KEYIN normallashtiriladi.
@@ -6995,7 +7421,62 @@ export class IntegrationServiceService {
     this.assertInboundOrderConfig(dto as Record<string, unknown>);
     // Yakuniy holat bo'yicha — `Object.assign` dan KEYIN.
     this.assertInboundOrderPrereqs(row);
-    const saved = await this.integrationRepo.save(row);
+
+    // Kuryer: `null` — uzish; id — mavjud HQ kuryeri; `courier` — yangisi.
+    let courierLink: {
+      courier_user_id: string;
+      name: string | null;
+      created: boolean;
+    } | null = null;
+    if (Object.keys(courierPatch).length) {
+      if (
+        courierPatch.courier_user_id === null &&
+        courierPatch.courier == null
+      ) {
+        row.courier_user_id = null;
+      } else {
+        if (row.role && row.role !== 'carrier') {
+          this.badRequest(
+            "Kuryer faqat yetkazuvchi (role=carrier) ulanishga bog'lanadi",
+          );
+        }
+        if (
+          courierPatch.courier == null &&
+          idText(courierPatch.courier_user_id) === idText(beforeCourierId)
+        ) {
+          // O'zgarmagan — qayta tekshirilmaydi.
+        } else {
+          courierLink = await this.resolveCourierLink(
+            courierPatch,
+            row.name,
+            String(row.id),
+          );
+          if (courierLink) row.courier_user_id = courierLink.courier_user_id;
+        }
+      }
+    }
+
+    let saved: ExternalIntegration;
+    try {
+      saved = await this.integrationRepo.save(row);
+    } catch (error) {
+      if (courierLink?.created) {
+        await this.carrierAccounts
+          ?.compensateLinkedCourier(
+            courierLink.courier_user_id,
+            row.name,
+            asRequester(courierPatch.requester),
+          )
+          .catch(() => undefined);
+      }
+      if (this.isUniqueViolation(error)) {
+        this.conflict(
+          "Saqlanmadi: slug yoki kuryer allaqachon boshqa ulanishda — qayta urinib ko'ring",
+        );
+      }
+      throw error;
+    }
+    this.invalidateLinkedCarrierCache();
     const [enriched] = await this.attachMarkets([saved as any]);
 
     await this.activityLog.logChange({
@@ -7009,7 +7490,17 @@ export class IntegrationServiceService {
     });
 
     return successRes(
-      this.sanitizeIntegrationRow(enriched),
+      {
+        ...this.sanitizeIntegrationRow(enriched),
+        ...(courierLink
+          ? {
+              courier_name: courierLink.name,
+              courier_created: courierLink.created,
+            }
+          : {}),
+        // Shablonga o'tkazilganda yaratilgan sekret — faqat shu javobda.
+        ...(generatedSecret ? { webhook_secret: generatedSecret } : {}),
+      },
       200,
       'integration updated',
     );
@@ -7035,6 +7526,7 @@ export class IntegrationServiceService {
     row.status = 'inactive';
     const saved = await this.integrationRepo.save(row);
     this.clearTokenCache(saved.id);
+    this.invalidateLinkedCarrierCache();
 
     await this.activityLog.log({
       entity_type: 'ExternalIntegration',
@@ -7709,7 +8201,15 @@ export class IntegrationServiceService {
   ): Promise<string | null> {
     const config = this.toSyncConfig(integration);
     if (config.enabled === false) return 'disabled';
-    if (!toText(config.external_update?.endpoint).trim()) return 'no_endpoint';
+    /**
+     * CRM ULAGICHI (amoCRM / Bitrix24): manzil shabloni yo'q — natija
+     * bitim bosqichiga adapter orqali qaytadi. Shu hodisa uchun bosqich
+     * tanlanmagan («o'zgartirmaslik») va izoh o'chiq bo'lsa — `no_stage`.
+     */
+    const crmProvider = crmProviderOf(integration);
+    if (!crmProvider && !toText(config.external_update?.endpoint).trim()) {
+      return 'no_endpoint';
+    }
     const normalized = action.toLowerCase();
     if (IntegrationServiceService.NEVER_SENT_SYNC_ACTIONS.has(normalized)) {
       return 'not_sent';
@@ -7718,6 +8218,9 @@ export class IntegrationServiceService {
       ? config.skip_actions.map((a) => toText(a).toLowerCase())
       : [];
     if (off.includes(normalized)) return 'action_off';
+    if (crmProvider && !crmResultPlanned(integration.crm_config, normalized)) {
+      return 'no_stage';
+    }
     const last = await this.syncQueueRepo.findOne({
       where: {
         integration_id: String(integration.id),
@@ -8053,8 +8556,15 @@ export class IntegrationServiceService {
     const syncConfig = this.toSyncConfig(integration);
     const updateConfig = syncConfig.external_update ?? {};
     const endpoint = updateConfig.endpoint;
+    /**
+     * CRM ULAGICHI — HTTP shablon (`buildStatusUpdateRequest`) ISHLATILMAYDI:
+     * natija bitimning bosqichiga va izohiga adapter orqali yoziladi
+     * (`CrmService.sendResult`). Navbat, qayta urinish va o'tkazish
+     * qoidalari umumiy.
+     */
+    const crmProvider = crmProviderOf(integration);
 
-    if (!endpoint) {
+    if (!endpoint && !crmProvider) {
       queue.status = 'failed';
       queue.last_error =
         'status_sync_config.external_update.endpoint is required';
@@ -8082,46 +8592,57 @@ export class IntegrationServiceService {
      * uchun natija avvalgidek (navbatga qo'yish ham shu funksiyani chaqiradi).
      */
     if (!isGenericAction) {
-      queue.external_status = this.resolveExternalStatus(
-        integration,
-        String(queue.action),
-        queue.new_status ?? undefined,
-      );
+      queue.external_status = crmProvider
+        ? (crmResultStage(integration.crm_config, String(queue.action)) ??
+          'note')
+        : this.resolveExternalStatus(
+            integration,
+            String(queue.action),
+            queue.new_status ?? undefined,
+          );
     }
-    const request = this.buildStatusUpdateRequest(integration, {
-      endpoint,
-      action: String(queue.action),
-      entity_type: queue.entity_type,
-      entity_id: queue.entity_id,
-      order_id: queue.order_id,
-      external_order_id: queue.external_order_id,
-      external_status: queue.external_status,
-      new_status: queue.new_status,
-      payload: (queue.payload ?? {}) as Record<string, unknown>,
-    });
 
     try {
-      const requestResult = await this.executeExternalRequest({
-        slug: integration.slug,
-        ...request,
-        timeout_ms: 30000,
-      });
-
-      /**
-       * ⚠️ HTTP 200 HALI "QABUL QILINDI" EMAS. Courier API (Olcha uslubi)
-       * xatoni ham 200 bilan, tanada `{"success": false, "status": 400,
-       * "msg": ...}` qilib qaytaradi. Ilgari bu "yetkazildi" deb yozilardi —
-       * Lidershop'ga birorta status yetmagan bo'lsa ham panel 100% ko'rsatgan.
-       */
-      const rejection = this.partnerBodyRejection(
-        (requestResult as { data?: { raw?: unknown } } | null)?.data?.raw,
-      );
-      if (rejection) {
-        throw new RpcException({
-          statusCode: rejection.status ?? 400,
-          message: rejection.message,
-          data: (requestResult as { data?: { raw?: unknown } }).data?.raw,
+      let requestResult: unknown;
+      if (crmProvider) {
+        if (!this.crmService) {
+          throw new Error('CRM ulagichi xizmati mavjud emas');
+        }
+        requestResult = await this.crmService.sendResult(integration, queue);
+      } else {
+        const request = this.buildStatusUpdateRequest(integration, {
+          endpoint: String(endpoint),
+          action: String(queue.action),
+          entity_type: queue.entity_type,
+          entity_id: queue.entity_id,
+          order_id: queue.order_id,
+          external_order_id: queue.external_order_id,
+          external_status: queue.external_status,
+          new_status: queue.new_status,
+          payload: (queue.payload ?? {}) as Record<string, unknown>,
         });
+        requestResult = await this.executeExternalRequest({
+          slug: integration.slug,
+          ...request,
+          timeout_ms: 30000,
+        });
+
+        /**
+         * ⚠️ HTTP 200 HALI "QABUL QILINDI" EMAS. Courier API (Olcha uslubi)
+         * xatoni ham 200 bilan, tanada `{"success": false, "status": 400,
+         * "msg": ...}` qilib qaytaradi. Ilgari bu "yetkazildi" deb yozilardi —
+         * Lidershop'ga birorta status yetmagan bo'lsa ham panel 100% ko'rsatgan.
+         */
+        const rejection = this.partnerBodyRejection(
+          (requestResult as { data?: { raw?: unknown } } | null)?.data?.raw,
+        );
+        if (rejection) {
+          throw new RpcException({
+            statusCode: rejection.status ?? 400,
+            message: rejection.message,
+            data: (requestResult as { data?: { raw?: unknown } }).data?.raw,
+          });
+        }
       }
 
       queue.status = 'completed' as any;
@@ -8205,6 +8726,31 @@ export class IntegrationServiceService {
   private statusQueryConfig(
     integration: ExternalIntegration,
   ): StatusQueryConfig | null {
+    /**
+     * Shablonli ulanish (LDG `GET /orders/{id}` → `data.status.code`; Elchi
+     * standarti `GET /shipments/{external_ref}` → `status`) — so'rov kodda,
+     * operator `status_query` yozmaydi. Kalit sarlavhada (`use_auth: false`).
+     */
+    const template = dispatchTemplateOf(integration.dispatch_config);
+    if (template !== 'custom') {
+      const q = templateStatusQuery(
+        template,
+        integration.dispatch_config ?? {},
+        {
+          api_key: this.decryptCredential(integration.api_key),
+        },
+      );
+      return q
+        ? {
+            endpoint: q.endpoint,
+            method: q.method,
+            use_auth: false,
+            headers: q.headers,
+            status_path: q.status_path,
+            base_url: q.base_url,
+          }
+        : null;
+    }
     const cfg = this.toSyncConfig(integration).status_query;
     return cfg?.endpoint?.trim() && cfg?.status_path?.trim() ? cfg : null;
   }
@@ -8402,6 +8948,7 @@ export class IntegrationServiceService {
             ? this.interpolate(cfg.body_template, ctx)
             : undefined,
           timeout_ms: cfg.timeout_ms,
+          base_url: cfg.base_url ?? null,
         })) as { data?: { raw?: unknown } };
         // FAQAT holat o'qiladi — javobdagi summalar daftarga tegmaydi.
         const providerStatus = this.stringifyPath(
@@ -9131,20 +9678,36 @@ export class IntegrationServiceService {
     const signature = headers[signatureHeader] ?? '';
     const algorithm = (integration.webhook_algorithm ??
       'sha256') as HmacAlgorithm;
+    // ⚠️ Eski sekret FAQAT rotatsiya oynasi OCHIQ bo'lsa sinaladi (Q82QPgih).
+    // Oyna yopiq (yoki vaqt yo'q) bo'lsa `null` uzatiladi — sizib chiqqan
+    // eski sekret endi abadiy amal qilmaydi.
+    const previousSecret = this.isWebhookPreviousSecretWithinWindow(integration)
+      ? this.decryptCredential(integration.webhook_secret_previous)
+      : null;
 
-    const verification = verifyHmacSignature({
-      rawBody,
-      signature,
-      secret,
-      // ⚠️ Eski sekret FAQAT rotatsiya oynasi OCHIQ bo'lsa sinaladi (Q82QPgih).
-      // Oyna yopiq (yoki vaqt yo'q) bo'lsa `null` uzatiladi — sizib chiqqan
-      // eski sekret endi abadiy amal qilmaydi.
-      previousSecret: this.isWebhookPreviousSecretWithinWindow(integration)
-        ? this.decryptCredential(integration.webhook_secret_previous)
-        : null,
-      stripPrefix: integration.webhook_signature_prefix ?? undefined,
-      algorithm,
-    });
+    /**
+     * 2-xil SHABLON imzosi (2026-12-03): LDG `X-FCargo-Signature`
+     * (`t.d.body`), Elchi standarti `X-Elchi-Timestamp` + `X-Elchi-Signature`
+     * (`timestamp.body`) — ikkalasida vaqt ±300 s (eski xabarni qayta
+     * yuborish rad etiladi). `custom` — avvalgi umumiy HMAC(body).
+     */
+    const template = dispatchTemplateOf(integration.dispatch_config);
+    const verification =
+      template !== 'custom'
+        ? verifyTemplateSignature(template, {
+            rawBody,
+            headers,
+            secret,
+            previousSecret,
+          })
+        : verifyHmacSignature({
+            rawBody,
+            signature,
+            secret,
+            previousSecret,
+            stripPrefix: integration.webhook_signature_prefix ?? undefined,
+            algorithm,
+          });
 
     /**
      * ⚠️ SARLAVHA QIYMATI KESILADI (adversarial topilma).
@@ -9155,8 +9718,12 @@ export class IntegrationServiceService {
      * qaytaradi va oqim davom etardi: ya'ni audit yozuvi ham, replay
      * himoyasi ham JIMGINA o'chib qolardi.
      */
-    const deliveryId = integration.webhook_id_header
-      ? this.clampHeader(headers[integration.webhook_id_header.toLowerCase()])
+    const deliveryIdHeader =
+      integration.webhook_id_header ??
+      defaultWebhookSettings(template)?.webhook_id_header ??
+      null;
+    const deliveryId = deliveryIdHeader
+      ? this.clampHeader(headers[deliveryIdHeader.toLowerCase()])
       : null;
     const parsed = this.tryParseJson(rawBody.toString('utf8'));
     const eventType = this.clampHeader(
@@ -9179,6 +9746,11 @@ export class IntegrationServiceService {
       this.logger.warn(
         `webhook signature rejected for ${integration.slug}: ${verification.reason}`,
       );
+      // Admin Telegram — ulanish bo'yicha soatiga bitta; javobni kutdirmaydi.
+      void this.alertRejectedSignature(
+        integration,
+        String(verification.reason ?? 'invalid'),
+      ).catch(() => undefined);
       return { ok: false, code: 401, reason: 'invalid_signature' };
     }
 
@@ -10143,11 +10715,16 @@ export class IntegrationServiceService {
       | 'no_shipment'
       | 'unmapped'
       | 'unchanged'
-      | 'updated';
+      | 'updated'
+      | 'test_event';
     internal_status?: string;
     action?: string;
     order_id?: string;
   }> {
+    const template = dispatchTemplateOf(integration.dispatch_config);
+    if (template !== 'custom') {
+      return this.applyTemplateWebhookToShipment(integration, template, parsed);
+    }
     const paths = integration.webhook_payload_paths;
     if (!paths || !parsed) return { outcome: 'no_paths' };
 
@@ -10180,6 +10757,87 @@ export class IntegrationServiceService {
       shipment,
       providerStatus,
       trackingNumber,
+    );
+  }
+
+  /**
+   * Shablonli ulanish webhooki: maydonlar kodda o'qiladi (LDG — chuqur
+   * qidiruv, BeePost `extractPackageRef`). Posilka kompaniya raqami / kuzatuv
+   * kodi bo'yicha, topilmasa BIZNING buyurtma id'si (`external_order_id` /
+   * `order_id`) bo'yicha topiladi va raqamlari to'ldiriladi — «allaqachon
+   * bor» bo'lib qolgan posilka ham shu yerda bog'lanadi.
+   */
+  private async applyTemplateWebhookToShipment(
+    integration: ExternalIntegration,
+    template: ReturnType<typeof dispatchTemplateOf>,
+    parsed: Record<string, unknown> | null,
+  ): Promise<{
+    outcome:
+      | 'no_status'
+      | 'no_shipment'
+      | 'unmapped'
+      | 'unchanged'
+      | 'updated'
+      | 'test_event';
+    internal_status?: string;
+    action?: string;
+    order_id?: string;
+  }> {
+    const ref = extractTemplateWebhookRef(template, parsed);
+    if (ref.test) return { outcome: 'test_event' };
+    if (!ref.status) return { outcome: 'no_status' };
+    let shipment = await this.findShipmentByRef({
+      external_ref: ref.external_ref,
+      tracking_number: ref.tracking_number,
+      integration_id: String(integration.id),
+    });
+    if (!shipment && idText(ref.order_id)) {
+      shipment = await this.shipmentRepo.findOne({
+        where: {
+          order_id: idText(ref.order_id)!,
+          integration_id: String(integration.id),
+          isDeleted: false,
+        },
+      });
+    }
+    if (!shipment) {
+      this.logger.warn(
+        `webhook for ${integration.slug}: no shipment for ref=${ref.external_ref} tracking=${ref.tracking_number} order=${ref.order_id}`,
+      );
+      return { outcome: 'no_shipment' };
+    }
+    const patch: Pick<
+      Partial<ProviderShipment>,
+      | 'external_ref'
+      | 'tracking_number'
+      | 'dispatch_state'
+      | 'next_attempt_at'
+      | 'last_error'
+    > = {};
+    if (!shipment.external_ref && ref.external_ref) {
+      patch.external_ref = ref.external_ref;
+    }
+    if (!shipment.tracking_number && ref.tracking_number) {
+      patch.tracking_number = ref.tracking_number;
+    }
+    if (Object.keys(patch).length) {
+      if (
+        shipment.dispatch_state === 'queued' ||
+        shipment.dispatch_state === 'failed'
+      ) {
+        // Kompaniyada BOR ekan — qayta yuborilmaydi.
+        patch.dispatch_state = 'sent';
+        patch.next_attempt_at = null;
+        patch.last_error = null;
+      }
+      await this.shipmentRepo.update({ id: shipment.id }, patch);
+      Object.assign(shipment, patch);
+    }
+    return this.applyProviderStatusToShipment(
+      integration,
+      shipment,
+      ref.status,
+      ref.tracking_number,
     );
   }
 
@@ -10217,6 +10875,32 @@ export class IntegrationServiceService {
       return { outcome: 'unmapped', order_id: shipment.order_id };
     }
 
+    /**
+     * ⚠️ ORQAGA QAYTMAYDI (shablonli ulanish, BeePost `LDG_FINAL_ORDER_STATUSES`):
+     * kechikkan / tartibsiz oraliq status (masalan DELIVERED dan keyin
+     * IN_TRANSIT) yakunlangan posilkani «tiriltirmaydi» — faqat kompaniya
+     * statusi yoziladi. Yakuniy amal (sell/cancel) baribir o'tadi: uning
+     * order-service tomoni idempotent va sotilganni bekor qilmaydi.
+     */
+    if (
+      dispatchTemplateOf(integration.dispatch_config) !== 'custom' &&
+      SHIPMENT_TERMINAL_INTERNAL_STATUSES.has(
+        String(shipment.internal_status ?? ''),
+      ) &&
+      !PROVIDER_ORDER_ACTIONS.has(String(mapped.action ?? ''))
+    ) {
+      await this.upsertShipment({
+        order_id: shipment.order_id,
+        integration_id: String(integration.id),
+        provider_status: providerStatus,
+      });
+      return {
+        outcome: 'unchanged',
+        internal_status: shipment.internal_status ?? undefined,
+        order_id: shipment.order_id,
+      };
+    }
+
     // Idempotent: if the internal status is unchanged, just refresh the raw
     // provider status and stop — no churn, no duplicate order-driving.
     if (shipment.internal_status === mapped.status) {
@@ -10252,23 +10936,61 @@ export class IntegrationServiceService {
       metadata: { provider: integration.slug, action: mapped.action ?? null },
     });
 
+    /**
+     * 2-xil: kompaniya posilkani qabul qildi (`receive`) — bog'langan kuryer
+     * nomidan skan-qabul (`on the road` → `waiting`), Carrier API `scan` bilan
+     * bir xil. Pul yo'q, best-effort.
+     */
+    if (mapped.action === 'receive') {
+      await this.actAsLinkedCourier(integration, 'receive', shipment.order_id);
+    }
+
+    /**
+     * Kompaniya yakuniy holat aytdi — navbatdagi bekor so'rovi endi ortiqcha
+     * (sotildi — bekor o'tmaydi; bekor/qaytdi — allaqachon bekor).
+     */
+    if (
+      shipment.dispatch_state === 'cancel_pending' &&
+      PROVIDER_ORDER_ACTIONS.has(String(mapped.action ?? ''))
+    ) {
+      await this.shipmentRepo.update(
+        { id: shipment.id },
+        {
+          dispatch_state: mapped.action === 'sell' ? 'sent' : 'cancelled',
+          next_attempt_at: null,
+        },
+      );
+    }
+
+    // `return_to_sender` (2-xil, «qaytdi»): buyurtma tomonida — bekor.
+    const orderAction =
+      mapped.action === 'return_to_sender' ? 'cancel' : mapped.action;
+
     // Terminal action (sell/cancel/return) → drive the order's status. The
     // order side is status-only (no cashbox) and idempotent, so a best-effort
     // call is safe: if it fails, the shipment status is already recorded and a
     // later webhook / reconcile re-drives it. Never let it fail the webhook.
-    if (mapped.action && ['sell', 'cancel', 'return'].includes(mapped.action)) {
+    if (orderAction && ['sell', 'cancel', 'return'].includes(orderAction)) {
       let markResult: {
-        data?: { total_price?: number; cod_collected?: number };
+        data?: {
+          total_price?: number;
+          cod_collected?: number;
+          where_deliver?: string;
+        };
       } | null = null;
       try {
         markResult = await this.rmqRequest<{
-          data?: { total_price?: number; cod_collected?: number };
+          data?: {
+            total_price?: number;
+            cod_collected?: number;
+            where_deliver?: string;
+          };
         }>(
           this.orderClient,
           { cmd: 'order.provider.mark' },
           {
             order_id: shipment.order_id,
-            action: mapped.action,
+            action: orderAction,
             provider_slug: integration.slug,
             external_ref: shipment.external_ref,
           },
@@ -10283,7 +11005,7 @@ export class IntegrationServiceService {
       // collected is owed back to Elchi); a 'cancel'/'return' voids any pending
       // receivable. Best-effort — never fail the webhook over it.
       try {
-        if (mapped.action === 'sell') {
+        if (orderAction === 'sell') {
           /**
            * ⚠️ NOL SUMMALI QARZ YOZILMAYDI.
            *
@@ -10346,12 +11068,20 @@ export class IntegrationServiceService {
               metadata: { provider: integration.slug },
             });
           } else {
+            // 2-xil: kompaniya haqi (bog'langan kuryer tarifi). Kuryersiz — 0.
+            const fee = await this.resolveCarrierFee(
+              integration,
+              String(shipment.order_id),
+              markData?.where_deliver,
+            );
             await this.recordProviderReceivable({
               integration_id: String(integration.id),
               order_id: shipment.order_id,
               provider_slug: integration.slug,
               external_ref: shipment.external_ref,
               amount: codAmount,
+              fee: fee.fee,
+              fee_source: fee.source,
             });
           }
         } else {
@@ -10365,6 +11095,19 @@ export class IntegrationServiceService {
           `provider receivable update failed for order ${shipment.order_id}: ${(err as Error).message}`,
         );
       }
+    }
+
+    /**
+     * 2-xil «qaytdi»: posilka bizga qaytmoqda — kuryer nomidan qaytarish
+     * pochtasi (Carrier API `returns` kabi) → `cancelled (sent)`; HQ uni
+     * odatdagidek qabul qiladi. CLOSED faqat skanerdan.
+     */
+    if (mapped.action === 'return_to_sender') {
+      await this.actAsLinkedCourier(
+        integration,
+        'return_post',
+        shipment.order_id,
+      );
     }
 
     return {
@@ -11083,6 +11826,9 @@ export class IntegrationServiceService {
     meta?: Record<string, unknown> | null;
     increment_attempt?: boolean;
     last_error?: string | null;
+    /** Avtomatik jo'natish navbati holati (migratsiya 267). */
+    dispatch_state?: ShipmentDispatchState | null;
+    next_attempt_at?: Date | null;
   }) {
     const orderId = String(input.order_id);
     let shipment = await this.shipmentRepo.findOne({
@@ -11114,6 +11860,10 @@ export class IntegrationServiceService {
       shipment.last_request_id = input.last_request_id;
     if (input.meta !== undefined) shipment.meta = input.meta;
     if (input.last_error !== undefined) shipment.last_error = input.last_error;
+    if (input.dispatch_state !== undefined)
+      shipment.dispatch_state = input.dispatch_state;
+    if (input.next_attempt_at !== undefined)
+      shipment.next_attempt_at = input.next_attempt_at;
     if (input.increment_attempt) {
       shipment.send_attempts = Number(shipment.send_attempts ?? 0) + 1;
     }
@@ -11183,6 +11933,11 @@ export class IntegrationServiceService {
     integration_id?: string;
     order_id: string;
     context?: Record<string, string>;
+    /**
+     * Ichki (avtomatik jo'natish ishchisi): buyurtma allaqachon o'qilgan —
+     * ikkinchi marta so'ralmaydi. RMQ'dan kelgan qiymat e'tiborga olinmaydi.
+     */
+    prefetched_order?: Record<string, any> | null;
   }) {
     const orderId = String(input.order_id);
     const integration = await this.integrationRepo.findOne({
@@ -11219,6 +11974,18 @@ export class IntegrationServiceService {
     }
 
     const cfg = integration.dispatch_config;
+    /**
+     * SHABLONLI ULANISH (2026-12-03): `ldg` / `elchi_standard` — so'rov,
+     * javob va sarlavhalar kodda (`dispatch-templates.ts`), operator faqat
+     * kalit va jo'natuvchini kiritadi. `custom` — pastdagi eski yo'l.
+     */
+    const template = dispatchTemplateOf(cfg);
+    if (template !== 'custom') {
+      return this.dispatchViaTemplate(integration, orderId, {
+        order: input.prefetched_order ?? null,
+        idempotencyKey: input.context?.idempotency_key ?? null,
+      });
+    }
     if (!cfg?.endpoint) {
       this.badRequest('dispatch_config.endpoint is required for this provider');
     }
@@ -11240,12 +12007,14 @@ export class IntegrationServiceService {
      * JIMGINA yuz berardi. Shu bois kontekst buyurtmadan YIG'ILADI,
      * chaqiruvchi esa faqat USTIGA yozishi mumkin.
      */
-    const orderRes = await this.rmqRequest<Record<string, any>>(
-      this.orderClient,
-      { cmd: 'order.find_by_id_enriched' },
-      { id: orderId },
-      8000,
-    );
+    const orderRes = input.prefetched_order
+      ? { data: input.prefetched_order }
+      : await this.rmqRequest<Record<string, any>>(
+          this.orderClient,
+          { cmd: 'order.find_by_id_enriched' },
+          { id: orderId },
+          8000,
+        );
     const order = (orderRes?.data ?? orderRes ?? {}) as Record<string, any>;
     const customer = (order.customer ?? {}) as Record<string, any>;
 
@@ -11453,6 +12222,1519 @@ export class IntegrationServiceService {
     }
   }
 
+  // ==================== 2-xil yetkazuvchi: shablon va navbat ====================
+
+  /**
+   * SHABLONLI JO'NATISH (`ldg` / `elchi_standard`). Qo'lda (`POST
+   * :slug/dispatch`) ham, avtomatik ishchi ham shu yerdan o'tadi. Xato
+   * chaqiruvchiga qaytadi (RpcException) — posilka qatorida `last_error`
+   * va urinishlar soni yoziladi (avvalgi `custom` yo'li bilan bir xil).
+   *
+   * ⚠️ `Idempotency-Key` urinish emas, RAUNDGA xos: qayta urinish ayni
+   * kalit bilan ketadi, kompaniya ikkinchi posilka yaratmaydi. Yangi raund
+   * (posilka qaytib, yana berildi) — yangi kalit (`enqueueAutoDispatch`).
+   */
+  private async dispatchViaTemplate(
+    integration: ExternalIntegration,
+    orderId: string,
+    opts: {
+      order?: Record<string, any> | null;
+      idempotencyKey?: string | null;
+    },
+  ) {
+    const template = dispatchTemplateOf(integration.dispatch_config);
+    const cfg = integration.dispatch_config ?? {};
+    let order = opts.order ?? null;
+    if (!order) {
+      const res = await this.rmqRequest<{ data?: Record<string, any> }>(
+        this.orderClient,
+        { cmd: 'order.find_by_id_enriched' },
+        { id: orderId },
+        8000,
+      );
+      order = res?.data ?? null;
+    }
+    if (!order || order.id === undefined || order.id === null) {
+      // Bo'sh kontekst bilan jo'natilmaydi: COD noma'lum bo'lib qolardi.
+      throw new RpcException(
+        errorRes(
+          "Buyurtma o'qilmadi (order-service javob bermadi) — keyinroq qayta uriniladi",
+          503,
+        ),
+      );
+    }
+
+    const existing = await this.shipmentRepo.findOne({
+      where: { order_id: orderId },
+    });
+    const sameIntegration =
+      !!existing && String(existing.integration_id) === String(integration.id);
+    const key =
+      String(opts.idempotencyKey ?? '').trim() ||
+      (sameIntegration ? existing?.last_request_id : null) ||
+      this.newDispatchKey(orderId);
+    const base = {
+      order_id: orderId,
+      integration_id: String(integration.id),
+      provider_slug: integration.slug,
+      last_request_id: key,
+    };
+
+    let request: ReturnType<typeof buildCreateRequest>;
+    try {
+      request = buildCreateRequest(
+        template,
+        cfg,
+        parcelFromOrder(orderId, order),
+        key,
+        { api_key: this.decryptCredential(integration.api_key) },
+      );
+    } catch (error) {
+      if (error instanceof DispatchConfigError) {
+        await this.upsertShipment({
+          ...base,
+          last_error: error.message,
+          increment_attempt: true,
+        });
+        this.badRequest(error.message);
+      }
+      throw error;
+    }
+
+    try {
+      const result = (await this.executeExternalRequest({
+        slug: integration.slug,
+        endpoint: request.endpoint,
+        method: request.method,
+        body: request.body,
+        headers: request.headers,
+        // Kalit sarlavhada (shablon) — `Authorization: Bearer` qo'shilmaydi.
+        use_auth: false,
+        timeout_ms: cfg.timeout_ms ?? 30_000,
+        base_url: request.base_url ?? null,
+      })) as { data?: { raw?: unknown } };
+      const parsed = parseCreateResponse(template, result?.data?.raw ?? null);
+      if (parsed.rejected) {
+        throw new RpcException({
+          ...errorRes(parsed.rejected, 422),
+          http_status: 422,
+        });
+      }
+      if (!parsed.external_ref && !parsed.tracking_number) {
+        // Ayni kalit bilan qayta urinish dublikat yaratmaydi — vaqtinchalik.
+        throw new RpcException(
+          errorRes(
+            `${integration.name} javobida posilka raqami (external_ref / tracking_number) yo'q`,
+            502,
+          ),
+        );
+      }
+      await this.upsertShipment({
+        ...base,
+        external_ref: parsed.external_ref,
+        tracking_number: parsed.tracking_number,
+        provider_status: parsed.status ?? undefined,
+        last_error: null,
+        increment_attempt: true,
+        dispatch_state: 'sent',
+        next_attempt_at: null,
+      });
+      await this.activityLog.log({
+        entity_type: 'ProviderShipment',
+        entity_id: orderId,
+        action: ActivityAction.EXTERNAL_SYNC,
+        new_value: {
+          provider: integration.slug,
+          template,
+          external_ref: parsed.external_ref,
+          tracking_number: parsed.tracking_number,
+        },
+        metadata: { dispatch: true, sandbox: cfg.sandbox === true },
+      });
+      return successRes(
+        {
+          order_id: orderId,
+          external_ref: parsed.external_ref,
+          tracking_number: parsed.tracking_number,
+          template,
+        },
+        201,
+        'shipment dispatched',
+      );
+    } catch (error) {
+      const message = this.rpcErrorMessage(error);
+      /**
+       * LDG «allaqachon bor» (BeePost `isAlreadyExistsError`): posilka
+       * kompaniyada YARATILGAN. Qayta yaratilmaydi — status webhooki
+       * `external_order_id` (bizning buyurtma id'si) orqali bog'laydi.
+       */
+      if (template === 'ldg' && isAlreadyExistsMessage(message)) {
+        await this.upsertShipment({
+          ...base,
+          last_error: `LDG'da allaqachon mavjud — status xabari bog'laydi (${message.slice(0, 160)})`,
+          increment_attempt: true,
+          dispatch_state: 'sent',
+          next_attempt_at: null,
+        });
+        return successRes(
+          {
+            order_id: orderId,
+            external_ref: null,
+            tracking_number: null,
+            template,
+            already_exists: true,
+          },
+          200,
+          'shipment already exists at provider',
+        );
+      }
+      await this.upsertShipment({
+        ...base,
+        last_error: message,
+        increment_attempt: true,
+      });
+      throw error;
+    }
+  }
+
+  private newDispatchKey(orderId: string): string {
+    return `elchi-${orderId}-${Date.now().toString(36)}`;
+  }
+
+  /** RpcException / Error → qisqa, o'qiladigan matn (`last_error` uchun). */
+  private rpcErrorMessage(error: unknown): string {
+    if (error instanceof RpcException) {
+      const e = error.getError() as unknown;
+      if (typeof e === 'string') return e.slice(0, 1000);
+      const msg = (e as { message?: unknown })?.message;
+      if (Array.isArray(msg)) return msg.map((m) => toText(m)).join('; ');
+      if (typeof msg === 'string' && msg.trim()) return msg.slice(0, 1000);
+      return JSON.stringify(e).slice(0, 1000);
+    }
+    return String((error as Error)?.message ?? error).slice(0, 1000);
+  }
+
+  /**
+   * Xato vaqtinchalikmi. Kompaniyaning HTTP javobi (`http_status`): 5xx,
+   * 408, 425, 429 — qayta urinish; boshqa 4xx — so'rov noto'g'ri (sozlama
+   * yoki ma'lumot), kutish tuzatmaydi. Tarmoq / timeout (502) va bizning 503
+   * — vaqtinchalik. Bizning 400/404 (shablon, ulanish) — doimiy.
+   */
+  private classifyDispatchError(error: unknown): {
+    retryable: boolean;
+    rateLimited: boolean;
+  } {
+    if (!(error instanceof RpcException)) {
+      return { retryable: true, rateLimited: false };
+    }
+    const e = error.getError() as {
+      http_status?: unknown;
+      statusCode?: unknown;
+    };
+    const http = Number(e?.http_status);
+    if (Number.isFinite(http) && http > 0) {
+      if (http === 429) return { retryable: true, rateLimited: true };
+      return {
+        retryable: http >= 500 || http === 408 || http === 425,
+        rateLimited: false,
+      };
+    }
+    const code = Number(e?.statusCode);
+    return {
+      retryable: !Number.isFinite(code) || code >= 500,
+      rateLimited: false,
+    };
+  }
+
+  private dispatchMaxAttempts(): number {
+    const n = Number(process.env.DISPATCH_MAX_ATTEMPTS);
+    return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 8;
+  }
+
+  /** 2, 4, 6 … daqiqa (≤ 30) — dizayndagi «har 2 daqiqa», toshqinsiz. */
+  private dispatchRetryDelayMs(attempts: number): number {
+    const step = Number(process.env.DISPATCH_RETRY_DELAY_MS);
+    const unit = Number.isFinite(step) && step >= 1000 ? step : 120_000;
+    return Math.min(unit * Math.max(1, attempts), 30 * 60_000);
+  }
+
+  // ---------- Bog'langan kuryerlar (kesh) ----------
+
+  private linkedCarrierCache: {
+    at: number;
+    byCourier: Map<string, ExternalIntegration>;
+  } | null = null;
+
+  /**
+   * `courier_user_id` bog'langan, faol yetkazuvchi ulanishlar. Har kuryer
+   * biriktirilishida chaqiriladi (order-service hodisasi) — 30 s kesh, bu
+   * replikada yaratish/tahrirlash/o'chirishda darhol tozalanadi.
+   */
+  private async linkedCarrierIntegrations(): Promise<
+    Map<string, ExternalIntegration>
+  > {
+    const cached = this.linkedCarrierCache;
+    if (cached && Date.now() - cached.at < 30_000) return cached.byCourier;
+    const rows = await this.integrationRepo.find({
+      where: {
+        courier_user_id: Not(IsNull()),
+        is_active: true,
+        isDeleted: false,
+        role: 'carrier',
+      },
+    });
+    const byCourier = new Map<string, ExternalIntegration>();
+    for (const row of rows) {
+      if (row.courier_user_id) byCourier.set(String(row.courier_user_id), row);
+    }
+    this.linkedCarrierCache = { at: Date.now(), byCourier };
+    return byCourier;
+  }
+
+  private invalidateLinkedCarrierCache(): void {
+    this.linkedCarrierCache = null;
+  }
+
+  // ---------- order-service hodisalari ----------
+
+  /**
+   * `integration.dispatch.courier_changed` — order-service `updateFull` /
+   * `create` dan (kuryer o'zgargan tranzaksiyaning o'zida, outbox). Har
+   * qanday biriktirish yo'li shu ikki nuqtadan o'tadi (`docs/BACKEND_MAP.md`).
+   *
+   *  - yangi kuryer 2-xil ulanishga bog'langan → jo'natish navbatga;
+   *  - eski kuryer bog'langan (posilka undan olindi) → kompaniyaga bekor.
+   *
+   * TEZ: faqat navbatga yozadi (tarmoq yo'q) — outbox ketma-ket, sekin ishlov
+   * ortidagi pul hodisalarini kechiktirardi. Jo'natishni ishchi qiladi.
+   */
+  async onCarrierCourierChanged(input: {
+    order_id?: unknown;
+    courier_id?: unknown;
+    previous_courier_id?: unknown;
+  }): Promise<Record<string, unknown>> {
+    const orderId = idText(input?.order_id);
+    if (!orderId) return { skipped: 'bad_order_id' };
+    const next = idText(input?.courier_id);
+    const prev = idText(input?.previous_courier_id);
+    if (next === prev) return { skipped: 'unchanged' };
+    const links = await this.linkedCarrierIntegrations();
+    const out: Record<string, unknown> = {};
+    const prevLink = prev ? links.get(prev) : undefined;
+    const nextLink = next ? links.get(next) : undefined;
+    if (prevLink && prevLink.id !== nextLink?.id) {
+      out.cancel = await this.requestShipmentCancel(
+        orderId,
+        prevLink,
+        'courier_changed',
+        nextLink ?? null,
+      );
+    }
+    if (nextLink) {
+      out.dispatch = await this.enqueueAutoDispatch(
+        nextLink,
+        orderId,
+        'courier_assigned',
+      );
+    }
+    if (out.dispatch === 'queued' || out.cancel === 'cancel_pending') {
+      this.kickDispatchQueue();
+    }
+    return out;
+  }
+
+  /**
+   * `integration.dispatch.order_status` — buyurtma Elchi'da bekor / yopiq
+   * holatga o'tdi (order-service `createTrackingEvent`, outbox). Posilka
+   * 2-xil kompaniyada ochiq bo'lsa — bekor so'rovi.
+   *
+   * ⚠️ AKS SADO YO'Q: holatni kompaniyaning o'zi (webhook) o'zgartirgan
+   * bo'lsa, posilkaning ichki holati `order.provider.mark` dan OLDIN yozilgan
+   * (`applyProviderStatusToShipment`) — `requestShipmentCancel` uni yakuniy
+   * deb ko'radi va kompaniyaga hech narsa yubormaydi.
+   */
+  async onCarrierOrderStatusChanged(input: {
+    order_id?: unknown;
+    from_status?: unknown;
+    to_status?: unknown;
+  }): Promise<Record<string, unknown>> {
+    const orderId = idText(input?.order_id);
+    const toStatus = toText(input?.to_status);
+    if (!orderId || !CARRIER_CANCEL_ORDER_STATUSES.has(toStatus)) {
+      return { skipped: 'not_a_cancel' };
+    }
+    const shipment = await this.shipmentRepo.findOne({
+      where: { order_id: orderId, isDeleted: false },
+    });
+    if (!shipment) return { skipped: 'no_shipment' };
+    const integration = await this.integrationRepo.findOne({
+      where: { id: String(shipment.integration_id), isDeleted: false },
+    });
+    if (!integration?.courier_user_id) {
+      // Faqat 2-xil (kuryerga bog'langan) ulanishlar: eski qo'lda jo'natish
+      // ulanishlarida bekor yo'li sozlanmagan — har bekor ogohlantirish bo'lardi.
+      return { skipped: 'not_linked' };
+    }
+    const cancel = await this.requestShipmentCancel(
+      orderId,
+      integration,
+      'order_cancelled',
+      null,
+    );
+    if (cancel === 'cancel_pending') this.kickDispatchQueue();
+    return { cancel };
+  }
+
+  /**
+   * Avtomatik jo'natishni navbatga qo'yish — buyurtma+ulanish bo'yicha
+   * IDEMPOTENT:
+   *  - `queued` / ochiq `sent` — hech narsa (takroriy hodisa);
+   *  - `cancel_pending` / `cancel_failed` — posilka hali kompaniyada: bekor
+   *    bekor qilinadi, qator `sent` ga qaytadi (yangi posilka yaratilmaydi);
+   *  - `failed` — qayta navbatga (qayta biriktirish = qayta urinish);
+   *  - yakunlangan / o'tkazib yuborilgan / boshqa ulanishniki — YANGI raund
+   *    (yangi `Idempotency-Key`). Boshqa ulanishda ochiq posilka bo'lsa,
+   *    avval o'sha yerda bekor qilinadi (`meta.next_dispatch`).
+   */
+  async enqueueAutoDispatch(
+    integration: ExternalIntegration,
+    orderId: string,
+    reason: string,
+  ): Promise<'queued' | 'already' | 'disabled' | 'after_cancel'> {
+    if (!autoDispatchEnabled(integration.dispatch_config)) return 'disabled';
+    const row = await this.shipmentRepo.findOne({
+      where: { order_id: orderId },
+    });
+    const now = new Date();
+    if (!row) {
+      try {
+        await this.shipmentRepo.save(
+          this.shipmentRepo.create({
+            order_id: orderId,
+            integration_id: String(integration.id),
+            provider_slug: integration.slug,
+            send_attempts: 0,
+            cancel_attempts: 0,
+            dispatch_state: 'queued',
+            next_attempt_at: now,
+            last_request_id: this.newDispatchKey(orderId),
+            meta: { auto: true, reason, queued_at: now.toISOString() },
+          }),
+        );
+      } catch (error) {
+        // Parallel hodisa allaqachon yozgan (noyob `order_id`).
+        if (this.isUniqueViolation(error)) return 'already';
+        throw error;
+      }
+      return 'queued';
+    }
+
+    const state = row.dispatch_state;
+    const sameIntegration =
+      String(row.integration_id) === String(integration.id) && !row.isDeleted;
+    const hasRef = Boolean(row.external_ref || row.tracking_number);
+    const terminal = SHIPMENT_TERMINAL_INTERNAL_STATUSES.has(
+      String(row.internal_status ?? ''),
+    );
+
+    if (sameIntegration) {
+      if (state === 'queued') return 'already';
+      if (state === 'cancel_pending' || state === 'cancel_failed') {
+        // Posilka kuryerga qaytdi, bekor hali ketmagan / o'tmagan — u kompaniyada.
+        await this.shipmentRepo.update(
+          { id: row.id },
+          { dispatch_state: 'sent', next_attempt_at: null },
+        );
+        return 'already';
+      }
+      if (state === 'failed') {
+        await this.shipmentRepo.update(
+          { id: row.id },
+          {
+            dispatch_state: 'queued',
+            next_attempt_at: now,
+            send_attempts: 0,
+          },
+        );
+        return 'queued';
+      }
+      if ((state === 'sent' || (state === null && hasRef)) && !terminal) {
+        return 'already';
+      }
+    } else if (
+      !row.isDeleted &&
+      hasRef &&
+      !terminal &&
+      (state === 'sent' ||
+        state === null ||
+        state === 'cancel_pending' ||
+        state === 'cancel_failed')
+    ) {
+      // Boshqa kompaniyada ochiq posilka: avval u yerda bekor, keyin bu yerga.
+      await this.shipmentRepo.update(
+        { id: row.id },
+        {
+          dispatch_state: 'cancel_pending',
+          next_attempt_at: now,
+          meta: {
+            ...(row.meta ?? {}),
+            next_dispatch: {
+              integration_id: String(integration.id),
+              reason,
+            },
+          },
+        },
+      );
+      return 'after_cancel';
+    }
+
+    await this.resetShipmentRound(row, integration, reason);
+    return 'queued';
+  }
+
+  /** Qatorni yangi raundga tayyorlaydi (kompaniya maydonlari tozalanadi). */
+  private async resetShipmentRound(
+    row: ProviderShipment,
+    integration: ExternalIntegration,
+    reason: string,
+  ): Promise<void> {
+    const now = new Date();
+    await this.shipmentRepo.update(
+      { id: row.id },
+      {
+        integration_id: String(integration.id),
+        provider_slug: integration.slug,
+        external_ref: null,
+        tracking_number: null,
+        provider_status: null,
+        internal_status: null,
+        status_changed_at: null,
+        last_error: null,
+        send_attempts: 0,
+        cancel_attempts: 0,
+        dispatch_state: 'queued',
+        next_attempt_at: now,
+        last_request_id: this.newDispatchKey(String(row.order_id)),
+        isDeleted: false,
+        meta: {
+          auto: true,
+          reason,
+          queued_at: now.toISOString(),
+          previous: {
+            integration_id: String(row.integration_id),
+            external_ref: row.external_ref ?? null,
+            tracking_number: row.tracking_number ?? null,
+            provider_status: row.provider_status ?? null,
+            internal_status: row.internal_status ?? null,
+            dispatch_state: row.dispatch_state ?? null,
+          },
+        },
+      },
+    );
+  }
+
+  /**
+   * Kompaniyadagi posilkani bekor qilishni so'rash (ishchi yuboradi).
+   * Natija: `cancel_pending` | `skipped` (hali yuborilmagan — kompaniyaga
+   * hech narsa kerak emas) | `terminal` (kompaniyada yakunlangan) | `already`
+   * | `no_shipment` | `not_sent`.
+   */
+  async requestShipmentCancel(
+    orderId: string,
+    integration: ExternalIntegration,
+    reason: string,
+    nextIntegration: ExternalIntegration | null,
+  ): Promise<string> {
+    const row = await this.shipmentRepo.findOne({
+      where: { order_id: orderId, isDeleted: false },
+    });
+    if (!row || String(row.integration_id) !== String(integration.id)) {
+      return 'no_shipment';
+    }
+    const state = row.dispatch_state;
+    if (state === 'queued' || state === 'failed') {
+      await this.markShipmentSkipped(row, reason);
+      return 'skipped';
+    }
+    if (
+      state === 'cancel_pending' ||
+      state === 'cancelled' ||
+      state === 'cancel_failed' ||
+      state === 'skipped'
+    ) {
+      return 'already';
+    }
+    if (!row.external_ref && !row.tracking_number) return 'not_sent';
+    if (
+      SHIPMENT_TERMINAL_INTERNAL_STATUSES.has(String(row.internal_status ?? ''))
+    ) {
+      return 'terminal';
+    }
+    await this.shipmentRepo.update(
+      { id: row.id },
+      {
+        dispatch_state: 'cancel_pending',
+        next_attempt_at: new Date(),
+        cancel_attempts: 0,
+        meta: {
+          ...(row.meta ?? {}),
+          cancel_reason: reason,
+          cancel_requested_at: new Date().toISOString(),
+          ...(nextIntegration
+            ? {
+                next_dispatch: {
+                  integration_id: String(nextIntegration.id),
+                  reason: 'courier_assigned',
+                },
+              }
+            : {}),
+        },
+      },
+    );
+    return 'cancel_pending';
+  }
+
+  private async markShipmentSkipped(
+    row: ProviderShipment,
+    reason: string,
+  ): Promise<void> {
+    await this.shipmentRepo.update(
+      { id: row.id },
+      {
+        dispatch_state: 'skipped',
+        next_attempt_at: null,
+        last_error: null,
+        meta: {
+          ...(row.meta ?? {}),
+          skip_reason: reason,
+          skipped_at: new Date().toISOString(),
+        },
+      },
+    );
+  }
+
+  // ---------- Ishchi ----------
+
+  private dispatchQueueRunning = false;
+  private dispatchQueueRerun = false;
+  private dispatchKickTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Hodisadan keyin navbatni tezroq aylantirish (debounce 1,5 s, fon). */
+  private kickDispatchQueue(): void {
+    if (this.dispatchKickTimer) return;
+    const timer = setTimeout(() => {
+      this.dispatchKickTimer = null;
+      void this.processDispatchQueue().catch((error) =>
+        this.logger.warn(
+          `dispatch queue kick failed: ${(error as Error)?.message ?? error}`,
+        ),
+      );
+    }, 1500);
+    timer.unref?.();
+    this.dispatchKickTimer = timer;
+  }
+
+  /**
+   * NAVBAT ISHCHISI (`DispatchQueueScheduler`, har 20 s + hodisadan keyin).
+   * Vaqti kelgan `queued` / `cancel_pending` qatorlarni KETMA-KET bajaradi
+   * (kompaniya API'sini bosib qo'ymaslik uchun; BeePost LDG yozish navbati
+   * kabi). Ko'p replika: har qator shartli UPDATE bilan «band qilinadi»
+   * (`next_attempt_at` 5 daqiqaga suriladi) — ikki replika bitta posilkani
+   * ikki marta yubormaydi; jarayon yiqilsa 5 daqiqadan keyin qayta olinadi.
+   */
+  async processDispatchQueue(limit = 30) {
+    const counts = {
+      claimed: 0,
+      sent: 0,
+      retry: 0,
+      failed: 0,
+      skipped: 0,
+      cancelled: 0,
+      cancel_failed: 0,
+    };
+    if (this.dispatchQueueRunning) {
+      this.dispatchQueueRerun = true;
+      return { ...counts, busy: true };
+    }
+    this.dispatchQueueRunning = true;
+    try {
+      let rounds = 0;
+      do {
+        this.dispatchQueueRerun = false;
+        rounds += 1;
+        const due = await this.shipmentRepo.find({
+          where: {
+            next_attempt_at: LessThanOrEqual(new Date()),
+            dispatch_state: In(['queued', 'cancel_pending']),
+            isDeleted: false,
+          },
+          order: { next_attempt_at: 'ASC' },
+          take: Math.max(1, Math.min(limit, 200)),
+        });
+        for (const row of due) {
+          if (!(await this.claimShipmentRow(row))) continue;
+          counts.claimed += 1;
+          try {
+            if (row.dispatch_state === 'cancel_pending') {
+              await this.processCancelRow(row, counts);
+            } else {
+              await this.processDispatchRow(row, counts);
+            }
+          } catch (error) {
+            // Kutilmagan xato (baza) — qator 5 daqiqalik ijaradan keyin qaytadi.
+            this.logger.error(
+              `dispatch queue row ${String(row.id)} (order ${row.order_id}) crashed: ${
+                (error as Error)?.message ?? error
+              }`,
+            );
+          }
+        }
+      } while (this.dispatchQueueRerun && rounds < 5);
+    } finally {
+      this.dispatchQueueRunning = false;
+    }
+    return counts;
+  }
+
+  private async claimShipmentRow(row: ProviderShipment): Promise<boolean> {
+    const res = await this.shipmentRepo.update(
+      {
+        id: row.id,
+        next_attempt_at: LessThanOrEqual(new Date()),
+        dispatch_state: row.dispatch_state ?? IsNull(),
+      },
+      { next_attempt_at: new Date(Date.now() + DISPATCH_CLAIM_LEASE_MS) },
+    );
+    return (res?.affected ?? 0) > 0;
+  }
+
+  private async processDispatchRow(
+    row: ProviderShipment,
+    counts: Record<string, number>,
+  ): Promise<void> {
+    const integration = await this.integrationRepo.findOne({
+      where: { id: String(row.integration_id), isDeleted: false },
+    });
+    if (
+      !integration ||
+      !integration.is_active ||
+      (integration.role && integration.role !== 'carrier')
+    ) {
+      await this.markShipmentSkipped(row, 'integration_inactive');
+      counts.skipped += 1;
+      return;
+    }
+
+    const res = await this.rmqRequest<{ data?: Record<string, any> }>(
+      this.orderClient,
+      { cmd: 'order.find_by_id_enriched' },
+      { id: String(row.order_id) },
+      8000,
+    );
+    const order = res?.data ?? null;
+    if (!order || order.id === undefined || order.id === null) {
+      await this.scheduleDispatchRetry(
+        row,
+        integration,
+        "Buyurtma o'qilmadi (order-service javob bermadi)",
+        { retryable: true, rateLimited: false },
+        false,
+      );
+      counts.retry += 1;
+      return;
+    }
+    const courierId = idText(integration.courier_user_id);
+    if (courierId && idText(order.courier_id) !== courierId) {
+      await this.markShipmentSkipped(row, 'courier_changed');
+      counts.skipped += 1;
+      return;
+    }
+    if (!CARRIER_DISPATCHABLE_ORDER_STATUSES.has(toText(order.status))) {
+      await this.markShipmentSkipped(
+        row,
+        `order_status:${toText(order.status)}`,
+      );
+      counts.skipped += 1;
+      return;
+    }
+
+    try {
+      await this.dispatchShipment({
+        integration_id: String(integration.id),
+        order_id: String(row.order_id),
+        context: row.last_request_id
+          ? { idempotency_key: row.last_request_id }
+          : undefined,
+        prefetched_order: order,
+      });
+      // `custom` yo'li holatni yozmaydi — bu yerda bir xil qilinadi.
+      await this.shipmentRepo.update(
+        { id: row.id },
+        { dispatch_state: 'sent', next_attempt_at: null },
+      );
+      counts.sent += 1;
+    } catch (error) {
+      const cls = this.classifyDispatchError(error);
+      const terminal = await this.scheduleDispatchRetry(
+        row,
+        integration,
+        this.rpcErrorMessage(error),
+        cls,
+        true,
+      );
+      counts[terminal ? 'failed' : 'retry'] += 1;
+    }
+  }
+
+  /**
+   * Urinish yiqildi: vaqtinchalik va urinish qolgan — navbatga (2, 4, 6 …
+   * daqiqa); aks holda `failed` + admin Telegram. 429 urinishga sanalmaydi
+   * (BeePost kabi: toshqin paytida urinishlar «yeyilib» ketmasin).
+   * `true` — yakuniy yiqildi.
+   */
+  private async scheduleDispatchRetry(
+    row: ProviderShipment,
+    integration: ExternalIntegration,
+    message: string,
+    cls: { retryable: boolean; rateLimited: boolean },
+    attemptRecorded: boolean,
+  ): Promise<boolean> {
+    const fresh = await this.shipmentRepo.findOne({ where: { id: row.id } });
+    let attempts = Number(fresh?.send_attempts ?? row.send_attempts ?? 0);
+    if (!attemptRecorded) attempts += 1;
+    if (cls.rateLimited) attempts = Math.max(0, attempts - 1);
+    const canRetry =
+      cls.retryable &&
+      (cls.rateLimited || autoRetryEnabled(integration.dispatch_config)) &&
+      attempts < this.dispatchMaxAttempts();
+    if (canRetry) {
+      await this.shipmentRepo.update(
+        { id: row.id },
+        {
+          dispatch_state: 'queued',
+          send_attempts: attempts,
+          last_error: message,
+          next_attempt_at: new Date(
+            Date.now() +
+              (cls.rateLimited ? 60_000 : this.dispatchRetryDelayMs(attempts)),
+          ),
+        },
+      );
+      return false;
+    }
+    await this.shipmentRepo.update(
+      { id: row.id },
+      {
+        dispatch_state: 'failed',
+        send_attempts: attempts,
+        last_error: message,
+        next_attempt_at: null,
+      },
+    );
+    await this.alertCarrierFailure(integration, {
+      kind: 'dispatch',
+      order_id: String(row.order_id),
+      attempts,
+      message,
+    });
+    return true;
+  }
+
+  private async processCancelRow(
+    row: ProviderShipment,
+    counts: Record<string, number>,
+  ): Promise<void> {
+    const integration = await this.integrationRepo.findOne({
+      where: { id: String(row.integration_id), isDeleted: false },
+    });
+    const finish = async (
+      state: 'cancelled' | 'cancel_failed',
+      lastError: string | null,
+      attempts: number,
+    ) => {
+      await this.shipmentRepo.update(
+        { id: row.id },
+        {
+          dispatch_state: state,
+          next_attempt_at: null,
+          cancel_attempts: attempts,
+          last_error: lastError,
+        },
+      );
+      if (state === 'cancelled') counts.cancelled += 1;
+      else counts.cancel_failed += 1;
+      await this.continueAfterCancel(row);
+    };
+
+    if (!integration || !integration.is_active) {
+      await finish(
+        'cancel_failed',
+        "Ulanish o'chirilgan — kompaniyaga bekor so'rovi yuborilmadi, qo'lda xabar bering",
+        row.cancel_attempts ?? 0,
+      );
+      if (integration) {
+        await this.alertCarrierFailure(integration, {
+          kind: 'cancel',
+          order_id: String(row.order_id),
+          attempts: row.cancel_attempts ?? 0,
+          message: "ulanish o'chirilgan",
+        });
+      }
+      return;
+    }
+
+    const template = dispatchTemplateOf(integration.dispatch_config);
+    const cfg = integration.dispatch_config ?? {};
+    const ref = {
+      external_ref: row.external_ref ?? null,
+      tracking_number: row.tracking_number ?? null,
+      order_id: String(row.order_id),
+    };
+    const reason = toText((row.meta ?? {}).cancel_reason) || 'elchi_cancelled';
+    let request: {
+      method: string;
+      endpoint: string;
+      headers?: Record<string, string>;
+      body?: unknown;
+      use_auth: boolean;
+      base_url?: string | null;
+    } | null = null;
+    try {
+      if (template === 'custom') {
+        if (cfg.cancel?.endpoint) {
+          const ctx: Record<string, string> = {
+            order_id: ref.order_id,
+            external_ref: ref.external_ref ?? '',
+            tracking_number: ref.tracking_number ?? '',
+            reason,
+          };
+          request = {
+            method: (cfg.cancel.method ?? 'POST').toUpperCase(),
+            endpoint: String(this.interpolate(cfg.cancel.endpoint, ctx)),
+            body: cfg.cancel.body_template
+              ? this.interpolate(cfg.cancel.body_template, ctx)
+              : undefined,
+            headers: cfg.headers
+              ? (this.interpolate(cfg.headers, ctx) as Record<string, string>)
+              : undefined,
+            use_auth: cfg.use_auth ?? true,
+          };
+        }
+      } else {
+        const built = buildCancelRequest(
+          template,
+          cfg,
+          ref,
+          { api_key: this.decryptCredential(integration.api_key) },
+          reason,
+        );
+        request = built ? { ...built, use_auth: false } : null;
+      }
+    } catch (error) {
+      request = null;
+      this.logger.warn(
+        `cancel request build failed for order ${ref.order_id}: ${(error as Error)?.message ?? error}`,
+      );
+    }
+
+    if (!request) {
+      const msg =
+        "Kompaniya API'sida bekor qilish yo'li yo'q (yoki posilka raqami yo'q) — kompaniyaga qo'lda xabar bering";
+      await finish('cancel_failed', msg, row.cancel_attempts ?? 0);
+      await this.alertCarrierFailure(integration, {
+        kind: 'cancel',
+        order_id: ref.order_id,
+        attempts: row.cancel_attempts ?? 0,
+        message: msg,
+      });
+      return;
+    }
+
+    try {
+      await this.executeExternalRequest({
+        slug: integration.slug,
+        endpoint: request.endpoint,
+        method: request.method as HttpMethod,
+        body: request.body,
+        headers: request.headers,
+        use_auth: request.use_auth,
+        timeout_ms: cfg.timeout_ms ?? 30_000,
+        base_url: request.base_url ?? null,
+      });
+      await finish('cancelled', null, (row.cancel_attempts ?? 0) + 1);
+      await this.activityLog.log({
+        entity_type: 'ProviderShipment',
+        entity_id: ref.order_id,
+        action: ActivityAction.EXTERNAL_SYNC,
+        new_value: {
+          provider: integration.slug,
+          cancel: 'sent',
+          external_ref: ref.external_ref,
+        },
+        metadata: { reason },
+      });
+    } catch (error) {
+      const cls = this.classifyDispatchError(error);
+      const attempts = (row.cancel_attempts ?? 0) + (cls.rateLimited ? 0 : 1);
+      const message = this.rpcErrorMessage(error);
+      if (cls.retryable && attempts < this.dispatchMaxAttempts()) {
+        await this.shipmentRepo.update(
+          { id: row.id },
+          {
+            cancel_attempts: attempts,
+            last_error: `Bekor so'rovi: ${message}`,
+            next_attempt_at: new Date(
+              Date.now() +
+                (cls.rateLimited
+                  ? 60_000
+                  : this.dispatchRetryDelayMs(attempts)),
+            ),
+          },
+        );
+        counts.retry += 1;
+        return;
+      }
+      await finish('cancel_failed', `Bekor so'rovi: ${message}`, attempts);
+      await this.alertCarrierFailure(integration, {
+        kind: 'cancel',
+        order_id: ref.order_id,
+        attempts,
+        message,
+      });
+    }
+  }
+
+  /** Bekor tugadi: posilka boshqa 2-xil kuryerga o'tgan bo'lsa — o'sha yerga navbat. */
+  private async continueAfterCancel(row: ProviderShipment): Promise<void> {
+    const next = (row.meta ?? {}).next_dispatch as
+      { integration_id?: unknown; reason?: unknown } | undefined;
+    const nextId = idText(next?.integration_id);
+    if (!nextId) return;
+    const integration = await this.integrationRepo.findOne({
+      where: { id: nextId, isDeleted: false },
+    });
+    if (
+      !integration?.is_active ||
+      !autoDispatchEnabled(integration.dispatch_config)
+    ) {
+      return;
+    }
+    const fresh = await this.shipmentRepo.findOne({ where: { id: row.id } });
+    if (!fresh) return;
+    await this.resetShipmentRound(
+      fresh,
+      integration,
+      toText(next?.reason) || 'courier_assigned',
+    );
+  }
+
+  /**
+   * «Qayta yuborish» (`POST /integrations/:id/shipments/retry`): yiqilgan
+   * (`failed`) jo'natishlar va bekor so'rovlari (`cancel_failed`) qaytadan
+   * navbatga, urinishlar 0 dan. `order_ids` berilmasa — hammasi (≤ 500).
+   */
+  async retryFailedShipments(input: {
+    integration_id?: unknown;
+    order_ids?: unknown;
+    requester?: { id?: string; roles?: string[] } | null;
+  }) {
+    const integrationId = idText(input?.integration_id);
+    if (!integrationId) this.badRequest('integration_id majburiy');
+    const integration = await this.integrationRepo.findOne({
+      where: { id: integrationId, isDeleted: false },
+    });
+    if (!integration) this.notFound('integration not found');
+    if (!integration.is_active) {
+      this.conflict("Ulanish o'chiq — avval ulanishni yoqing");
+    }
+    const ids = Array.isArray(input?.order_ids)
+      ? Array.from(
+          new Set(
+            (input.order_ids as unknown[])
+              .map((v) => idText(v))
+              .filter((v): v is string => !!v),
+          ),
+        ).slice(0, 500)
+      : [];
+    const where = {
+      integration_id: integrationId,
+      isDeleted: false,
+      ...(ids.length ? { order_id: In(ids) } : {}),
+    };
+    const now = new Date();
+    const dispatchRes = await this.shipmentRepo.update(
+      { ...where, dispatch_state: 'failed' },
+      {
+        dispatch_state: 'queued',
+        next_attempt_at: now,
+        send_attempts: 0,
+      },
+    );
+    const cancelRes = await this.shipmentRepo.update(
+      { ...where, dispatch_state: 'cancel_failed' },
+      {
+        dispatch_state: 'cancel_pending',
+        next_attempt_at: now,
+        cancel_attempts: 0,
+      },
+    );
+    const requeued = {
+      dispatch: dispatchRes?.affected ?? 0,
+      cancel: cancelRes?.affected ?? 0,
+    };
+    if (requeued.dispatch || requeued.cancel) this.kickDispatchQueue();
+    await this.activityLog.log({
+      entity_type: 'ExternalIntegration',
+      entity_id: integrationId,
+      action: ActivityAction.EXTERNAL_SYNC,
+      new_value: { retry_failed_shipments: requeued },
+      metadata: { order_ids: ids.slice(0, 10) },
+      ...this.auditActor(input?.requester),
+    });
+    return successRes(requeued, 200, 'failed shipments re-queued');
+  }
+
+  // ---------- Bog'langan kuryer nomidan logistika amallari ----------
+
+  /**
+   * Kompaniya posilkani qabul qildi (`receive`) yoki bizga qaytaryapti
+   * (`return_to_sender`) — bog'langan kuryer nomidan MAVJUD kuryer buyruqlari
+   * (Carrier API `scan` / `returns` bilan bir xil): `logistics.post.receive_order`
+   * (`on the road` → `waiting`) va `logistics.post.cancel.create` (qaytarish
+   * pochtasi → `cancelled (sent)`). Best-effort: rad javobi (masalan buyurtma
+   * allaqachon boshqa holatda) holatni buzmaydi, faqat logga.
+   */
+  private async actAsLinkedCourier(
+    integration: ExternalIntegration,
+    action: 'receive' | 'return_post',
+    orderId: string,
+  ): Promise<'ok' | 'skipped' | 'failed'> {
+    const courierId = idText(integration.courier_user_id);
+    if (!courierId || !this.logisticsClient) return 'skipped';
+    const requester = {
+      id: courierId,
+      roles: [Roles.COURIER],
+      branch_id: null,
+    };
+    try {
+      if (action === 'receive') {
+        await rmqSend(
+          this.logisticsClient,
+          { cmd: 'logistics.post.receive_order' },
+          { id: orderId, requester },
+          { timeoutMs: 8000, retries: 0 },
+        );
+      } else {
+        await rmqSend(
+          this.logisticsClient,
+          { cmd: 'logistics.post.cancel.create' },
+          { dto: { order_ids: [orderId] }, requester },
+          { timeoutMs: 10_000, retries: 0 },
+        );
+      }
+      return 'ok';
+    } catch (error) {
+      this.logger.warn(
+        `carrier ${integration.slug} ${action} as courier ${courierId} for order ${orderId}: ${
+          (error as Error)?.message ?? String(error)
+        }`,
+      );
+      return 'failed';
+    }
+  }
+
+  // ---------- Kompaniya haqi ----------
+
+  /**
+   * Yetkazilgan posilka uchun kompaniya haqi — bog'langan kuryer tarifidan
+   * (`where_deliver`: `center` → `tariff_center`, aks holda `tariff_home`).
+   * Kuryer bog'lanmagan — 0 (`fee_source` NULL, eski ma'no). Tarif yoki yetkazish
+   * turi o'qilmadi — 0 + `unavailable` (qarz kattaroq ko'rinadi, kamroq emas:
+   * yo'qolgan haq «ortiqcha qarz» bo'lib ko'rinadi va to'lovda seziladi).
+   */
+  private async resolveCarrierFee(
+    integration: ExternalIntegration,
+    orderId: string,
+    whereDeliverHint: unknown,
+  ): Promise<{ fee: number; source: 'courier_tariff' | 'unavailable' | null }> {
+    const courierId = idText(integration.courier_user_id);
+    if (!courierId) return { fee: 0, source: null };
+    let whereDeliver = toText(whereDeliverHint);
+    if (!whereDeliver) {
+      const res = await this.rmqRequest<{ data?: { where_deliver?: unknown } }>(
+        this.orderClient,
+        { cmd: 'order.find_by_id' },
+        { id: orderId },
+        5000,
+      );
+      whereDeliver = toText(res?.data?.where_deliver);
+    }
+    const couriers = await this.rmqRequest<{
+      data?: Array<{
+        id?: unknown;
+        tariff_home?: unknown;
+        tariff_center?: unknown;
+      }>;
+    }>(
+      this.identityClient,
+      { cmd: 'identity.courier.find_by_ids' },
+      { ids: [courierId] },
+      5000,
+    );
+    const courier = (Array.isArray(couriers?.data) ? couriers.data : []).find(
+      (c) => idText(c?.id) === courierId,
+    );
+    if (!courier || !whereDeliver) {
+      this.logger.warn(
+        `carrier fee for order ${orderId} (${integration.slug}): kuryer tarifi yoki yetkazish turi o'qilmadi — haq 0 yozildi (fee_source=unavailable)`,
+      );
+      return { fee: 0, source: 'unavailable' };
+    }
+    const raw =
+      whereDeliver === Where_deliver.CENTER
+        ? courier.tariff_center
+        : courier.tariff_home;
+    const fee = Number(raw);
+    if (!Number.isFinite(fee) || fee < 0) {
+      return { fee: 0, source: 'unavailable' };
+    }
+    return { fee, source: 'courier_tariff' };
+  }
+
+  // ---------- Admin ogohlantirishlari ----------
+
+  /**
+   * Jo'natish / bekor so'rovi YAKUNIY yiqildi — admin Telegram guruhiga.
+   * Ulanish bo'yicha 30 daqiqada BITTA xabar (`dispatch_alert_at` shartli
+   * UPDATE bilan band qilinadi — ko'p replika, toshqin yo'q); xabarda
+   * yiqilganlar soni. Yuborilmasa band bo'shatiladi (keyingi xatoda qayta).
+   */
+  private async alertCarrierFailure(
+    integration: ExternalIntegration,
+    info: {
+      kind: 'dispatch' | 'cancel';
+      order_id: string;
+      attempts: number;
+      message: string;
+    },
+  ): Promise<boolean> {
+    try {
+      if (!this.adminNotificationGroupId()) return false;
+      const previous = integration.dispatch_alert_at ?? null;
+      const claimed = await this.claimIntegrationAlert(
+        String(integration.id),
+        'dispatch_alert_at',
+        30 * 60,
+      );
+      if (!claimed) return false;
+      const failedCount = await this.shipmentRepo.count({
+        where: {
+          integration_id: String(integration.id),
+          isDeleted: false,
+          dispatch_state: In(['failed', 'cancel_failed']),
+        },
+      });
+      const title =
+        info.kind === 'dispatch'
+          ? 'Tashqi yetkazuvchiga posilka YUBORILMADI'
+          : "Tashqi yetkazuvchiga bekor so'rovi YUBORILMADI";
+      const sent = await this.sendAdminNotification(
+        `${title}\n` +
+          `kompaniya: ${integration.name} (${integration.slug})\n` +
+          `buyurtma: #${info.order_id}\n` +
+          `urinishlar: ${info.attempts}\n` +
+          `xato: ${info.message.slice(0, 300)}\n` +
+          `jami yiqilgan: ${failedCount} ta — Integratsiyalar → ${integration.name} → «Xatolar»da qayta yuborish mumkin`,
+      );
+      if (!sent) {
+        await this.releaseIntegrationAlert(
+          String(integration.id),
+          'dispatch_alert_at',
+          previous,
+        );
+      }
+      return sent;
+    } catch (error) {
+      this.logger.warn(
+        `carrier failure alert (${integration.slug}): ${(error as Error)?.message ?? error}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Kiruvchi webhook imzosi RAD ETILDI — admin Telegram (ulanish bo'yicha
+   * soatiga bitta, `signature_alert_at`). Sekret almashtirilgan yoki kimdir
+   * soxta status yubormoqda — ikkalasini ham bilish kerak.
+   */
+  private async alertRejectedSignature(
+    integration: ExternalIntegration,
+    reason: string,
+  ): Promise<boolean> {
+    try {
+      if (!this.adminNotificationGroupId()) return false;
+      const previous = integration.signature_alert_at ?? null;
+      const claimed = await this.claimIntegrationAlert(
+        String(integration.id),
+        'signature_alert_at',
+        60 * 60,
+      );
+      if (!claimed) return false;
+      const sent = await this.sendAdminNotification(
+        `Kiruvchi status xabari RAD ETILDI (imzo noto'g'ri)\n` +
+          `ulanish: ${integration.name} (${integration.slug})\n` +
+          `sabab: ${reason}\n` +
+          `Kompaniyadagi maxfiy kalit Elchi'dagi bilan mos emas yoki so'rov soxta. ` +
+          `Integratsiyalar → «Status xabarlari»da ko'ring (soatiga bitta xabar).`,
+      );
+      if (!sent) {
+        await this.releaseIntegrationAlert(
+          String(integration.id),
+          'signature_alert_at',
+          previous,
+        );
+      }
+      return sent;
+    } catch (error) {
+      this.logger.warn(
+        `signature alert (${integration.slug}): ${(error as Error)?.message ?? error}`,
+      );
+      return false;
+    }
+  }
+
+  /** Ogohlantirishni atomik band qilish (`updatedAt` o'zgarmaydi). */
+  private async claimIntegrationAlert(
+    id: string,
+    column: 'dispatch_alert_at' | 'signature_alert_at',
+    windowSec: number,
+  ): Promise<boolean> {
+    const result = await this.integrationRepo
+      .createQueryBuilder()
+      .update(ExternalIntegration)
+      .set({ [column]: () => 'now()', updatedAt: () => '"updatedAt"' })
+      .where('id = :id', { id })
+      .andWhere(
+        `(${column} IS NULL OR ${column} < now() - make_interval(secs => :secs))`,
+        { secs: windowSec },
+      )
+      .execute();
+    return (result.affected ?? 0) > 0;
+  }
+
+  private async releaseIntegrationAlert(
+    id: string,
+    column: 'dispatch_alert_at' | 'signature_alert_at',
+    previous: Date | null,
+  ): Promise<void> {
+    await this.integrationRepo
+      .createQueryBuilder()
+      .update(ExternalIntegration)
+      .set({ [column]: previous, updatedAt: () => '"updatedAt"' })
+      .where('id = :id', { id })
+      .execute()
+      .catch(() => undefined);
+  }
+
+  // ---------- Sozlama yordamchilari ----------
+
+  /**
+   * Webhook sekretini yangilash (`POST /integrations/:id/webhook-secret/rotate`).
+   * Yangi sekret FAQAT shu javobda ko'rsatiladi; eskisi rotatsiya oynasida
+   * (sukut 24 soat) ishlashda davom etadi — kompaniya kabinetida almashtirib
+   * ulguradi.
+   */
+  async rotateWebhookSecret(input: {
+    id?: unknown;
+    requester?: { id?: string; roles?: string[] } | null;
+  }) {
+    const id = idText(input?.id);
+    if (!id) this.badRequest('id majburiy');
+    const row = await this.integrationRepo.findOne({
+      where: { id, isDeleted: false },
+    });
+    if (!row) this.notFound('integration not found');
+    const secret = generateWebhookSecret();
+    const previous = row.webhook_secret;
+    await this.integrationRepo.update(
+      { id },
+      {
+        webhook_secret: this.encryptCredential(secret),
+        webhook_secret_previous: previous ?? null,
+        webhook_secret_previous_at: previous ? new Date() : null,
+      },
+    );
+    await this.activityLog.log({
+      entity_type: 'ExternalIntegration',
+      entity_id: id,
+      action: ActivityAction.UPDATED,
+      // Sekret HECH QACHON jurnalga yozilmaydi.
+      new_value: { webhook_secret: 'rotated' },
+      metadata: { provider: row.slug },
+      ...this.auditActor(input?.requester),
+    });
+    return successRes(
+      {
+        id,
+        webhook_secret: secret,
+        inbound_webhook_path: `/webhooks/${row.slug}`,
+        inbound_webhook_url: this.inboundWebhookUrl(row.slug),
+        previous_secret_valid_hours: Math.round(
+          this.getWebhookSecretRotationWindowMs() / 3_600_000,
+        ),
+      },
+      200,
+      'webhook secret rotated',
+    );
+  }
+
+  /** `dispatch_config` → tekshirilgan sozlama; xato — 400. `undefined`/`null` → `null`. */
+  private normalizeDispatchConfigOrFail(
+    raw: unknown,
+    current: ExternalIntegration['dispatch_config'],
+  ): ExternalIntegration['dispatch_config'] {
+    if (raw === undefined || raw === null) return null;
+    try {
+      return normalizeDispatchConfig(raw, current);
+    } catch (error) {
+      if (error instanceof DispatchConfigError) this.badRequest(error.message);
+      throw error;
+    }
+  }
+
+  /** Kompaniya status yuboradigan to'liq manzil (`PUBLIC_API_BASE_URL` bo'lsa). */
+  private inboundWebhookUrl(slug: string): string | null {
+    const base = String(process.env.PUBLIC_API_BASE_URL ?? '').trim();
+    return base ? `${base.replace(/\/+$/, '')}/webhooks/${slug}` : null;
+  }
+
+  /**
+   * Kuryer bog'lash (yaratish / tahrirlash): `courier_user_id` (mavjud HQ
+   * kuryeri) YOKI `courier` (yangi kuryer: nom, telefon, kompaniya haqi —
+   * uyga/markazga). 1-xil (Carrier API) bilan AYNI qoidalar va identity
+   * buyrug'i (`CarrierAccountService`): faol, HQ'da, 1-xil akkauntga
+   * bog'lanmagan. Yangi kuryer — `created: true` (ulanish yozilmasa
+   * chaqiruvchi `compensateLinkedCourier` qiladi).
+   */
+  private async resolveCourierLink(
+    dto: Record<string, unknown>,
+    accountName: string,
+    selfId: string | null,
+  ): Promise<{
+    courier_user_id: string;
+    name: string | null;
+    created: boolean;
+  } | null> {
+    const rawId = dto.courier_user_id;
+    const hasId = rawId !== undefined && rawId !== null && rawId !== '';
+    const hasNew = dto.courier !== undefined && dto.courier !== null;
+    if (hasId && hasNew) {
+      this.badRequest(
+        'Kuryer: courier_user_id (mavjud HQ kuryeri) YOKI courier (yangi kuryer) — faqat bittasi',
+      );
+    }
+    if (!hasId && !hasNew) return null;
+    if (!this.carrierAccounts) {
+      throw new RpcException(
+        errorRes("Kuryer xizmati ulanmagan — qayta urinib ko'ring", 503),
+      );
+    }
+    const requester = asRequester(dto.requester);
+    if (hasId) {
+      const courierId = idText(rawId);
+      if (!courierId) {
+        this.badRequest('courier_user_id musbat butun son bo‘lsin');
+      }
+      const other = await this.integrationRepo.findOne({
+        where: { courier_user_id: courierId, isDeleted: false },
+        select: { id: true, name: true },
+      });
+      if (other && String(other.id) !== String(selfId ?? '')) {
+        this.conflict(
+          `Bu kuryer allaqachon "${other.name}" ulanishiga bog'langan (id ${String(other.id)})`,
+        );
+      }
+      const courier =
+        await this.carrierAccounts.assertLinkableCourier(courierId);
+      return { courier_user_id: courierId, name: courier.name, created: false };
+    }
+    const created = await this.carrierAccounts.createLinkedCourier(
+      accountName,
+      dto.courier,
+      requester,
+    );
+    return { courier_user_id: created.id, name: created.name, created: true };
+  }
+
+  /** Bog'langan kuryer (detal uchun): ism va tariflar. Fail-soft. */
+  private async linkedCourierView(courierId: string | null) {
+    const id = idText(courierId);
+    if (!id) return null;
+    const res = await this.rmqRequest<{
+      data?: Array<{
+        id?: unknown;
+        name?: unknown;
+        tariff_home?: unknown;
+        tariff_center?: unknown;
+      }>;
+    }>(
+      this.identityClient,
+      { cmd: 'identity.courier.find_by_ids' },
+      { ids: [id] },
+      3000,
+    );
+    const row = (Array.isArray(res?.data) ? res.data : []).find(
+      (c) => idText(c?.id) === id,
+    );
+    return {
+      id,
+      name: row ? toText(row.name) || null : null,
+      tariff_home: row ? Number(row.tariff_home ?? 0) : null,
+      tariff_center: row ? Number(row.tariff_center ?? 0) : null,
+    };
+  }
+
+  /** Detal sahifasi KPI'lari (dizayn `carrier2-detail`) — bitta agregat so'rov. */
+  private async dispatchSummary(integrationId: string) {
+    const raw = await this.shipmentRepo
+      .createQueryBuilder('s')
+      .select(
+        `COUNT(*) FILTER (WHERE s.dispatch_state = 'sent' AND s."updatedAt" >= now() - interval '24 hours')`,
+        'sent_24h',
+      )
+      .addSelect(
+        `COUNT(*) FILTER (WHERE (s.external_ref IS NOT NULL OR s.tracking_number IS NOT NULL) AND (s.internal_status IS NULL OR s.internal_status NOT IN (:...terminal)) AND COALESCE(s.dispatch_state, 'sent') NOT IN ('cancelled', 'skipped'))`,
+        'open',
+      )
+      .addSelect(
+        `COUNT(*) FILTER (WHERE s.internal_status IN (:...delivered) AND s.status_changed_at >= now() - interval '7 days')`,
+        'delivered_7d',
+      )
+      .addSelect(
+        `COUNT(*) FILTER (WHERE s.dispatch_state IN ('failed', 'cancel_failed'))`,
+        'failed',
+      )
+      .addSelect(
+        `COUNT(*) FILTER (WHERE s.dispatch_state IN ('queued', 'cancel_pending'))`,
+        'queued',
+      )
+      .where('s.integration_id = :id', { id: integrationId })
+      .andWhere('s.is_deleted = false')
+      .setParameters({
+        terminal: [...SHIPMENT_TERMINAL_INTERNAL_STATUSES],
+        delivered: [...SHIPMENT_DELIVERED_STATUSES],
+      })
+      .getRawOne<Record<string, string | number | null>>();
+    const n = (k: string) => Number(raw?.[k] ?? 0);
+    return {
+      sent_24h: n('sent_24h'),
+      open: n('open'),
+      delivered_7d: n('delivered_7d'),
+      failed: n('failed'),
+      queued: n('queued'),
+    };
+  }
+
   // ==================== Provider COD reconciliation ====================
 
   /**
@@ -11467,10 +13749,24 @@ export class IntegrationServiceService {
     provider_slug?: string | null;
     external_ref?: string | null;
     amount: number;
+    /**
+     * 2-xil: kompaniya haqi (shu posilka uchun). Berilmasa 0 — eski ma'no.
+     * COD dan oshmaydi: kompaniya o'z haqini yig'ilgan naqddan ushlaydi.
+     */
+    fee?: number | null;
+    fee_source?: string | null;
   }): Promise<ProviderReceivable | null> {
     const amount = Number(input.amount ?? 0);
     if (!input.integration_id || !input.order_id || !(amount > 0)) {
       return null;
+    }
+    const rawFee = Number(input.fee ?? 0);
+    const fee =
+      Number.isFinite(rawFee) && rawFee > 0 ? Math.min(rawFee, amount) : 0;
+    if (Number.isFinite(rawFee) && rawFee > amount) {
+      this.logger.warn(
+        `provider fee ${rawFee} > COD ${amount} (order ${input.order_id}) — qarzda COD gacha kesildi, farq qo'lda hisoblanadi`,
+      );
     }
 
     const existing = await this.receivableRepo.findOne({
@@ -11490,6 +13786,10 @@ export class IntegrationServiceService {
       }
       existing.status = ReceivableStatus.PENDING;
       existing.amount = amount.toFixed(2);
+      if (input.fee !== undefined) {
+        existing.fee = fee.toFixed(2);
+        existing.fee_source = input.fee_source ?? null;
+      }
       existing.provider_slug = input.provider_slug ?? existing.provider_slug;
       existing.external_ref = input.external_ref ?? existing.external_ref;
       existing.remittance_id = null;
@@ -11502,6 +13802,8 @@ export class IntegrationServiceService {
         provider_slug: input.provider_slug ?? null,
         external_ref: input.external_ref ?? null,
         amount: amount.toFixed(2),
+        fee: fee.toFixed(2),
+        fee_source: input.fee_source ?? null,
         status: ReceivableStatus.PENDING,
       });
       saved = await this.receivableRepo.save(created);
@@ -11511,11 +13813,17 @@ export class IntegrationServiceService {
       entity_type: 'ProviderReceivable',
       entity_id: String(saved.id ?? input.order_id),
       action: ActivityAction.PAYMENT,
-      new_value: { amount: saved.amount, status: saved.status },
+      new_value: {
+        amount: saved.amount,
+        fee: saved.fee ?? '0.00',
+        status: saved.status,
+      },
       metadata: {
         integration_id: String(input.integration_id),
         order_id: String(input.order_id),
         amount,
+        fee,
+        fee_source: input.fee_source ?? null,
       },
     });
 
@@ -11573,12 +13881,19 @@ export class IntegrationServiceService {
       where.status = query.status as ReceivableStatus;
     }
 
-    const [items, total] = await this.receivableRepo.findAndCount({
+    const [rows, total] = await this.receivableRepo.findAndCount({
       where,
       order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
     });
+    // 2-xil: «bizga berishi kerak» = COD − kompaniya haqi (eski qatorlarda haq 0).
+    const items = rows.map((row) => ({
+      ...row,
+      net_amount: IntegrationServiceService.fromTiyin(
+        IntegrationServiceService.receivableNetTiyin(row),
+      ),
+    }));
 
     return successRes(
       {
@@ -11810,15 +14125,21 @@ export class IntegrationServiceService {
     const raw = await this.receivableRepo
       .createQueryBuilder('r')
       .select('COALESCE(SUM(r.amount), 0)', 'sum')
+      .addSelect('COALESCE(SUM(r.fee), 0)', 'fee')
       .addSelect('COUNT(r.id)', 'count')
       .where('r.is_deleted = false')
       .andWhere('r.status = :status', { status: ReceivableStatus.PENDING })
-      .getRawOne<{ sum: string; count: string }>();
+      .getRawOne<{ sum: string; fee?: string; count: string }>();
 
+    // `outstanding_amount` — avvalgidek YALPI (finance balans formulasi uni
+    // daftardagi `provider_held` bilan solishtiradi). Kompaniya haqi alohida.
+    const feeAmount = Number(raw?.fee ?? 0);
     return successRes(
       {
         outstanding_amount: Number(raw?.sum ?? 0),
         outstanding_count: Number(raw?.count ?? 0),
+        fee_amount: feeAmount,
+        net_outstanding_amount: Number(raw?.sum ?? 0) - feeAmount,
       },
       200,
       'Provider outstanding total',
@@ -11832,11 +14153,12 @@ export class IntegrationServiceService {
     const raw = await this.receivableRepo
       .createQueryBuilder('r')
       .select('COALESCE(SUM(r.amount), 0)', 'sum')
+      .addSelect('COALESCE(SUM(r.fee), 0)', 'fee')
       .addSelect('COUNT(r.id)', 'count')
       .where('r.integration_id = :id', { id: String(integration_id) })
       .andWhere('r.is_deleted = false')
       .andWhere('r.status = :status', { status: ReceivableStatus.PENDING })
-      .getRawOne<{ sum: string; count: string }>();
+      .getRawOne<{ sum: string; fee?: string; count: string }>();
 
     /**
      * utIffRFx 4-band — hamkor avansi (avvalgi to'lovlarning qarzga
@@ -11844,7 +14166,16 @@ export class IntegrationServiceService {
      * `payable_amount = max(0, outstanding − advance)`. Shu summa kelsa
      * barcha PENDING qatorlar yopiladi; undan ortig'i yangi avans bo'ladi.
      */
-    const outstandingTiyin = IntegrationServiceService.toTiyin(raw?.sum ?? 0);
+    /**
+     * 2-xil (migratsiya 268) — KOMPANIYA HAQI. `outstanding_amount` avvalgidek
+     * kompaniya mijozlardan yig'gan naqd (COD, yalpi); `fee_amount` — shu
+     * posilkalar uchun ularning haqi; «ular bizga qarzdor» =
+     * `net_outstanding_amount = outstanding − fee`. To'lanishi kerak summa
+     * endi NETTO dan hisoblanadi. Eski qatorlarda haq 0 — natija o'zgarmaydi.
+     */
+    const grossTiyin = IntegrationServiceService.toTiyin(raw?.sum ?? 0);
+    const feeTiyin = IntegrationServiceService.toTiyin(raw?.fee ?? 0);
+    const outstandingTiyin = grossTiyin - feeTiyin;
     const advanceTiyin = Math.max(
       0,
       await this.computeRemittanceAdvance(
@@ -11858,6 +14189,9 @@ export class IntegrationServiceService {
         integration_id: String(integration_id),
         outstanding_amount: Number(raw?.sum ?? 0),
         outstanding_count: Number(raw?.count ?? 0),
+        fee_amount: IntegrationServiceService.fromTiyin(feeTiyin),
+        net_outstanding_amount:
+          IntegrationServiceService.fromTiyin(outstandingTiyin),
         advance_balance: IntegrationServiceService.fromTiyin(advanceTiyin),
         payable_amount: IntegrationServiceService.fromTiyin(
           Math.max(0, outstandingTiyin - advanceTiyin),
@@ -11972,7 +14306,9 @@ export class IntegrationServiceService {
         const now = new Date();
 
         for (const row of pending) {
-          const rowTiyin = IntegrationServiceService.toTiyin(row.amount);
+          // 2-xil: qator NETTO (COD − kompaniya haqi) bilan yopiladi — kompaniya
+          // haqini o'zida qoldirib topshiradi. Eski qatorlarda haq 0.
+          const rowTiyin = IntegrationServiceService.receivableNetTiyin(row);
           // When settling by explicit ids, settle each in full. Otherwise stop
           // once the remitted amount (+ avans) is exhausted (FIFO, full rows
           // only).
@@ -12200,6 +14536,18 @@ export class IntegrationServiceService {
       };
     }
     return {};
+  }
+
+  /** Qarz qatori NETTO (tiyinda): `amount − fee`, manfiy emas. */
+  private static receivableNetTiyin(row: {
+    amount?: unknown;
+    fee?: unknown;
+  }): number {
+    return Math.max(
+      0,
+      IntegrationServiceService.toTiyin(row.amount) -
+        IntegrationServiceService.toTiyin(row.fee ?? 0),
+    );
   }
 
   /** utIffRFx 4-band — pul tiyinda (butun son), suzuvchi nuqta xatosiz. */

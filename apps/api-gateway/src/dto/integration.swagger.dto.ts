@@ -95,11 +95,30 @@ export class CreateIntegrationRequestDto {
   @IsIn(['spec', 'adapter'])
   integration_mode?: string;
 
-  @ApiProperty({ example: 'api', enum: ['api', 'webhook', 'ftp'] })
+  /*
+    CRM ulagichi (`crm_config`, amoCRM / Bitrix24) bilan yaratishda quyidagi
+    to'rttasi ixtiyoriy: manzil CRM sozlamasidan olinadi, kalit `crm_config`
+    ichida. Berilsa — avvalgidek tekshiriladi.
+  */
+  @ApiProperty({
+    example: 'api',
+    enum: ['api', 'webhook', 'ftp'],
+    description: '`crm_config` bilan — ixtiyoriy',
+  })
+  @ValidateIf(
+    (o: CreateIntegrationRequestDto) => !o.crm_config || o.type !== undefined,
+  )
   @IsIn(['api', 'webhook', 'ftp'])
   type!: IntegrationType;
 
-  @ApiProperty({ example: 'https://api.ozar.uz' })
+  @ApiProperty({
+    example: 'https://api.ozar.uz',
+    description: '`crm_config` bilan — ixtiyoriy (CRM manzilidan olinadi)',
+  })
+  @ValidateIf(
+    (o: CreateIntegrationRequestDto) =>
+      !o.crm_config || o.base_url !== undefined,
+  )
   @IsString()
   @IsUrl()
   base_url!: string;
@@ -107,11 +126,23 @@ export class CreateIntegrationRequestDto {
   @ApiProperty({
     type: Object,
     example: { api_key: 'token_here', auth_type: 'api_key' },
+    description: '`crm_config` bilan — ixtiyoriy',
   })
+  @ValidateIf(
+    (o: CreateIntegrationRequestDto) =>
+      !o.crm_config || o.credentials !== undefined,
+  )
   @IsObject()
   credentials!: Record<string, unknown>;
 
-  @ApiProperty({ example: 'active', enum: ['active', 'inactive'] })
+  @ApiProperty({
+    example: 'active',
+    enum: ['active', 'inactive'],
+    description: '`crm_config` bilan — ixtiyoriy',
+  })
+  @ValidateIf(
+    (o: CreateIntegrationRequestDto) => !o.crm_config || o.status !== undefined,
+  )
   @IsIn(['active', 'inactive'])
   status!: IntegrationStatus;
 
@@ -321,18 +352,112 @@ export class CreateIntegrationRequestDto {
 
   @ApiPropertyOptional({
     type: Object,
+    nullable: true,
     example: {
-      endpoint: '/v1/orders',
-      method: 'POST',
-      body_template: { receiver: '{{customer_name}}', cod: '{{cod_amount}}' },
-      response_paths: { external_ref: 'data.id', tracking: 'data.tracking' },
+      provider: 'amocrm',
+      base_url: 'mebelsavdo.amocrm.ru',
+      token: '<uzoq muddatli kalit>',
+      pipeline_id: '7482913',
+      create_stage_id: '61234502',
+      field_map: {
+        customer_name: 'contact.name',
+        phone: 'contact.PHONE',
+        address: 'lead.cf.583920',
+        district: 'lead.cf.583921',
+        total_price: 'lead.price',
+        items: 'products',
+      },
+      district_value_map: { Qibray: '45' },
+      result_stage_map: {
+        sold: '142',
+        canceled: '143',
+        rollback: '61234503',
+        waiting: null,
+      },
+      add_note: true,
     },
     description:
-      "Posilka jo'natish shabloni: endpoint, method, body_template, response_paths",
+      'CRM ulagichi (amoCRM / Kommo, Bitrix24). Qismlab birlashtiriladi: berilmagan kalit saqlanadi; ' +
+      "`field_map` / `district_value_map` / `result_stage_map` da `null` yoki `''` — kalitni o'chiradi. " +
+      'Bitrix24: `webhook_url` (+ `category_id`, `bitrix_application_token`). Sirlar (`token`, `webhook_url`, ' +
+      '`bitrix_application_token`) shifrlanadi va javobda qaytmaydi (`has_*`). `rotate_inbound_token: true` — ' +
+      "maxfiy havola kaliti yangilanadi (amoCRM webhookini qayta o'rnating). `null` — ulagichni olib tashlash. " +
+      "Berilsa rol `source`, toifa `crm` bo'ladi.",
+  })
+  @IsOptional()
+  @IsObject()
+  crm_config?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({
+    type: Object,
+    example: {
+      template: 'ldg',
+      tenant_domain: 'elchi',
+      sandbox: false,
+      sender: {
+        name: 'Elchi Pochta',
+        phone: '+998712000000',
+        region_soato: '1726',
+        district_soato: '1726269',
+        address: 'Chilonzor 9-kvartal, 12',
+      },
+      package_defaults: {
+        weight_kg: 1,
+        length_cm: 30,
+        width_cm: 20,
+        height_cm: 10,
+        seats: 1,
+      },
+      payer_type: 'sender',
+      auto_dispatch: true,
+      auto_retry: true,
+    },
+    description:
+      "Posilka jo'natish sozlamasi. `template`: `custom` (sukut — endpoint, " +
+      'method, body_template, response_paths, ixtiyoriy `cancel`), `ldg` ' +
+      '(LDG/FCargo: tenant_domain, sender, package_defaults, payer_type, sandbox), ' +
+      '`elchi_standard` (docs/public/DISPATCH_API.md: sender, package_defaults, ' +
+      'payer_type, sandbox, sandbox_api_url). `auto_dispatch` (sukut true) — ' +
+      "bog'langan kuryerga biriktirilganda avtomatik jo'natish; `auto_retry` " +
+      '(sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi.',
   })
   @IsOptional()
   @IsObject()
   dispatch_config?: Record<string, unknown>;
+
+  /**
+   * 2-XIL YETKAZUVCHI KURYERI — mavjud HQ kuryeri (faol, HQ'da, Carrier API
+   * akkauntiga bog'lanmagan). `courier` bilan birga berilmaydi. Tahrirlashda
+   * `null` — uzish (avtomatik jo'natish to'xtaydi).
+   */
+  @ApiPropertyOptional({
+    example: '604',
+    nullable: true,
+    description:
+      "Mavjud HQ kuryeri id'si (bigint satr). `courier` bilan birga emas; PATCH'da null — uzish.",
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(19)
+  courier_user_id?: string | null;
+
+  /** Yangi HQ kuryeri: nom (ixtiyoriy), telefon, kompaniya haqi (uyga / markazga). */
+  @ApiPropertyOptional({
+    type: Object,
+    example: {
+      name: 'FCargo (LDG) kuryeri',
+      phone: '+998971234567',
+      tariff_home: 28000,
+      tariff_center: 22000,
+    },
+    description:
+      "Ulanish bilan birga YANGI HQ kuryeri (SMS yo'q, tarif = kompaniya haqi). " +
+      '`courier_user_id` bilan birga emas.',
+  })
+  @IsOptional()
+  @IsObject()
+  courier?: Record<string, unknown>;
   @ApiPropertyOptional({ example: 'https://api.ozar.uz' })
   @IsOptional()
   @IsString()
@@ -646,18 +771,112 @@ export class UpdateIntegrationRequestDto {
 
   @ApiPropertyOptional({
     type: Object,
+    nullable: true,
     example: {
-      endpoint: '/v1/orders',
-      method: 'POST',
-      body_template: { receiver: '{{customer_name}}', cod: '{{cod_amount}}' },
-      response_paths: { external_ref: 'data.id', tracking: 'data.tracking' },
+      provider: 'amocrm',
+      base_url: 'mebelsavdo.amocrm.ru',
+      token: '<uzoq muddatli kalit>',
+      pipeline_id: '7482913',
+      create_stage_id: '61234502',
+      field_map: {
+        customer_name: 'contact.name',
+        phone: 'contact.PHONE',
+        address: 'lead.cf.583920',
+        district: 'lead.cf.583921',
+        total_price: 'lead.price',
+        items: 'products',
+      },
+      district_value_map: { Qibray: '45' },
+      result_stage_map: {
+        sold: '142',
+        canceled: '143',
+        rollback: '61234503',
+        waiting: null,
+      },
+      add_note: true,
     },
     description:
-      "Posilka jo'natish shabloni: endpoint, method, body_template, response_paths",
+      'CRM ulagichi (amoCRM / Kommo, Bitrix24). Qismlab birlashtiriladi: berilmagan kalit saqlanadi; ' +
+      "`field_map` / `district_value_map` / `result_stage_map` da `null` yoki `''` — kalitni o'chiradi. " +
+      'Bitrix24: `webhook_url` (+ `category_id`, `bitrix_application_token`). Sirlar (`token`, `webhook_url`, ' +
+      '`bitrix_application_token`) shifrlanadi va javobda qaytmaydi (`has_*`). `rotate_inbound_token: true` — ' +
+      "maxfiy havola kaliti yangilanadi (amoCRM webhookini qayta o'rnating). `null` — ulagichni olib tashlash. " +
+      "Berilsa rol `source`, toifa `crm` bo'ladi.",
+  })
+  @IsOptional()
+  @IsObject()
+  crm_config?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({
+    type: Object,
+    example: {
+      template: 'ldg',
+      tenant_domain: 'elchi',
+      sandbox: false,
+      sender: {
+        name: 'Elchi Pochta',
+        phone: '+998712000000',
+        region_soato: '1726',
+        district_soato: '1726269',
+        address: 'Chilonzor 9-kvartal, 12',
+      },
+      package_defaults: {
+        weight_kg: 1,
+        length_cm: 30,
+        width_cm: 20,
+        height_cm: 10,
+        seats: 1,
+      },
+      payer_type: 'sender',
+      auto_dispatch: true,
+      auto_retry: true,
+    },
+    description:
+      "Posilka jo'natish sozlamasi. `template`: `custom` (sukut — endpoint, " +
+      'method, body_template, response_paths, ixtiyoriy `cancel`), `ldg` ' +
+      '(LDG/FCargo: tenant_domain, sender, package_defaults, payer_type, sandbox), ' +
+      '`elchi_standard` (docs/public/DISPATCH_API.md: sender, package_defaults, ' +
+      'payer_type, sandbox, sandbox_api_url). `auto_dispatch` (sukut true) — ' +
+      "bog'langan kuryerga biriktirilganda avtomatik jo'natish; `auto_retry` " +
+      '(sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi.',
   })
   @IsOptional()
   @IsObject()
   dispatch_config?: Record<string, unknown>;
+
+  /**
+   * 2-XIL YETKAZUVCHI KURYERI — mavjud HQ kuryeri (faol, HQ'da, Carrier API
+   * akkauntiga bog'lanmagan). `courier` bilan birga berilmaydi. Tahrirlashda
+   * `null` — uzish (avtomatik jo'natish to'xtaydi).
+   */
+  @ApiPropertyOptional({
+    example: '604',
+    nullable: true,
+    description:
+      "Mavjud HQ kuryeri id'si (bigint satr). `courier` bilan birga emas; PATCH'da null — uzish.",
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(19)
+  courier_user_id?: string | null;
+
+  /** Yangi HQ kuryeri: nom (ixtiyoriy), telefon, kompaniya haqi (uyga / markazga). */
+  @ApiPropertyOptional({
+    type: Object,
+    example: {
+      name: 'FCargo (LDG) kuryeri',
+      phone: '+998971234567',
+      tariff_home: 28000,
+      tariff_center: 22000,
+    },
+    description:
+      "Ulanish bilan birga YANGI HQ kuryeri (SMS yo'q, tarif = kompaniya haqi). " +
+      '`courier_user_id` bilan birga emas.',
+  })
+  @IsOptional()
+  @IsObject()
+  courier?: Record<string, unknown>;
 }
 
 export class QrSearchRequestDto {
@@ -881,6 +1100,20 @@ export class StatusTestRequestDto {
   @IsOptional()
   @IsIn(['waiting', 'sold', 'canceled', 'rollback'])
   action?: string;
+}
+
+export class RetryFailedShipmentsRequestDto {
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['58501', '58502'],
+    description:
+      "Faqat shu buyurtmalar (≤ 500). Berilmasa — ulanishdagi barcha yiqilgan jo'natish va bekor so'rovlari.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsString({ each: true })
+  order_ids?: string[];
 }
 
 export class DispatchShipmentRequestDto {

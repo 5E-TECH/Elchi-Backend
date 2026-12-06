@@ -859,6 +859,25 @@ export const integrationValidationSchema = Joi.object({
     .description(
       'Cron expression for the carrier activity tick. Default: hourly at :07.',
     ),
+  // CRM ulagichlari (amoCRM / Bitrix24, 2026-12-06).
+  PUBLIC_API_BASE_URL: Joi.string()
+    .uri({ scheme: ['https', 'http'] })
+    .optional()
+    .description(
+      'Public gateway base URL (e.g. https://api.elchi.uz). CRM inbound webhook URL = <this>/webhooks/crm/<slug>/<token>. Missing → install-webhook returns 503.',
+    ),
+  CRM_CRON_ENABLED: Joi.boolean()
+    .truthy('true', '1', 'yes')
+    .falsy('false', '0', 'no')
+    .default(true)
+    .description(
+      'CRM deals: retry stale pending / transient-skipped deals and purge crm_deal_events older than 30 days.',
+    ),
+  CRM_CRON_EXPR: Joi.string()
+    .default('0 * * * * *')
+    .description(
+      'Cron expression for the CRM deals tick. Default: every minute.',
+    ),
 });
 
 export const analyticsValidationSchema = Joi.object({

@@ -108,6 +108,10 @@ import { CustomerSegmentController } from './segment/customer-segment.controller
         fireAndForgetPatterns: [
           'notification.dispatch',
           'notification.telegram.order_status',
+          // 2-xil yetkazuvchi signallari — integration-service navbatga yozadi;
+          // javob kutilmaydi (ketma-ket outbox pul hodisalarini kechiktirmasin).
+          'integration.dispatch.courier_changed',
+          'integration.dispatch.order_status',
         ],
         // 6kHnNH9j: ombor bandi/chiqimi/qaytishi — holat hodisasi, poison
         // bo'lmaydi (catalog idempotent; `out`/`release` — `lenient`).
