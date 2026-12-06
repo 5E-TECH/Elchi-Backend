@@ -17,6 +17,7 @@ import {
   sanitizeCarrierStatusMap,
 } from '@app/common';
 import { CarrierAccount } from '../entities/carrier-account.entity';
+import { ExternalIntegration } from '../entities/external-integration.entity';
 import { errorRes, successRes } from '../../../../libs/common/helpers/response';
 import { CarrierAdminNotifier } from './carrier-admin-notifier';
 
@@ -248,6 +249,14 @@ export class CarrierAccountService {
      * (qo'lda tozalash uchun). Yo'q bo'lsa (eski testlar) — faqat ERROR log.
      */
     @Optional() private readonly notifier?: CarrierAdminNotifier,
+    /**
+     * 2-xil yetkazuvchi (2026-12-03): bitta kuryer ham 1-xil akkauntga, ham
+     * 2-xil ulanishga bog'lanmasin (biriktirish qaysi oqimga ketishini
+     * bilmasdi). Ixtiyoriy: eski speclar.
+     */
+    @Optional()
+    @InjectRepository(ExternalIntegration)
+    private readonly integrationRepo?: Repository<ExternalIntegration>,
   ) {}
 
   private badRequest(message: string): never {
@@ -676,6 +685,7 @@ export class CarrierAccountService {
     // aniq sabab (400 `courier_not_hq`) chiqsin.
     await this.assertHqCourier(courierId);
 
+    await this.assertNotLinkedToIntegration(courierId);
     const existing = await this.carrierRepo.findOne({
       where: { courier_user_id: courierId, isDeleted: false },
       select: { id: true, name: true },
@@ -1043,6 +1053,77 @@ export class CarrierAccountService {
             `Kuryerni admin paneldan qo'lda o'chiring yoki «Mavjud HQ kuryeri» bilan qayta ulang.`,
         )
         .catch(() => false);
+    }
+  }
+
+  // ==================== 2-xil yetkazuvchi (integratsiya) ====================
+
+  /**
+   * 2-XIL YETKAZUVCHI (`external_integrations.courier_user_id`) uchun mavjud
+   * kuryer: faol, HQ'da (`create` dagi AYNI tekshiruvlar, 503 xatti-harakati
+   * ham bir xil) va 1-xil Carrier API akkauntiga bog'lanmagan (409).
+   */
+  async assertLinkableCourier(
+    courierId: string,
+  ): Promise<{ id: string; name: string | null }> {
+    if (!isBigintId(courierId)) {
+      this.badRequest('courier_user_id musbat butun son bo‘lsin');
+    }
+    const courier = await this.assertActiveCourier(courierId);
+    await this.assertHqCourier(courierId);
+    const account = await this.carrierRepo.findOne({
+      where: { courier_user_id: courierId, isDeleted: false },
+      select: { id: true, name: true },
+    });
+    if (account) {
+      this.conflict(
+        `Bu kuryer "${account.name}" Carrier API akkauntiga (1-xil) bog'langan — ` +
+          "2-xil ulanish uchun boshqa kuryer tanlang yoki yangisini yarating",
+      );
+    }
+    return courier;
+  }
+
+  /**
+   * 2-xil ulanish bilan birga YANGI HQ kuryeri (`carrier1-new` bilan AYNI:
+   * `parseNewCourier` → `branch.find_hq` → `identity.courier.create`, SMS yo'q,
+   * tarif = kompaniya haqi). Ulanish yozilmasa chaqiruvchi
+   * `compensateLinkedCourier` ni chaqiradi.
+   */
+  async createLinkedCourier(
+    accountName: string,
+    raw: unknown,
+    requester: Requester,
+  ): Promise<{ id: string; name: string | null }> {
+    const input = this.parseNewCourier(
+      accountName,
+      raw as NewCourierInput | null | undefined,
+    );
+    const hq = await this.resolveHqForNewCourier();
+    const created = await this.createIdentityCourier(input, hq, requester);
+    this.rememberCourierState(created.id, true);
+    return created;
+  }
+
+  async compensateLinkedCourier(
+    courierId: string,
+    accountName: string,
+    requester: Requester,
+  ): Promise<void> {
+    await this.compensateNewCourier(courierId, accountName, requester);
+  }
+
+  private async assertNotLinkedToIntegration(courierId: string): Promise<void> {
+    if (!this.integrationRepo) return;
+    const linked = await this.integrationRepo.findOne({
+      where: { courier_user_id: courierId, isDeleted: false },
+      select: { id: true, name: true },
+    });
+    if (linked) {
+      this.conflict(
+        `Bu kuryer "${linked.name}" ulanishiga (2-xil: biz ularga jo'natamiz) bog'langan — ` +
+          'Carrier API uchun boshqa kuryer tanlang',
+      );
     }
   }
 

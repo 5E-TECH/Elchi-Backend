@@ -73,7 +73,7 @@ export class ProviderShipment extends BaseEntity {
   last_request_id!: string | null;
 
   /**
-   * AVTOMATIK JO'NATISH NAVBATI (migratsiya 267): `queued` | `sent` |
+   * AVTOMATIK JO'NATISH NAVBATI (migratsiya 268): `queued` | `sent` |
    * `failed` | `skipped` | `cancel_pending` | `cancelled` | `cancel_failed`.
    * NULL — eski (qo'lda jo'natilgan yoki webhook yaratgan) qatorlar.
    */

@@ -50,7 +50,7 @@ export class ProviderReceivable extends BaseEntity {
   status!: ReceivableStatus;
 
   /**
-   * KOMPANIYA HAQI (migratsiya 267) — shu yetkazilgan posilka uchun kompaniya
+   * KOMPANIYA HAQI (migratsiya 268) — shu yetkazilgan posilka uchun kompaniya
    * oladigan haq (bog'langan kuryer tarifi, `where_deliver` bo'yicha). Kompaniya
    * bizga `amount − fee` qarzdor: haqni o'zi ushlab qoladi va qolganini
    * topshiradi. Eski qatorlar 0 — ularning ma'nosi o'zgarmaydi.

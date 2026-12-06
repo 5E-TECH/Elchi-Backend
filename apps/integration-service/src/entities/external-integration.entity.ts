@@ -401,7 +401,7 @@ export class ExternalIntegration extends BaseEntity {
   } | null;
 
   /**
-   * «TASHQI YETKAZUVCHI, 2-XIL» (migratsiya 267) — ulanish Elchi'da BITTA HQ
+   * «TASHQI YETKAZUVCHI, 2-XIL» (migratsiya 268) — ulanish Elchi'da BITTA HQ
    * kuryeri bo'lib turadi: posilka shu kuryerga (istalgan yo'l bilan)
    * biriktirilsa, Elchi uni ulanishning API'siga AVTOMATIK jo'natadi
    * (`dispatch_config.auto_dispatch`, sukut yoqiq). Kompaniya haqi — shu
@@ -411,11 +411,11 @@ export class ExternalIntegration extends BaseEntity {
   @Column({ type: 'bigint', nullable: true })
   courier_user_id!: string | null;
 
-  /** Oxirgi «jo'natish yiqildi» admin ogohlantirishi (toshqinsiz, migratsiya 267). */
+  /** Oxirgi «jo'natish yiqildi» admin ogohlantirishi (toshqinsiz, migratsiya 268). */
   @Column({ type: 'timestamptz', nullable: true })
   dispatch_alert_at!: Date | null;
 
-  /** Oxirgi «webhook imzosi rad etildi» admin ogohlantirishi (migratsiya 267). */
+  /** Oxirgi «webhook imzosi rad etildi» admin ogohlantirishi (migratsiya 268). */
   @Column({ type: 'timestamptz', nullable: true })
   signature_alert_at!: Date | null;
 
