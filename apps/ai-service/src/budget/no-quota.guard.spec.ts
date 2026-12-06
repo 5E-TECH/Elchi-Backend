@@ -12,6 +12,12 @@ import { AiBudgetService } from './ai-budget.service';
  * tashqari), SQL'da va metod imzolarida market/foydalanuvchi
  * identifikatori bo'lmasligi SHART.
  *
+ * 2026-12-06 (ega): market kesimidagi AI HISOBI (oldindan to'lov / kassadan
+ * yechish, kunlik tahlil limiti) qo'shildi — u ALOHIDA modulda
+ * (`wallet/ai-wallet.service.ts`, `ai_wallets`). Bu global shift avariya
+ * to'xtatgichi bo'lib QOLADI (ega tasdiqladi) va uning fayllari market/
+ * foydalanuvchi kalitisiz qoladi — shu test aynan shuni qo'riqlaydi.
+ *
  * ⚠️ YAGONA ISTISNO — `raise()` audit yozuvidagi AKTYOR
  * (`user_id: actor` — kim shiftni ko'tardi). Bu `activity_logs`
  * jadvalining standart maydoni, kvota kaliti emas; istisno aynan shu

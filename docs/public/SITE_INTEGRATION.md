@@ -187,6 +187,19 @@ moslab qo'yamiz. Raqamli ID va raqamli status son bo'lib ketadi (`12345`, `12`).
 bir tugma bilan qayta yuboradi. Agar bir buyurtmaning yangi holati yetib borgan bo'lsa, eski holat qayta
 yuborilmaydi.
 
+### Eski buyurtmalar
+
+Status yuborish ulanishdan keyinroq yoqilgan bo'lsa, undan oldin sotilgan yoki bekor qilingan buyurtmalar
+haqida sizga hech narsa bormagan bo'ladi. Operatorimiz ularni bir tugma bilan yuborishi mumkin:
+
+- har buyurtmaga **bitta** so'rov — yakuniy holati: **Sotildi** (`completed`; marketga pul o'tkazilgan
+  buyurtma ham shu) yoki **Bekor qilindi** (`cancelled`);
+- so'rov formati, qiymatlar va qayta urinishlar — yuqoridagi bilan bir xil;
+- siz bilan kelishib o'chirilgan hodisa (masalan bekor) yuborilmaydi;
+- avval sizga yuborilgan (yoki yuborishga urinilgan) buyurtma bu tugma bilan qayta yuborilmaydi.
+
+So'rovlar navbat bilan, partiya-partiya (har 30 soniyada) ketadi — bir martada yuzlab so'rov kelishi mumkin.
+
 ---
 
 ## 5. Texnik talablar

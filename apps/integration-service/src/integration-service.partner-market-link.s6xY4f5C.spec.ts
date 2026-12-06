@@ -171,6 +171,10 @@ describe('T1 K1 — listPartnerMarkets', () => {
         tariff_home: null,
         tariff_center: null,
         created_at: new Date('2026-10-03T00:00:00Z'),
+        // 2026-12-06: «Bugun» / «yo'lda» — bu harness'da order-service yo'q.
+        today: null,
+        in_transit: null,
+        awaiting_intake: null,
       },
       {
         ref_id: '1',
@@ -183,6 +187,9 @@ describe('T1 K1 — listPartnerMarkets', () => {
         tariff_home: 30000,
         tariff_center: 20000,
         created_at: new Date('2026-10-01T00:00:00Z'),
+        today: null,
+        in_transit: null,
+        awaiting_intake: null,
       },
     ]);
     expect(identitySend).toHaveBeenCalledTimes(1);

@@ -1008,6 +1008,20 @@ export function normalizeDispatchConfig(
     throw new DispatchConfigError("dispatch_config.sender obyekt bo'lsin");
   }
   const prevSender = base.sender ?? {};
+  /**
+   * Ixtiyoriy maydonni TOZALASH (tahrirlash): `null` yoki bo'sh satr —
+   * qiymat o'chiriladi; kalit umuman berilmasa — saqlangani qoladi. Majburiy
+   * maydonlar (ism, telefon, SOATO, tenant) tozalanmaydi — bo'sh qiymat
+   * ularda «o'zgarmaydi» degani.
+   */
+  const cleared = (
+    obj: Record<string, unknown> | null | undefined,
+    key: string,
+  ) => {
+    if (!obj || !(key in obj)) return false;
+    const value = obj[key];
+    return value === null || (typeof value === 'string' && !value.trim());
+  };
   const sender =
     senderIn === null
       ? undefined
@@ -1034,14 +1048,23 @@ export function normalizeDispatchConfig(
               ),
               prevSender.district_soato,
             ),
-            address: pick(
-              optionalText(senderIn.address, 'sender.address', 300),
-              prevSender.address,
-            ),
-            branch_id: pick(
-              optionalNumber(senderIn.branch_id, 'sender.branch_id', 1, 1e9),
-              prevSender.branch_id,
-            ),
+            address: cleared(senderIn, 'address')
+              ? undefined
+              : pick(
+                  optionalText(senderIn.address, 'sender.address', 300),
+                  prevSender.address,
+                ),
+            branch_id: cleared(senderIn, 'branch_id')
+              ? undefined
+              : pick(
+                  optionalNumber(
+                    senderIn.branch_id,
+                    'sender.branch_id',
+                    1,
+                    1e9,
+                  ),
+                  prevSender.branch_id,
+                ),
           };
 
   const pkgIn = input.package_defaults as Record<string, unknown> | undefined;
@@ -1113,14 +1136,16 @@ export function normalizeDispatchConfig(
       optionalBool(input.sandbox, 'dispatch_config.sandbox'),
       base.sandbox,
     ),
-    sandbox_api_url: pick(
-      optionalText(
-        input.sandbox_api_url,
-        'dispatch_config.sandbox_api_url',
-        URL_MAX,
-      ),
-      base.sandbox_api_url,
-    ),
+    sandbox_api_url: cleared(input, 'sandbox_api_url')
+      ? undefined
+      : pick(
+          optionalText(
+            input.sandbox_api_url,
+            'dispatch_config.sandbox_api_url',
+            URL_MAX,
+          ),
+          base.sandbox_api_url,
+        ),
     tenant_domain:
       template === 'ldg'
         ? pick(

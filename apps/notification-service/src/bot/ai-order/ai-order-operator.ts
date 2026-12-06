@@ -38,7 +38,12 @@ export const OPERATOR_REJECTED_RE =
  * Kalitdan (order-service) OLDIN yuz beradigan, buyurtma ANIQ yaratilmagan
  * kodlar — qayta yuborish xavfsiz.
  */
-const RETRYABLE_CODES = new Set(['validation_unavailable', 'not_started']);
+const RETRYABLE_CODES = new Set([
+  'validation_unavailable',
+  'not_started',
+  // AI hamyon: balans yetmadi — to'ldirgach «✅» qayta (qoralama qoladi).
+  'ai_balance_insufficient',
+]);
 
 export const AI_OPERATOR_NONE_TEXT = '🚫 Tanlamaslik';
 export const AI_RETRY_HINT_TEXT =

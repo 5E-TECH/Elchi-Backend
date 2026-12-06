@@ -378,6 +378,22 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   `order.update_from_api`, `order.delete`. Reads: `find_all(_enriched)`, `find_by_id(_enriched)`,
   `find_by_qr(_enriched)`, `find_new_by_market`, `find_new_markets`, `tracking`,
   `custody_history`, `print.find`.
+- **Integratsiyalar sahifalari uchun yengil o'qishlar (2026-12-06,
+  `src/integration-views/`, faqat o'qish, har biri bitta SQL):**
+  `order.external.unsynced_terminal {slug, exclude_ids[], page, limit | all,
+  max≤1000}` — sayt buyurtmalari (`operator = external_<slug>`, `source =
+  external`, `external_id` bor) yakuniy holatda (sold/paid/partly_paid →
+  `action: sold`; cancelled/cancelled (sent)/returned_to_market/closed →
+  `canceled`), `exclude_ids` (navbat yozuvi borlar) chiqarilgan;
+  `order.external.orders {slug, page, limit, today}` — saytdan olinganlar
+  (bugun — `startOfBusinessDay`); `order.courier.assigned_open_ids
+  {courier_id, assigned_since, limit≤500}` — `courier_id` = X, `on the road`,
+  `assigned_at ≥ since`; `order.courier.held_summary {courier_id}` —
+  `holder_type=COURIER`, `holder_courier_id` = X: `active` (on the road /
+  waiting / waiting_customer), `cancelled_held`, `total`, `active_amount`
+  (faollar `total_price` yig'indisi); `order.market.flow_counts {market_ids}`
+  — `source = external` market bo'yicha `today`, `in_transit` (received / on
+  the road / waiting / waiting_customer), `awaiting_intake` (created / new).
   - **Sm3LZ6EN (2026-10-30) — incoming bags:** `order.external.find_all` adds
     `meta.batches` (`lookup/external-batch-counts.ts`): one `GROUP BY
     external_batch_token` over whole bags seen on the page — not cut by
@@ -1125,6 +1141,31 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   (+ buyurtma xulosasi), `POST :id/retry-many`. `category='site'` (migratsiya
   262: market bog'langan, dispatch/CRM bo'lmagan ulanishlar). Hujjat:
   `docs/public/SITE_INTEGRATION.md`.
+- **Saytlar — «Yuborilmagan eski buyurtmalar» va «Olingan buyurtmalar»
+  (2026-12-06, dizayn `site-sync` / `site-detail`).**
+  `integration.sync.never_sent` (`GET /integrations/:id/sync/never-sent?page&limit`):
+  navbatda (`sync_queue`, har qanday holatda, o'chirilmagan) shu ulanish uchun
+  UMUMAN yozuvi yo'q yakuniy buyurtmalar — `DISTINCT order_id` → order-service
+  `order.external.unsynced_terminal` (`exclude_ids`); qator: `order_id`,
+  `order_number`, `external_order_id`, `status`, `action` (`sold` | `canceled`;
+  to'langan → `sold`, «To'landi» o'zi ketmaydi), `external_status` (sayt
+  lug'atidan), `updated_at`, `would_send`, `skip_reason`
+  (`inactive|disabled|no_endpoint|action_off|no_stage`); javobda
+  `blocked_reason`; order-service yo'q → 503. Gateway `order` xulosasini
+  qo'shadi. `integration.sync.never_sent.enqueue` (`POST …/never-sent/enqueue
+  {limit≤1000}`, 200): to'silgan ulanish → 409 `data.reason` (`inactive`,
+  `disabled`, `no_endpoint`); ulanish bo'yicha sessiya qulfi
+  (`pg_try_advisory_lock(hashtext('never-sent:<id>'))`, band → 409 `busy`);
+  `skip_actions`/CRM bosqichi yo'q — `skipped`; yozishdan oldin qayta
+  tekshiruv (`already_queued`); qatorlar jonli `enqueueSync` bilan bir xil
+  (`pending`, 4 urinish, `external_status`), yuborishni navbat ishchisi qiladi;
+  javob `{queued, skipped{action_off,no_stage,already_queued}, remaining,
+  limit}`, activity-log. `integration.sync.events` — `status=never_sent`
+  filtri (shu ro'yxat hodisa shaklida, `id: null`) va har filtrda
+  `counts.never_sent` (fail-soft `null`). `integration.site.orders`
+  (`GET /integrations/:id/orders?page&limit&today`): order-service
+  `order.external.orders` + har qatorga oxirgi navbat hodisasi (`sync`).
+  KPI «Bugun olingan / Jami olingan» — mavjud `imported_orders`.
 - **CRM ulagichlari — amoCRM / Kommo, Bitrix24 (2026-12-06, Integratsiyalar
   qayta dizayni 4-bosqich).** Kod: `src/crm/` (adapterlar provayderga xos
   hamma narsani yashiradi: `amocrm.adapter.ts`, `bitrix24.adapter.ts`,
@@ -1227,8 +1268,12 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   `settlement.payment`; finance yo'q → `finance_available:false`, summalar
   null). `markets.list` qatorida `seller_name` (`partner_market_refs`,
   migratsiya 266; provision yozadi/yangilaydi) va `market_status`
-  (`linked|missing|unknown`); bugungi posilka soni YO'Q (ref'da market id
-  yo'q). `markets.link {mode:'create', name, phone, tariff_*}` — provision
+  (`linked|missing|unknown`). **2026-12-06:** «Bugun kelgan» / «Yo'lda» —
+  `partnerParcelCounts`: faol `partner_market_refs` → order-service
+  `order.market.flow_counts` (bitta so'rov, 3 s, fail-soft `null`);
+  `partner.list` va `partner.get` qatorida `parcels {today, in_transit,
+  awaiting_intake}`, `markets.list` qatorida `today`, `in_transit`,
+  `awaiting_intake` (sotuvchi «Bugun»). `markets.link {mode:'create', name, phone, tariff_*}` — provision
   yo'li bilan yangi market; yopilgan sotuvchi → 409
   `PARTNER_SELLER_DETACHED` (+`elchi_market_id`). Hujjat «Hamkor API»
   (`docs/public/MARKETPLACE_API.md` §6.5.1).
@@ -1423,7 +1468,43 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
     rotatsiya oynasida). Detal/ro'yxat javobiga: `inbound_webhook_path`,
     `inbound_webhook_url` (`PUBLIC_API_BASE_URL` bo'lsa), `dispatch_template`,
     `has_api_key`, `readiness[]`; detalga `linked_courier {id,name,tariff_home,
-    tariff_center}`, `dispatch_summary {sent_24h, open, delivered_7d, failed, queued}`.
+    tariff_center}`, `dispatch_summary {sent_24h, open, delivered_7d, failed, queued,
+    flow}`.
+  - **Dizayn bo'shliqlari (2026-12-06):**
+    «Oqim» — `dispatchFlow` (`provider_shipments`, raund boshi `meta.queued_at`
+    yoki `createdAt` oxirgi N kunda): `assigned`, `sent` (raqam bor yoki
+    `sent|cancel_pending|cancelled|cancel_failed`), `accepted`
+    (`internal_status` bor va `on the road` emas), `delivered` (sold/paid/
+    partly_paid/closed), `cancelled` (cancelled/cancelled (sent)/
+    returned_to_market yoki `dispatch_state=cancelled`); `dispatch_summary.flow`
+    (30 kun) va `integration.dispatch.flow` (`GET /integrations/:id/dispatch-flow
+    ?days=1..365`). **Sinov posilkasi** `integration.dispatch.test`
+    (`POST /integrations/:id/dispatch/test`; `POST /integrations/dispatch/test`
+    — yaratish tanasi, hech narsa saqlanmaydi): faqat `ldg`/`elchi_standard`,
+    `sandbox=true` + `sandbox_api_url` (asosiy API bilan bir xil origin emas),
+    API kalit, jo'natuvchi telefoni va SOATO — aks holda 400; sintetik posilka
+    (`dispatch/dispatch-test.ts`: `elchi-test-<ts>`, qabul qiluvchi =
+    jo'natuvchi, COD 0) `buildCreateRequest` bilan, `assertOutboundUrlSafe` +
+    `outboundFetch` (pinned, redirect'siz), ≤ 30 s; buyurtma/posilka/navbat
+    yozilmaydi; javob `{ok, http_status, external_ref, tracking_number,
+    provider_status, response_excerpt (sirsiz ≤2000), error, template, sandbox,
+    request{method,url,body}}` — kompaniya xatosi ham 200; activity-log kalitsiz.
+    **Navbat tekshiruvi** `DispatchSweepScheduler` (`DISPATCH_SWEEP_ENABLED`
+    sukut true, `DISPATCH_SWEEP_CRON_EXPR` sukut har 10 daqiqa,
+    `DISPATCH_SWEEP_LOOKBACK_HOURS` 72 (1..720), `DISPATCH_SWEEP_LIMIT` 200
+    (1..500)) → `sweepCarrierDispatch`: faol, `auto_dispatch` yoqiq, kuryeri
+    bog'langan ulanishlar; `order.courier.assigned_open_ids` (`assigned_at ≥
+    max(now − lookback, ulanish createdAt)`) dan `provider_shipments` da qatori
+    YO'Qlari → `enqueueAutoDispatch(…, 'sweep')` (idempotent, qatori borlari
+    tegilmaydi). **Kuryer tanlovi** `integration.dispatch.carrier_links`
+    (`GET /integrations/dispatch-carriers`, SA/ADMIN/MANAGER/REGISTRATOR):
+    `{courier_user_id, integration_id, name, template, auto_dispatch}` —
+    `linkedCarrierIntegrations` (30 s kesh), sirsiz. **Tahrirlash:** `PATCH`
+    da `api_key`/`api_secret`/`password` almashsa `credentials` JSON'idagi
+    shifrlangan nusxa ham almashadi (bo'sh — o'chiriladi); shablon
+    `dispatch_config` da `sandbox_api_url`, `sender.address`,
+    `sender.branch_id` `null`/`''` bilan tozalanadi (majburiy maydonlar bo'sh
+    qiymat bilan o'zgarmaydi).
 
 ### investor-service (`investor_schema`)
 - **Entities:** `investor`, `investment`, `profit_share`.
@@ -2390,6 +2471,14 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   `GET /admin/carriers/:id/requests?page&limit&only_errors&kind`,
   `GET /admin/carriers/:id/activity`; `PATCH /admin/carriers/:id
   {status_map}`; `POST /admin/carriers {name, courier_id | courier{…}}`.
+  **«Posilkalar» (2026-12-06):** `GET /admin/carriers/:id/parcels?page&limit
+  &status` — gateway: `integration.carrier.find_one` → `order.find_all_enriched
+  {holder_courier_ids:[kuryer], holder_type:'COURIER', status}` (sukut on the
+  road, waiting, waiting_customer, cancelled; slug ham; boshqasi 400),
+  `carrier-parcels-view.ts` allowlist ko'rinishi + `summary`
+  (`order.courier.held_summary`); order-service yo'q → 503. `GET
+  /admin/carriers/:id` javobiga `parcels {active, cancelled_held, total,
+  active_amount}` (3 s, fail-soft `null`).
 - Separate Swagger for carriers: `/carrier-docs` (+ `-json`), built by
   `carrier-swagger.ts` from the gateway doc filtered to `/carrier/*` + the two
   Olcha root aliases (unused

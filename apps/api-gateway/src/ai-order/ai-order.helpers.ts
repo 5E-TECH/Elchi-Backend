@@ -6,7 +6,13 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { TimeoutError } from 'rxjs';
-import { ORDER_CREATE_ERROR_CODES, readOrderIntakeClosed } from '@app/common';
+import {
+  AI_WALLET_DENY_MESSAGES,
+  ORDER_CREATE_ERROR_CODES,
+  readOrderIntakeClosed,
+  type AiWalletDenyReason,
+} from '@app/common';
+import type { AiWalletParseInfo } from './ai-billing';
 import {
   AI_VERIFY_REASON_TEXT,
   type AiVerifyFailureCode,
@@ -58,7 +64,9 @@ export type AiParseFailureReason =
   | 'network'
   | 'ai_error'
   | 'no_market'
-  | 'cap_exceeded';
+  | 'cap_exceeded'
+  // AI hamyon (ega 2026-12-06) — `ai-billing.ts`, `AI_BILLING_ENABLED=true`:
+  | AiWalletDenyReason;
 
 export interface AiParseFailure {
   ok: false;
@@ -67,8 +75,13 @@ export interface AiParseFailure {
   message: string;
   /** Faqat `cap_exceeded` da. */
   scope?: 'global';
-  /** Faqat `cap_exceeded` da — shift qachon yangilanadi (ISO). */
+  /**
+   * `cap_exceeded` — shift qachon yangilanadi; `daily_limit` — market
+   * kunlik tahlil limiti qachon yangilanadi (ISO).
+   */
   reset_at?: string;
+  /** AI hamyon sabablarida — balans, narx, limit (`ai-billing.ts`). */
+  wallet?: AiWalletParseInfo;
 }
 
 /** Har sabab uchun ALOHIDA matn (NsxoDSmm #11, bVeyEuIR #9). */
@@ -82,6 +95,7 @@ export const AI_PARSE_REASON_MESSAGES: Readonly<
   refused: 'AI bu matnni qayta ishlamadi — qo‘lda kiriting',
   cap_exceeded: 'AI kunlik limiti tugadi — qo‘lda kiriting',
   no_market: 'Operator hech qaysi marketga biriktirilmagan',
+  ...AI_WALLET_DENY_MESSAGES,
 });
 
 const PARSE_REASONS = new Set<string>(Object.keys(AI_PARSE_REASON_MESSAGES));
@@ -132,7 +146,11 @@ export type AiConfirmFailureCode =
   | 'validation_unavailable'
   | 'create_failed'
   | 'timeout_unknown'
-  | 'not_started';
+  | 'not_started'
+  // AI hamyon (ega 2026-12-06): buyurtma ANIQ yaratilmagan, pul yechilmagan.
+  | 'ai_balance_insufficient'
+  | 'ai_disabled'
+  | 'ai_debt_limit';
 
 /**
  * Har kod uchun odam o'qiydigan o'zbekcha sabab — frontend `reason` ni
@@ -156,6 +174,12 @@ export const AI_CONFIRM_REASON_TEXT: Readonly<
   timeout_unknown:
     'Natija noma’lum — buyurtma yaratilgan bo‘lishi mumkin. “Yangi buyurtmalar”ni tekshiring, qayta yubormang',
   not_started: 'Vaqt yetmadi — bu buyurtma yaratilmadi, uni qayta yuboring',
+  ai_balance_insufficient:
+    'AI balansi yetmadi — bu buyurtma yaratilmadi. Balansni to‘ldirib «Yaratish»ni qayta bosing',
+  ai_disabled:
+    'Bu market uchun AI yoqilmagan — buyurtma yaratilmadi, uni qo‘lda yarating',
+  ai_debt_limit:
+    'Market qarzi chegaradan oshgan — buyurtma yaratilmadi, uni qo‘lda yarating',
 });
 
 /** Tashqariga chiqadigan xato matnining eng katta uzunligi. */

@@ -2483,9 +2483,12 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       // `PaymentCorrectionService` yozadi (reverses_history_id, transfer_id).
       // B824gOu5 — `pickup_fee` ham: qatorni faqat `applyPickupFeeInTx` yozadi
       // (tashrif yozuvisiz qator FIFO hisobidan tashqarida qolardi).
+      // AI hamyon — `ai_fee` / `ai_balance_transfer`: faqat `AiFeeService`.
       if (
         dto.source_type === Source_type.PAYMENT_REVERSAL ||
-        dto.source_type === Source_type.PICKUP_FEE
+        dto.source_type === Source_type.PICKUP_FEE ||
+        dto.source_type === Source_type.AI_FEE ||
+        dto.source_type === Source_type.AI_BALANCE_TRANSFER
       ) {
         throw new BadRequestException(
           `${dto.source_type} turini qo'lda yozib bo'lmaydi`,
@@ -6632,6 +6635,108 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       });
     }
     return history;
+  }
+
+  /**
+   * AI hamyon (ega 2026-12-06) — «kassadan yechish» rejimining KUNLIK haqi,
+   * chaqiruvchining tranzaksiyasida (market kassasi qulflangan bo'lishi
+   * shart; idempotentlik — chaqiruvchida, `source_id` noyob indeks bilan).
+   *
+   * Pickup haqi bilan bir xil yo'nalish: market kassasidan CHIQIM (market
+   * qarzi oshadi, naqd ko'chmaydi, smena shart emas) va P&L daftariga
+   * `ai_fee` KIRIMI (yalpi daromad). `source_id` — ai-service partiyasining
+   * eng katta `ai_wallet_tx.id` si (har partiya o'z id'si bilan).
+   */
+  async applyAiFeeInTx(
+    manager: EntityManager,
+    input: {
+      marketCashbox: Cashbox;
+      batch_id: string;
+      market_id: string;
+      amount: number;
+      orders: number;
+      day: string;
+    },
+  ): Promise<CashboxHistory> {
+    const { marketCashbox } = input;
+    const amount = FinanceServiceService.roundMoney(Number(input.amount));
+    const comment = `AI xizmati ${input.day}: ${input.orders} ta buyurtma`;
+    this.updateBalancesByMethod(
+      marketCashbox,
+      amount,
+      Operation_type.EXPENSE,
+      PaymentMethod.CASH,
+    );
+    await manager.save(marketCashbox);
+    const history = await manager.save(
+      manager.create(CashboxHistory, {
+        operation_type: Operation_type.EXPENSE,
+        cashbox_id: marketCashbox.id,
+        source_type: Source_type.AI_FEE,
+        source_id: String(input.batch_id),
+        source_user_id: String(input.market_id),
+        amount,
+        balance_after: marketCashbox.balance,
+        balance_cash_after: marketCashbox.balance_cash,
+        balance_card_after: marketCashbox.balance_card,
+        payment_method: PaymentMethod.CASH,
+        comment,
+        created_by: null,
+        payment_date: new Date(),
+      }),
+    );
+    await this.appendFinancialBalanceInTx(manager, {
+      amount,
+      source_type: FinancialSource_type.AI_FEE,
+      dedup_key: `ai-fee:${input.batch_id}`,
+      related_user_id: String(input.market_id),
+      comment,
+      created_by: null,
+    });
+    return history;
+  }
+
+  /**
+   * AI hamyon: oldindan to'lov → kassa rejimi — qolgan AI balansi market
+   * kassasiga KIRIM (HQ marketga qarzi oshadi). P&L daftariga YOZILMAYDI:
+   * bu daromad emas, marketning ishlatilmagan oldindan to'lovi qaytishi.
+   */
+  async applyAiBalanceTransferInTx(
+    manager: EntityManager,
+    input: {
+      marketCashbox: Cashbox;
+      transfer_id: string;
+      market_id: string;
+      amount: number;
+      created_by?: string | null;
+    },
+  ): Promise<CashboxHistory> {
+    const { marketCashbox } = input;
+    const amount = FinanceServiceService.roundMoney(Number(input.amount));
+    this.updateBalancesByMethod(
+      marketCashbox,
+      amount,
+      Operation_type.INCOME,
+      PaymentMethod.CASH,
+    );
+    await manager.save(marketCashbox);
+    return manager.save(
+      manager.create(CashboxHistory, {
+        operation_type: Operation_type.INCOME,
+        cashbox_id: marketCashbox.id,
+        source_type: Source_type.AI_BALANCE_TRANSFER,
+        source_id: String(input.transfer_id),
+        source_user_id: String(input.market_id),
+        amount,
+        balance_after: marketCashbox.balance,
+        balance_cash_after: marketCashbox.balance_cash,
+        balance_card_after: marketCashbox.balance_card,
+        payment_method: PaymentMethod.CASH,
+        comment: "AI balansi qoldig'i — rejim «kassadan yechish» ga o'zgardi",
+        created_by: input.created_by ? String(input.created_by) : null,
+        payment_date: new Date(),
+      }),
+    );
   }
 
   /**

@@ -93,6 +93,8 @@ const CASHBOX_SOURCE_LABEL: Readonly<Record<`${Source_type}`, string>> = {
   bills: 'Hisob-fakturalar',
   payment_reversal: "To'lovni qaytarish",
   pickup_fee: 'Olib ketish haqi',
+  ai_fee: 'AI xizmati',
+  ai_balance_transfer: "AI balansidan o'tkazma",
 };
 
 /**

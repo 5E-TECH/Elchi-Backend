@@ -113,6 +113,10 @@ describe('ai-order.helpers', () => {
         'create_failed',
         'timeout_unknown',
         'not_started',
+        // AI hamyon (ega 2026-12-06) — buyurtma aniq yaratilmagan.
+        'ai_balance_insufficient',
+        'ai_disabled',
+        'ai_debt_limit',
       ];
       expect(Object.keys(AI_CONFIRM_REASON_TEXT).sort()).toEqual(
         [...codes].sort(),

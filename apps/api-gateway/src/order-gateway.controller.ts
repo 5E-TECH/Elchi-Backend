@@ -73,8 +73,18 @@ import {
   runInLanes,
   toConfirmFailure,
   toParseFailure,
+  type AiParseFailure,
   type AiParseFailureReason,
 } from './ai-order/ai-order.helpers';
+import {
+  AI_DEFINITELY_NOT_CREATED_CODES,
+  AI_WALLET_RPC_TIMEOUT_MS,
+  isAiBillableRoles,
+  walletConfirmFailure,
+  walletParseFailure,
+  walletParseInfo,
+  type AiWalletParseInfo,
+} from './ai-order/ai-billing';
 import {
   AiImageDecodeError,
   aiProcessedImageMaxBytes,
@@ -179,6 +189,13 @@ import {
   AI_DRAFT_NOT_FOUND,
   AI_DRAFT_REQUIRED,
   AI_FAST_RMQ_NAME,
+  AI_WALLET_CMD,
+  type AiWalletFinalizeRequest,
+  type AiWalletFinalizeResponse,
+  type AiWalletGateRequest,
+  type AiWalletGateResponse,
+  type AiWalletReserveRequest,
+  type AiWalletReserveResponse,
   type AiAuditedField,
   type AiFieldCorrections,
   type AiImageMediaType,
@@ -463,6 +480,11 @@ type AiParseResponseData = {
   message?: string;
   scope?: 'global';
   reset_at?: string;
+  /**
+   * AI hamyon (`AI_BILLING_ENABLED=true`, market/market operatori): rejim,
+   * balans, narx, bugungi tahlillar — muvaffaqiyatda ham, rad javobida ham.
+   */
+  wallet?: AiWalletParseInfo;
 };
 
 /** ai-confirm takrori so'rovi (`order.ai_confirm.completed`) — qisqa. */
@@ -1817,6 +1839,182 @@ export class OrderGatewayController {
   /** (AI ack B1) confirm yo'lidagi arzon ai-service RPC'lari uchun mijoz. */
   private aiDraftClient(): ClientProxy | undefined {
     return this.aiFastClient ?? this.aiClient;
+  }
+
+  /**
+   * AI hamyon (ega 2026-12-06): `AI_BILLING_ENABLED` — `true` bo'lsa
+   * market/market operatori uchun ai-parse darvozasi va ai-confirm'da
+   * yechim. Sukut `false` — avvalgi xulq (hech narsa tekshirilmaydi).
+   */
+  private isAiBillingEnabled(): boolean {
+    const raw: unknown = this.config?.get<unknown>('AI_BILLING_ENABLED');
+    if (typeof raw === 'boolean') return raw;
+    return ['true', '1', 'yes'].includes(this.asStr(raw).trim().toLowerCase());
+  }
+
+  /** Hamyon RPC'si (tez navbat), qisqa timeout — xato yuqoriga chiqadi. */
+  private aiWalletSend<T>(cmd: string, payload: unknown): Promise<T> {
+    const client = this.aiDraftClient();
+    if (!client) {
+      return Promise.reject(new Error('AI mijozi yo‘q'));
+    }
+    return firstValueFrom(
+      client.send<T>({ cmd }, payload).pipe(timeout(AI_WALLET_RPC_TIMEOUT_MS)),
+    );
+  }
+
+  /** Market narxi (`admins.ai_price_per_order`, null — global). Xato — throw. */
+  private async loadAiPriceOverride(marketId: string): Promise<number | null> {
+    const response = await this.sendIdentityWithTimeout(
+      { cmd: 'identity.market.find_by_id' },
+      { id: marketId },
+    );
+    const market =
+      (response as { data?: { ai_price_per_order?: unknown } } | null)?.data ??
+      null;
+    return this.aiPricePerOrderOf(market);
+  }
+
+  /**
+   * AI hamyon darvozasi (Claude'dan OLDIN). `{info}` — davom etish (billing
+   * o'chiq yoki xodim bo'lsa `info: null`; ruxsatda hamyon holati, javobga
+   * qo'shiladi); `{failure}` — ai-parse rad javobi. FAIL-CLOSED: narx yoki
+   * hamyonni o'qib bo'lmasa `network` (AI chaqirilmaydi).
+   */
+  private async aiWalletGate(
+    user: JwtUser,
+    marketId: string,
+  ): Promise<
+    | { failure: AiParseFailure; info?: undefined }
+    | { failure?: undefined; info: AiWalletParseInfo | null }
+  > {
+    if (!this.isAiBillingEnabled()) return { info: null };
+    if (!isAiBillableRoles(this.normalizeRoles(user?.roles))) {
+      return { info: null };
+    }
+    let res: AiWalletGateResponse;
+    try {
+      const priceOverride = await this.loadAiPriceOverride(marketId);
+      res = await this.aiWalletSend<AiWalletGateResponse>(AI_WALLET_CMD.gate, {
+        market_id: marketId,
+        price_override: priceOverride,
+      } satisfies AiWalletGateRequest);
+    } catch (error: unknown) {
+      this.logger.warn(
+        `ai-parse: AI hamyon darvozasi ishlamadi (${this.errorName(error)}) — AI chaqirilmadi`,
+      );
+      return { failure: toParseFailure({ reason: 'network' }) };
+    }
+    if (res?.ok === true && res.state) {
+      return { info: walletParseInfo(res.state) };
+    }
+    if (res?.ok === false && res.state) {
+      return { failure: walletParseFailure(res) };
+    }
+    return { failure: toParseFailure({ reason: 'network' }) };
+  }
+
+  /**
+   * ai-confirm: bitta buyurtmani hamyon bilan yaratish. `billing` null —
+   * avvalgidek (`createAiOrder`). Aks holda:
+   *  - takror (avval yaratilgan) — faqat `capture` (yangi yechim YO'Q);
+   *  - `reserve` → rad bo'lsa buyurtma YARATILMAYDI (`ai_balance_insufficient`
+   *    va h.k.) — «yetganicha yaratiladi» (ega 2026-12-06);
+   *  - yaratildi → `capture`; aniq yaratilmadi → `refund`; natija
+   *    noma'lum → pul band qoladi (tiklovchi hal qiladi).
+   * `finalize` xatosi buyurtma natijasiga TA'SIR QILMAYDI (WARN).
+   */
+  private async createAiOrderBilled(
+    item: EligibleAiOrder,
+    req: { user: JwtUser },
+    ctx: Parameters<OrderGatewayController['createAiOrder']>[2],
+    billing: { marketId: string; priceOverride: number | null } | null,
+  ): Promise<AiConfirmResult> {
+    if (!billing) return this.createAiOrder(item, req, ctx);
+    const { index } = item;
+    const key = item.stableRequestId;
+    if (!key) {
+      return {
+        index,
+        ok: false,
+        code: 'create_failed',
+        reason:
+          "AI buyurtmasi ai-parse natijasiga bog'lanmagan — matnni qayta yuborib yarating",
+      };
+    }
+    if (item.replayOrderId) {
+      await this.aiWalletFinalize(key, 'capture', item.replayOrderId);
+      return this.createAiOrder(item, req, ctx);
+    }
+    let reserve: AiWalletReserveResponse;
+    try {
+      reserve = await this.aiWalletSend<AiWalletReserveResponse>(
+        AI_WALLET_CMD.reserve,
+        {
+          key,
+          market_id: billing.marketId,
+          price_override: billing.priceOverride,
+          draft_id: this.asStr(item.order.draft_id) || null,
+          actor_id: this.asStr(req.user?.sub) || null,
+        } satisfies AiWalletReserveRequest,
+      );
+    } catch (error: unknown) {
+      this.logger.warn(
+        `ai-confirm: AI hamyon band qilinmadi (${this.errorName(error)}) — yaratilmadi`,
+      );
+      return {
+        index,
+        ok: false,
+        code: 'validation_unavailable',
+        reason:
+          'AI hisobini tekshirib bo‘lmadi — buyurtma yaratilmadi, birozdan so‘ng qayta yuboring',
+      };
+    }
+    if (!reserve || reserve.ok !== true) {
+      const failure = walletConfirmFailure(
+        reserve?.ok === false ? reserve.reason : 'market_disabled',
+        reserve?.ok === false ? reserve.balance_uzs : 0,
+        reserve?.ok === false ? reserve.price_uzs : 0,
+      );
+      return { index, ok: false, ...failure };
+    }
+    let result: AiConfirmResult;
+    try {
+      result = await this.createAiOrder(item, req, ctx);
+    } catch (error: unknown) {
+      if (AI_DEFINITELY_NOT_CREATED_CODES.has(toConfirmFailure(error).code)) {
+        await this.aiWalletFinalize(key, 'refund');
+      }
+      throw error;
+    }
+    if (result.ok && result.order_id) {
+      await this.aiWalletFinalize(key, 'capture', result.order_id);
+    } else if (
+      !result.ok &&
+      AI_DEFINITELY_NOT_CREATED_CODES.has(this.asStr(result.code))
+    ) {
+      await this.aiWalletFinalize(key, 'refund');
+    }
+    return result;
+  }
+
+  /** `ai.wallet.finalize` — xato faqat WARN (tiklovchi keyin hal qiladi). */
+  private async aiWalletFinalize(
+    key: string,
+    outcome: 'capture' | 'refund',
+    orderId?: string,
+  ): Promise<void> {
+    try {
+      await this.aiWalletSend<AiWalletFinalizeResponse>(AI_WALLET_CMD.finalize, {
+        key,
+        outcome,
+        ...(orderId ? { order_id: orderId } : {}),
+      } satisfies AiWalletFinalizeRequest);
+    } catch (error: unknown) {
+      this.logger.warn(
+        `ai-confirm: AI hamyon ${outcome} yozilmadi (${this.errorName(error)}) — tiklovchi hal qiladi`,
+      );
+    }
   }
 
   /**
@@ -3979,6 +4177,14 @@ export class OrderGatewayController {
       return successRes(toParseFailure({ reason: 'no_market' }));
     }
 
+    // AI hamyon (ega 2026-12-06): rejim, balans va kunlik limit — Claude'dan
+    // OLDIN (`AI_BILLING_ENABLED=true`, faqat market/market operatori).
+    const wallet = await this.aiWalletGate(req.user, market.marketId);
+    if (wallet.failure) {
+      return successRes(wallet.failure);
+    }
+    const walletInfo = wallet.info ? { wallet: wallet.info } : {};
+
     const draftId = randomUUID();
     const traceId = requestContext.getTraceId() ?? null;
     const requester = {
@@ -4080,7 +4286,12 @@ export class OrderGatewayController {
     }
     if (!extracted.orders.length) {
       finish('ok', extractMs, null);
-      return successRes({ ok: true, orders: [], draft_id: draftId });
+      return successRes({
+        ok: true,
+        orders: [],
+        draft_id: draftId,
+        ...walletInfo,
+      });
     }
 
     const previewTimeoutMs = Math.min(
@@ -4142,7 +4353,12 @@ export class OrderGatewayController {
       preview_ms: previewMs,
       total_ms: totalMs,
     });
-    return successRes({ ok: true, orders: previews, draft_id: draftId });
+    return successRes({
+      ok: true,
+      orders: previews,
+      draft_id: draftId,
+      ...walletInfo,
+    });
   }
 
   /**
@@ -4605,12 +4821,19 @@ export class OrderGatewayController {
       branchAssignment,
       fulfillment: dto?.fulfillment,
     };
+    // AI hamyon (ega 2026-12-06): market/market operatori — har buyurtma
+    // yaratishdan OLDIN pul band qilinadi, natijaga qarab capture/refund.
+    const billing =
+      this.isAiBillingEnabled() && isAiBillableRoles(roles)
+        ? { marketId, priceOverride: aiPricePerOrder }
+        : null;
     const outcomes = await runInLanes(
       eligible,
       (item: EligibleAiOrder) => item.order.customer.phone_number,
       AI_CONFIRM_CONCURRENCY,
       startedAt + AI_CONFIRM_DEADLINE_MS,
-      (item: EligibleAiOrder) => this.createAiOrder(item, req, ctx),
+      (item: EligibleAiOrder) =>
+        this.createAiOrderBilled(item, req, ctx, billing),
     );
     outcomes.forEach((outcome, position) => {
       const { index } = eligible[position];

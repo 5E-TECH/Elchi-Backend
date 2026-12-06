@@ -24,7 +24,7 @@ const AI_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 export const AI_MEDIA_TEXT =
   '📷 Rasmni SURAT sifatida yuboring — JPG/PNG/WebP, 2MB gacha. HEIC, katta fayl va boshqa formatlar qabul qilinmaydi (AI chaqirilmadi).';
 export const AI_HINT_TEXT =
-  '📝 Buyurtma yaratish: mijoz ismi, telefoni, manzili, mahsulot va narxini BITTA xabarda yuboring yoki rasm tashlang. Buyruqlar: /status <id>, /balans, /help.';
+  '📝 Buyurtma yaratish: mijoz ismi, telefoni, manzili, mahsulot va narxini BITTA xabarda yuboring yoki rasm tashlang. Buyruqlar: /status <id>, /balans, /ai, /help.';
 export const AI_TEXT_TOO_LONG_TEXT = `✂️ Matn juda uzun (${AI_TEXT_MAX_CHARS} belgigacha) — qismlarga bo‘lib yuboring.`;
 
 /** Buyurtma matni emas (salomlashish va h.k.) — telefon raqami kabi 7+ raqam yo'q. */

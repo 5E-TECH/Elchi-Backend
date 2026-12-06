@@ -186,10 +186,16 @@ export class FindCashboxByUserQueryDto {
  * `PaymentCorrectionService` yozadi, `PATCH /finance/cashbox/balance` uni
  * 400 bilan rad etadi (finance-service `updateBalance` da ham shu qoida).
  * B824gOu5 — `pickup_fee` ham: faqat `POST /finance/pickup-visits`.
+ * AI hamyon — `ai_fee`, `ai_balance_transfer`: faqat ai-service yozadi.
  */
+const INTERNAL_ONLY_SOURCE_TYPES: readonly Source_type[] = [
+  Source_type.PAYMENT_REVERSAL,
+  Source_type.PICKUP_FEE,
+  Source_type.AI_FEE,
+  Source_type.AI_BALANCE_TRANSFER,
+];
 const MANUAL_BALANCE_SOURCE_TYPES = Object.values(Source_type).filter(
-  (type) =>
-    type !== Source_type.PAYMENT_REVERSAL && type !== Source_type.PICKUP_FEE,
+  (type) => !INTERNAL_ONLY_SOURCE_TYPES.includes(type),
 );
 
 export class UpdateCashboxBalanceRequestDto {
