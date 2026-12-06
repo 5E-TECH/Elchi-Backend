@@ -80,6 +80,16 @@ import { PaymentTransaction } from './entities/payment-transaction.entity';
 import { PartnerProductRef } from './entities/partner-product-ref.entity';
 import { PartnerWebhookOutbox } from './entities/partner-webhook-outbox.entity';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
+import { CrmService } from './crm/crm.service';
+import {
+  buildCrmConfigForStorage,
+  CrmConfigError,
+  crmProviderOf,
+  crmResultPlanned,
+  crmResultStage,
+  sanitizeCrmConfig,
+} from './crm/crm-config';
+import { CrmSecretBox } from './crm/crm-secret';
 
 /**
  * SOTUV HOLATLARI — bu holatlarda mijozdan pul yig'ilgan bo'ladi.
@@ -507,7 +517,37 @@ export class IntegrationServiceService {
     @Optional()
     @Inject('LOGISTICS')
     private readonly logisticsClient?: ClientProxy,
+    /**
+     * CRM ulagichi (amoCRM / Bitrix24, 2026-12-06) — status navbati CRM
+     * ulanishida natijani shu orqali bitim bosqichiga qaytaradi. Oxirida va
+     * `@Optional()`: pozitsion konstruktorli eski speclar buzilmasin.
+     */
+    @Optional()
+    private readonly crmService?: CrmService,
   ) {}
+
+  /** `crm_config` sirlari — `encryptCredential` bilan AYNI format. */
+  private readonly crmSecretBox = new CrmSecretBox();
+
+  /**
+   * `crm_config` ni tekshirib BAZA shakliga keltiradi (sirlar shifrlanadi).
+   * Noto'g'ri qiymat — 400, hech narsa yozilmaydi.
+   */
+  private buildCrmConfig(
+    input: unknown,
+    existing: ExternalIntegration['crm_config'],
+  ): NonNullable<ExternalIntegration['crm_config']> {
+    try {
+      return buildCrmConfigForStorage(
+        input,
+        existing ?? null,
+        this.crmSecretBox,
+      );
+    } catch (error) {
+      if (error instanceof CrmConfigError) this.badRequest(error.message);
+      throw error;
+    }
+  }
 
   private badRequest(message: string): never {
     throw new RpcException(errorRes(message, 400));
@@ -5187,6 +5227,7 @@ export class IntegrationServiceService {
       'webhook_payload_paths',
       'inbound_order_config',
       'payment_config',
+      'crm_config',
     ];
     for (const f of fields) {
       if (typeof dto[f] !== 'undefined') {
@@ -6193,6 +6234,11 @@ export class IntegrationServiceService {
     delete safe.webhook_secret;
     delete safe.webhook_secret_previous;
     safe.credentials = this.maskCredentials(safe.credentials);
+    // CRM ulagichi: kalit / webhook havolasi / maxfiy havola kaliti — faqat
+    // `has_*` belgisi (`sanitizeCrmConfig`).
+    if ('crm_config' in safe) {
+      safe.crm_config = sanitizeCrmConfig(safe.crm_config);
+    }
 
     return {
       ...safe,
@@ -6531,7 +6577,19 @@ export class IntegrationServiceService {
       this.badRequest('integration slug already exists');
     }
 
-    const baseUrl = String((dto as any).base_url ?? dto.api_url ?? '').trim();
+    /**
+     * CRM ULAGICHI (amoCRM / Bitrix24). Manzil CRM sozlamasidan olinadi
+     * (Bitrix24 havolasining sirsiz qismi), rol va toifa — `source` / `crm`.
+     */
+    const crmInput = (dto as { crm_config?: unknown }).crm_config;
+    const crmConfig =
+      crmInput !== undefined && crmInput !== null
+        ? this.buildCrmConfig(crmInput, null)
+        : null;
+
+    const baseUrl = String(
+      (dto as any).base_url ?? dto.api_url ?? crmConfig?.base_url ?? '',
+    ).trim();
     if (!baseUrl) {
       this.badRequest('base_url is required');
     }
@@ -6588,8 +6646,10 @@ export class IntegrationServiceService {
       name: name || slug,
       slug,
       type: integrationType,
-      role: this.normalizeRole((dto as any).role),
-      category: this.normalizeCategory((dto as any).category),
+      role: crmConfig ? 'source' : this.normalizeRole((dto as any).role),
+      category: crmConfig
+        ? 'crm'
+        : this.normalizeCategory((dto as any).category),
       integration_mode: this.normalizeIntegrationMode(
         (dto as any).integration_mode,
       ),
@@ -6637,6 +6697,7 @@ export class IntegrationServiceService {
       dispatch_config: dto.dispatch_config ?? null,
       inbound_order_config: dto.inbound_order_config ?? null,
       payment_config: dto.payment_config ?? null,
+      crm_config: crmConfig,
 
       last_sync_at: null,
       total_synced_orders: 0,
@@ -6844,7 +6905,38 @@ export class IntegrationServiceService {
       } as Partial<ExternalIntegration>;
     }
 
+    /**
+     * CRM ULAGICHI — `Object.assign` XOM qiymatni (ochiq kalit bilan)
+     * yozib yubormasin: avval tekshirib shifrlanadi, keyin qo'yiladi.
+     * Qismlab birlashtiriladi (kalit berilmasa — saqlangani qoladi);
+     * `null` — CRM ulagichini olib tashlash.
+     */
+    const crmInput = (dto as { crm_config?: unknown }).crm_config;
+    let nextCrmConfig: ExternalIntegration['crm_config'] | undefined;
+    if (crmInput !== undefined) {
+      nextCrmConfig =
+        crmInput === null ? null : this.buildCrmConfig(crmInput, row.crm_config);
+      dto = { ...dto } as Partial<ExternalIntegration>;
+      delete (dto as { crm_config?: unknown }).crm_config;
+    }
+
     Object.assign(row, dto);
+
+    if (nextCrmConfig !== undefined) {
+      row.crm_config = nextCrmConfig;
+      if (nextCrmConfig) {
+        row.role = 'source';
+        row.category = 'crm';
+        if (
+          typeof (dto as any).base_url === 'undefined' &&
+          typeof dto.api_url === 'undefined' &&
+          nextCrmConfig.base_url
+        ) {
+          row.base_url = nextCrmConfig.base_url;
+          row.api_url = nextCrmConfig.base_url;
+        }
+      }
+    }
 
     /**
      * Rol/kategoriya/rejim — `Object.assign`dan KEYIN normallashtiriladi.
@@ -7709,7 +7801,15 @@ export class IntegrationServiceService {
   ): Promise<string | null> {
     const config = this.toSyncConfig(integration);
     if (config.enabled === false) return 'disabled';
-    if (!toText(config.external_update?.endpoint).trim()) return 'no_endpoint';
+    /**
+     * CRM ULAGICHI (amoCRM / Bitrix24): manzil shabloni yo'q — natija
+     * bitim bosqichiga adapter orqali qaytadi. Shu hodisa uchun bosqich
+     * tanlanmagan («o'zgartirmaslik») va izoh o'chiq bo'lsa — `no_stage`.
+     */
+    const crmProvider = crmProviderOf(integration);
+    if (!crmProvider && !toText(config.external_update?.endpoint).trim()) {
+      return 'no_endpoint';
+    }
     const normalized = action.toLowerCase();
     if (IntegrationServiceService.NEVER_SENT_SYNC_ACTIONS.has(normalized)) {
       return 'not_sent';
@@ -7718,6 +7818,9 @@ export class IntegrationServiceService {
       ? config.skip_actions.map((a) => toText(a).toLowerCase())
       : [];
     if (off.includes(normalized)) return 'action_off';
+    if (crmProvider && !crmResultPlanned(integration.crm_config, normalized)) {
+      return 'no_stage';
+    }
     const last = await this.syncQueueRepo.findOne({
       where: {
         integration_id: String(integration.id),
@@ -8053,8 +8156,15 @@ export class IntegrationServiceService {
     const syncConfig = this.toSyncConfig(integration);
     const updateConfig = syncConfig.external_update ?? {};
     const endpoint = updateConfig.endpoint;
+    /**
+     * CRM ULAGICHI — HTTP shablon (`buildStatusUpdateRequest`) ISHLATILMAYDI:
+     * natija bitimning bosqichiga va izohiga adapter orqali yoziladi
+     * (`CrmService.sendResult`). Navbat, qayta urinish va o'tkazish
+     * qoidalari umumiy.
+     */
+    const crmProvider = crmProviderOf(integration);
 
-    if (!endpoint) {
+    if (!endpoint && !crmProvider) {
       queue.status = 'failed';
       queue.last_error =
         'status_sync_config.external_update.endpoint is required';
@@ -8082,46 +8192,57 @@ export class IntegrationServiceService {
      * uchun natija avvalgidek (navbatga qo'yish ham shu funksiyani chaqiradi).
      */
     if (!isGenericAction) {
-      queue.external_status = this.resolveExternalStatus(
-        integration,
-        String(queue.action),
-        queue.new_status ?? undefined,
-      );
+      queue.external_status = crmProvider
+        ? (crmResultStage(integration.crm_config, String(queue.action)) ??
+          'note')
+        : this.resolveExternalStatus(
+            integration,
+            String(queue.action),
+            queue.new_status ?? undefined,
+          );
     }
-    const request = this.buildStatusUpdateRequest(integration, {
-      endpoint,
-      action: String(queue.action),
-      entity_type: queue.entity_type,
-      entity_id: queue.entity_id,
-      order_id: queue.order_id,
-      external_order_id: queue.external_order_id,
-      external_status: queue.external_status,
-      new_status: queue.new_status,
-      payload: (queue.payload ?? {}) as Record<string, unknown>,
-    });
 
     try {
-      const requestResult = await this.executeExternalRequest({
-        slug: integration.slug,
-        ...request,
-        timeout_ms: 30000,
-      });
-
-      /**
-       * ⚠️ HTTP 200 HALI "QABUL QILINDI" EMAS. Courier API (Olcha uslubi)
-       * xatoni ham 200 bilan, tanada `{"success": false, "status": 400,
-       * "msg": ...}` qilib qaytaradi. Ilgari bu "yetkazildi" deb yozilardi —
-       * Lidershop'ga birorta status yetmagan bo'lsa ham panel 100% ko'rsatgan.
-       */
-      const rejection = this.partnerBodyRejection(
-        (requestResult as { data?: { raw?: unknown } } | null)?.data?.raw,
-      );
-      if (rejection) {
-        throw new RpcException({
-          statusCode: rejection.status ?? 400,
-          message: rejection.message,
-          data: (requestResult as { data?: { raw?: unknown } }).data?.raw,
+      let requestResult: unknown;
+      if (crmProvider) {
+        if (!this.crmService) {
+          throw new Error('CRM ulagichi xizmati mavjud emas');
+        }
+        requestResult = await this.crmService.sendResult(integration, queue);
+      } else {
+        const request = this.buildStatusUpdateRequest(integration, {
+          endpoint: String(endpoint),
+          action: String(queue.action),
+          entity_type: queue.entity_type,
+          entity_id: queue.entity_id,
+          order_id: queue.order_id,
+          external_order_id: queue.external_order_id,
+          external_status: queue.external_status,
+          new_status: queue.new_status,
+          payload: (queue.payload ?? {}) as Record<string, unknown>,
         });
+        requestResult = await this.executeExternalRequest({
+          slug: integration.slug,
+          ...request,
+          timeout_ms: 30000,
+        });
+
+        /**
+         * ⚠️ HTTP 200 HALI "QABUL QILINDI" EMAS. Courier API (Olcha uslubi)
+         * xatoni ham 200 bilan, tanada `{"success": false, "status": 400,
+         * "msg": ...}` qilib qaytaradi. Ilgari bu "yetkazildi" deb yozilardi —
+         * Lidershop'ga birorta status yetmagan bo'lsa ham panel 100% ko'rsatgan.
+         */
+        const rejection = this.partnerBodyRejection(
+          (requestResult as { data?: { raw?: unknown } } | null)?.data?.raw,
+        );
+        if (rejection) {
+          throw new RpcException({
+            statusCode: rejection.status ?? 400,
+            message: rejection.message,
+            data: (requestResult as { data?: { raw?: unknown } }).data?.raw,
+          });
+        }
       }
 
       queue.status = 'completed' as any;
