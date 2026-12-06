@@ -1,3 +1,4 @@
+import { AI_WALLET_FAST_PATTERNS } from './ai-wallet.contract';
 /**
  * AI buyurtma AUDIT IZI kontrakti (vncdmXOy): api-gateway ↔ ai-service
  * (`ai.draft.*` RPC'lari) va `ai_order_draft` snapshot shakli.
@@ -241,4 +242,7 @@ export const AI_FAST_PATTERNS = [
   'ai.draft.confirm_context',
   'ai.draft.attach_preview',
   'ai.usage.link_orders',
+  // AI hamyon (2026-12-06): tahlil darvozasi va yaratishdagi band/yakun —
+  // ai-parse / ai-confirm yo'lida, Claude ortida kutmasin.
+  ...AI_WALLET_FAST_PATTERNS,
 ] as const;

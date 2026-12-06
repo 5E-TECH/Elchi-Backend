@@ -42,6 +42,12 @@ export interface TelegramAiDraftMeta {
    * «raqam majburiy, doimiy raqam yo'q».
    */
   profile?: { phone: string | null; required: boolean } | null;
+  /**
+   * AI hamyon holati (ega 2026-12-06) — SERVER javobidan (`ai-parse`
+   * `wallet`, LLM chiqishi emas): preview ostidagi balans / legacy qatori.
+   * O'qishda `walletInfoOf` bilan tekshiriladi.
+   */
+  wallet?: Record<string, unknown> | null;
 }
 
 /**

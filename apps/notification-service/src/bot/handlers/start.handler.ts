@@ -149,6 +149,7 @@ export class StartHandler implements BotMessageHandler {
         MARKET_AI_ORDER_HINT,
         '',
         'Buyurtma holati: <code>/status &lt;buyurtma raqami&gt;</code>',
+        'AI hisobi (balans, narx): /ai',
         'Uzish: /uzish',
       ];
       await ctx.reply(

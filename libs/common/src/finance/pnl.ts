@@ -55,6 +55,8 @@ const EXTRA_COST_ROLLBACK_PREFIX = 'rollback-extra:';
 const GROSS_SOURCES = [
   FinancialSource_type.SELL_PROFIT,
   FinancialSource_type.PICKUP_FEE,
+  // AI hamyon (2026-12-06): «kassadan» rejimidagi AI buyurtma haqi.
+  FinancialSource_type.AI_FEE,
 ] as const;
 
 const OPEX_SOURCES = [

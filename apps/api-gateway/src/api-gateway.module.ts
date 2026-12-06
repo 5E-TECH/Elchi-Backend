@@ -77,6 +77,7 @@ import { AuditGatewayController } from './audit-gateway.controller';
 import { AuditEnrichmentService } from './audit/audit-enrichment.service';
 import { AiGatewayController } from './ai-gateway.controller';
 import { AiUsageGatewayController } from './ai-usage-gateway.controller';
+import { AiWalletGatewayController } from './ai-wallet-gateway.controller';
 import { AiAssistantGatewayController } from './ai-assistant-gateway.controller';
 import { AiAdvisorGatewayController } from './ai-advisor-gateway.controller';
 import { MarketOperatorGatewayController } from './market-operator-gateway.controller';
@@ -216,6 +217,8 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     AiConfigGatewayController,
     // Celz3rKJ: "Moliyaviy balans → AI xarajat" paneli (/ai-usage/*).
     AiUsageGatewayController,
+    // AI hamyon (ega 2026-12-06): superadmin boshqaruvi va market ko'rinishi.
+    AiWalletGatewayController,
     // F7PWp6cK — AI moliyaviy yordamchi (SSE).
     AiAssistantGatewayController,
     // BE-5 LhTIno57 — AI maslahatchi: ogohlantirishlar R1–R8 (superadmin).

@@ -9934,7 +9934,9 @@
                 "extra_cost",
                 "bills",
                 "payment_reversal",
-                "pickup_fee"
+                "pickup_fee",
+                "ai_fee",
+                "ai_balance_transfer"
               ]
             }
           },
@@ -10288,7 +10290,8 @@
                 "salary",
                 "correction",
                 "bills",
-                "pickup_fee"
+                "pickup_fee",
+                "ai_fee"
               ],
               "type": "string"
             }
@@ -11046,7 +11049,9 @@
                 "extra_cost",
                 "bills",
                 "payment_reversal",
-                "pickup_fee"
+                "pickup_fee",
+                "ai_fee",
+                "ai_balance_transfer"
               ]
             }
           },
@@ -11337,7 +11342,9 @@
                 "extra_cost",
                 "bills",
                 "payment_reversal",
-                "pickup_fee"
+                "pickup_fee",
+                "ai_fee",
+                "ai_balance_transfer"
               ]
             }
           },
@@ -27022,6 +27029,425 @@
         ]
       }
     },
+    "/ai-wallets/me": {
+      "get": {
+        "operationId": "AiWalletGatewayController_me",
+        "parameters": [
+          {
+            "name": "market_id",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Market AI hisobi: rejim, balans, narx, ≈ necha buyurtmaga yetadi, bugungi tahlillar",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "market",
+          "market_operator"
+        ]
+      }
+    },
+    "/ai-wallets/me/history": {
+      "get": {
+        "operationId": "AiWalletGatewayController_meHistory",
+        "parameters": [
+          {
+            "name": "market_id",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before_id",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Market AI hisobi jurnali (yangisi birinchi)",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "market",
+          "market_operator"
+        ]
+      }
+    },
+    "/ai-wallets/settings": {
+      "get": {
+        "operationId": "AiWalletGatewayController_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "AI hamyon sozlamalari: legacy bepul davr sanasi va sukutlar (narx, qarz chegarasi, kunlik limit)",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      },
+      "patch": {
+        "operationId": "AiWalletGatewayController_updateSettings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiBillingSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Legacy sana: shu sanadan keyin rejimi tanlanmagan (legacy) marketlarda AI o'chadi",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin"
+        ]
+      }
+    },
+    "/ai-wallets": {
+      "get": {
+        "operationId": "AiWalletGatewayController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "AI hamyonlar ro'yxati (qatori bor marketlar): rejim, balans, 30 kunlik AI buyurtma va yechim, oxirgi to'ldirish",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/ai-wallets/{marketId}": {
+      "get": {
+        "operationId": "AiWalletGatewayController_getOne",
+        "parameters": [
+          {
+            "name": "marketId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Market AI hisobi (superadmin ko‘rinishi)",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/ai-wallets/{marketId}/history": {
+      "get": {
+        "operationId": "AiWalletGatewayController_history",
+        "parameters": [
+          {
+            "name": "marketId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before_id",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Market AI hisobi jurnali (superadmin)",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/ai-wallets/{marketId}/mode": {
+      "patch": {
+        "operationId": "AiWalletGatewayController_setMode",
+        "parameters": [
+          {
+            "name": "marketId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiWalletSetModeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "AI rejimi: off | prepaid | cashbox. Oldindan to'lov → kassa: qolgan balans market kassasiga o'tadi",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin"
+        ]
+      }
+    },
+    "/ai-wallets/{marketId}/topup": {
+      "post": {
+        "operationId": "AiWalletGatewayController_topup",
+        "parameters": [
+          {
+            "name": "marketId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiWalletTopupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Oldindan to'lovni kiritish (market to'lagan summa). `Idempotency-Key` sarlavhasi — takroriy bosish ikki marta qo'shmaydi",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin"
+        ]
+      }
+    },
+    "/ai-wallets/{marketId}/adjust": {
+      "post": {
+        "operationId": "AiWalletGatewayController_adjust",
+        "parameters": [
+          {
+            "name": "marketId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiWalletAdjustDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Balansni qo'lda tuzatish (±) yoki bonus — izoh majburiy",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin"
+        ]
+      }
+    },
+    "/ai-wallets/{marketId}/limits": {
+      "patch": {
+        "operationId": "AiWalletGatewayController_limits",
+        "parameters": [
+          {
+            "name": "marketId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiWalletLimitsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Market chegaralari: kassa qarzi chegarasi va kunlik tahlil limiti (null — sukut)",
+        "tags": [
+          "AI"
+        ],
+        "x-roles": [
+          "superadmin"
+        ]
+      }
+    },
     "/ai/assistant/messages": {
       "post": {
         "description": "Javob `text/event-stream`: `event: meta` {conversation_id, message_id, model, max_steps} → `step` {step} → `delta` {step, text} (oraliq matn) → `tool_call` {step, id, tool, input} → `tool_result` {step, id, tool, ok, records, period, truncated} → … → `done` {conversation_id, message_id, answer, stop, steps, sources[], usage{input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd}, limits{daily_limit, used_today, remaining_today}} yoki `error` {code, message, conversation_id?, reset_at?}. Har 15 s `: ping` izohi. SSE ochilishidan OLDIN: rol/ruxsat yo‘q → 403, funksiya o‘chiq → 503, kunlik limit tugagan → 429. Yakuniy matn — faqat `done.answer`.",
@@ -36520,7 +36946,8 @@
               "salary",
               "correction",
               "bills",
-              "pickup_fee"
+              "pickup_fee",
+              "ai_fee"
             ],
             "example": "manual_expense"
           },
@@ -44642,6 +45069,98 @@
         "required": [
           "version"
         ]
+      },
+      "AiBillingSettingsDto": {
+        "type": "object",
+        "properties": {
+          "legacy_cutoff_at": {
+            "type": "string",
+            "nullable": true,
+            "example": "2027-01-01T00:00:00+05:00",
+            "description": "Legacy (reliz paytida AI ishlatgan) marketlar shu sanagacha bepul, keyin AI o'chadi. null — sana yo'q."
+          }
+        }
+      },
+      "AiWalletSetModeDto": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "prepaid",
+              "cashbox"
+            ],
+            "description": "`off` — AI o'chiq; `prepaid` — oldindan to'lov (balansdan); `cashbox` — kun bo'yi yig'ilib 00:00 da market kassasidan. Oldindan to'lov → kassa: qolgan balans market kassasiga o'tadi."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "AiWalletTopupDto": {
+        "type": "object",
+        "properties": {
+          "amount_uzs": {
+            "type": "number",
+            "example": 300000,
+            "description": "Market to'lagan summa (so'm), > 0"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "amount_uzs"
+        ]
+      },
+      "AiWalletAdjustDto": {
+        "type": "object",
+        "properties": {
+          "delta_uzs": {
+            "type": "number",
+            "example": -300,
+            "description": "Balansga ± tuzatish (so'm, 0 emas). Balans manfiy bo'lib qolsa 400."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "adjust",
+              "bonus"
+            ],
+            "description": "`bonus` — faqat musbat, hisobotda alohida"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "delta_uzs",
+          "note"
+        ]
+      },
+      "AiWalletLimitsDto": {
+        "type": "object",
+        "properties": {
+          "debt_limit_uzs": {
+            "type": "number",
+            "nullable": true,
+            "example": 500000,
+            "description": "Kassa rejimi: market qarzi shundan oshsa AI to'xtaydi (so'm). null — sukut (`AI_WALLET_DEBT_LIMIT_UZS`)."
+          },
+          "parse_daily_limit": {
+            "type": "number",
+            "nullable": true,
+            "example": 100,
+            "description": "Kunlik tahlil limiti. null — sukut (bugun yaratilgan × 3 + 30)."
+          }
+        }
       },
       "AiAssistantMessageDto": {
         "type": "object",

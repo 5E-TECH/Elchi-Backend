@@ -108,6 +108,19 @@ export enum Source_type {
    * Faqat ichki: `PATCH /finance/cashbox/balance` rad etadi.
    */
   PICKUP_FEE = 'pickup_fee',
+  /**
+   * AI hamyon (ega 2026-12-06) — «kassadan yechish» rejimi: kunlik AI
+   * buyurtmalar haqi market kassasidan CHIQIM (market qarzi oshadi),
+   * `source_id` = `ai_schema.ai_wallet_tx` partiyasining eng katta id'si.
+   * Faqat ichki: `PATCH /finance/cashbox/balance` rad etadi.
+   */
+  AI_FEE = 'ai_fee',
+  /**
+   * AI hamyon: oldindan to'lov → kassa rejimiga o'tganda qolgan AI balansi
+   * market kassasiga KIRIM (HQ marketga qarzi oshadi), `source_id` =
+   * `transfer_out` qatori id'si. Faqat ichki.
+   */
+  AI_BALANCE_TRANSFER = 'ai_balance_transfer',
 }
 
 /**
@@ -124,6 +137,7 @@ export enum FinancialSource_type {
   CORRECTION = 'correction', // Adjustment / rollback
   BILLS = 'bills', // Invoices / utility bills
   PICKUP_FEE = 'pickup_fee', // B824gOu5: pickup visit fee charged to a market (income)
+  AI_FEE = 'ai_fee', // AI hamyon: «kassadan» rejimidagi kunlik AI buyurtma haqi (income)
 }
 
 /**

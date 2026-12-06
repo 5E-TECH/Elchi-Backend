@@ -48,6 +48,7 @@ import {
   COURIER_PAGE_SIZE,
   CourierService,
 } from './courier.service';
+import { aiWalletStatusText, walletInfoOf } from '../ai-order/ai-wallet-text';
 
 /** (BOT-3d) Uzoq amal — spinner darhol shu matn bilan o'chiriladi. */
 export const COURIER_OP_ACK_TEXT = '⏳ Bajarilmoqda…';
@@ -110,7 +111,7 @@ export class CourierHandler implements BotMessageHandler {
   ) {}
 
   async handle(ctx: BotContext): Promise<boolean> {
-    const match = /^\/(ishim|kun|kassa|balans)(?:@\w+)?$/i.exec(ctx.text);
+    const match = /^\/(ishim|kun|kassa|balans|ai)(?:@\w+)?$/i.exec(ctx.text);
     if (!match || !ctx.isPrivate || !ctx.fromId) return false;
     const actor = await ctx.actor();
     if (!actor) return false;
@@ -118,6 +119,7 @@ export class CourierHandler implements BotMessageHandler {
     try {
       if (command === 'ishim') await this.sendPage(ctx, 1);
       else if (command === 'kun') await this.dailyReport(ctx);
+      else if (command === 'ai') await this.aiWallet(ctx);
       else await this.cashbox(ctx, actor.role === Roles.COURIER);
     } catch (error) {
       rethrowPasswordChange(error);
@@ -278,7 +280,26 @@ export class CourierHandler implements BotMessageHandler {
           ],
         ],
       },
-    } as never);
+    });
+  }
+
+  /**
+   * `/ai` (market / market operatori) — AI hamyon holati (ega 2026-12-06):
+   * rejim, balans, narx, bugungi tahlillar. O'z JWT bilan
+   * `GET /ai-wallets/me` (market server tomonda aniqlanadi).
+   */
+  async aiWallet(ctx: BotContext): Promise<void> {
+    if (!ctx.fromId) return;
+    const res = await this.gateway.request<{ data?: unknown }>(
+      ctx.fromId,
+      'GET',
+      '/ai-wallets/me',
+    );
+    const wallet = walletInfoOf(res.body?.data);
+    if (res.status >= 400 || !wallet) {
+      throw new Error(`ai-wallets/me HTTP ${res.status}`);
+    }
+    await ctx.reply(aiWalletStatusText(wallet));
   }
 
   /** `/kassa` (kuryer) va `/balans` (market) — o'z kassasi, o'z JWT bilan. */

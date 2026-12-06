@@ -67,6 +67,8 @@ import { PickupFifoService } from './pickup-visit/pickup-fifo.service';
 import { PICKUP_FIFO } from './pickup-visit/pickup-fifo.token';
 import { PickupVisitService } from './pickup-visit/pickup-visit.service';
 import { PickupVisitController } from './pickup-visit/pickup-visit.controller';
+import { AiFeeController } from './ai-fee/ai-fee.controller';
+import { AiFeeService } from './ai-fee/ai-fee.service';
 import { OperatorPaymentService } from './operator-payment/operator-payment.service';
 import { OperatorPaymentController } from './operator-payment/operator-payment.controller';
 
@@ -166,6 +168,8 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
     CashboxReceiptController,
     // B824gOu5 — pickup tashrifi yozuvi, ro'yxat, daromad yig'indisi.
     PickupVisitController,
+    // AI hamyon: «kassadan yechish» kunlik haqi va AI balansi o'tkazmasi.
+    AiFeeController,
     // F2qp6FtE — market o'z operatoriga to'lov yozuvi (kassasiz).
     OperatorPaymentController,
     // BE-5 LhTIno57 — AI maslahatchi qoida ma'lumotlari (FAQAT o'qish).
@@ -196,6 +200,7 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
     PickupFifoService,
     { provide: PICKUP_FIFO, useExisting: PickupFifoService },
     PickupVisitService,
+    AiFeeService,
     OperatorPaymentService,
   ],
 })
