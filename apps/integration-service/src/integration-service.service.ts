@@ -151,6 +151,23 @@ const idText = (value: unknown): string | null => {
   return /^[1-9]\d{0,18}$/.test(s) ? s : null;
 };
 
+/** RMQ `requester` → audit uchun `{ id, roles }` (shakli noto'g'ri — `null`). */
+const asRequester = (
+  value: unknown,
+): { id?: string; roles?: string[] } | null => {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as { id?: unknown; roles?: unknown };
+  return {
+    id:
+      typeof v.id === 'string' || typeof v.id === 'number'
+        ? String(v.id)
+        : undefined,
+    roles: Array.isArray(v.roles)
+      ? v.roles.filter((r): r is string => typeof r === 'string')
+      : undefined,
+  };
+};
+
 /** Kompaniyaga jo'natsa bo'ladigan buyurtma holatlari (kuryer qo'lida). */
 const CARRIER_DISPATCHABLE_ORDER_STATUSES = new Set<string>([
   Order_status.RECEIVED,
@@ -6732,15 +6749,15 @@ export class IntegrationServiceService {
     const generatedSecret =
       template !== 'custom' && !providedSecret ? generateWebhookSecret() : null;
     const courierRole =
-      template !== 'custom'
-        ? 'carrier'
-        : this.normalizeRole((dto as any).role);
+      template !== 'custom' ? 'carrier' : this.normalizeRole((dto as any).role);
     if (
       ((dto as any).courier_user_id ?? (dto as any).courier) !== undefined &&
       ((dto as any).courier_user_id ?? (dto as any).courier) !== null &&
       courierRole !== 'carrier'
     ) {
-      this.badRequest("Kuryer faqat yetkazuvchi (role=carrier) ulanishga bog'lanadi");
+      this.badRequest(
+        "Kuryer faqat yetkazuvchi (role=carrier) ulanishga bog'lanadi",
+      );
     }
 
     const entity = this.integrationRepo.create({
@@ -6826,11 +6843,7 @@ export class IntegrationServiceService {
 
     // Kuryer — HAMMA tekshiruvdan KEYIN (oddiy xatoda kuryer yaratilmaydi),
     // ulanish yozilishidan OLDIN (yozuv yiqilsa yangi kuryer o'chiriladi).
-    const courierLink = await this.resolveCourierLink(
-      dto as Record<string, unknown>,
-      entity.name,
-      null,
-    );
+    const courierLink = await this.resolveCourierLink(dto, entity.name, null);
     if (courierLink) entity.courier_user_id = courierLink.courier_user_id;
 
     let saved: ExternalIntegration;
@@ -6842,10 +6855,7 @@ export class IntegrationServiceService {
           ?.compensateLinkedCourier(
             courierLink.courier_user_id,
             entity.name,
-            ((dto as any)?.requester ?? null) as {
-              id?: string;
-              roles?: string[];
-            } | null,
+            asRequester((dto as Record<string, unknown>).requester),
           )
           .catch(() => undefined);
       }
@@ -7023,7 +7033,10 @@ export class IntegrationServiceService {
      * 2-xil yetkazuvchi sahifasi (dizayn `carrier2-detail`): bog'langan kuryer
      * (ism, kompaniya haqi = tarif) va posilka KPI'lari. Fail-soft.
      */
-    if (row.courier_user_id || dispatchTemplateOf(row.dispatch_config) !== 'custom') {
+    if (
+      row.courier_user_id ||
+      dispatchTemplateOf(row.dispatch_config) !== 'custom'
+    ) {
       const [courier, summary] = await Promise.all([
         this.linkedCourierView(row.courier_user_id).catch(() => null),
         this.dispatchSummary(String(row.id)).catch(() => null),
@@ -7082,7 +7095,10 @@ export class IntegrationServiceService {
     const beforeDispatchConfig = row.dispatch_config;
     const beforeCourierId = row.courier_user_id ?? null;
     const courierPatch: Record<string, unknown> = {};
-    if ((dto as any).courier_user_id !== undefined || (dto as any).courier !== undefined) {
+    if (
+      (dto as any).courier_user_id !== undefined ||
+      (dto as any).courier !== undefined
+    ) {
       courierPatch.courier_user_id = (dto as any).courier_user_id;
       courierPatch.courier = (dto as any).courier;
       courierPatch.requester = (dto as any).requester;
@@ -7091,7 +7107,7 @@ export class IntegrationServiceService {
       const rest = { ...(dto as Record<string, unknown>) };
       delete rest.courier_user_id;
       delete rest.courier;
-      dto = rest as Partial<ExternalIntegration>;
+      dto = rest;
     }
     if (
       (dto as Record<string, unknown>).status_sync_config !== undefined &&
@@ -7119,7 +7135,11 @@ export class IntegrationServiceService {
     const updatedTemplate = dispatchTemplateOf(row.dispatch_config);
     let generatedSecret: string | null = null;
     if (updatedTemplate !== 'custom') {
-      if (row.role && row.role !== 'carrier' && (dto as any).role !== undefined) {
+      if (
+        row.role &&
+        row.role !== 'carrier' &&
+        (dto as any).role !== undefined
+      ) {
         this.badRequest(
           `"${updatedTemplate}" shabloni faqat yetkazuvchi (role=carrier) uchun`,
         );
@@ -7127,7 +7147,8 @@ export class IntegrationServiceService {
       // Shablonga o'tkazilganda bo'sh joylar shablondan to'ldiriladi
       // (operator yozgan qiymat USTIGA yozilmaydi).
       const defaults = defaultWebhookSettings(updatedTemplate);
-      row.webhook_signature_header ??= defaults?.webhook_signature_header ?? null;
+      row.webhook_signature_header ??=
+        defaults?.webhook_signature_header ?? null;
       row.webhook_id_header ??= defaults?.webhook_id_header ?? null;
       row.webhook_algorithm ??= defaults?.webhook_algorithm ?? null;
       row.webhook_payload_paths ??= defaults?.webhook_payload_paths ?? null;
@@ -7135,7 +7156,8 @@ export class IntegrationServiceService {
         !row.inbound_status_mapping ||
         !Object.keys(row.inbound_status_mapping).length
       ) {
-        row.inbound_status_mapping = defaultInboundStatusMapping(updatedTemplate);
+        row.inbound_status_mapping =
+          defaultInboundStatusMapping(updatedTemplate);
       }
       if (
         !before_webhook_secret &&
@@ -7306,7 +7328,10 @@ export class IntegrationServiceService {
       created: boolean;
     } | null = null;
     if (Object.keys(courierPatch).length) {
-      if (courierPatch.courier_user_id === null && courierPatch.courier == null) {
+      if (
+        courierPatch.courier_user_id === null &&
+        courierPatch.courier == null
+      ) {
         row.courier_user_id = null;
       } else {
         if (row.role && row.role !== 'carrier') {
@@ -7339,10 +7364,7 @@ export class IntegrationServiceService {
           ?.compensateLinkedCourier(
             courierLink.courier_user_id,
             row.name,
-            (courierPatch.requester ?? null) as {
-              id?: string;
-              roles?: string[];
-            } | null,
+            asRequester(courierPatch.requester),
           )
           .catch(() => undefined);
       }
@@ -8581,9 +8603,13 @@ export class IntegrationServiceService {
      */
     const template = dispatchTemplateOf(integration.dispatch_config);
     if (template !== 'custom') {
-      const q = templateStatusQuery(template, integration.dispatch_config ?? {}, {
-        api_key: this.decryptCredential(integration.api_key),
-      });
+      const q = templateStatusQuery(
+        template,
+        integration.dispatch_config ?? {},
+        {
+          api_key: this.decryptCredential(integration.api_key),
+        },
+      );
       return q
         ? {
             endpoint: q.endpoint,
@@ -12271,7 +12297,10 @@ export class IntegrationServiceService {
     if (!(error instanceof RpcException)) {
       return { retryable: true, rateLimited: false };
     }
-    const e = error.getError() as { http_status?: unknown; statusCode?: unknown };
+    const e = error.getError() as {
+      http_status?: unknown;
+      statusCode?: unknown;
+    };
     const http = Number(e?.http_status);
     if (Number.isFinite(http) && http > 0) {
       if (http === 429) return { retryable: true, rateLimited: true };
@@ -12791,7 +12820,10 @@ export class IntegrationServiceService {
       return;
     }
     if (!CARRIER_DISPATCHABLE_ORDER_STATUSES.has(toText(order.status))) {
-      await this.markShipmentSkipped(row, `order_status:${toText(order.status)}`);
+      await this.markShipmentSkipped(
+        row,
+        `order_status:${toText(order.status)}`,
+      );
       counts.skipped += 1;
       return;
     }
@@ -13045,14 +13077,16 @@ export class IntegrationServiceService {
   /** Bekor tugadi: posilka boshqa 2-xil kuryerga o'tgan bo'lsa — o'sha yerga navbat. */
   private async continueAfterCancel(row: ProviderShipment): Promise<void> {
     const next = (row.meta ?? {}).next_dispatch as
-      | { integration_id?: unknown; reason?: unknown }
-      | undefined;
+      { integration_id?: unknown; reason?: unknown } | undefined;
     const nextId = idText(next?.integration_id);
     if (!nextId) return;
     const integration = await this.integrationRepo.findOne({
       where: { id: nextId, isDeleted: false },
     });
-    if (!integration?.is_active || !autoDispatchEnabled(integration.dispatch_config)) {
+    if (
+      !integration?.is_active ||
+      !autoDispatchEnabled(integration.dispatch_config)
+    ) {
       return;
     }
     const fresh = await this.shipmentRepo.findOne({ where: { id: row.id } });
@@ -13272,7 +13306,7 @@ export class IntegrationServiceService {
       });
       const title =
         info.kind === 'dispatch'
-          ? "Tashqi yetkazuvchiga posilka YUBORILMADI"
+          ? 'Tashqi yetkazuvchiga posilka YUBORILMADI'
           : "Tashqi yetkazuvchiga bekor so'rovi YUBORILMADI";
       const sent = await this.sendAdminNotification(
         `${title}\n` +
@@ -13462,7 +13496,7 @@ export class IntegrationServiceService {
     created: boolean;
   } | null> {
     const rawId = dto.courier_user_id;
-    const hasId = rawId !== undefined && rawId !== null && String(rawId).trim();
+    const hasId = rawId !== undefined && rawId !== null && rawId !== '';
     const hasNew = dto.courier !== undefined && dto.courier !== null;
     if (hasId && hasNew) {
       this.badRequest(
@@ -13475,9 +13509,7 @@ export class IntegrationServiceService {
         errorRes("Kuryer xizmati ulanmagan — qayta urinib ko'ring", 503),
       );
     }
-    const requester = (dto.requester ?? null) as
-      | { id?: string; roles?: string[] }
-      | null;
+    const requester = asRequester(dto.requester);
     if (hasId) {
       const courierId = idText(rawId);
       if (!courierId) {
@@ -13492,7 +13524,8 @@ export class IntegrationServiceService {
           `Bu kuryer allaqachon "${other.name}" ulanishiga bog'langan (id ${String(other.id)})`,
         );
       }
-      const courier = await this.carrierAccounts.assertLinkableCourier(courierId);
+      const courier =
+        await this.carrierAccounts.assertLinkableCourier(courierId);
       return { courier_user_id: courierId, name: courier.name, created: false };
     }
     const created = await this.carrierAccounts.createLinkedCourier(
@@ -13514,7 +13547,12 @@ export class IntegrationServiceService {
         tariff_home?: unknown;
         tariff_center?: unknown;
       }>;
-    }>(this.identityClient, { cmd: 'identity.courier.find_by_ids' }, { ids: [id] }, 3000);
+    }>(
+      this.identityClient,
+      { cmd: 'identity.courier.find_by_ids' },
+      { ids: [id] },
+      3000,
+    );
     const row = (Array.isArray(res?.data) ? res.data : []).find(
       (c) => idText(c?.id) === id,
     );
@@ -13593,7 +13631,8 @@ export class IntegrationServiceService {
       return null;
     }
     const rawFee = Number(input.fee ?? 0);
-    const fee = Number.isFinite(rawFee) && rawFee > 0 ? Math.min(rawFee, amount) : 0;
+    const fee =
+      Number.isFinite(rawFee) && rawFee > 0 ? Math.min(rawFee, amount) : 0;
     if (Number.isFinite(rawFee) && rawFee > amount) {
       this.logger.warn(
         `provider fee ${rawFee} > COD ${amount} (order ${input.order_id}) — qarzda COD gacha kesildi, farq qo'lda hisoblanadi`,

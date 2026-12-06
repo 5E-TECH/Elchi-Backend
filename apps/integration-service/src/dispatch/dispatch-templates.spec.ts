@@ -141,7 +141,11 @@ describe('LDG — so‘rov va javob (BeePost kontrakti)', () => {
   it('sinov rejimi + sandbox_api_url — bosh manzil almashadi', () => {
     const req = buildCreateRequest(
       'ldg',
-      { ...LDG_CFG, sandbox: true, sandbox_api_url: 'https://sandbox.fcargo.uz/api/client/v1' },
+      {
+        ...LDG_CFG,
+        sandbox: true,
+        sandbox_api_url: 'https://sandbox.fcargo.uz/api/client/v1',
+      },
       parcel,
       'k',
       { api_key: 'test_pk_1' },
@@ -317,7 +321,11 @@ describe('Elchi standarti — so‘rov/javob/lug‘at', () => {
         tracking_number: 'TRK1',
         status: 'created',
       }),
-    ).toEqual({ external_ref: 'A1', tracking_number: 'TRK1', status: 'created' });
+    ).toEqual({
+      external_ref: 'A1',
+      tracking_number: 'TRK1',
+      status: 'created',
+    });
     expect(
       parseCreateResponse('elchi_standard', { data: { external_ref: 'A2' } })
         .external_ref,
@@ -416,7 +424,12 @@ describe('Imzo — qabul / rad', () => {
       'x-fcargo-delivery-id': 'whd_1',
     };
     expect(
-      verifyTemplateSignature('ldg', { rawBody: body, headers, secret, nowMs: now }),
+      verifyTemplateSignature('ldg', {
+        rawBody: body,
+        headers,
+        secret,
+        nowMs: now,
+      }),
     ).toEqual({ valid: true });
   });
 
@@ -439,12 +452,18 @@ describe('Imzo — qabul / rad', () => {
   it.each([
     [
       "noto'g'ri sekret",
-      { 'x-fcargo-signature': `t=${t},d=whd_1,v1=${'a'.repeat(64)}`, 'x-fcargo-delivery-id': 'whd_1' },
+      {
+        'x-fcargo-signature': `t=${t},d=whd_1,v1=${'a'.repeat(64)}`,
+        'x-fcargo-delivery-id': 'whd_1',
+      },
       'no_match',
     ],
     [
       'delivery id mos emas',
-      { 'x-fcargo-signature': `t=${t},d=whd_1,v1=${'a'.repeat(64)}`, 'x-fcargo-delivery-id': 'whd_2' },
+      {
+        'x-fcargo-signature': `t=${t},d=whd_1,v1=${'a'.repeat(64)}`,
+        'x-fcargo-delivery-id': 'whd_2',
+      },
       'delivery_id_mismatch',
     ],
     ['sarlavha yo‘q', {}, 'header_incomplete'],
@@ -452,7 +471,7 @@ describe('Imzo — qabul / rad', () => {
     expect(
       verifyTemplateSignature('ldg', {
         rawBody: body,
-        headers: headers as Record<string, string>,
+        headers: headers,
         secret,
         nowMs: now,
       }),
@@ -466,8 +485,12 @@ describe('Imzo — qabul / rad', () => {
       'x-fcargo-delivery-id': 'whd_1',
     };
     expect(
-      verifyTemplateSignature('ldg', { rawBody: body, headers, secret, nowMs: now })
-        .reason,
+      verifyTemplateSignature('ldg', {
+        rawBody: body,
+        headers,
+        secret,
+        nowMs: now,
+      }).reason,
     ).toBe('timestamp_out_of_tolerance');
   });
 

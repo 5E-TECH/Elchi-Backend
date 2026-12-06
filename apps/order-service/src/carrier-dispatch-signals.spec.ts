@@ -136,7 +136,9 @@ describe('createTrackingEvent → bekor holati signali', () => {
     };
     const svc = new OrderCustodyService(repo as never, {} as never);
     await expect(
-      svc.createTrackingEvent(event(Order_status.WAITING, Order_status.CANCELLED)),
+      svc.createTrackingEvent(
+        event(Order_status.WAITING, Order_status.CANCELLED),
+      ),
     ).resolves.toBeUndefined();
   });
 });

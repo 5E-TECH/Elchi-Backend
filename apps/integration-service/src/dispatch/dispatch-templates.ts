@@ -89,9 +89,14 @@ export type DispatchParcel = {
 };
 
 const text = (value: unknown): string | null => {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'object') return null;
-  const s = String(value as string | number | boolean).trim();
+  if (
+    typeof value !== 'string' &&
+    typeof value !== 'number' &&
+    typeof value !== 'boolean'
+  ) {
+    return null;
+  }
+  const s = String(value).trim();
   return s ? s : null;
 };
 
@@ -111,7 +116,7 @@ export function parcelFromOrder(
   orderId: string,
   order: Record<string, any> | null | undefined,
 ): DispatchParcel {
-  const o = (order ?? {}) as Record<string, any>;
+  const o = order ?? {};
   const customer = (o.customer ?? {}) as Record<string, any>;
   const region = (o.region ?? {}) as Record<string, any>;
   const district = (o.district ?? customer.district ?? {}) as Record<
@@ -680,7 +685,7 @@ export function extractTemplateWebhookRef(
     const statusObj = findByKey(
       data,
       'status',
-      (v) => !!v && typeof v === 'object' && 'code' in (v as object),
+      (v) => !!v && typeof v === 'object' && 'code' in v,
     ) as { code?: unknown } | undefined;
     const statusRaw =
       statusObj?.code ??
@@ -914,7 +919,9 @@ function optionalSoato(
   const s = optionalText(value, field, 16);
   if (s === undefined) return undefined;
   if (!new RegExp(`^\\d{${digits}}$`).test(s)) {
-    throw new DispatchConfigError(`${field} ${digits} xonali SOATO kod bo'lsin`);
+    throw new DispatchConfigError(
+      `${field} ${digits} xonali SOATO kod bo'lsin`,
+    );
   }
   return s;
 }
@@ -955,7 +962,10 @@ export function normalizeDispatchConfig(
     input.auto_dispatch,
     'dispatch_config.auto_dispatch',
   );
-  const autoRetry = optionalBool(input.auto_retry, 'dispatch_config.auto_retry');
+  const autoRetry = optionalBool(
+    input.auto_retry,
+    'dispatch_config.auto_retry',
+  );
 
   if (template === 'custom') {
     const out: DispatchConfig = { ...(input as DispatchConfig) };
@@ -968,7 +978,11 @@ export function normalizeDispatchConfig(
         throw new DispatchConfigError("dispatch_config.cancel obyekt bo'lsin");
       }
       out.cancel = {
-        endpoint: optionalText(c.endpoint, 'dispatch_config.cancel.endpoint', URL_MAX),
+        endpoint: optionalText(
+          c.endpoint,
+          'dispatch_config.cancel.endpoint',
+          URL_MAX,
+        ),
         method: optionalText(c.method, 'dispatch_config.cancel.method', 10),
         body_template:
           c.body_template && typeof c.body_template === 'object'
@@ -1044,11 +1058,21 @@ export function normalizeDispatchConfig(
   const packageDefaults = pkgIn
     ? {
         weight_kg: pick(
-          optionalNumber(pkgIn.weight_kg, 'package_defaults.weight_kg', 0.01, 1000),
+          optionalNumber(
+            pkgIn.weight_kg,
+            'package_defaults.weight_kg',
+            0.01,
+            1000,
+          ),
           prevPkg.weight_kg,
         ),
         length_cm: pick(
-          optionalNumber(pkgIn.length_cm, 'package_defaults.length_cm', 1, 1000),
+          optionalNumber(
+            pkgIn.length_cm,
+            'package_defaults.length_cm',
+            1,
+            1000,
+          ),
           prevPkg.length_cm,
         ),
         width_cm: pick(
@@ -1056,7 +1080,12 @@ export function normalizeDispatchConfig(
           prevPkg.width_cm,
         ),
         height_cm: pick(
-          optionalNumber(pkgIn.height_cm, 'package_defaults.height_cm', 1, 1000),
+          optionalNumber(
+            pkgIn.height_cm,
+            'package_defaults.height_cm',
+            1,
+            1000,
+          ),
           prevPkg.height_cm,
         ),
         seats: pick(
@@ -1080,28 +1109,41 @@ export function normalizeDispatchConfig(
 
   const out: DispatchConfig = {
     template,
-    sandbox: pick(optionalBool(input.sandbox, 'dispatch_config.sandbox'), base.sandbox),
+    sandbox: pick(
+      optionalBool(input.sandbox, 'dispatch_config.sandbox'),
+      base.sandbox,
+    ),
     sandbox_api_url: pick(
-      optionalText(input.sandbox_api_url, 'dispatch_config.sandbox_api_url', URL_MAX),
+      optionalText(
+        input.sandbox_api_url,
+        'dispatch_config.sandbox_api_url',
+        URL_MAX,
+      ),
       base.sandbox_api_url,
     ),
     tenant_domain:
       template === 'ldg'
         ? pick(
-            optionalText(input.tenant_domain, 'dispatch_config.tenant_domain', 200),
+            optionalText(
+              input.tenant_domain,
+              'dispatch_config.tenant_domain',
+              200,
+            ),
             base.tenant_domain,
           )
         : undefined,
     sender,
     package_defaults: packageDefaults,
-    payer_type: (payerIn ?? base.payer_type ?? undefined) as
-      | 'sender'
-      | 'receiver'
-      | undefined,
+    payer_type: payerIn ?? base.payer_type ?? undefined,
     auto_dispatch: pick(autoDispatch, base.auto_dispatch),
     auto_retry: pick(autoRetry, base.auto_retry),
     timeout_ms: pick(
-      optionalNumber(input.timeout_ms, 'dispatch_config.timeout_ms', 1000, 60_000),
+      optionalNumber(
+        input.timeout_ms,
+        'dispatch_config.timeout_ms',
+        1000,
+        60_000,
+      ),
       base.timeout_ms,
     ),
   };
@@ -1141,9 +1183,9 @@ export function readinessChecklist(row: {
       ? Boolean(text(s.name) && text(s.phone))
       : Boolean(
           text(s.name) &&
-            text(s.phone) &&
-            soato(s.region_soato, 4) &&
-            soato(s.district_soato, 7),
+          text(s.phone) &&
+          soato(s.region_soato, 4) &&
+          soato(s.district_soato, 7),
         );
   const items: Array<{ key: string; ok: boolean }> = [
     { key: 'api_key', ok: row.has_api_key },

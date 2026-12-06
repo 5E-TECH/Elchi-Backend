@@ -1078,7 +1078,7 @@ export class CarrierAccountService {
     if (account) {
       this.conflict(
         `Bu kuryer "${account.name}" Carrier API akkauntiga (1-xil) bog'langan — ` +
-          "2-xil ulanish uchun boshqa kuryer tanlang yoki yangisini yarating",
+          '2-xil ulanish uchun boshqa kuryer tanlang yoki yangisini yarating',
       );
     }
     return courier;

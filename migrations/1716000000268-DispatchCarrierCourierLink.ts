@@ -31,9 +31,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * Hammasi NULL yoki konstant DEFAULT — Postgres 11+ da katalog o'zgarishi,
  * jadval qayta yozilmaydi. `IF NOT EXISTS` — qayta yurgizish xatosiz.
  */
-export class DispatchCarrierCourierLink1716000000268
-  implements MigrationInterface
-{
+export class DispatchCarrierCourierLink1716000000268 implements MigrationInterface {
   name = 'DispatchCarrierCourierLink1716000000268';
 
   public async up(queryRunner: QueryRunner): Promise<void> {

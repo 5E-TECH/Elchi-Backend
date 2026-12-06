@@ -14890,7 +14890,8 @@ export class OrderLifecycleService {
     };
     const next = real(order.courier_id);
     const prev = real(previousCourierId);
-    if (next === prev) return;
+    // Outbox'siz quriladigan eski speclar (pozitsion konstruktor) — jim.
+    if (next === prev || !this.outbox) return;
     await this.outbox.enqueue(
       'INTEGRATION',
       CARRIER_DISPATCH_COURIER_CHANGED_EVENT,

@@ -350,7 +350,7 @@ export class CreateIntegrationRequestDto {
       '`elchi_standard` (docs/public/DISPATCH_API.md: sender, package_defaults, ' +
       'payer_type, sandbox, sandbox_api_url). `auto_dispatch` (sukut true) — ' +
       "bog'langan kuryerga biriktirilganda avtomatik jo'natish; `auto_retry` " +
-      "(sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi.",
+      '(sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi.',
   })
   @IsOptional()
   @IsObject()
@@ -731,7 +731,7 @@ export class UpdateIntegrationRequestDto {
       '`elchi_standard` (docs/public/DISPATCH_API.md: sender, package_defaults, ' +
       'payer_type, sandbox, sandbox_api_url). `auto_dispatch` (sukut true) — ' +
       "bog'langan kuryerga biriktirilganda avtomatik jo'natish; `auto_retry` " +
-      "(sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi.",
+      '(sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi.',
   })
   @IsOptional()
   @IsObject()

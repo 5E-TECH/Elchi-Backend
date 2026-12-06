@@ -66,10 +66,7 @@ export class DispatchQueueScheduler implements OnModuleInit, OnModuleDestroy {
     this.job = new CronJob(expression, () => {
       void this.tick();
     });
-    this.scheduler.addCronJob(
-      DispatchQueueScheduler.JOB_NAME,
-      this.job as never,
-    );
+    this.scheduler.addCronJob(DispatchQueueScheduler.JOB_NAME, this.job);
     this.job.start();
     this.logger.log(
       `dispatch queue scheduler started: cron='${expression}', batch=${this.batchSize()}`,
