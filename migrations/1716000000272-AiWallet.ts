@@ -24,8 +24,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * `legacy` rejimida yoziladi — reliz ularni to'xtatmaydi; qolganlari qatorsiz
  * (`off`). Hech qayerdan pul yechilmaydi. Qayta ishga tushirish xavfsiz.
  */
-export class AiWallet1716000000271 implements MigrationInterface {
-  name = 'AiWallet1716000000271';
+export class AiWallet1716000000272 implements MigrationInterface {
+  name = 'AiWallet1716000000272';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`CREATE SCHEMA IF NOT EXISTS "ai_schema"`);

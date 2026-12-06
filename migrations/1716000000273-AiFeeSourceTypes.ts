@@ -13,8 +13,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * Faqat enum qiymati qo'shiladi; jadval va qatorlarga tegilmaydi. `down` —
  * PG enum qiymatini o'chirib bo'lmaydi (ishlatilmagan qiymat zararsiz).
  */
-export class AiFeeSourceTypes1716000000272 implements MigrationInterface {
-  name = 'AiFeeSourceTypes1716000000272';
+export class AiFeeSourceTypes1716000000273 implements MigrationInterface {
+  name = 'AiFeeSourceTypes1716000000273';
 
   private async addEnumValue(
     queryRunner: QueryRunner,

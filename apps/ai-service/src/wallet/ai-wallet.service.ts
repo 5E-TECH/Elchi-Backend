@@ -44,7 +44,7 @@ import { AiWalletNotifier } from './ai-wallet.notifier';
 /**
  * AI HAMYON (ega qarorlari 2026-12-06, Beepost modeli) — ai-service ichida,
  * `ai_schema.ai_wallets` / `ai_wallet_tx` / `ai_wallet_daily` /
- * `ai_billing_settings` (mig 271). Pul amallari Postgres'da ATOMIK:
+ * `ai_billing_settings` (mig 272). Pul amallari Postgres'da ATOMIK:
  *
  *  - oldindan to'lov: `UPDATE … SET balance = balance − narx WHERE
  *    balance >= narx RETURNING` (Beepost `ai-balance.service.ts:107-118`) va

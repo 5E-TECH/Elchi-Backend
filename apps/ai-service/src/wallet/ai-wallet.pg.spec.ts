@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { of, throwError } from 'rxjs';
 import { DataSource } from 'typeorm';
-import { AiWallet1716000000271 } from '../../../../migrations/1716000000271-AiWallet';
+import { AiWallet1716000000272 } from '../../../../migrations/1716000000272-AiWallet';
 import { AiWalletService } from './ai-wallet.service';
 import { AiWalletReconciler } from './ai-wallet.reconciler';
 import { AiWalletSettler } from './ai-wallet.settler';
@@ -18,14 +18,14 @@ import { AiWalletSettler } from './ai-wallet.settler';
  *
  * Baza bo'sh bo'lsa `ai_order_draft`/`ai_usage_log` ning backfill uchun
  * kerakli ustunlari bilan soddalashtirilgan nusxasi yaratiladi, keyin
- * mig 271 `up()`. Har test o'z tasodifiy market id'lari bilan ishlaydi.
+ * mig 272 `up()`. Har test o'z tasodifiy market id'lari bilan ishlaydi.
  */
 const PG_URI = process.env.AI_WALLET_PG_TEST_URI;
 const describePg = PG_URI ? describe : describe.skip;
 
 const PRICE = 300;
 
-describePg('AiWalletService — real Postgres (mig 271)', () => {
+describePg('AiWalletService — real Postgres (mig 272)', () => {
   let ds: DataSource;
   let wallet: AiWalletService;
   let seq = 0;
@@ -84,7 +84,7 @@ describePg('AiWalletService — real Postgres (mig 271)', () => {
       )`);
     const qr = ds.createQueryRunner();
     try {
-      await new AiWallet1716000000271().up(qr);
+      await new AiWallet1716000000272().up(qr);
     } finally {
       await qr.release();
     }
@@ -483,7 +483,7 @@ describePg('AiWalletService — real Postgres (mig 271)', () => {
     );
     const qr = ds.createQueryRunner();
     try {
-      await new AiWallet1716000000271().up(qr);
+      await new AiWallet1716000000272().up(qr);
     } finally {
       await qr.release();
     }
