@@ -11,9 +11,11 @@ export class UpdateDistrictDto {
   assigned_region!: string;
 
   /**
-   * Ixtiyoriy: `true` — tuman saqlangach HQ NEW pochtalaridagi shu tuman
-   * ochiq buyurtmalari yangi xizmat viloyati pochtasiga ko'chiriladi
-   * (`rehomeOpenDistrictOrders`); buyurtma viloyati o'zgarmaydi.
+   * Tuman saqlangach HQ NEW pochtalaridagi shu tuman ochiq buyurtmalari
+   * yangi xizmat viloyati pochtasiga ko'chiriladi (`rehomeOpenDistrictOrders`);
+   * buyurtma viloyati o'zgarmaydi. Berilmasa — xizmat viloyati o'zgarganda
+   * ko'chiriladi (prod 2026-12-06); `false` — ko'chirilmaydi; `true` —
+   * viloyat o'zgarmasa ham.
    */
   @IsOptional()
   @IsBoolean()

@@ -216,10 +216,19 @@ function setup(options: {
           : { ...baseDistrict, ...(options.district ?? {}) },
       ),
     ),
+    // «Yangi pochtalar» o'zini tiklashi — `In(ids)` bilan; shu tuman qatori.
+    find: jest.fn(() =>
+      Promise.resolve(
+        options.district === null
+          ? []
+          : [{ ...baseDistrict, ...(options.district ?? {}) }],
+      ),
+    ),
     save: jest.fn((entity: Row) => Promise.resolve({ ...entity })),
   };
   const regionRepo = {
     findOne: jest.fn().mockResolvedValue({ id: '7', name: 'Namangan' }),
+    find: jest.fn().mockResolvedValue([]),
   };
   const searchClient = { send: jest.fn(() => of({})) };
   const branchClient = {
@@ -796,32 +805,95 @@ describe('PATCH /district/:id — rehome_open_orders', () => {
     );
   });
 
-  it.each([
-    ['berilmagan', {}],
-    ['false', { rehome_open_orders: false }],
-  ])(
-    'rehome_open_orders %s — ko‘chirish chaqirilmaydi, javob avvalgidek',
-    async (_label, extra) => {
-      const ctx = setup({ district, posts: [postA()], orders: [order('1')] });
-      const rehomeSpy = jest.spyOn(
-        ctx.service as unknown as { rehomeDistrictOpenOrders: () => unknown },
-        'rehomeDistrictOpenOrders',
-      );
+  /**
+   * ⚠️ PROD 2026-12-06: frontend tumanni faqat `{ assigned_region }` bilan
+   * ko'chiradi. Ilgari bu holatda buyurtmalar eski viloyat pochtasida qolib,
+   * hech qaysi filialga jo'natilmasdi. Endi viloyat o'zgarsa — sukut bo'yicha
+   * ko'chadi.
+   */
+  it('rehome_open_orders berilmagan, viloyat o‘zgardi — buyurtmalar baribir yangi viloyat pochtasiga ko‘chadi', async () => {
+    const ctx = setup({
+      district,
+      posts: [postA()],
+      orders: [order('1'), order('2', { district_id: '99' })],
+    });
 
-      const response = (await ctx.service.updateDistrict(
-        '12',
-        { assigned_region: '7', ...extra },
-        ADMIN,
-      )) as { statusCode: number; data: Row };
+    const response = (await ctx.service.updateDistrict(
+      '12',
+      { assigned_region: '7' },
+      ADMIN,
+    )) as { statusCode: number; data: Row & { rehome: RehomeData } };
 
-      expect(response.statusCode).toBe(200);
-      expect(rehomeSpy).not.toHaveBeenCalled();
-      expect(response.data).not.toHaveProperty('rehome');
-      expect(response.data).not.toHaveProperty('rehome_error');
-      expect(ctx.postRepo.find).not.toHaveBeenCalled();
-      expect(ctx.orderClient.send).not.toHaveBeenCalled();
-    },
-  );
+    expect(response.statusCode).toBe(200);
+    expect(response.data.rehome).toMatchObject({
+      district_id: '12',
+      target_region_id: '7',
+      moved: 1,
+      order_ids: ['1'],
+      from_post_ids: ['100'],
+    });
+    const movedTo = response.data.rehome.to_post_id!;
+    expect(ctx.posts.get(movedTo)).toMatchObject({
+      region_id: '7',
+      status: Post_status.NEW,
+    });
+    expect(ctx.orders.find((o) => o.id === '1')?.post_id).toBe(movedTo);
+    // Boshqa tuman buyurtmasi joyida.
+    expect(ctx.orders.find((o) => o.id === '2')?.post_id).toBe('100');
+    // Buyurtma viloyati (region_id) yuborilmaydi — ega qarori.
+    for (const update of ctx.orderUpdates()) {
+      expect(update.dto).not.toHaveProperty('region_id');
+    }
+    expect(ctx.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'logistics.post_rehome_district_orders',
+        metadata: expect.objectContaining({ source: 'district_update' }),
+      }),
+    );
+  });
+
+  it('rehome_open_orders: false — ko‘chirish chaqirilmaydi, javob avvalgidek', async () => {
+    const ctx = setup({ district, posts: [postA()], orders: [order('1')] });
+    const rehomeSpy = jest.spyOn(
+      ctx.service as unknown as { rehomeDistrictOpenOrders: () => unknown },
+      'rehomeDistrictOpenOrders',
+    );
+
+    const response = (await ctx.service.updateDistrict(
+      '12',
+      { assigned_region: '7', rehome_open_orders: false },
+      ADMIN,
+    )) as { statusCode: number; data: Row };
+
+    expect(response.statusCode).toBe(200);
+    expect(rehomeSpy).not.toHaveBeenCalled();
+    expect(response.data).not.toHaveProperty('rehome');
+    expect(response.data).not.toHaveProperty('rehome_error');
+    expect(ctx.postRepo.find).not.toHaveBeenCalled();
+    expect(ctx.orders[0].post_id).toBe('100');
+  });
+
+  it('xizmat viloyati amalda o‘zgarmasa (NULL → o‘z viloyati) va bayroq berilmasa — ko‘chirish chaqirilmaydi', async () => {
+    const ctx = setup({
+      district: { region_id: '7', assigned_region: null },
+      posts: [postA()],
+      orders: [order('1')],
+    });
+    const rehomeSpy = jest.spyOn(
+      ctx.service as unknown as { rehomeDistrictOpenOrders: () => unknown },
+      'rehomeDistrictOpenOrders',
+    );
+
+    const response = (await ctx.service.updateDistrict(
+      '12',
+      { assigned_region: '7' },
+      ADMIN,
+    )) as { statusCode: number; data: Row };
+
+    expect(response.statusCode).toBe(200);
+    expect(rehomeSpy).not.toHaveBeenCalled();
+    expect(response.data).not.toHaveProperty('rehome');
+  });
 
   it('ko‘chirish yiqilsa — tuman saqlangan, PATCH 200, xato data.rehome_error da', async () => {
     const ctx = setup({
@@ -844,6 +916,155 @@ describe('PATCH /district/:id — rehome_open_orders', () => {
       statusCode: 500,
       message: 'boom',
     });
+    expect(ctx.orders[0].post_id).toBe('100');
+  });
+});
+
+describe('«Yangi pochtalar» o‘zini tiklashi — tumani boshqa viloyatga o‘tgan buyurtmalar', () => {
+  type Healer = {
+    healMisplacedNewPostOrders: (
+      posts: unknown[],
+      orders: unknown[],
+    ) => Promise<{ district_ids: string[]; moved: number }>;
+    misplacedNewPostHeal: Promise<unknown> | null;
+  };
+  const asHealer = (service: unknown) => service as Healer;
+
+  /**
+   * Prod 2026-12-06 holati: tuman (#12) allaqachon B (#7) ga o'tkazilgan,
+   * buyurtmalari esa A (#1) NEW pochtasida — hech qaysi filialga
+   * jo'natilmaydi.
+   */
+  const movedDistrict = { region_id: '1', assigned_region: '7' };
+
+  it('A pochtasida qolgan tuman buyurtmalari B pochtasiga ko‘chadi; boshqa tuman va to‘g‘ri pochtadagilar joyida', async () => {
+    const ctx = setup({
+      district: movedDistrict,
+      posts: [
+        postA(),
+        { ...postA({ id: '200', region_id: '7', order_quantity: 1 }) },
+      ],
+      orders: [
+        order('1'),
+        order('2'),
+        // Boshqa tuman (#99) — `find` uni qaytarmaydi, nomzod emas.
+        order('3', { district_id: '99' }),
+        // Shu tuman, allaqachon B pochtasida.
+        order('4', { post_id: '200' }),
+      ],
+    });
+    const service = asHealer(ctx.service);
+
+    const result = await service.healMisplacedNewPostOrders(
+      Array.from(ctx.posts.values()),
+      ctx.orders.map((o) => ({ ...o })),
+    );
+
+    expect(result).toEqual({ district_ids: ['12'], moved: 2 });
+    expect(ctx.orders.find((o) => o.id === '1')?.post_id).toBe('200');
+    expect(ctx.orders.find((o) => o.id === '2')?.post_id).toBe('200');
+    expect(ctx.orders.find((o) => o.id === '3')?.post_id).toBe('100');
+    expect(ctx.orders.find((o) => o.id === '4')?.post_id).toBe('200');
+    expect(ctx.posts.get('200')?.order_quantity).toBe(3);
+    expect(ctx.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'logistics.post_rehome_district_orders',
+        user_id: null,
+        metadata: expect.objectContaining({
+          source: 'new_posts_self_heal',
+          district_id: '12',
+          order_count: 2,
+        }),
+      }),
+    );
+
+    // Idempotent: ikkinchi o'tishda hech narsa ko'chmaydi.
+    const again = await service.healMisplacedNewPostOrders(
+      Array.from(ctx.posts.values()),
+      ctx.orders.map((o) => ({ ...o })),
+    );
+    expect(again).toEqual({ district_ids: [], moved: 0 });
+  });
+
+  it('hamma buyurtma to‘g‘ri pochtada — tuman ham, HQ ham so‘ralmaydi', async () => {
+    const ctx = setup({
+      district: { region_id: '1', assigned_region: '1' },
+      posts: [postA()],
+      orders: [order('1')],
+    });
+
+    const result = await asHealer(ctx.service).healMisplacedNewPostOrders(
+      Array.from(ctx.posts.values()),
+      ctx.orders.map((o) => ({ ...o })),
+    );
+
+    expect(result).toEqual({ district_ids: [], moved: 0 });
+    expect(ctx.branchClient.send).not.toHaveBeenCalled();
+    expect(ctx.orderUpdates()).toHaveLength(0);
+  });
+
+  it('kuryerdagi, partiyadagi, filial omboridagi buyurtma nomzod emas — hech narsa ko‘chmaydi', async () => {
+    const ctx = setup({
+      district: movedDistrict,
+      posts: [postA()],
+      orders: [
+        order('1', { courier_id: '55' }),
+        order('2', { current_batch_id: '77' }),
+        order('3', { holder_type: 'BRANCH', holder_branch_id: '9' }),
+        order('4', { status: Order_status.WAITING }),
+      ],
+    });
+
+    const result = await asHealer(ctx.service).healMisplacedNewPostOrders(
+      Array.from(ctx.posts.values()),
+      ctx.orders.map((o) => ({ ...o })),
+    );
+
+    expect(result).toEqual({ district_ids: [], moved: 0 });
+    expect(ctx.orderUpdates()).toHaveLength(0);
+    expect(ctx.orders.every((o) => o.post_id === '100')).toBe(true);
+  });
+
+  it('newPosts — o‘zini tiklash fonda ishga tushadi, javobni kutdirmaydi; keyingi yuklashda buyurtma B pochtasida', async () => {
+    const ctx = setup({
+      district: movedDistrict,
+      posts: [postA({ order_quantity: 1 })],
+      orders: [order('1')],
+    });
+    const service = asHealer(ctx.service);
+
+    const first = (await ctx.service.newPosts({}, ADMIN)) as {
+      data: Array<{ id: string; region_id: string; order_quantity: number }>;
+    };
+    // Birinchi javob — avvalgi holat (fon ishi javobni ushlab turmaydi).
+    expect(first.data.map((post) => post.id)).toEqual(['100']);
+    await service.misplacedNewPostHeal;
+
+    expect(ctx.orders[0].post_id).not.toBe('100');
+    const second = (await ctx.service.newPosts({}, ADMIN)) as {
+      data: Array<{ id: string; region_id: string; order_quantity: number }>;
+    };
+    expect(second.data).toEqual([
+      expect.objectContaining({ region_id: '7', order_quantity: 1 }),
+    ]);
+  });
+
+  it('o‘zini tiklash yiqilsa — newPosts baribir javob qaytaradi', async () => {
+    const ctx = setup({
+      district: movedDistrict,
+      posts: [postA({ order_quantity: 1 })],
+      orders: [order('1')],
+      hqBranchId: null,
+    });
+
+    const response = (await ctx.service.newPosts({}, ADMIN)) as {
+      statusCode: number;
+      data: unknown[];
+    };
+    await asHealer(ctx.service).misplacedNewPostHeal;
+
+    expect(response.statusCode).toBe(200);
+    expect(response.data).toHaveLength(1);
     expect(ctx.orders[0].post_id).toBe('100');
   });
 });

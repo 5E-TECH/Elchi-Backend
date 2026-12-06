@@ -63,16 +63,18 @@ export class UpdateDistrictRequestDto {
   })
   assigned_region!: string;
 
-  // logistics `updateDistrict`: true va yangilash muvaffaqiyatli bo'lsa —
+  // logistics `updateDistrict`: xizmat viloyati o'zgarsa (yoki aniq true) —
   // `logistics.district.rehome_open_orders` mantiqi chaqiriladi, natija
   // `data.rehome` da (alohida amal: POST /district/:id/rehome-open-orders).
+  // Prod 2026-12-06: sukut endi «ko'chirish» — faqat aniq false o'chiradi.
   @ApiPropertyOptional({
     type: Boolean,
-    example: false,
+    example: true,
     description:
-      "true — viloyat o'zgargach HQ'dagi hali jo'natilmagan, boshqa viloyat YANGI pochtasida qolgan shu tuman buyurtmalari tumanning yangi (xizmat) viloyati YANGI pochtasiga ko'chiriladi; " +
+      "Viloyat o'zgargach HQ'dagi hali jo'natilmagan, boshqa viloyat YANGI pochtasida qolgan shu tuman buyurtmalari tumanning yangi (xizmat) viloyati YANGI pochtasiga ko'chiriladi; " +
       "natija javobning `data.rehome` maydonida (`POST /district/:id/rehome-open-orders` javobi bilan bir xil shakl). Buyurtma viloyati (`region_id`) o'zgarmaydi. " +
-      "Sukut — false: buyurtmalar ko'chirilmaydi (keyin `POST /district/:id/rehome-open-orders` bilan ko'chirsa bo'ladi).",
+      "Sukut (berilmasa) — xizmat viloyati amalda o'zgarsa KO'CHIRILADI (aks holda ular hech qaysi filialga jo'natilmay HQ'da qotib qolardi). " +
+      "`false` — ko'chirilmaydi; `true` — viloyat o'zgarmasa ham urinib ko'riladi.",
   })
   @IsOptional()
   @IsBoolean({ message: "rehome_open_orders true yoki false bo'lishi kerak" })
