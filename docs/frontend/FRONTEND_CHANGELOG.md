@@ -40,7 +40,11 @@ hududi (LC-09) yo'l bermasdi. Ko'chirish yo'li (`rehome_open_orders: true` /
   (`{ moved, order_ids, from_post_ids, to_post_id, skipped }`), xato bo'lsa `data.rehome_error`
   (tuman baribir saqlangan, PATCH 200). `rehome_open_orders: false` — ko'chirmaslik.
   Buyurtma viloyati (`region_id`) o'zgarmaydi (ega qarori).
-- 🟢 `GET /post/new` («Yangi pochtalar») — boshqa viloyat pochtasida qolib ketgan shunday buyurtmalarni
+- 🟢 `GET /post/new` («Yangi pochtalar») — pochtasiz (filial partiyasi bilan HQ'ga kelgan) buyurtmalar endi
+  `order.region_id` emas, tumanning XIZMAT viloyati pochtasiga yig'iladi. Prod'da aynan shu yo'l bilan
+  Xorazmga o'tkazilgan Qoraqalpog'iston tumanlari buyurtmalari Qoraqalpog'iston pochtasiga tushib qotgan
+  (menejer yaratgan buyurtmada `region_id` — geografik viloyat).
+- 🟢 `GET /post/new` — boshqa viloyat pochtasida qolib ketgan shunday buyurtmalarni
   fonda o'zi to'g'ri viloyat pochtasiga ko'chiradi (javobni kutdirmaydi; sahifani yangilaganda to'g'ri
   pochtada). Tuzatishdan oldin o'tkazilgan tumanlar ham shu yo'l bilan tuzaladi. Audit:
   `logistics.post_rehome_district_orders`, `metadata.source = new_posts_self_heal`.

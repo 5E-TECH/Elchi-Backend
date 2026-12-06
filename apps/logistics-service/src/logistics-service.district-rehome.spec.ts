@@ -190,6 +190,17 @@ function setup(options: {
       hit.forEach((post) => Object.assign(post, patch));
       return Promise.resolve({ affected: hit.length });
     }),
+    // `newPosts` yetimlarni pochtaga qo'shganda atomik oshirish (hisob
+    // baribir buyurtmalardan qayta hisoblanadi — bu yerda no-op).
+    createQueryBuilder: jest.fn(() => {
+      const qb = {
+        update: () => qb,
+        set: () => qb,
+        where: () => qb,
+        execute: () => Promise.resolve({ affected: 1 }),
+      };
+      return qb;
+    }),
     delete: jest.fn((where: Row) => {
       const hit = Array.from(posts.values()).filter((post) =>
         Object.entries(where).every(([key, cond]) =>
@@ -1047,6 +1058,51 @@ describe('«Yangi pochtalar» o‘zini tiklashi — tumani boshqa viloyatga o‘
     expect(second.data).toEqual([
       expect.objectContaining({ region_id: '7', order_quantity: 1 }),
     ]);
+  });
+
+  /**
+   * Prod 2026-12-06 (#9541): menejer yaratgan buyurtma (`region_id` —
+   * geografik 14) filial partiyasi bilan HQ'ga keldi — qabulda pochtasiz
+   * RECEIVED, holder BRANCH/HQ. `newPosts` uni `order.region_id` bo'yicha
+   * eski (14) viloyat pochtasiga yig'ardi. Endi — tumanning xizmat viloyati
+   * (7) pochtasiga, birinchi yuklashdayoq.
+   */
+  it('partiya bilan kelgan pochtasiz buyurtma tumanning XIZMAT viloyati pochtasiga yig‘iladi (order.region_id emas)', async () => {
+    const ctx = setup({
+      district: movedDistrict,
+      posts: [],
+      orders: [
+        order('9541', {
+          post_id: null,
+          region_id: '1',
+          holder_type: 'BRANCH',
+          holder_branch_id: HQ,
+          branch_id: HQ,
+        }),
+      ],
+    });
+
+    const response = (await ctx.service.newPosts({}, ADMIN)) as {
+      data: Array<{ id: string; region_id: string; order_quantity: number }>;
+    };
+    await asHealer(ctx.service).misplacedNewPostHeal;
+
+    const postId = ctx.orders[0].post_id!;
+    expect(ctx.posts.get(postId)).toMatchObject({
+      region_id: '7',
+      status: Post_status.NEW,
+    });
+    expect(response.data).toEqual([
+      expect.objectContaining({
+        id: postId,
+        region_id: '7',
+        order_quantity: 1,
+      }),
+    ]);
+    // Buyurtma viloyati o'zgarmaydi.
+    for (const update of ctx.orderUpdates()) {
+      expect(update.dto).not.toHaveProperty('region_id');
+    }
   });
 
   it('o‘zini tiklash yiqilsa — newPosts baribir javob qaytaradi', async () => {

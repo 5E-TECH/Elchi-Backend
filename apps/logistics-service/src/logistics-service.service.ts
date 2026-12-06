@@ -3900,13 +3900,26 @@ export class LogisticsServiceService implements OnModuleInit {
           ).map((post) => String(post.id))
         : [],
     );
+    const unpostedOrders = orphanOrders.filter((order) => {
+      const postId = String(order.post_id ?? '').trim();
+      return !postId || !existingPostIds.has(postId);
+    });
+    /**
+     * ⚠️ YETIM BUYURTMA TUMANINING XIZMAT VILOYATI POCHTASIGA (prod
+     * 2026-12-06). Ilgari `order.region_id` bo'yicha yig'ilardi. Filial
+     * partiyasi bilan HQ'ga kelgan buyurtma (qabulda pochtasiz RECEIVED)
+     * shu yerga tushadi, uning `region_id` si esa yaratishda berilgan
+     * GEOGRAFIK viloyat (masalan, Xorazmga o'tkazilgan To'rtko'l — 14
+     * Qoraqalpog'iston). Natijada u eski viloyat pochtasiga yig'ilib, hech
+     * qaysi filialga jo'natilmasdi (qamrov 409 / LC-09). Endi HQ qabuli
+     * bilan bir xil: tuman bor — `assigned_region ?? region_id`, yo'q —
+     * `order.region_id`. Viloyat aniqlanmasa — avvalgidek olinmaydi (va HQ
+     * so'ralmaydi: viloyat lokal, HQ — RPC).
+     */
+    const orphanRegionById =
+      await this.resolveOrderServiceRegionIds(unpostedOrders);
     const candidates = await this.filterHqCustodyOrphans(
-      orphanOrders.filter((order) => {
-        const postId = String(order.post_id ?? '').trim();
-        return (
-          Boolean(order.region_id) && (!postId || !existingPostIds.has(postId))
-        );
-      }),
+      unpostedOrders.filter((order) => orphanRegionById.has(String(order.id))),
     );
 
     const byRegion = new Map<
@@ -3915,7 +3928,7 @@ export class LogisticsServiceService implements OnModuleInit {
     >();
 
     for (const order of candidates) {
-      const regionId = String(order.region_id);
+      const regionId = orphanRegionById.get(String(order.id))!;
       const current = byRegion.get(regionId) ?? {
         regionId,
         branchIds: new Set<string>(),
@@ -4056,6 +4069,46 @@ export class LogisticsServiceService implements OnModuleInit {
     });
 
     return successRes(filteredPosts, 200, 'All new posts');
+  }
+
+  /**
+   * Buyurtmaning XIZMAT viloyati — u qaysi viloyat pochtasiga tushishi kerak:
+   * tuman qatori bor — `assigned_region ?? region_id` (HQ qabuli
+   * `receiveNewOrders` va qamrov `effectiveOrderRegionId` bilan bir xil);
+   * tumansiz yoki tuman topilmasa — `order.region_id`. Tumanlar bitta lokal
+   * so'rov bilan. Aniqlanmagan buyurtma natijada yo'q.
+   */
+  private async resolveOrderServiceRegionIds(
+    orders: readonly OrderRow[],
+  ): Promise<Map<string, string>> {
+    const districtIds = Array.from(
+      new Set(
+        orders
+          .map((order) => canonicalBigintId(order.district_id))
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const districts = districtIds.length
+      ? await this.districtRepo.find({ where: { id: In(districtIds) } })
+      : [];
+    const districtById = new Map(
+      districts.map((district) => [
+        canonicalBigintId(district.id) ?? String(district.id),
+        district,
+      ]),
+    );
+    const result = new Map<string, string>();
+    for (const order of orders) {
+      const districtId = canonicalBigintId(order.district_id);
+      const regionId = effectiveOrderRegionId({
+        district: (districtId && districtById.get(districtId)) || null,
+        orderRegionId: order.region_id,
+      });
+      if (regionId) {
+        result.set(String(order.id), regionId);
+      }
+    }
+    return result;
   }
 
   /** Fondagi «Yangi pochtalar» o'zini tiklashi — bir jarayonda bittadan. */
