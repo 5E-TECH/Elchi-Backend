@@ -23,6 +23,19 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-06 — Chekda tuman o'tkazilgan (xizmat) viloyati nomi (ega talabi)
+
+Deploy: **order-service** (+ `@app/common`). Migratsiya, env, backfill yo'q. FE PR bilan birga chiqadi
+(Elchi-Frontend `fix/receipt-service-region`).
+
+- ✏️ Yorliq/chek chop etish (`order.find_for_print` → gateway PDF yorlig'i): tuman boshqa viloyatga
+  o'tkazilgan bo'lsa `region_name` — o'tkazilgan (xizmat) viloyat nomi (masalan, Qoraqalpog'istondan
+  Xorazmga o'tkazilgan To'rtko'l — «Xorazm»). O'tkazilmagan tumanlarda o'zgarish yo'q. Buyurtma
+  `region_id` si o'zgarmaydi.
+- 🟢 Buyurtma javoblaridagi `district` obyekti (`logistics.district.find_by_ids`) allaqachon
+  `assigned_region` va `assignedToRegion { id, name }` ni beradi — FE chek modeli shundan foydalanadi:
+  `assigned_region ≠ region_id` bo'lsa viloyat o'rniga `district.assignedToRegion.name`.
+
 ### 2026-12-06 — Tuman boshqa viloyatga o'tkazilsa, HQ'dagi buyurtmalari ham yangi viloyat pochtasiga ko'chadi (prod xatosi)
 
 Deploy: **logistics-service** + **api-gateway**. Migratsiya, env, backfill yo'q. Pul oyoqlariga tegilmaydi.

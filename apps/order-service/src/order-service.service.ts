@@ -52,6 +52,8 @@ import {
   businessDayKeySql,
   businessDayRange,
   businessDayStart,
+  printRegionName,
+  type PrintDistrictRow,
   startOfBusinessDay,
 } from '@app/common';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
@@ -4726,7 +4728,7 @@ export class OrderServiceService {
           'identity.market.find_by_ids',
           marketIds,
         ),
-        safeSend<Named>(
+        safeSend<Named & PrintDistrictRow>(
           this.logisticsClient,
           'logistics.district.find_by_ids',
           districtIds,
@@ -4781,7 +4783,10 @@ export class OrderServiceService {
           customer_name: customer?.name ?? 'N/A',
           customer_phone: customer?.phone_number ?? '',
           extra_number: customer?.extra_number ?? '',
-          region_name: region?.name ?? '',
+          // Tuman boshqa viloyatga o'tkazilgan bo'lsa — o'tkazilgan (xizmat)
+          // viloyat: xodim posilkani to'g'ri joyga jo'natsin (ega,
+          // 2026-12-06). Aks holda avvalgidek buyurtma viloyati.
+          region_name: printRegionName(district, region?.name),
           district_name: district?.name ?? 'N/A',
           market_name: market?.name ?? 'N/A',
           market_phone: market?.phone_number ?? '',
