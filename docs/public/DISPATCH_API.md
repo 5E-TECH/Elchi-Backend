@@ -337,6 +337,21 @@ yuborishingiz mumkin.
 - Ulanishni tekshirish uchun `"event": "test"` xabarini yuboring — `200` qaytadi, hech narsa
   o'zgarmaydi.
 
+### 7.1 Sinov posilkasi (Elchi → siz)
+
+Operatorimiz ulanishni saqlashdan oldin yoki keyin «Sinov posilkasi bilan tekshirish» tugmasini bosishi
+mumkin. Shunda Elchi sizga **bitta** `POST /shipments` yuboradi:
+
+- **faqat sinov manzilingizga** (sinov rejimi yoqiq va sinov manzili berilgan bo'lsa; asosiy manzilga
+  sinov posilkasi hech qachon yuborilmaydi);
+- tanada `"test": true`, sarlavhada `X-Elchi-Sandbox: 1`, `order_id` va `Idempotency-Key` —
+  `elchi-test-…` ko'rinishida (bunday buyurtma Elchi'da yo'q);
+- qabul qiluvchi — jo'natuvchining o'zi (telefon va manzil), `cod_amount: 0`, bitta «Sinov posilkasi».
+
+Odatdagi javobni qaytaring (`external_ref` va/yoki `tracking_number`). Operator javob kodini, kuzatuv
+raqamini va javob parchasini ko'radi. Bu posilka bo'yicha status xabari yuborish shart emas — yuborilsa,
+Elchi uni o'z buyurtmasiga bog'lay olmaydi va hech narsa o'zgarmaydi.
+
 ---
 
 ## 8. Pul hisob-kitobi

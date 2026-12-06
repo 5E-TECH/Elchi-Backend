@@ -60,6 +60,8 @@ import { OpenCustodyByDistrictService } from './custody/open-custody-by-district
 import { CustomerSegmentService } from './segment/customer-segment.service';
 import { OrderWarehouseService } from './warehouse/order-warehouse.service';
 import { CustomerSegmentController } from './segment/customer-segment.controller';
+import { IntegrationOrderViewsController } from './integration-views/integration-order-views.controller';
+import { IntegrationOrderViewsService } from './integration-views/integration-order-views.service';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -140,7 +142,12 @@ import { CustomerSegmentController } from './segment/customer-segment.controller
       OrderSetting,
     ]),
   ],
-  controllers: [OrderServiceController, CustomerSegmentController],
+  controllers: [
+    OrderServiceController,
+    CustomerSegmentController,
+    // Integratsiyalar sahifalari — yengil o'qishlar (sayt, yetkazuvchi, hamkor).
+    IntegrationOrderViewsController,
+  ],
   providers: [
     CustomerSegmentService,
     OrderServiceService,
@@ -174,6 +181,7 @@ import { CustomerSegmentController } from './segment/customer-segment.controller
     OpenCustodyByDistrictService,
     // Bugungi qabul vaqti + kun almashish soati (order.intake.*, migratsiya 213).
     OrderIntakeService,
+    IntegrationOrderViewsService,
   ],
 })
 export class OrderServiceModule {}

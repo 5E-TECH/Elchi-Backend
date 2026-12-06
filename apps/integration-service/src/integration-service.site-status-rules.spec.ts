@@ -366,6 +366,8 @@ describe('status sinovi va «Status yuborish» tabi', () => {
       delivered: 118,
       failed: 3,
       queued: 3,
+      // «Yuborilmagan eski» sanog'i — bu harness'da order-service yo'q.
+      never_sent: null,
     });
     expect(res.data.items[0]).toMatchObject({
       id: '3',

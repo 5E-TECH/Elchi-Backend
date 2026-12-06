@@ -182,6 +182,32 @@ export class PartnerMarketRowDto extends PartnerMarketLinkDto {
 
   @ApiProperty({ type: String, format: 'date-time' })
   created_at!: string;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 21,
+    description:
+      'Sotuvchilar jadvali «Bugun»: shu Elchi marketiga bugungi ish kunida hamkor API’si orqali kelgan posilkalar (Toshkent). order-service javob bermasa `null`',
+  })
+  today!: number | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 40,
+    description:
+      'Yo‘lda: `received`, `on the road`, `waiting`, `waiting_customer`',
+  })
+  in_transit!: number | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 0,
+    description: 'Hamkor yubordi, Elchi hali qabul qilmagan (`created`, `new`)',
+  })
+  awaiting_intake!: number | null;
 }
 
 export class PartnerMarketListResponseDto {

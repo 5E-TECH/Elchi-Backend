@@ -96,7 +96,7 @@ describe('Integratsiya chiquvchi so‘rovlari redirect’ga ergashmaydi (dgvwZas
     expect(internalHits).toBe(0);
   });
 
-  it("servisda to'g'ridan-to'g'ri fetch() qolmagan — 6 joy ham outboundFetch", () => {
+  it("servisda to'g'ridan-to'g'ri fetch() qolmagan — 7 joy ham outboundFetch", () => {
     // Fayl ichida NUL bayt bor — matn sifatida o'qiladi, regex unga befarq.
     const source = readFileSync(
       join(__dirname, 'integration-service.service.ts'),
@@ -105,7 +105,8 @@ describe('Integratsiya chiquvchi so‘rovlari redirect’ga ergashmaydi (dgvwZas
     const bareFetch = source.match(/(?<![\w.])fetch\(/g) ?? [];
     const guarded = source.match(/\bthis\.outboundFetch\(/g) ?? [];
     expect(bareFetch).toHaveLength(0);
-    expect(guarded).toHaveLength(6);
+    // 7-joy (2026-12-06): 2-xil «sinov posilkasi» (`testDispatchParcel`).
+    expect(guarded).toHaveLength(7);
     expect(source).not.toContain('fetchWithoutRedirect');
   });
 });
