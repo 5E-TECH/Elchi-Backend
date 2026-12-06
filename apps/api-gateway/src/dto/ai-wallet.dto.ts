@@ -79,6 +79,7 @@ export class AiWalletAdjustDto {
 
 export class AiWalletLimitsDto {
   @ApiPropertyOptional({
+    type: Number,
     nullable: true,
     example: 500000,
     description:
@@ -92,6 +93,7 @@ export class AiWalletLimitsDto {
   debt_limit_uzs?: number | null;
 
   @ApiPropertyOptional({
+    type: Number,
     nullable: true,
     example: 100,
     description:
@@ -107,6 +109,7 @@ export class AiWalletLimitsDto {
 
 export class AiBillingSettingsDto {
   @ApiPropertyOptional({
+    type: String,
     nullable: true,
     example: '2027-01-01T00:00:00+05:00',
     description:
