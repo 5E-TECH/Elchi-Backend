@@ -530,6 +530,9 @@ export const LIGHT_ORDER_LIST_COLUMNS = [
   'order.status',
   'order.post_id',
   'order.return_requested',
+  // 2026-12-04: skan — kuryer «topilmagan» so'rovini qaytarib olishi
+  // (initiate-return `return_reason` li belgi qaytarib olinmaydi).
+  'order.return_reason',
   'order.branch_id',
   'order.holder_type',
   'order.holder_branch_id',

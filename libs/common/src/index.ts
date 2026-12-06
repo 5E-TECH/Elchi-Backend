@@ -77,6 +77,7 @@ export * from './logistics/district-coverage';
 export * from './integration/status-catalog';
 export * from './integration/partner-money';
 export * from './integration/partner-markets';
+export * from './integration/partner-status-map';
 export * from './integration/carrier-error-codes';
 export * from './integration/carrier-status-map';
 export * from './integration/carrier-request-log';

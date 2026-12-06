@@ -544,10 +544,28 @@ export const HQ_CANCELLED_RECEIVE_CONFLICT_REASON =
   'hq_cancelled_receive_conflict';
 /**
  * Tracking: kuryer yangi pochtadagi buyurtma kelmaganini bildirdi — qaytarish
- * so'rovi («Bu buyurtma kelmagan»; holat o'zgarmaydi — `on the road`).
+ * so'rovi («Bu buyurtma kelmagan»). Ega talabi 2026-12-04: buyurtma kuryerda
+ * «Kutilmoqda» qoladi — qator `on the road → waiting` bilan yoziladi
+ * (`courier_return_hold`); eski qatorlar — `on the road → on the road`.
  */
 export const COURIER_RETURN_REQUESTED_TRACKING_ACTION =
   'courier_return_requested';
+/**
+ * Tracking (2026-12-04): kuryer «topilmagan» deb so'rov yuborgan buyurtmani
+ * topdi (o'z pochtasida QR'ini skanerladi) — so'rov qaytarib olindi, buyurtma
+ * kuryerda «Kutilmoqda» qoladi.
+ */
+export const COURIER_RETURN_WITHDRAWN_TRACKING_ACTION =
+  'courier_return_withdrawn';
+/**
+ * Tracking (2026-12-04): kuryer qaytarish so'rovi «Qaytarish»da ko'rib
+ * chiqildi, holat o'zgarmadi (`waiting`). Tasdiq — kuryerdan omborga
+ * (custody o'zgaradi), rad — kuryerda qoladi.
+ */
+export const RETURN_REQUEST_APPROVED_TRACKING_ACTION =
+  'return_request_approved';
+export const RETURN_REQUEST_REJECTED_TRACKING_ACTION =
+  'return_request_rejected';
 /**
  * Tracking: filial menejeri HQ → filial o'tkazma pochtasidagi buyurtma
  * filialga kelmaganini bildirdi — qaytarish so'rovi (holat o'zgarmaydi —
@@ -917,7 +935,15 @@ export class OrderLifecycleService {
     oldStatus: Order_status,
     order: Order,
     branchChanged: boolean,
-    requester?: { id?: string; roles?: string[]; note?: string | null },
+    requester?: {
+      id?: string;
+      roles?: string[];
+      note?: string | null;
+      courier_return_hold?: {
+        post_id?: string | null;
+        source?: 'post_receive' | 'not_arrived' | null;
+      } | null;
+    },
   ): Promise<{
     action?: string;
     description?: string;
@@ -926,6 +952,34 @@ export class OrderLifecycleService {
     if (oldStatus === order.status) return null;
     const postId = order.post_id ? String(order.post_id) : null;
     const requesterId = String(requester?.id ?? '').trim();
+
+    // Ega talabi 2026-12-04: pochtada topilmagan buyurtma kuryerda
+    // «Kutilmoqda» qoladi — tarixda BITTA qator: «qaytarish so'rovi
+    // yuborildi» (`on the road → waiting`), «Kuryer pochtani qabul qildi»
+    // EMAS (`post_received` qatori shu buyurtma uchun yozilmaydi).
+    const courierReturnHold = requester?.courier_return_hold;
+    if (
+      courierReturnHold &&
+      oldStatus === Order_status.ON_THE_ROAD &&
+      order.status === Order_status.WAITING &&
+      order.return_requested === true
+    ) {
+      const courierName = requesterId
+        ? await this.resolveUserTrackingName(requesterId)
+        : null;
+      const isPostReceive = courierReturnHold.source === 'post_receive';
+      return {
+        action: COURIER_RETURN_REQUESTED_TRACKING_ACTION,
+        description: isPostReceive
+          ? "Pochta qabul qilindi, bu buyurtma pochtada topilmadi — qaytarish so'rovi yuborildi, buyurtma kuryerda «Kutilmoqda» qoldi"
+          : "Kuryer buyurtma kelmaganini bildirdi — qaytarish so'rovi yuborildi, buyurtma kuryerda «Kutilmoqda» qoldi",
+        metadata: {
+          post_id: courierReturnHold.post_id ?? postId,
+          courier_name: courierName,
+          source: isPostReceive ? 'post_receive' : 'not_arrived',
+        },
+      };
+    }
 
     // COURIER-SCAN (ega, 2026-11-17): kuryer skani = qabul — «Kuryer <ism>
     // skan bilan oldi» / «… skani bilan filialga qabul qilindi», «Kuryer
@@ -1817,18 +1871,6 @@ export class OrderLifecycleService {
     return (
       (Number(params.collectible) || 0) - (Number(params.managerShare) || 0)
     );
-  }
-
-  /** FpzBN1uK — menejer ulushining kassadan olingan qismi uchun izoh. */
-  private managerShareShortfallComment(params: {
-    saleComment: string;
-    collectible: number;
-    managerShare: number;
-  }): string {
-    const note = `Menejer ulushi ${params.managerShare} so'm, yig'ilgan ${params.collectible} so'm — yetmagan ${
-      params.managerShare - params.collectible
-    } so'm filial kassasidan`;
-    return params.saleComment ? `${params.saleComment} · ${note}` : note;
   }
 
   private resolveSaleActorShare(
@@ -9245,9 +9287,18 @@ export class OrderLifecycleService {
     // The direct path requires an explicit return intent (return_requested),
     // so an order merely sitting at its branch awaiting delivery can't be
     // wrongly marked as handed back to the market.
+    //
+    // 2026-12-04: kuryer qo'lidagi buyurtma — faqat marketga qaytarish niyati
+    // (initiate-return, `return_reason` majburiy) bo'lsa. Kuryerning «pochtada
+    // topilmadi» so'rovi ham `return_requested` qo'yadi va buyurtma kuryerda
+    // «Kutilmoqda» qoladi, lekin posilka kuryerda YO'Q — uni marketga
+    // topshirilgan deb belgilab bo'lmaydi (avval «Qaytarish»da ko'riladi).
+    const hasMarketReturnIntent = Boolean(
+      String(order.return_reason ?? '').trim(),
+    );
     const directHandoverAllowed =
       Boolean(order.return_requested) &&
-      (heldByHqOrHome || heldByHomeBranchCourier);
+      (heldByHqOrHome || (heldByHomeBranchCourier && hasMarketReturnIntent));
 
     if (!receivedReturnBatchItem && !directHandoverAllowed) {
       this.badRequest(
@@ -13797,6 +13848,9 @@ export class OrderLifecycleService {
        * yoziladi. FpzBN1uK: yig'ilgan pul menejer ulushidan kam bo'lsa —
        * yetmagan qism filial kassasidan CHIQIM (kuryerdagi `courierExpense`
        * kabi), aks holda kassa «Qabul qilinishi kerak» dan ko'p ko'rinadi.
+       * Qator kuryer qatoridek: manba «Sotuv», izoh boshqa oyoqlar bilan bir
+       * xil (`saleComment`: «0 so'mlik mahsulot sotuvi» …), yaratuvchi —
+       * sotgan menejer (2026-12-04, BeePost bilan bir xil).
        */
       if (managerBranchCash > 0 && settlementBranchId) {
         await pay({
@@ -13818,11 +13872,7 @@ export class OrderLifecycleService {
           source_type: Source_type.SELL,
           source_id: String(order.id),
           created_by: String(requester.id),
-          comment: this.managerShareShortfallComment({
-            saleComment,
-            collectible,
-            managerShare: courierShare,
-          }),
+          comment: saleComment,
         });
       }
 
@@ -14498,6 +14548,15 @@ export class OrderLifecycleService {
            */
           to_be_paid: 0,
           return_reason: cancelReason,
+          // 2026-12-04 (sotuvdagi fix3 C13 kabi): kuryer «pochtada topilmagan»
+          // (sababsiz) so'rovli buyurtmani o'zi bekor qilsa — so'rov yopiladi;
+          // qolsa, rollback (bekor → kutilmoqda) uni «Qaytarish»ga qaytarardi.
+          // Marketga qaytarish niyati (initiate-return, sababli belgi) —
+          // avvalgidek saqlanadi (menejer «Marketga topshirildi» yo'li).
+          ...(order.return_requested === true &&
+          !String(order.return_reason ?? '').trim()
+            ? { return_requested: false }
+            : {}),
           ...(proofFiles.length ? { proof_files: proofFiles } : {}),
         },
         { id: requester.id, roles: requester.roles, note: 'Order canceled' },
@@ -15717,6 +15776,9 @@ export class OrderLifecycleService {
        * yoziladi. FpzBN1uK: yig'ilgan pul menejer ulushidan kam bo'lsa —
        * yetmagan qism filial kassasidan CHIQIM (kuryerdagi `courierExpense`
        * kabi), aks holda kassa «Qabul qilinishi kerak» dan ko'p ko'rinadi.
+       * Qator kuryer qatoridek: manba «Sotuv», izoh boshqa oyoqlar bilan bir
+       * xil (`saleComment`: «0 so'mlik mahsulot sotuvi» …), yaratuvchi —
+       * sotgan menejer (2026-12-04, BeePost bilan bir xil).
        */
       if (managerBranchCash > 0 && settlementBranchId) {
         await pay({
@@ -15738,11 +15800,7 @@ export class OrderLifecycleService {
           source_type: Source_type.SELL,
           source_id: String(order.id),
           created_by: String(requester.id),
-          comment: this.managerShareShortfallComment({
-            saleComment,
-            collectible,
-            managerShare: courierShare,
-          }),
+          comment: saleComment,
         });
       }
 
@@ -16572,6 +16630,22 @@ export class OrderLifecycleService {
         status?: string | null;
         source?: 'courier' | 'branch_transfer' | null;
       } | null;
+      /**
+       * Ega talabi 2026-12-04 — kuryer pochtasida topilmagan buyurtma
+       * kuryerda «Kutilmoqda» qoladi (`on the road → waiting` +
+       * `return_requested`): tarix qatori `courier_return_requested`.
+       * `post_receive` — pochta qabulida belgilanmay qoldi;
+       * `not_arrived` — kuryer alohida «Bu buyurtma kelmagan» dedi.
+       */
+      courier_return_hold?: {
+        post_id?: string | null;
+        source?: 'post_receive' | 'not_arrived' | null;
+      } | null;
+      /**
+       * 2026-12-04 — kuryer «topilmagan» buyurtmani topdi (skan): so'rov
+       * qaytarib olindi, tarix qatori `courier_return_withdrawn`.
+       */
+      courier_return_withdraw?: { post_id?: string | null } | null;
       /** Pochta qabuli (logistics `receivePost`): buyurtma hali shu pochtada. */
       post_receive_guard?: {
         post_id?: string | null;
@@ -17225,6 +17299,65 @@ export class OrderLifecycleService {
                       order.holder_branch_id ?? order.branch_id ?? null,
                   }
                 : {}),
+            },
+            note: requester?.note ?? null,
+          },
+          trackingRepo,
+        );
+      }
+
+      // 2026-12-04 — kuryer qaytarish so'rovi yopildi, holat o'zgarmasdan
+      // (`waiting`): «Qaytarish»da tasdiqlandi / rad etildi yoki kuryer
+      // buyurtmani topib so'rovni qaytarib oldi. Yuqoridagi status qatori
+      // yozilmaydi — natija tarixda shu yerda (belgi olinganda, bir marta).
+      // Filial o'tkazmasi so'rovi (`branch_transfer`) bu qatorga kirmaydi.
+      const courierReturnWithdraw = requester?.courier_return_withdraw ?? null;
+      const courierReturnReview =
+        requester?.return_request_review &&
+        requester.return_request_review.source !== 'branch_transfer'
+          ? requester.return_request_review
+          : null;
+      if (
+        (courierReturnWithdraw || courierReturnReview) &&
+        oldStatus === order.status &&
+        previousReturnRequested &&
+        order.return_requested !== true
+      ) {
+        const approvedFromCourier =
+          !courierReturnWithdraw &&
+          previousHolderType === OrderHolderType.COURIER &&
+          order.holder_type !== OrderHolderType.COURIER;
+        const action = courierReturnWithdraw
+          ? COURIER_RETURN_WITHDRAWN_TRACKING_ACTION
+          : approvedFromCourier
+            ? RETURN_REQUEST_APPROVED_TRACKING_ACTION
+            : RETURN_REQUEST_REJECTED_TRACKING_ACTION;
+        const description = courierReturnWithdraw
+          ? "Kuryer buyurtmani topdi — qaytarish so'rovi bekor qilindi, buyurtma kuryerda «Kutilmoqda»"
+          : approvedFromCourier
+            ? (requester?.note ??
+              "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan omborga qaytarildi")
+            : (requester?.note ??
+              "Qaytarish so'rovi rad etildi — buyurtma kuryerda qoldi");
+        await this.custody.createTrackingEvent(
+          {
+            order_id: order.id,
+            from_status: oldStatus,
+            to_status: order.status,
+            changed_by: String(requester?.id ?? 'system'),
+            changed_by_role: requester?.id
+              ? this.custody.toTrackingRole(requester.roles)
+              : 'system',
+            action,
+            description,
+            old_value: { return_requested: true },
+            new_value: { return_requested: false },
+            metadata: {
+              post_id:
+                courierReturnWithdraw?.post_id ??
+                courierReturnReview?.post_id ??
+                order.post_id ??
+                null,
             },
             note: requester?.note ?? null,
           },

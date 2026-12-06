@@ -21,6 +21,7 @@ describe('OrderServiceService return flow', () => {
     holderType?: OrderHolderType;
     holderBranchId?: string | null;
     returnRequested?: boolean;
+    returnReason?: string | null;
     handoverSession?: unknown;
     requesterBranch?: unknown;
   }) {
@@ -34,7 +35,7 @@ describe('OrderServiceService return flow', () => {
       holder_branch_id:
         options?.holderBranchId === undefined ? null : options.holderBranchId,
       return_requested: options?.returnRequested ?? false,
-      return_reason: null,
+      return_reason: options?.returnReason ?? null,
       isDeleted: false,
     } as any;
 
@@ -393,7 +394,7 @@ describe('OrderServiceService return flow', () => {
     );
   });
 
-  it('markReturnedToMarket direct path: home-branch courier + return_requested (no batch)', async () => {
+  it('markReturnedToMarket direct path: home-branch courier + return_requested + return_reason (no batch)', async () => {
     const { service, orderRepo } = makeService({
       orderStatus: Order_status.WAITING_CUSTOMER,
       hasReceivedReturnBatch: false,
@@ -401,6 +402,8 @@ describe('OrderServiceService return flow', () => {
       holderType: OrderHolderType.COURIER,
       holderBranchId: '10', // courier belongs to the home branch
       returnRequested: true,
+      // initiate-return (market return intent) — «topilmagan» so'rovi emas
+      returnReason: 'Mijoz rad etdi',
     });
 
     const res: any = await service.markReturnedToMarket(
@@ -416,6 +419,28 @@ describe('OrderServiceService return flow', () => {
       }),
     );
     expect(res.statusCode).toBe(200);
+  });
+
+  it('⭐ courier-return-hold 12-04: kuryer qo`lidagi «topilmagan» so`rovi (return_reason yo`q) marketga to`g`ridan-to`g`ri topshirilmaydi', async () => {
+    const { service, orderRepo } = makeService({
+      orderStatus: Order_status.WAITING,
+      hasReceivedReturnBatch: false,
+      homeBranchId: '10',
+      holderType: OrderHolderType.COURIER,
+      holderBranchId: '10',
+      returnRequested: true,
+      returnReason: null,
+    });
+
+    await expectRpc(
+      service.markReturnedToMarket(
+        { id: '9', roles: ['superadmin'] },
+        '101',
+        'MHA-ok',
+      ),
+      400,
+    );
+    expect(orderRepo.save).not.toHaveBeenCalled();
   });
 
   it('markReturnedToMarket direct path: order held by home branch + return_requested', async () => {

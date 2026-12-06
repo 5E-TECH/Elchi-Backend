@@ -1,6 +1,12 @@
-# Elchi Pochta — Marketplace API
+# Elchi Pochta — Hamkor API
 
-**Dasturchilar uchun qo'llanma** · Versiya 1 · Oxirgi yangilanish: 2026-10-30
+**Dasturchilar uchun qo'llanma** · Versiya 1 · Oxirgi yangilanish: 2026-12-03
+
+> Hamkor API ikki xil hamkorga xizmat qiladi: posilkani bizga topshiradigan
+> **yetkazish xizmatlari** (masalan Beepost) va ko'p sotuvchili
+> **marketplace'lar** (masalan Elchi Marketplace). Endpointlar, kalit va
+> webhook ikkalasi uchun bir xil. (Hujjat ilgari «Marketplace API» deb
+> atalgan — fayl nomi havolalar buzilmasligi uchun o'zgartirilmadi.)
 
 > Tayyor so'rovlar to'plami (Postman): [`elchi-partner-api.postman_collection.json`](./elchi-partner-api.postman_collection.json)
 > — o'zgaruvchilar `{{base_url}}`, `{{api_key}}`, `{{elchi_market_id}}`, `{{shipment_id}}`.
@@ -605,8 +611,12 @@ Statusni so'rab turishdan (`polling`) **ancha yaxshi**: tez va rate limitni
 yemaydi.
 
 Operatorga bering:
-- **`webhook_url`** — bizning POST manzilimiz (HTTPS, ommaviy);
-- **`webhook_secret`** — imzo kaliti (uzun tasodifiy satr).
+- **`webhook_url`** — bizning POST manzilimiz (HTTPS, ommaviy).
+
+**`webhook_secret`** — imzo kaliti. Odatda uni **Elchi yaratadi**
+(`whsec_…`, 64 ta hex belgi) va API kalit bilan birga **bir marta**
+beradi — xavfsiz saqlang. O'z kalitingizdan foydalanmoqchi bo'lsangiz
+(uzun tasodifiy satr), operatorga ulanishni yaratishdan oldin bering.
 
 ### 6.1 So'rov
 
@@ -640,6 +650,11 @@ ushlagan tarif) va `market_amount` (Elchi sizga qarz) — sotuvdan keyin
 (`sold`, `paid`, `partly_paid`) raqam; sotuvgacha (`received`, `on the road`,
 `waiting` …) **`null`** — "hali hisoblanmagan", 0 emas. `cod_collected` /
 `market_paid_amount` — sotuv holatlaridan boshqasida 0.
+
+`partner_status` — **faqat status lug'ati sozlangan bo'lsa** va shu status
+uchun sizning qiymatingiz yozilgan bo'lsa keladi (§6.5.1), `status` dan
+keyin turadi. `status` maydoni **hech qachon o'zgarmaydi** — u har doim
+Elchi kodi (§6.5).
 
 ### 6.2 Imzoni tekshirish — MAJBURIY
 
@@ -753,6 +768,30 @@ da ko'rinadi; webhook sifatida **kelmaydi**.
 Ro'yxatda yo'q statusni **xato deb hisoblamang** — yozib qo'ying va
 e'tiborsiz qoldiring. Biz yangi oraliq status qo'shishimiz mumkin.
 
+#### 6.5.1 Status lug'ati — o'z qiymatlaringiz
+
+Tizimingiz statuslarni boshqa nom yoki raqam bilan yuritsa (masalan `5` =
+sotildi), Elchi operatori hamkor sozlamasida **status lug'ati**ni yozadi:
+yuqoridagi jadvaldagi har `status` uchun sizning qiymatingiz (1–64 belgi,
+har biri boshqalaridan farqli).
+
+- Webhookda **`status` o'zgarmaydi** (Elchi kodi), yoniga
+  **`partner_status`** — sizning qiymatingiz qo'shiladi:
+
+  ```json
+  { "event": "shipment.status_changed", "status": "sold", "partner_status": "5", "...": "..." }
+  ```
+
+- Lug'atda qiymati yozilmagan status uchun `partner_status` **kelmaydi** —
+  `status` ga qarang.
+- Lug'at sozlanmagan bo'lsa tana avvalgidek, hech narsa o'zgarmaydi.
+- `GET /partner/shipments/:id` va `POST /partner/shipments/status`
+  javobidagi `status` — hozircha faqat Elchi kodi (lug'at qo'llanmaydi).
+- Teskari yo'nalish (sizning qiymatingiz → Elchi statusi) ham shu lug'at
+  bilan ishlaydi. Hozirgi Hamkor API'da status qiymatini **qabul
+  qiladigan** endpoint yo'q; kelajakda qo'shilsa, sizning qiymatingiz
+  ham, Elchi kodi ham qabul qilinadi.
+
 ### 6.6 `settlement.payment` — sotuvchiga to'lov
 
 Elchi sizning sotuvchingizga (market) pul to'laganda yuboriladi. Imzo, qayta
@@ -824,7 +863,10 @@ narsa qilmang.
       (sotuvchi Elchi'da allaqachon market bo'lsa — avval operator bog'laydi, §5.1)
 - [ ] Webhook endpointini yozing: **xom tana** + **imzo tekshiruvi** +
       **`event_id` bo'yicha takror himoyasi** + tez 2xx
-- [ ] Operatorga `webhook_url` va `webhook_secret` bering
+- [ ] Operatorga `webhook_url` bering; `webhook_secret` ni operatordan
+      oling (yoki o'zingiznikini oldindan bering, §6)
+- [ ] Statuslaringiz boshqa nom/raqam bilan bo'lsa — operatorga status
+      lug'atini bering (§6.5.1)
 - [ ] Operator **sinov hodisasini** yuborsin — 2xx kelishini tasdiqlang
 - [ ] Sinov buyurtmasini `POST /partner/shipments` bilan yuboring
 - [ ] Statusni webhook orqali olganingizni tekshiring

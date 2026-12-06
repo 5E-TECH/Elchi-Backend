@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout } from 'rxjs';
-import { Roles as RoleEnum } from '@app/common';
+import { PARTNER_KINDS, Roles as RoleEnum } from '@app/common';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -30,6 +30,8 @@ import { Roles } from './auth/roles.decorator';
 import { RolesGuard } from './auth/roles.guard';
 import {
   CreatePartnerRequestDto,
+  PartnerBalanceResponseDto,
+  PartnerDetailResponseDto,
   SetPartnerActiveRequestDto,
   UpdatePartnerRequestDto,
 } from './dto/partner.swagger.dto';
@@ -62,7 +64,16 @@ export class PartnerAdminGatewayController {
 
   @Post()
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
-  @ApiOperation({ summary: 'Hamkor yaratish (API kalit BIR MARTA qaytadi)' })
+  @ApiOperation({
+    summary:
+      'Hamkor yaratish (API kalit BIR MARTA qaytadi). `webhook_secret` ' +
+      'berilmasa avto yaratiladi va javobda `webhook_secret` (bir marta) + ' +
+      '`webhook_secret_generated: true`.',
+  })
+  @ApiCreatedResponse({
+    description:
+      '{ id, name, kind, api_key, webhook_secret?, webhook_secret_generated, is_active }',
+  })
   @ApiBody({ type: CreatePartnerRequestDto })
   create(
     @Body() dto: CreatePartnerRequestDto,
@@ -80,11 +91,16 @@ export class PartnerAdminGatewayController {
 
   @Get()
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
-  @ApiOperation({ summary: 'Hamkorlar ro‘yxati (sirlarsiz)' })
-  list() {
+  @ApiOperation({
+    summary:
+      'Hamkorlar ro‘yxati (sirlarsiz). `?kind=delivery_service` — «Biz ' +
+      "yetkazamiz», `?kind=marketplace` — «Marketplace'lar»; noma’lum → 400.",
+  })
+  @ApiQuery({ name: 'kind', required: false, enum: PARTNER_KINDS })
+  list(@Query('kind') kind?: string) {
     return firstValueFrom(
       this.integrationClient
-        .send({ cmd: 'integration.partner.list' }, {})
+        .send({ cmd: 'integration.partner.list' }, { kind: kind ?? null })
         .pipe(timeout(8000)),
     );
   }
@@ -214,16 +230,46 @@ export class PartnerAdminGatewayController {
   }
 
   /**
+   * «Hisob-kitob» tabi (2026-12-03) — hamkor marketlari balansi (finance
+   * FOR_MARKET qoldig'i), «biz ularga berishimiz kerak» jami va oxirgi
+   * to'lov. Finance javob bermasa — 200, `finance_available: false`.
+   */
+  @Get(':id/balance')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary:
+      'Hamkor marketlari balansi: har market qoldig‘i, jami «biz ularga ' +
+      'berishimiz kerak» (`totals.we_owe`), oxirgi to‘lov. Finance ' +
+      'javob bermasa `finance_available: false`, summalar null.',
+  })
+  @ApiParam({ name: 'id' })
+  @ApiOkResponse({ type: PartnerBalanceResponseDto })
+  @ApiNotFoundResponse({ description: 'Hamkor topilmadi' })
+  balance(@Param('id') id: string) {
+    return firstValueFrom(
+      this.integrationClient
+        .send({ cmd: 'integration.partner.balance' }, { partner_id: id })
+        .pipe(timeout(15000)),
+    );
+  }
+
+  /**
    * T1 K1 — hamkor sotuvchisini Elchi'dagi MAVJUD marketga bog'lash.
    * Keyin hamkorning `POST /partner/markets` chaqiruvi idempotent (200),
    * `POST /partner/shipments` esa shu marketga ruxsat beradi.
+   *
+   * 2026-12-03: `mode: 'create'` — sotuvchi uchun YANGI market (nom,
+   * telefon, ixtiyoriy tarif) — Hamkor API `POST /partner/markets` bilan
+   * ayni yo'l.
    */
   @Post(':id/markets')
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiOperation({
     summary:
-      'Hamkor sotuvchisini mavjud Elchi marketiga bog‘lash. Market tarifi ' +
-      'o‘zgarmaydi. O‘chirilgan bog‘lanish bo‘lsa — tiklanadi.',
+      'Hamkor sotuvchisini Elchi marketiga bog‘lash. `mode: link` (sukut) — ' +
+      'MAVJUD market (`elchi_market_id`), tarifi o‘zgarmaydi, o‘chirilgan ' +
+      'bog‘lanish tiklanadi. `mode: create` — YANGI market (`name`, `phone`, ' +
+      '`tariff_home`, `tariff_center`).',
   })
   @ApiParam({ name: 'id' })
   @ApiBody({ type: LinkPartnerMarketRequestDto })
@@ -234,24 +280,38 @@ export class PartnerAdminGatewayController {
   @ApiConflictResponse({
     description:
       '`code`: PARTNER_SELLER_TAKEN — sotuvchi shu hamkorda bog‘langan; ' +
-      'PARTNER_MARKET_TAKEN — market boshqa hamkorga bog‘langan',
+      'PARTNER_MARKET_TAKEN — market boshqa hamkorga bog‘langan; ' +
+      'PARTNER_SELLER_DETACHED (`mode: create`) — sotuvchi ilgari ' +
+      '`elchi_market_id` marketiga bog‘langan edi, «link» bilan qayta bog‘lang',
   })
   linkMarket(
     @Param('id') id: string,
     @Body() dto: LinkPartnerMarketRequestDto,
     @Req() req: { user?: { sub?: string; roles?: string[] } },
   ) {
-    return firstValueFrom(
-      this.integrationClient
-        .send(
-          { cmd: 'integration.partner.markets.link' },
-          {
+    // Eski (link) tana aynan avvalgidek uzatiladi; create maydonlari faqat
+    // `mode: 'create'` da qo'shiladi.
+    const payload =
+      dto.mode === 'create'
+        ? {
+            partner_id: id,
+            mode: 'create',
+            external_seller_id: dto.external_seller_id,
+            name: dto.name,
+            phone: dto.phone,
+            tariff_home: dto.tariff_home,
+            tariff_center: dto.tariff_center,
+            requester: this.auditActor(req),
+          }
+        : {
             partner_id: id,
             external_seller_id: dto.external_seller_id,
             elchi_market_id: dto.elchi_market_id,
             requester: this.auditActor(req),
-          },
-        )
+          };
+    return firstValueFrom(
+      this.integrationClient
+        .send({ cmd: 'integration.partner.markets.link' }, payload)
         .pipe(timeout(15000)),
     );
   }
@@ -295,12 +355,39 @@ export class PartnerAdminGatewayController {
     );
   }
 
+  /**
+   * Bitta hamkor (2026-12-03) — sahifa sarlavhasi, «Status lug'ati» va
+   * «Kirish va xavfsizlik» tablari uchun. Sirlar qaytmaydi.
+   *
+   * Marshrut `webhooks` literalidan KEYIN e'lon qilingan (yuqorida), ya'ni
+   * `GET /admin/partners/webhooks` bu yerga tushmaydi.
+   */
+  @Get(':id')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary:
+      'Bitta hamkor (sirlarsiz): kind, webhook sozlamalari bayroqlari, ' +
+      "`status_map` va lug'at jadvali qatorlari (`status_map_catalog`).",
+  })
+  @ApiParam({ name: 'id' })
+  @ApiOkResponse({ type: PartnerDetailResponseDto })
+  @ApiNotFoundResponse({ description: 'Hamkor topilmadi' })
+  getOne(@Param('id') id: string) {
+    return firstValueFrom(
+      this.integrationClient
+        .send({ cmd: 'integration.partner.get' }, { id })
+        .pipe(timeout(8000)),
+    );
+  }
+
   @Patch(':id')
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiOperation({
     summary:
       'Hamkor sozlamalari: webhook manzili/sekreti, SANDBOX manzili, ' +
-      "IP ro'yxati, nom. API kalit BU YERDA o‘zgarmaydi — buning uchun " +
+      "IP ro'yxati, nom, tur (`kind`), status lug'ati (`status_map` — " +
+      "butun lug'at almashadi; noma'lum kalit / takroriy qiymat → 400). " +
+      'API kalit BU YERDA o‘zgarmaydi — buning uchun ' +
       'rotate-key bor. `webhook_url` qo‘yilganda sozlama yo‘qligi tufayli ' +
       'kutib turgan hodisalar avtomatik navbatga qaytariladi ' +
       '(`requeued_webhooks`).',

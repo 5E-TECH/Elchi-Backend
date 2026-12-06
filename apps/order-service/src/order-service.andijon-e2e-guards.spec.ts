@@ -277,6 +277,45 @@ describe('T0UGh8bL / PUvKXWVw / pLmAsEsj — bekor qilish', () => {
     );
   });
 
+  it('⭐ 12-04: kuryerdagi «topilmagan» so`rov (sababsiz) bekor qilinsa — belgi yopiladi', async () => {
+    const { s, requester, updateFull } = makeService();
+    (s.findById as jest.Mock).mockResolvedValue({
+      ...ORDER,
+      return_requested: true,
+      return_reason: null,
+    });
+
+    await s.cancelOrder(requester, '7001', {
+      reason: CancelReason.CUSTOMER_REFUSED,
+    });
+
+    expect(updateFull).toHaveBeenCalledWith(
+      '7001',
+      expect.objectContaining({
+        status: Order_status.CANCELLED,
+        return_requested: false,
+      }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('12-04: marketga qaytarish niyati (initiate-return, sababli belgi) — bekorda belgiga tegilmaydi', async () => {
+    const { s, requester, updateFull } = makeService();
+    (s.findById as jest.Mock).mockResolvedValue({
+      ...ORDER,
+      return_requested: true,
+      return_reason: 'Market qaytarib oldi',
+    });
+
+    await s.cancelOrder(requester, '7001', {
+      reason: CancelReason.CUSTOMER_REFUSED,
+    });
+
+    const dto = (updateFull.mock.calls[0] as unknown[])[1] as Row;
+    expect(dto).not.toHaveProperty('return_requested');
+  });
+
   it('reason=OTHER izohsiz — 400; izoh bilan — o`tadi', async () => {
     const first = makeService();
     const error = await rpcError(

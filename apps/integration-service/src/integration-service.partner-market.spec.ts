@@ -61,6 +61,8 @@ describe('IntegrationServiceService.provisionPartnerMarket (C1.5)', () => {
       partner_id: '7',
       external_seller_id: 'shop-9',
       elchi_market_id: '500',
+      // 2026-12-03: hamkor tomonidagi nom ham saqlanadi (migratsiya 266).
+      seller_name: 'Zamon Store',
     });
     expect(log).toHaveBeenCalled();
   });

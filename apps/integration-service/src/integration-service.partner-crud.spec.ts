@@ -78,26 +78,39 @@ describe('IntegrationServiceService — Partner CRUD (C1.3)', () => {
   });
 
   /**
-   * ⚠️ MANZIL BOR, SEKRET YO'Q — bunday hamkor YARATILMAYDI.
+   * ⚠️ MANZIL BOR, SEKRET YO'Q — bunday hamkor SAQLANMAYDI.
    *
    * Aks holda u faol bo'lib turardi, hodisalar esa imzosiz (bo'sh kalitli)
    * ketib qabul qiluvchida 401 bo'lardi — jonli E2E'dagi nuqson aynan shu.
+   *
+   * 2026-12-03 (Integratsiyalar qayta dizayni): ilgari bu holat 400 edi;
+   * endi sekret AVTO yaratiladi — invariant («manzil bor, sekret yo'q»
+   * saqlanmaydi) o'zgarmadi, faqat operator kalit o'ylab topmaydi.
    */
-  it('TC1c: webhook_url bor, webhook_secret yo‘q -> rad etiladi', async () => {
-    const repo = { create: jest.fn(), save: jest.fn() };
+  it('TC1c: webhook_url bor, webhook_secret yo‘q -> sekret avto, sekretsiz saqlanmaydi', async () => {
+    const created: any[] = [];
+    const repo = {
+      create: jest.fn((x: unknown) => {
+        created.push(x);
+        return x;
+      }),
+      save: jest.fn((x: any) => Promise.resolve({ id: '2', ...x })),
+    };
     const log = jest.fn(() => Promise.resolve(undefined));
     const svc: any = makeService(repo, log);
     // SSRF guard tarmoqqa chiqadi — test undan mustaqil bo'lsin.
     svc.assertOutboundUrlSafe = jest.fn(() => Promise.resolve());
 
-    await expect(
-      svc.createPartner({
-        name: 'BeePost',
-        webhook_url: 'https://beepost.example.com/api/v1/elchi/webhook',
-      }),
-    ).rejects.toBeInstanceOf(RpcException);
+    const res: any = await svc.createPartner({
+      name: 'BeePost',
+      webhook_url: 'https://beepost.example.com/api/v1/elchi/webhook',
+    });
 
-    expect(repo.save).not.toHaveBeenCalled();
+    expect(res.data.webhook_secret).toMatch(/^whsec_[0-9a-f]{64}$/);
+    expect(created[0].webhook_url).toBe(
+      'https://beepost.example.com/api/v1/elchi/webhook',
+    );
+    expect(created[0].webhook_secret).toMatch(/^enc:/);
   });
 
   it('TC2: rotate -> saqlangan hash yangilanadi (eski kalit endi mos kelmaydi)', async () => {

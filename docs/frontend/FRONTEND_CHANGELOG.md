@@ -23,6 +23,37 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-04 — Kuryer pochtasida topilmagan buyurtma kuryerda «Kutilmoqda» qoladi (ega talabi, kartasiz)
+
+Deploy: **logistics-service** + **order-service** + **api-gateway** (birga). Migratsiya, env, backfill yo'q.
+Pul oyoqlariga tegilmaydi.
+
+- ✏️ [gateway] `PATCH /post/receive/:id` (kuryer o'z pochtasi, bulk): belgilanmay qolgan yo'ldagi buyurtma endi
+  `on the road` emas — **`waiting` + `return_requested: true`**, kuryerda qoladi (`courier_id`/`post_id` o'zgarmaydi,
+  `branch_id` — kuryer filiali). Yo'lda hech narsa qolmasa pochta `received`. HQ → filial o'tkazma pochtasi
+  (menejer qabuli) — **o'zgarmagan** (yo'lda + belgi).
+- ✏️ [gateway] `POST /post/:postId/orders/:orderId/return-request` (kuryer «kelmagan»): buyurtma `waiting` + belgi,
+  kuryerda. Javobga `status` (`waiting`) va `post_status` qo'shildi (oxirgi yo'ldagisi bo'lsa pochta `received`).
+  Qayta bosish — 200 `already_requested: true` (pochta yopilgan bo'lsa ham). Xabar: «… buyurtma sizda «Kutilmoqda» qoladi».
+- ✏️ [gateway] `GET /post/orders/:id` — kuryer o'z **jo'natilgan** (`sent`) pochtasini ochsa: yo'ldagilar + shu pochtaning
+  kuryerdagi `waiting` + `return_requested` (sababsiz) qatorlari (ilgari ular `on the road` bo'lib shu ro'yxatda edi).
+  FE ularni jadvalda emas, «so'rov yuborilgan» izohida ko'rsatadi; skanerlansa so'rov qaytarib olinadi.
+- ✏️ [gateway] `PATCH /post/receive/:id` `{ scan: true }`: kuryer o'z `waiting` + belgili buyurtmasini skanerlasa —
+  so'rov qaytarib olinadi (faqat belgi o'chadi), `received_order_ids` da. Marketga qaytarish sababi (`return_reason`)
+  bor qatorga tegilmaydi (`already_received`). So'rov shu orada ko'rib chiqilgan bo'lsa — `not_received` + tushunarli xato.
+- ✏️ «Qaytarish» ro'yxati (`GET /post/return-requests/list`) — kuryer qatorlari endi `status: waiting` bo'ladi.
+  Tasdiq — kuryerdan yechiladi (avvalgidek omborga); rad — kuryerda `waiting` qoladi, kuryer sotadi/bekor qiladi.
+  Kuryer sotgan/bekor qilgan bo'lsa tasdiq o'sha qatorni o'tkazib yuboradi (409 qulf ostida), pulga tegilmaydi.
+- ✏️ [order] Bekor qilish (`cancel`) kuryerdagi «topilmagan» so'rovni (sababsiz belgi) yopadi (sotuv kabi);
+  marketga qaytarish niyati (initiate-return, sababli belgi) — o'zgarmaydi.
+- ✏️ [order] «Marketga topshirildi» (to'g'ridan-to'g'ri, batchsiz): kuryer qo'lidagi belgili buyurtma uchun faqat
+  `return_reason` (initiate-return) bo'lsa — «topilmagan» so'rovida 400.
+- 🆕 Tarix (tracking) action'lari: `courier_return_requested` endi `on the road → waiting` ham bo'ladi
+  (`metadata.source`: `post_receive` | `not_arrived`); yangi: `courier_return_withdrawn` (kuryer topdi),
+  `return_request_approved`, `return_request_rejected` (holat o'zgarmagan qatorlar, `old/new_value.return_requested`).
+- 🔧 Frontend: kuryer «Kutilmoqda»da «Qaytarish so'ralgan» belgisi; pochta sahifasida `waiting` + belgili qatorlar
+  ham «so'ralgan» hisobida va skan bilan qaytarib olinadi; «Qaytarish» ro'yxati matnlari; yangi tarix yorliqlari.
+
 ### 2026-12-03 — «Rad etilgan → Tezkor qabul»: bekor buyurtmani HQ skaner bilan qabul qiladi (CY4FfGex)
 
 Deploy: **api-gateway** + **logistics-service** + **order-service** (birga). Migratsiya, env, backfill yo'q.

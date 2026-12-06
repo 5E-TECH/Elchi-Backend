@@ -168,9 +168,11 @@ type ReturnRequestScope = {
 };
 
 /**
- * Kuryer qaytarish so'rovi holatlari. WAITING — eski (PCS) oqim; ON_THE_ROAD —
- * yagona web-manba: kuryer pochtani qisman qabul qilganda qolgan buyurtmalar
- * `ON_THE_ROAD + return_requested` bo'lib qoladi (receivePost).
+ * Kuryer qaytarish so'rovi holatlari. Ega talabi 2026-12-04: kuryer pochtasida
+ * topilmagan buyurtma (qisman qabulda belgilanmay qolgan yoki «Bu buyurtma
+ * kelmagan») kuryerda `WAITING + return_requested` bo'lib qoladi — kuryer uni
+ * sota oladi, sotuv/bekor so'rovni yopadi. ON_THE_ROAD — shu kungacha
+ * yozilgan eski qatorlar (va HQ → filial o'tkazmasi, alohida tekshiruv).
  */
 const RETURN_REQUEST_STATUSES: Order_status[] = [
   Order_status.WAITING,
@@ -1914,6 +1916,18 @@ export class LogisticsServiceService implements OnModuleInit {
       } | null;
       /** Kuryer «Bu buyurtma kelmagan»: qulf ostida tekshiruv va tarix qatori. */
       courier_return_request?: { post_id: string } | null;
+      /**
+       * Ega talabi 2026-12-04: kuryer pochtasida topilmagan buyurtma kuryerda
+       * «Kutilmoqda» qoladi (`on the road → waiting` + `return_requested`) —
+       * tarix qatori («qaytarish so'rovi yuborildi»), qulf yo'q (tekshiruv
+       * `post_receive_guard` / `courier_return_request` da).
+       */
+      courier_return_hold?: {
+        post_id: string;
+        source: 'post_receive' | 'not_arrived';
+      } | null;
+      /** 2026-12-04: kuryer «topilmagan» buyurtmani topdi — so'rov qaytarib olindi (tarix qatori). */
+      courier_return_withdraw?: { post_id: string } | null;
       /** Filial menejeri «Bu buyurtma kelmagan» (o'tkazma pochtasi) — xuddi shunday. */
       branch_return_request?: { post_id: string } | null;
       /**
@@ -5012,8 +5026,19 @@ export class LogisticsServiceService implements OnModuleInit {
         );
       }
     } else if (post.status === Post_status.SENT && isCourier) {
+      // 2026-12-04: kuryerning «topilmagan» so'rovli buyurtmasi endi kuryerda
+      // «Kutilmoqda» (WAITING + belgi) — qabul ekranining izohi va skan bilan
+      // so'rovni qaytarib olish uchun shu pochtaning bunday qatorlari ham
+      // qaytadi (FE ularni jadvalda emas, izohda ko'rsatadi; ilgari ular
+      // ON_THE_ROAD + belgi bo'lib, shu ro'yxatda kelardi).
       orders = orders.filter(
-        (order) => order.status === Order_status.ON_THE_ROAD,
+        (order) =>
+          order.status === Order_status.ON_THE_ROAD ||
+          (order.status === Order_status.WAITING &&
+            order.return_requested === true &&
+            !String(order.return_reason ?? '').trim() &&
+            order.holder_type === 'COURIER' &&
+            String(order.holder_courier_id ?? '').trim() === postCourierId),
       );
     }
 
@@ -5608,11 +5633,24 @@ export class LogisticsServiceService implements OnModuleInit {
 
     if (remaining.length) {
       for (const order of remaining) {
+        // Ega talabi 2026-12-04: kuryer pochtasida topilmagan (belgilanmay
+        // qolgan) buyurtma KURYERDA «Kutilmoqda» qoladi — qaytarish so'rovi
+        // belgisi bilan. Admin «Qaytarish»da tasdiqlasa kuryerdan omborga
+        // olinadi; rad etsa yoki hali ko'rmagan bo'lsa kuryer uni sotadi /
+        // bekor qiladi (sotuv va bekor so'rovni yopadi). HQ → filial
+        // o'tkazmasi (kuryersiz) — avvalgidek yo'lda + belgi.
+        const keepWithCourier =
+          !isBranchTransferPost &&
+          String(order.holder_type ?? '')
+            .trim()
+            .toUpperCase() === 'COURIER';
         try {
           await this.updateOrder(
             order.id,
             {
-              status: Order_status.ON_THE_ROAD,
+              status: keepWithCourier
+                ? Order_status.WAITING
+                : Order_status.ON_THE_ROAD,
               return_requested: true,
               ...(targetBranchId ? { branch_id: targetBranchId } : {}),
               // Belgisiz, lekin eski initiate-return sababi qolgan — u
@@ -5622,7 +5660,16 @@ export class LogisticsServiceService implements OnModuleInit {
                 ? { return_reason: null }
                 : {}),
             },
-            { post_receive_guard: receiveGuard(order) },
+            keepWithCourier
+              ? {
+                  ...receiveActor,
+                  post_receive_guard: receiveGuard(order),
+                  courier_return_hold: {
+                    post_id: String(post.id),
+                    source: 'post_receive',
+                  },
+                }
+              : { post_receive_guard: receiveGuard(order) },
           );
         } catch (err) {
           // Shu orada pochtadan chiqqan (HQ tasdiqlagan) — belgilanmaydi.
@@ -6004,6 +6051,25 @@ export class LogisticsServiceService implements OnModuleInit {
     );
     const toReceive: OrderRow[] = [];
     const waitingBefore = new Set<string>();
+    // 2026-12-04 — o'z pochtasidagi «topilmagan» (WAITING + belgi, kuryerda)
+    // buyurtmani faqat pochtaning o'z kuryeri skanerlab topilgan deydi
+    // (kuryer skani — `scan-assign` — va menejer qabuli bu yo'ldan emas).
+    const toWithdraw: OrderRow[] = [];
+    const requesterOwnsCourierPost =
+      !courierScan &&
+      access.requesterIsCourier &&
+      !access.isBranchTransferPost &&
+      String(post.courier_id ?? '').trim() ===
+        String(requester?.id ?? '').trim();
+    const canWithdrawCourierReturn = (order: OrderRow): boolean =>
+      requesterOwnsCourierPost &&
+      order.return_requested === true &&
+      // initiate-return (marketga qaytarish niyati, `return_reason`) — HQ
+      // qarori, kuryer skani uni o'chirmaydi.
+      !this.hasMarketReturnReason(order) &&
+      String(order.holder_type ?? '')
+        .trim()
+        .toUpperCase() === 'COURIER';
     for (const orderId of requestedIds) {
       const order = orderById.get(orderId);
       if (!order) {
@@ -6035,6 +6101,13 @@ export class LogisticsServiceService implements OnModuleInit {
       const status = String(order.status ?? '');
       if (POST_SCAN_RECEIVABLE_STATUSES.has(status)) {
         toReceive.push(order);
+      } else if (
+        status === String(Order_status.WAITING) &&
+        canWithdrawCourierReturn(order)
+      ) {
+        // 2026-12-04: kuryer «topilmagan» deb so'rov yuborgan buyurtmani
+        // topdi (u «Kutilmoqda» da, belgili) — skan so'rovni qaytarib oladi.
+        toWithdraw.push(order);
       } else if (status === String(Order_status.WAITING)) {
         waitingBefore.add(orderId);
       } else {
@@ -6112,6 +6185,44 @@ export class LogisticsServiceService implements OnModuleInit {
       }
     }
 
+    // 2026-12-04 — topilgan «topilmagan» buyurtma: faqat belgi olinadi (holat,
+    // kuryer, filial o'zgarmaydi). Shartli: qulf ostida hali o'sha so'rov
+    // (`return_request_review` — belgi, pochta, WAITING, kuryerda); shu orada
+    // admin ko'rib chiqqan yoki kuryer sotgan bo'lsa — 409, qabul qilinmadi.
+    const withdrawIds = new Set<string>();
+    for (const order of toWithdraw) {
+      const orderId = String(order.id);
+      withdrawIds.add(orderId);
+      try {
+        await this.updateOrder(
+          orderId,
+          { return_requested: false },
+          {
+            id: String(requester?.id ?? '').trim(),
+            roles: requester?.roles ?? [Roles.COURIER],
+            note: 'Courier found the order — return request withdrawn',
+            return_request_review: {
+              post_id: postId,
+              status: Order_status.WAITING,
+              source: 'courier',
+            },
+            courier_return_withdraw: { post_id: postId },
+          },
+        );
+      } catch (err) {
+        failures.push({
+          order_id: orderId,
+          error: this.isOrderGuardConflict(
+            err,
+            RETURN_REQUEST_REVIEW_CONFLICT_REASON,
+          )
+            ? "Qaytarish so'rovi shu orada ko'rib chiqilgan yoki buyurtma o'zgargan — sahifani yangilang"
+            : ((err as Error)?.message ?? String(err)),
+        });
+        failedIds.add(orderId);
+      }
+    }
+
     // Tanlanmagan yo'ldagilar — faqat LC-11 zaxira qoidasi uchun (yozuv yo'q).
     // Pochta holati qarori bulk LC-11 bilan BIR XIL: faqat ON_THE_ROAD pochtani
     // ochiq ushlaydi («mijoz kutilmoqda» skan bilan qabul qilinadi, lekin
@@ -6142,6 +6253,12 @@ export class LogisticsServiceService implements OnModuleInit {
       for (const orderId of requestedIds) {
         if (waitingBefore.has(orderId)) {
           alreadyReceived.push(orderId);
+          continue;
+        }
+        // Qaytarib olish yiqildi — buyurtma baribir WAITING (belgili), lekin
+        // «qabul qilindi» emas.
+        if (withdrawIds.has(orderId) && failedIds.has(orderId)) {
+          notReceived.push(orderId);
           continue;
         }
         const row = freshById.get(orderId);
@@ -7337,8 +7454,10 @@ export class LogisticsServiceService implements OnModuleInit {
 
   /**
    * Rad etish — buyurtma kuryerda qoladi: faqat belgi olinadi, holat va
-   * custody o'zgarmaydi. ON_THE_ROAD qoldiq kuryerning SENT pochtasida qoladi
-   * va kuryer uni baribir qabul qilishi kerak. Filial o'tkazmasi so'rovi —
+   * custody o'zgarmaydi. 2026-12-04 dan so'rovli buyurtma kuryerda «Kutilmoqda»
+   * (WAITING) turadi — raddan keyin kuryer uni odatdagidek sotadi. Eski
+   * ON_THE_ROAD qoldiq kuryerning SENT pochtasida qoladi va kuryer uni
+   * baribir qabul qilishi kerak. Filial o'tkazmasi so'rovi —
    * xuddi shunday: buyurtma o'tkazma pochtasida qoladi, filial qabul qiladi.
    */
   async rejectReturnRequests(
@@ -7599,12 +7718,14 @@ export class LogisticsServiceService implements OnModuleInit {
   /**
    * Kuryer «Bu buyurtma kelmagan — qaytarish so'rovi» (egasi qarori
    * 2026-11-03, BeePost kabi): yangi (SENT) pochtadagi hali qabul qilinmagan
-   * buyurtma jismonan kelmagan. Buyurtma yo'lda qoladi va `return_requested`
-   * belgisi qo'yiladi — qisman qabuldagi so'rov bilan bir xil: «Qaytarish»
-   * ro'yxatiga tushadi, tasdiqlansa kelgan omboriga (HQ yoki filial) qaytadi,
-   * rad etilsa kuryerda qoladi. Pochta shu yerda yopilmaydi — tasdiq yopadi
-   * (`releaseReturnSourcePosts`). Kuryer o'zi skan qilib olgan posilka (u
-   * qo'lida) va qabul qilingani — rad.
+   * buyurtma jismonan kelmagan. Ega talabi 2026-12-04: buyurtma KURYERDA
+   * «Kutilmoqda» (WAITING) qoladi va `return_requested` belgisi qo'yiladi —
+   * qisman qabuldagi so'rov bilan bir xil: «Qaytarish» ro'yxatiga tushadi,
+   * tasdiqlansa kelgan omboriga (HQ yoki filial) qaytadi, rad etilsa yoki
+   * ko'rilmaguncha kuryer uni sota / bekor qila oladi (sotuv/bekor so'rovni
+   * yopadi). Pochtada yo'ldagi buyurtma qolmasa pochta shu yerda qabul
+   * qilingan bo'ladi. Kuryer o'zi skan qilib olgan posilka (u qo'lida) va
+   * qabul qilingani — rad.
    *
    * Filial menejeri (egasi talabi 2026-11-04) — o'z filialiga jo'natilgan
    * o'tkazma pochtasida (courier_id '0'): `requestBranchTransferOrderReturn`.
@@ -7653,11 +7774,6 @@ export class LogisticsServiceService implements OnModuleInit {
     if (!post) {
       this.notFound('Pochta topilmadi yoki bu kuryerga biriktirilmagan');
     }
-    if (post.status !== Post_status.SENT) {
-      this.badRequest(
-        "Bu pochta allaqachon qabul qilingan — qaytarish so'rovini yuborib bo'lmaydi",
-      );
-    }
 
     const order = await this.findOrderById(orderId);
     if (String(order.post_id ?? '').trim() !== String(post.id)) {
@@ -7665,26 +7781,41 @@ export class LogisticsServiceService implements OnModuleInit {
         "Buyurtma bu pochtada emas (boshqa pochtaga o'tgan bo'lishi mumkin) — sahifani yangilang",
       );
     }
-    if (order.status !== Order_status.ON_THE_ROAD) {
-      this.badRequest(
-        "Bu buyurtma allaqachon qabul qilingan yoki yo'lda emas — qaytarish so'rovini yuborib bo'lmaydi",
-      );
-    }
 
     const remainingReceivable = () =>
       this.countReceivableInPost(String(post.id));
 
-    if (order.return_requested === true) {
+    // Takroriy bosish — idempotent. 2026-12-04 dan so'rovli buyurtma kuryerda
+    // «Kutilmoqda» (WAITING) turadi va oxirgi yo'ldagisi bo'lsa pochta shu
+    // so'rov bilan yopilgan bo'lishi mumkin — shuning uchun pochta holati
+    // tekshiruvidan OLDIN. Eski qatorlar — yo'lda (ON_THE_ROAD) + belgi.
+    if (
+      order.return_requested === true &&
+      (order.status === Order_status.ON_THE_ROAD ||
+        order.status === Order_status.WAITING)
+    ) {
       return successRes(
         {
           order_id: String(order.id),
           post_id: String(post.id),
           return_requested: true,
           already_requested: true,
+          status: order.status,
+          post_status: post.status,
           remaining_receivable: await remainingReceivable(),
         },
         200,
         "Qaytarish so'rovi allaqachon yuborilgan",
+      );
+    }
+    if (post.status !== Post_status.SENT) {
+      this.badRequest(
+        "Bu pochta allaqachon qabul qilingan — qaytarish so'rovini yuborib bo'lmaydi",
+      );
+    }
+    if (order.status !== Order_status.ON_THE_ROAD) {
+      this.badRequest(
+        "Bu buyurtma allaqachon qabul qilingan yoki yo'lda emas — qaytarish so'rovini yuborib bo'lmaydi",
       );
     }
     if (String(order.holder_type ?? '').toUpperCase() !== 'COURIER') {
@@ -7700,15 +7831,72 @@ export class LogisticsServiceService implements OnModuleInit {
       );
     }
 
+    // Ega talabi 2026-12-04: buyurtma kuryerda «Kutilmoqda» qoladi (WAITING +
+    // belgi) — pochta qabulidagi kabi kuryer filialiga (`branch_id`) yoziladi:
+    // kuryer keyin sotsa filial ulushi/kassasi to'g'ri filialdan olinadi.
+    // Egalik yuqorida tekshirilgan (pochta shu kuryerniki) — bu yerda faqat
+    // filial aniqlanadi. Kuryer filialini aniqlab bo'lmasa (403) — so'rov
+    // avvalgidek o'tadi, `branch_id` ga tegilmaydi (keyingi pochta qabuli
+    // yozadi).
+    let targetBranchId: string | undefined;
+    try {
+      const postOrders = await this.findOrders({
+        post_id: String(post.id),
+        light: true,
+        page: 1,
+        limit: 1000,
+      });
+      const access = await this.assertPostReceiveAccess(
+        requester,
+        post,
+        postOrders,
+      );
+      targetBranchId = this.resolvePostReceiveTargetBranch(post, access);
+    } catch (error) {
+      const statusCode = Number(
+        (
+          (error instanceof RpcException ? error.getError() : error) as {
+            statusCode?: number;
+          } | null
+        )?.statusCode,
+      );
+      if (statusCode !== 403) {
+        throw error;
+      }
+      this.logger.warn(
+        `requestCourierOrderReturn post=${String(post.id)} order=${String(order.id)}: kuryer filiali aniqlanmadi — branch_id yozilmaydi`,
+      );
+    }
+
     await this.updateOrder(
       String(order.id),
-      { return_requested: true },
+      {
+        status: Order_status.WAITING,
+        return_requested: true,
+        ...(targetBranchId ? { branch_id: targetBranchId } : {}),
+        // Belgisiz eski sabab (bekor/rollbackdan qolgan) — pochta qabulidagi
+        // kabi tozalanadi: «kelmagan» so'rovi sababsiz (marketga qaytarish
+        // niyati emas).
+        ...(this.hasMarketReturnReason(order) ? { return_reason: null } : {}),
+      },
       {
         id: requester.id,
         roles: requester.roles ?? [Roles.COURIER],
         note: 'Courier reported the order did not arrive — return requested',
         courier_return_request: { post_id: String(post.id) },
+        courier_return_hold: {
+          post_id: String(post.id),
+          source: 'not_arrived',
+        },
       },
+    );
+
+    // Pochtada yo'ldagi buyurtma qolmasa — pochta qabul qilingan (LC-11 bilan
+    // bir xil qoida; ilgari so'rovli buyurtma yo'lda turib pochtani tasdiqqacha
+    // ochiq ushlardi).
+    const postStatus = await this.closeCourierPostIfNothingOnTheRoad(
+      post,
+      requester,
     );
 
     await Promise.resolve(
@@ -7716,13 +7904,16 @@ export class LogisticsServiceService implements OnModuleInit {
         entity_type: 'Order',
         entity_id: String(order.id),
         action: 'logistics.return_request',
-        old_value: { return_requested: false },
-        new_value: { return_requested: true },
+        old_value: { return_requested: false, status: order.status },
+        new_value: { return_requested: true, status: Order_status.WAITING },
         ...this.auditActor(requester),
         metadata: {
           post_id: String(post.id),
           courier_id: String(post.courier_id ?? ''),
           source: 'courier_not_arrived',
+          kept_with_courier: true,
+          branch_id: targetBranchId ?? null,
+          post_status: postStatus,
         },
       }),
     ).catch(() => undefined);
@@ -7733,11 +7924,80 @@ export class LogisticsServiceService implements OnModuleInit {
         post_id: String(post.id),
         return_requested: true,
         already_requested: false,
+        status: Order_status.WAITING,
+        post_status: postStatus,
         remaining_receivable: await remainingReceivable(),
       },
       200,
-      "Qaytarish so'rovi yuborildi",
+      "Qaytarish so'rovi yuborildi — buyurtma sizda «Kutilmoqda» qoladi",
     );
+  }
+
+  /**
+   * 2026-12-04 — kuryer pochtasida yo'ldagi (ON_THE_ROAD) buyurtma qolmasa
+   * pochta RECEIVED bo'ladi (kuryer filialiga). Shartli yozuv (`status =
+   * SENT`): skan-qabul bilan poygada pochta qayta yozilmaydi, `order_quantity`
+   * / `post_total_price` ga tegilmaydi. Qayta o'qish yiqilsa — pochta SENT
+   * qoladi (xavfsiz tomon; keyingi qabul yopadi). Pochtaning yakuniy holati
+   * qaytadi.
+   */
+  private async closeCourierPostIfNothingOnTheRoad(
+    post: Post,
+    requester: RequesterContext,
+  ): Promise<Post_status> {
+    if (post.status !== Post_status.SENT) {
+      return post.status;
+    }
+    const stillOnTheRoad = await this.findOnTheRoadOrderIdsInPost(
+      String(post.id),
+    );
+    if (!stillOnTheRoad || stillOnTheRoad.size > 0) {
+      return post.status;
+    }
+    const candidate = Object.assign(new Post(), post, {
+      status: Post_status.RECEIVED,
+    });
+    await this.syncCourierPostBranch(candidate);
+    try {
+      const result = await this.postRepo.update(
+        { id: String(post.id), status: Post_status.SENT },
+        {
+          status: Post_status.RECEIVED,
+          ...(String(candidate.branch_id ?? '').trim()
+            ? { branch_id: candidate.branch_id }
+            : {}),
+        },
+      );
+      const closed = Number(result?.affected ?? 0) > 0;
+      const fresh = await this.postRepo.findOne({
+        where: { id: String(post.id) },
+      });
+      if (fresh) {
+        void this.syncPostToSearch(fresh);
+      }
+      if (closed) {
+        // Boshqa yopilishlar (receivePost / skan) kabi pochta holati jurnali.
+        await Promise.resolve(
+          this.activityLog.log({
+            entity_type: 'Post',
+            entity_id: String(post.id),
+            action: ActivityAction.STATUS_CHANGE,
+            new_value: { status: Post_status.RECEIVED },
+            ...this.auditActor(requester),
+            metadata: {
+              courier_id: post.courier_id,
+              source: 'courier_not_arrived',
+            },
+          }),
+        ).catch(() => undefined);
+      }
+      return fresh?.status ?? (closed ? Post_status.RECEIVED : post.status);
+    } catch (error) {
+      this.logger.warn(
+        `closeCourierPostIfNothingOnTheRoad post=${String(post.id)}: ${(error as Error)?.message ?? error}`,
+      );
+      return post.status;
+    }
   }
 
   /**
