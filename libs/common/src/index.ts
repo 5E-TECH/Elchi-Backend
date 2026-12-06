@@ -74,6 +74,7 @@ export * from './time/tashkent-time';
 export * from './time/business-day';
 export * from './time/business-day.module';
 export * from './logistics/district-coverage';
+export * from './logistics/district-print-region';
 export * from './integration/status-catalog';
 export * from './integration/partner-money';
 export * from './integration/partner-markets';
