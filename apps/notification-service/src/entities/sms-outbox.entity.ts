@@ -21,7 +21,11 @@ import type { SmsEncoding } from '../sms/sms-segments.util';
  * - failed     — terminal xato (urinishlar tugadi yoki DLR rad etdi).
  */
 export type SmsOutboxStatus =
-  'pending' | 'processing' | 'sent' | 'delivered' | 'failed';
+  | 'pending'
+  | 'processing'
+  | 'sent'
+  | 'delivered'
+  | 'failed';
 
 /**
  * Bitta SMS = bitta qator (3fRbyadQ #2, migratsiya 1716000000054).

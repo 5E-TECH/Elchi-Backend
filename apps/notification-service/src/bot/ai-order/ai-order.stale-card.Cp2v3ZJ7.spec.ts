@@ -111,7 +111,7 @@ function setup() {
       status: 'active',
       market_id: '37',
       region_id: null,
-    },
+    } as never,
     gateway,
     aiOrder: true,
   });
