@@ -220,6 +220,31 @@ export class PartnerStatusCatalogEntryDto {
   meaning_uz!: string;
 }
 
+/**
+ * «Bugun kelgan» / «Yo'lda» (dizayn `deliver`, `markets`) — hamkor
+ * marketlariga hamkor API'si orqali kelgan posilkalar (order-service).
+ */
+export class PartnerParcelCountsDto {
+  @ApiProperty({
+    example: 86,
+    description: 'Bugungi ish kunida kelgan (yaratilgan) posilkalar — Toshkent vaqti',
+  })
+  today!: number;
+
+  @ApiProperty({
+    example: 412,
+    description:
+      'Yo‘lda — Elchi qo‘lida, yakunlanmagan: `received`, `on the road`, `waiting`, `waiting_customer`',
+  })
+  in_transit!: number;
+
+  @ApiProperty({
+    example: 3,
+    description: 'Hamkor yubordi, Elchi hali qabul qilmagan: `created`, `new`',
+  })
+  awaiting_intake!: number;
+}
+
 /** `GET /admin/partners/:id` — sirlarsiz hamkor. */
 export class PartnerDetailDto {
   @ApiProperty({ example: '3' })
@@ -265,6 +290,13 @@ export class PartnerDetailDto {
 
   @ApiProperty({ type: String, format: 'date-time' })
   created_at!: string;
+
+  @ApiProperty({
+    type: PartnerParcelCountsDto,
+    nullable: true,
+    description: 'Posilka sanoqlari; order-service javob bermasa `null` (0 emas)',
+  })
+  parcels!: PartnerParcelCountsDto | null;
 }
 
 export class PartnerDetailResponseDto {

@@ -1193,11 +1193,14 @@ export class IntegrationServiceService {
     if (!partner) {
       this.notFound('Partner topilmadi');
     }
+    const counts = await this.partnerParcelCounts([String(partner.id)]);
     return successRes(
       {
         id: String(partner.id),
         name: partner.name,
         kind: partner.kind ?? DEFAULT_PARTNER_KIND,
+        /** «Bugun kelgan», «Yo'lda» (`partnerParcelCounts`); `null` — olinmadi. */
+        parcels: counts?.get(String(partner.id)) ?? null,
         is_active: partner.is_active,
         webhook_url: partner.webhook_url ?? null,
         has_webhook_secret: Boolean(partner.webhook_secret),
@@ -1389,9 +1392,14 @@ export class IntegrationServiceService {
       summary.set(key, entry);
     }
 
+    const parcelCounts = await this.partnerParcelCounts(
+      partners.map((p) => String(p.id)),
+    );
     return successRes(
       partners.map(({ sandbox_webhook_secret, ...p }) => ({
         ...p,
+        /** «Bugun kelgan», «Yo'lda» (`partnerParcelCounts`); `null` — olinmadi. */
+        parcels: parcelCounts?.get(String(p.id)) ?? null,
         /**
          * ⚠️ SHIFRLANGAN SEKRET JAVOBDAN OLIB TASHLANDI, faqat bayroq
          * qoladi. Sekretni qaytarish hech qanday foyda bermaydi va uni
@@ -1791,13 +1799,30 @@ export class IntegrationServiceService {
       where: { partner_id: partnerId, isDeleted: false },
       order: { createdAt: 'DESC', id: 'DESC' },
     });
-    const markets = await this.findPartnerMarketsByIds(
-      refs.map((ref) => String(ref.elchi_market_id)),
-    );
+    const marketIds = refs.map((ref) => String(ref.elchi_market_id));
+    const [markets, flow] = await Promise.all([
+      this.findPartnerMarketsByIds(marketIds),
+      this.partnerMarketFlowCounts(marketIds).catch(() => null),
+    ]);
     return successRes(
       refs.map((ref) => {
         const market = markets?.get(String(ref.elchi_market_id)) ?? null;
+        const counts = flow
+          ? (flow.get(String(ref.elchi_market_id)) ?? {
+              today: 0,
+              in_transit: 0,
+              awaiting_intake: 0,
+            })
+          : null;
         return {
+          /**
+           * Sotuvchilar jadvali «Bugun» ustuni (dizayn `market-detail`) va
+           * «yo'lda» — shu Elchi marketiga hamkor API'si orqali kelgan
+           * posilkalar; order-service javob bermasa `null`.
+           */
+          today: counts ? counts.today : null,
+          in_transit: counts ? counts.in_transit : null,
+          awaiting_intake: counts ? counts.awaiting_intake : null,
           ref_id: String(ref.id),
           external_seller_id: ref.external_seller_id,
           /** Hamkor tomonidagi nom (migratsiya 266); eski qatorlarda null. */
@@ -2284,6 +2309,93 @@ export class IntegrationServiceService {
    * Marketlar (id → qator) BITTA `identity.market.find_by_ids` bilan.
    * identity javob bermasa — `null` (chaqiruvchi qaror qiladi).
    */
+  /**
+   * HAMKOR / MARKETPLACE POSILKA SANOQLARI (dizayn `deliver`, `deliver-detail`,
+   * `markets`, `market-detail`): hamkor marketlari bo'yicha order-service
+   * `order.market.flow_counts` (faqat hamkor API'si orqali kelganlar —
+   * `source = external`):
+   *  - `today` — bugungi ish kunida kelgan (Toshkent, `startOfBusinessDay`);
+   *  - `in_transit` — «yo'lda»: Elchi qo'lida, yakunlanmagan (`received`,
+   *    `on the road`, `waiting`, `waiting_customer`);
+   *  - `awaiting_intake` — hamkor yubordi, Elchi hali qabul qilmagan
+   *    (`created`, `new`).
+   * FAIL-SOFT: order-service javob bermasa — `null` (0 EMAS).
+   */
+  private async partnerMarketFlowCounts(
+    marketIds: string[],
+  ): Promise<Map<
+    string,
+    { today: number; in_transit: number; awaiting_intake: number }
+  > | null> {
+    const ids = [...new Set(marketIds.filter(Boolean))];
+    const out = new Map<
+      string,
+      { today: number; in_transit: number; awaiting_intake: number }
+    >();
+    if (!ids.length) return out;
+    for (let i = 0; i < ids.length; i += 2000) {
+      const res = await this.rmqRequest<{
+        data?: { items?: Array<Record<string, unknown>> };
+      }>(
+        this.orderClient,
+        { cmd: 'order.market.flow_counts' },
+        { market_ids: ids.slice(i, i + 2000) },
+        3000,
+      );
+      if (!Array.isArray(res?.data?.items)) return null;
+      for (const row of res.data.items) {
+        const id = idText(row.market_id);
+        if (!id) continue;
+        out.set(id, {
+          today: Number(row.today ?? 0) || 0,
+          in_transit: Number(row.in_transit ?? 0) || 0,
+          awaiting_intake: Number(row.awaiting_intake ?? 0) || 0,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Hamkorlar bo'yicha yig'indi (`partnerMarketFlowCounts`); fail-soft — `null`. */
+  private async partnerParcelCounts(partnerIds: string[]): Promise<Map<
+    string,
+    { today: number; in_transit: number; awaiting_intake: number }
+  > | null> {
+    try {
+      const refs = partnerIds.length
+        ? await this.partnerMarketRefRepo.find({
+            where: { partner_id: In(partnerIds), isDeleted: false },
+            select: { id: true, partner_id: true, elchi_market_id: true },
+          })
+        : [];
+      const byMarket = await this.partnerMarketFlowCounts(
+        refs.map((ref) => String(ref.elchi_market_id)),
+      );
+      if (!byMarket) return null;
+      const out = new Map<
+        string,
+        { today: number; in_transit: number; awaiting_intake: number }
+      >();
+      for (const partnerId of partnerIds) {
+        out.set(partnerId, { today: 0, in_transit: 0, awaiting_intake: 0 });
+      }
+      for (const ref of refs) {
+        const total = out.get(String(ref.partner_id));
+        const market = byMarket.get(String(ref.elchi_market_id));
+        if (!total || !market) continue;
+        total.today += market.today;
+        total.in_transit += market.in_transit;
+        total.awaiting_intake += market.awaiting_intake;
+      }
+      return out;
+    } catch (error) {
+      this.logger.warn(
+        `partner parcel counts unavailable: ${(error as Error)?.message ?? error}`,
+      );
+      return null;
+    }
+  }
+
   private async findPartnerMarketsByIds(
     ids: string[],
   ): Promise<Map<string, Record<string, any>> | null> {
