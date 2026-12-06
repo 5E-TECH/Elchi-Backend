@@ -493,3 +493,54 @@ describe("⭐ SKAN TOKENI — to'qnashuv darvozani zaharlaydi", () => {
     expect(String(dto.qr_code_token ?? '').length).toBeGreaterThan(0);
   });
 });
+
+describe('⭐ CRM ulagichi — `normalized` rejim (amoCRM / Bitrix24, 2026-12-06)', () => {
+  /**
+   * Ulagich bitimni O'ZI xaritalab sukut kalitlarida yuboradi. Ulanishda
+   * eski (umumiy CRM / sayt) `field_mapping` qolgan bo'lsa ham u QO'LLANMAYDI
+   * — aks holda `phone_field: 'data.tel'` kabi yo'l bo'sh o'qilib, bitim
+   * «telefon yo'q» deb tashlanardi.
+   */
+  const withMapping = (svcObj: any) => {
+    svcObj.lookup.getIntegrationById.mockResolvedValue({
+      id: '5',
+      slug: 'mebel-amo',
+      market_id: '500',
+      is_active: true,
+      field_mapping: { phone_field: 'data.tel', customer_name_field: 'x.y' },
+    });
+  };
+  const CRM_ORDER = {
+    id: '20431',
+    full_name: 'Dilnoza Karimova',
+    phone: '+998901234567',
+    address: 'Chilonzor 7-kvartal',
+    district: '12',
+    total_price: 250000,
+    items: [{ name: 'Divan', quantity: 1 }],
+  };
+
+  it('`normalized: true` — `field_mapping` e`tiborsiz, sukut kalitlari o`qiladi', async () => {
+    const { res, created } = await runFull(
+      CRM_ORDER,
+      { strict: true, normalized: true } as any,
+      withMapping,
+    );
+    expect(res.data.skipped).toEqual([]);
+    expect(created[0]).toMatchObject({
+      external_id: '20431',
+      operator: 'external_mebel-amo',
+      total_price: 250000,
+      district_id: '12',
+      items: [{ product_id: null, product_name: 'Divan', quantity: 1 }],
+    });
+  });
+
+  it('`normalized` siz — avvalgidek ulanish xaritasi qo`llanadi', async () => {
+    const { res, created } = await runFull(CRM_ORDER, { strict: true }, withMapping);
+    expect(created).toHaveLength(0);
+    expect(res.data.skipped).toEqual([
+      { external_id: '20431', reason: 'phone_missing' },
+    ]);
+  });
+});
