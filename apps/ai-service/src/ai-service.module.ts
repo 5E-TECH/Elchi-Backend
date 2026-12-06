@@ -39,6 +39,7 @@ import { AiConfigModule } from './ai-config/ai-config.module';
 import { AiRuntimeProvider } from './ai-config/ai-runtime.provider';
 import { AiWalletController } from './wallet/ai-wallet.controller';
 import { AiWalletReconciler } from './wallet/ai-wallet.reconciler';
+import { AiWalletSettler } from './wallet/ai-wallet.settler';
 import { AiWalletService } from './wallet/ai-wallet.service';
 
 /**
@@ -119,6 +120,9 @@ import { AiWalletService } from './wallet/ai-wallet.service';
     // tiklovchisi.
     AiWalletService,
     AiWalletReconciler,
+    // «Kassadan yechish»: tugagan kunlar haqi market kassasiga (00:00 dan
+    // keyin 5 daqiqa ichida) va oldindan to'lov qoldig'i o'tkazmasi.
+    AiWalletSettler,
   ],
 })
 export class AiServiceModule {}

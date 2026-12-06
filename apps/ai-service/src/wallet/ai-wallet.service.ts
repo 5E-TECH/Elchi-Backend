@@ -1,5 +1,13 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom, timeout } from 'rxjs';
 import { DataSource, EntityManager } from 'typeorm';
 import {
   AI_LOW_BALANCE_ORDERS_DEFAULT,
@@ -62,6 +70,8 @@ const KEY_RE = /^ai:\d{1,19}:[0-9a-f-]{36}:\d{1,4}$/;
 const TOPUP_KEY_RE = /^[A-Za-z0-9:_-]{8,120}$/;
 const ID_RE = /^\d{1,19}$/;
 const HISTORY_LIMIT_DEFAULT = 50;
+/** Kassa qoldig'ini o'qish (finance) — darvoza yo'lida, qisqa. */
+const CASHBOX_READ_TIMEOUT_MS = 3_000;
 const HISTORY_LIMIT_MAX = 200;
 
 /** Band qilishda xuddi shu kalit bilan parallel so'rov — tranzaksiya bekor. */
@@ -226,6 +236,8 @@ export class AiWalletService {
   constructor(
     private readonly ds: DataSource,
     config: ConfigService,
+    // Kassa rejimi qarz chegarasi uchun market kassasi qoldig'i (faqat o'qish).
+    @Optional() @Inject('FINANCE') private readonly finance?: ClientProxy,
   ) {
     this.globalPriceUzs = globalAiOrderPriceUzs(config);
     const nonNeg = (key: string, fallback: number): number => {
@@ -299,10 +311,67 @@ export class AiWalletService {
     return this.parseBase + this.parsePerOrder * Math.max(0, ordersToday);
   }
 
+  /** Saqlangan rejim va legacy sanasidan amaldagi rejim. */
+  private effectiveOf(row: StateRow, now: Date): AiWalletMode {
+    const mode: AiWalletMode = isMode(row.mode) ? row.mode : 'off';
+    return this.effectiveMode(mode, iso(row.legacy_cutoff_at), now);
+  }
+
+  /**
+   * Kassa rejimi: market kassasi qoldig'i (finance, 3 s) va hali kassaga
+   * o'tmagan yechimlar. Qoldiqni o'qib bo'lmasa `balance: null` — qarz
+   * chegarasi tekshirilmaydi (FAIL-OPEN: pul baribir yoziladi, faqat kredit
+   * chegarasi bir lahza ishlamaydi; WARN).
+   */
+  private async cashboxInfo(
+    marketId: string,
+  ): Promise<{ balance: number | null; unsettled: number }> {
+    const unsettledRow = rowsOf<{ total: string | number | null }>(
+      await this.ds.query(
+        `SELECT COALESCE(SUM(amount_uzs), 0) AS total
+           FROM ai_schema.ai_wallet_tx
+          WHERE market_id = $1::bigint AND kind = 'charge'
+            AND billing_mode = 'cashbox'
+            AND status IN ('reserved', 'captured') AND settled_at IS NULL`,
+        [marketId],
+      ),
+    )[0];
+    const unsettled = num(unsettledRow?.total);
+    if (!this.finance) return { balance: null, unsettled };
+    try {
+      const response: unknown = await firstValueFrom(
+        this.finance
+          .send(
+            { cmd: 'finance.cashbox.market_balances' },
+            { market_ids: [marketId] },
+          )
+          .pipe(timeout(CASHBOX_READ_TIMEOUT_MS)),
+      );
+      const items = (response as { data?: { items?: unknown } } | null)?.data
+        ?.items;
+      const item = (Array.isArray(items) ? items : []).find(
+        (row: { market_id?: unknown }) => String(row?.market_id) === marketId,
+      ) as { balance?: unknown } | undefined;
+      return {
+        balance: item === undefined ? null : num(item.balance),
+        unsettled,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `ai_wallet: market ${marketId} kassa qoldig'i o'qilmadi — qarz chegarasi tekshirilmadi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { balance: null, unsettled };
+    }
+  }
+
   buildState(
     row: StateRow,
     priceOverride: unknown,
     now: Date = new Date(),
+    cashbox: { balance: number | null; unsettled: number } = {
+      balance: null,
+      unsettled: 0,
+    },
   ): AiWalletState {
     const mode: AiWalletMode = isMode(row.mode) ? row.mode : 'off';
     const cutoff = iso(row.legacy_cutoff_at);
@@ -321,10 +390,18 @@ export class AiWalletService {
       row.debt_limit_uzs === null || row.debt_limit_uzs === undefined
         ? this.debtLimitDefault
         : num(row.debt_limit_uzs);
+    const isCashbox = effective === 'cashbox';
     let deny: AiWalletDenyReason | null = null;
     if (effective === 'off') deny = 'market_disabled';
     else if (effective === 'prepaid' && price > 0 && balance < price) {
       deny = 'no_balance';
+    } else if (
+      isCashbox &&
+      cashbox.balance !== null &&
+      cashbox.balance - cashbox.unsettled < -debtLimit
+    ) {
+      // Market qarzi (kassa minus + hali yechilmagan AI) chegaradan oshgan.
+      deny = 'debt_limit';
     } else if (parses >= limit) deny = 'daily_limit';
     return {
       market_id: String(row.market_id),
@@ -339,6 +416,8 @@ export class AiWalletService {
       parses_today: parses,
       parse_limit_today: limit,
       debt_limit_uzs: debtLimit,
+      cashbox_balance_uzs: isCashbox ? cashbox.balance : null,
+      unsettled_uzs: isCashbox ? cashbox.unsettled : 0,
       legacy_cutoff_at: mode === 'legacy' ? cutoff : null,
       can_parse: deny === null,
       deny_reason: deny,
@@ -353,7 +432,11 @@ export class AiWalletService {
   ): Promise<AiWalletState> {
     const marketId = assertMarketId(marketIdRaw);
     const row = await this.loadStateRow(marketId, tashkentDay(now));
-    return this.buildState(row, priceOverride, now);
+    const cashbox =
+      this.effectiveOf(row, now) === 'cashbox'
+        ? await this.cashboxInfo(marketId)
+        : undefined;
+    return this.buildState(row, priceOverride, now, cashbox);
   }
 
   /**
@@ -367,7 +450,11 @@ export class AiWalletService {
     const marketId = assertMarketId(req?.market_id);
     const day = tashkentDay(now);
     const row = await this.loadStateRow(marketId, day);
-    const state = this.buildState(row, req?.price_override, now);
+    const cashbox =
+      this.effectiveOf(row, now) === 'cashbox'
+        ? await this.cashboxInfo(marketId)
+        : undefined;
+    const state = this.buildState(row, req?.price_override, now, cashbox);
     if (state.deny_reason) {
       return {
         ok: false,

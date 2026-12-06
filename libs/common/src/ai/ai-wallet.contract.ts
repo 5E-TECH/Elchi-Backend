@@ -85,6 +85,14 @@ export const AI_WALLET_CMD = {
   settingsUpdate: 'ai.wallet.settings.update',
 } as const;
 
+/** finance-service buyruqlari (faqat ai-service chaqiradi). */
+export const AI_FEE_FINANCE_CMD = {
+  /** «Kassadan» rejimi: kunlik AI haqi — market kassasidan chiqim. */
+  settle: 'finance.ai_fee.settle',
+  /** Oldindan to'lov → kassa: qolgan AI balansi market kassasiga kirim. */
+  transfer: 'finance.ai_fee.transfer',
+} as const;
+
 /** Tez navbatga (`ai_fast_queue`) qo'shiladigan hamyon buyruqlari. */
 export const AI_WALLET_FAST_PATTERNS = [
   AI_WALLET_CMD.gate,
@@ -119,6 +127,13 @@ export interface AiWalletState {
   parse_limit_today: number;
   /** Kassa rejimi: market qarzi chegarasi (so'm). */
   debt_limit_uzs: number;
+  /**
+   * Kassa rejimi: market kassasi qoldig'i (musbat — HQ marketga qarzdor,
+   * manfiy — market qarzdor); o'qib bo'lmasa yoki boshqa rejim — null.
+   */
+  cashbox_balance_uzs: number | null;
+  /** Kassa rejimi: hali kassaga o'tmagan (bugungi va band) AI yechimlari. */
+  unsettled_uzs: number;
   /** Legacy: bepul davr tugash sanasi (ISO) yoki null (sana belgilanmagan). */
   legacy_cutoff_at: string | null;
   /** Hozir tahlil mumkinmi va bo'lmasa nega. */

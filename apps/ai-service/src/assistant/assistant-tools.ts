@@ -303,6 +303,9 @@ const SOURCE_TYPES = [
   'payment_reversal',
   // B824gOu5 — pickup tashrifi haqi (market kassasi chiqimi).
   'pickup_fee',
+  // AI hamyon — kunlik AI haqi (chiqim) va AI balansi qoldig'i (kirim).
+  'ai_fee',
+  'ai_balance_transfer',
 ] as const;
 
 /** Qo'lda kiritilgan xarajat — kategoriyasi bor yagona manba turi. */

@@ -1,11 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { DataSource } from 'typeorm';
 import { AiWallet1716000000271 } from '../../../../migrations/1716000000271-AiWallet';
 import { AiWalletService } from './ai-wallet.service';
 import { AiWalletReconciler } from './ai-wallet.reconciler';
+import { AiWalletSettler } from './ai-wallet.settler';
 
 /**
  * HAQIQIY POSTGRES testi — FAQAT `AI_WALLET_PG_TEST_URI` berilganda
@@ -502,5 +503,192 @@ describePg('AiWalletService — real Postgres (mig 271)', () => {
         [market],
       ),
     ).rejects.toThrow(/CHK_AI_WALLET_BALANCE/);
+  });
+
+  // ─── Kassa rejimi: kunlik yechim (settler) va qarz chegarasi ───
+
+  /** Kassa rejimida bitta tasdiqlangan yechim; `daysAgo` — created_at siljishi. */
+  const cashboxCharge = async (
+    market: string,
+    price: number,
+    daysAgo: number,
+    idx: number,
+  ): Promise<string> => {
+    const k = key(market, idx);
+    await wallet.reserve({ key: k, market_id: market, price_override: price });
+    await wallet.finalize({
+      key: k,
+      outcome: 'capture',
+      order_id: String(7000 + idx),
+    });
+    if (daysAgo > 0) {
+      await ds.query(
+        `UPDATE ai_schema.ai_wallet_tx
+            SET created_at = now() - ($2::int * interval '1 day')
+          WHERE idempotency_key = $1`,
+        [k, daysAgo],
+      );
+    }
+    return k;
+  };
+
+  const fakeFinance = (fail = false) => {
+    const calls: Array<{ cmd: string; payload: Record<string, unknown> }> = [];
+    const client = {
+      send: jest.fn(
+        (pattern: { cmd: string }, payload: Record<string, unknown>) => {
+          calls.push({ cmd: pattern.cmd, payload });
+          return fail
+            ? throwError(() => new Error('finance down'))
+            : of({ statusCode: 200, data: { idempotent: false } });
+        },
+      ),
+    };
+    return { client, calls };
+  };
+
+  const settledOf = async (k: string) =>
+    (
+      await ds.query<
+        Array<{ settled_at: Date | null; settlement_key: string | null }>
+      >(
+        `SELECT settled_at, settlement_key FROM ai_schema.ai_wallet_tx WHERE idempotency_key = $1`,
+        [k],
+      )
+    )[0];
+
+  it('settler: faqat tugagan kunlar, (market, kun) bo‘yicha bitta chiqim; 0 so‘m — finance’siz', async () => {
+    const a = nextMarket();
+    const b = nextMarket();
+    await wallet.setMode({ market_id: a, mode: 'cashbox', actor_id: '1' });
+    await wallet.setMode({ market_id: b, mode: 'cashbox', actor_id: '1' });
+    const a1 = await cashboxCharge(a, 300, 2, 1);
+    const a2 = await cashboxCharge(a, 300, 2, 2);
+    const a3 = await cashboxCharge(a, 300, 2, 3);
+    const today = await cashboxCharge(a, 300, 0, 4);
+    const b1 = await cashboxCharge(b, 0, 2, 1);
+
+    const fin = fakeFinance();
+    const settler = new AiWalletSettler(ds, fin.client as never);
+    await settler.run();
+
+    const settleCalls = fin.calls.filter(
+      (c) => c.cmd === 'finance.ai_fee.settle' && c.payload.market_id === a,
+    );
+    expect(settleCalls).toHaveLength(1);
+    const maxId = (
+      await ds.query<Array<{ id: string }>>(
+        `SELECT MAX(id)::text AS id FROM ai_schema.ai_wallet_tx WHERE idempotency_key = ANY($1)`,
+        [[a1, a2, a3]],
+      )
+    )[0].id;
+    expect(settleCalls[0].payload).toMatchObject({
+      amount_uzs: 900,
+      orders: 3,
+      batch_id: maxId,
+      day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
+    expect(fin.calls.some((c) => c.payload.market_id === b)).toBe(false);
+    for (const k of [a1, a2, a3, b1])
+      expect((await settledOf(k)).settled_at).not.toBeNull();
+    expect(await settledOf(today)).toMatchObject({
+      settled_at: null,
+      settlement_key: null,
+    });
+
+    // Qayta ishga tushirish — hech narsa yuborilmaydi.
+    fin.calls.length = 0;
+    await settler.run();
+    expect(fin.calls.filter((c) => c.payload.market_id === a)).toHaveLength(0);
+
+    // Kech tasdiqlangan (o'sha kun) yechim — yangi partiya, boshqa batch_id.
+    const late = await cashboxCharge(a, 300, 2, 5);
+    await settler.run();
+    const lateCalls = fin.calls.filter(
+      (c) => c.cmd === 'finance.ai_fee.settle' && c.payload.market_id === a,
+    );
+    expect(lateCalls).toHaveLength(1);
+    expect(lateCalls[0].payload).toMatchObject({ amount_uzs: 300, orders: 1 });
+    expect(lateCalls[0].payload.batch_id).not.toBe(maxId);
+    expect((await settledOf(late)).settled_at).not.toBeNull();
+  });
+
+  it('settler: finance yiqilsa — yopilmaydi, keyingi urinishda AYNI batch_id bilan', async () => {
+    const market = nextMarket();
+    await wallet.setMode({ market_id: market, mode: 'cashbox', actor_id: '1' });
+    const k = await cashboxCharge(market, 450, 3, 1);
+    const down = fakeFinance(true);
+    await new AiWalletSettler(ds, down.client as never).run();
+    const first = down.calls.find((c) => c.payload.market_id === market);
+    expect(first).toBeDefined();
+    expect((await settledOf(k)).settled_at).toBeNull();
+    expect((await settledOf(k)).settlement_key).not.toBeNull();
+
+    const up = fakeFinance();
+    await new AiWalletSettler(ds, up.client as never).run();
+    const second = up.calls.find((c) => c.payload.market_id === market);
+    expect(second?.payload.batch_id).toBe(first?.payload.batch_id);
+    expect((await settledOf(k)).settled_at).not.toBeNull();
+  });
+
+  it('settler: prepaid → kassa qoldig‘i market kassasiga o‘tkaziladi (pending → done)', async () => {
+    const market = nextMarket();
+    await prepaid(market, 2100);
+    await wallet.setMode({ market_id: market, mode: 'cashbox', actor_id: '9' });
+    const fin = fakeFinance();
+    await new AiWalletSettler(ds, fin.client as never).run();
+    const call = fin.calls.find(
+      (c) =>
+        c.cmd === 'finance.ai_fee.transfer' && c.payload.market_id === market,
+    );
+    expect(call?.payload).toMatchObject({ amount_uzs: 2100, created_by: '9' });
+    const { items } = await wallet.history({ market_id: market });
+    expect(items.find((t) => t.kind === 'transfer_out')).toMatchObject({
+      status: 'done',
+    });
+  });
+
+  it('kassa qarzi: kassa − yechilmagan < −chegara bo‘lsa tahlil rad (debt_limit); finance yiqilsa — tekshirilmaydi', async () => {
+    const market = nextMarket();
+    await wallet.setMode({ market_id: market, mode: 'cashbox', actor_id: '1' });
+    await cashboxCharge(market, 300, 0, 1);
+    const financeWith = (balance: number) =>
+      ({
+        send: jest.fn(() =>
+          of({
+            statusCode: 200,
+            data: { items: [{ market_id: market, balance }] },
+          }),
+        ),
+      }) as never;
+
+    const tight = new AiWalletService(ds, config, financeWith(-499_800));
+    const denied = await tight.gate({
+      market_id: market,
+      price_override: null,
+    });
+    expect(denied.ok ? null : denied.reason).toBe('debt_limit');
+    expect(denied.state).toMatchObject({
+      cashbox_balance_uzs: -499_800,
+      unsettled_uzs: 300,
+      debt_limit_uzs: 500_000,
+    });
+
+    const fine = new AiWalletService(ds, config, financeWith(-100_000));
+    expect(
+      (await fine.gate({ market_id: market, price_override: null })).ok,
+    ).toBe(true);
+
+    await wallet.setLimits({ market_id: market, debt_limit_uzs: 50_000 });
+    expect(
+      (await fine.gate({ market_id: market, price_override: null })).ok,
+    ).toBe(false);
+
+    const down = new AiWalletService(ds, config, {
+      send: jest.fn(() => throwError(() => new Error('down'))),
+    } as never);
+    const open = await down.gate({ market_id: market, price_override: null });
+    expect(open.ok).toBe(true);
+    expect(open.state.cashbox_balance_uzs).toBeNull();
   });
 });
