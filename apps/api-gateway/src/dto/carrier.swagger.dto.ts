@@ -329,16 +329,25 @@ export class CarrierParcelsQueryDto {
 }
 
 export class CarrierParcelsSummaryDto {
-  @ApiProperty({ example: 163, description: 'Faol: yo‘lda / kuryerda / mijozni kutmoqda' })
+  @ApiProperty({
+    example: 163,
+    description: 'Faol: yo‘lda / kuryerda / mijozni kutmoqda',
+  })
   active!: number;
 
-  @ApiProperty({ example: 4, description: 'Bekor qilingan, hali kuryer qo‘lida (qaytarilmagan)' })
+  @ApiProperty({
+    example: 4,
+    description: 'Bekor qilingan, hali kuryer qo‘lida (qaytarilmagan)',
+  })
   cancelled_held!: number;
 
   @ApiProperty({ example: 167, description: '`active + cancelled_held`' })
   total!: number;
 
-  @ApiProperty({ example: 41200000, description: 'Faol posilkalar summasi (so‘m, `total_price`)' })
+  @ApiProperty({
+    example: 41200000,
+    description: 'Faol posilkalar summasi (so‘m, `total_price`)',
+  })
   active_amount!: number;
 }
 
@@ -348,7 +357,10 @@ export class CarrierParcelItemDto {
   order_number!: string | null;
   @ApiProperty({ example: 'waiting' }) status!: string;
   @ApiProperty({ example: 250000 }) total_price!: number;
-  @ApiProperty({ example: 250000, description: 'Mijozdan naqd: total_price − paid_online_amount' })
+  @ApiProperty({
+    example: 250000,
+    description: 'Mijozdan naqd: total_price − paid_online_amount',
+  })
   cod_amount!: number;
   @ApiProperty({ example: 'address', nullable: true, type: String })
   where_deliver!: string | null;
@@ -370,19 +382,25 @@ export class CarrierParcelItemDto {
     description: 'Kuryer qo‘liga o‘tgan payt',
   })
   last_handover_at!: string | null;
-  @ApiProperty({ example: '2026-12-04T10:00:00.000Z', nullable: true, type: String })
+  @ApiProperty({
+    example: '2026-12-04T10:00:00.000Z',
+    nullable: true,
+    type: String,
+  })
   created_at!: string | null;
 }
 
 export class CarrierParcelsPageDto {
   @ApiProperty({ type: [CarrierParcelItemDto] }) items!: CarrierParcelItemDto[];
-  @ApiProperty({ example: 167, description: 'Filtr bo‘yicha jami' }) total!: number;
+  @ApiProperty({ example: 167, description: 'Filtr bo‘yicha jami' })
+  total!: number;
   @ApiProperty({ example: 1 }) page!: number;
   @ApiProperty({ example: 50 }) limit!: number;
   @ApiProperty({
     type: CarrierParcelsSummaryDto,
     nullable: true,
-    description: 'Filtrsiz sanoq (tab nishoni va «Ulardagi N posilka»); olinmasa `null`',
+    description:
+      'Filtrsiz sanoq (tab nishoni va «Ulardagi N posilka»); olinmasa `null`',
   })
   summary!: CarrierParcelsSummaryDto | null;
 }

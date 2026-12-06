@@ -227,7 +227,8 @@ export class PartnerStatusCatalogEntryDto {
 export class PartnerParcelCountsDto {
   @ApiProperty({
     example: 86,
-    description: 'Bugungi ish kunida kelgan (yaratilgan) posilkalar — Toshkent vaqti',
+    description:
+      'Bugungi ish kunida kelgan (yaratilgan) posilkalar — Toshkent vaqti',
   })
   today!: number;
 
@@ -294,7 +295,8 @@ export class PartnerDetailDto {
   @ApiProperty({
     type: PartnerParcelCountsDto,
     nullable: true,
-    description: 'Posilka sanoqlari; order-service javob bermasa `null` (0 emas)',
+    description:
+      'Posilka sanoqlari; order-service javob bermasa `null` (0 emas)',
   })
   parcels!: PartnerParcelCountsDto | null;
 }

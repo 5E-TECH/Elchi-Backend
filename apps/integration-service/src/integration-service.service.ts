@@ -2357,7 +2357,9 @@ export class IntegrationServiceService {
   }
 
   /** Hamkorlar bo'yicha yig'indi (`partnerMarketFlowCounts`); fail-soft — `null`. */
-  private async partnerParcelCounts(partnerIds: string[]): Promise<Map<
+  private async partnerParcelCounts(
+    partnerIds: string[],
+  ): Promise<Map<
     string,
     { today: number; in_transit: number; awaiting_intake: number }
   > | null> {
@@ -7473,12 +7475,12 @@ export class IntegrationServiceService {
       key: 'api_key' | 'api_secret' | 'password',
       encrypted: string | null,
     ) => {
-      const creds = row.credentials as Record<string, unknown> | null;
+      const creds = row.credentials;
       if (!creds || typeof creds !== 'object' || !(key in creds)) return;
       const next = { ...creds };
       if (encrypted) next[key] = encrypted;
       else delete next[key];
-      row.credentials = next as typeof row.credentials;
+      row.credentials = next;
     };
     if (typeof dto.api_key !== 'undefined') {
       row.api_key = this.encryptCredential(dto.api_key ?? null);
@@ -9751,9 +9753,8 @@ export class IntegrationServiceService {
         order_number: toText(row.order_number) || null,
         external_id: toText(row.external_id).trim(),
         status: toText(row.status),
-        action: (row.action === 'sold' ? 'sold' : 'canceled') as
-          | 'sold'
-          | 'canceled',
+        action:
+          row.action === 'sold' ? ('sold' as const) : ('canceled' as const),
         updated_at: toText(row.updated_at) || null,
       }))
       .filter((row) => row.order_id && row.external_id);
@@ -9800,7 +9801,9 @@ export class IntegrationServiceService {
       Math.max(
         1,
         Math.trunc(
-          Number(input.limit ?? IntegrationServiceService.NEVER_SENT_ENQUEUE_MAX),
+          Number(
+            input.limit ?? IntegrationServiceService.NEVER_SENT_ENQUEUE_MAX,
+          ),
         ) || IntegrationServiceService.NEVER_SENT_ENQUEUE_MAX,
       ),
     );
@@ -9950,7 +9953,7 @@ export class IntegrationServiceService {
     );
     const today =
       input.today === true ||
-      String(input.today ?? '').trim().toLowerCase() === 'true';
+      toText(input.today).trim().toLowerCase() === 'true';
     const res = await this.rmqRequest<{
       data?: { total?: unknown; items?: unknown };
     }>(
@@ -14575,7 +14578,9 @@ export class IntegrationServiceService {
           ? (dto.credentials as Record<string, unknown>)
           : {};
       apiKey =
-        toText(dto.api_key).trim() || toText(credentials.api_key).trim() || null;
+        toText(dto.api_key).trim() ||
+        toText(credentials.api_key).trim() ||
+        null;
       baseUrl = toText(
         dto.base_url ??
           dto.api_url ??
@@ -14586,7 +14591,7 @@ export class IntegrationServiceService {
     const template = dispatchTemplateOf(cfg);
     if (template === 'custom') {
       this.badRequest(
-        "Sinov posilkasi faqat tayyor shablonlarda (LDG, «Elchi standarti») yuboriladi",
+        'Sinov posilkasi faqat tayyor shablonlarda (LDG, «Elchi standarti») yuboriladi',
       );
     }
     const sandboxUrl = toText(cfg.sandbox_api_url).trim();
@@ -14597,7 +14602,7 @@ export class IntegrationServiceService {
     }
     if (isSameOrigin(sandboxUrl, baseUrl)) {
       this.badRequest(
-        "Sinov serveri manzili asosiy API manzili bilan bir xil — sinov posilkasi haqiqiy kompaniyaga ketardi. Sinov serveri manzilini tekshiring.",
+        'Sinov serveri manzili asosiy API manzili bilan bir xil — sinov posilkasi haqiqiy kompaniyaga ketardi. Sinov serveri manzilini tekshiring.',
       );
     }
     if (!apiKey) {
@@ -14618,13 +14623,9 @@ export class IntegrationServiceService {
     const parcel = buildTestParcel(cfg);
     let request: ReturnType<typeof buildCreateRequest>;
     try {
-      request = buildCreateRequest(
-        template,
-        cfg,
-        parcel,
-        parcel.order_id,
-        { api_key: apiKey },
-      );
+      request = buildCreateRequest(template, cfg, parcel, parcel.order_id, {
+        api_key: apiKey,
+      });
     } catch (error) {
       if (error instanceof DispatchConfigError) this.badRequest(error.message);
       throw error;
@@ -14735,7 +14736,9 @@ export class IntegrationServiceService {
     return successRes(
       { ...result, template, sandbox: true, request: sentRequest },
       200,
-      result.ok ? 'sinov posilkasi qabul qilindi' : 'sinov posilkasi rad etildi',
+      result.ok
+        ? 'sinov posilkasi qabul qilindi'
+        : 'sinov posilkasi rad etildi',
     );
   }
 
@@ -14765,7 +14768,10 @@ export class IntegrationServiceService {
       Math.max(Math.trunc(Number(opts.lookbackHours)) || 72, 1),
       720,
     );
-    const limit = Math.min(Math.max(Math.trunc(Number(opts.limit)) || 200, 1), 500);
+    const limit = Math.min(
+      Math.max(Math.trunc(Number(opts.limit)) || 200, 1),
+      500,
+    );
     const out = { integrations: 0, checked: 0, queued: 0, failed: 0 };
     const links = await this.linkedCarrierIntegrations();
     for (const integration of links.values()) {

@@ -196,7 +196,8 @@ export class PartnerMarketRowDto extends PartnerMarketLinkDto {
     type: Number,
     nullable: true,
     example: 40,
-    description: 'Yo‘lda: `received`, `on the road`, `waiting`, `waiting_customer`',
+    description:
+      'Yo‘lda: `received`, `on the road`, `waiting`, `waiting_customer`',
   })
   in_transit!: number | null;
 

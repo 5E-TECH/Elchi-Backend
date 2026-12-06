@@ -10,9 +10,30 @@ import { IntegrationServiceService } from './integration-service.service';
 type Row = Record<string, any>;
 
 const REFS: Row[] = [
-  { id: '1', partner_id: '7', elchi_market_id: '500', external_seller_id: 'a', isDeleted: false, createdAt: new Date('2026-10-02') },
-  { id: '2', partner_id: '7', elchi_market_id: '501', external_seller_id: 'b', isDeleted: false, createdAt: new Date('2026-10-01') },
-  { id: '3', partner_id: '8', elchi_market_id: '600', external_seller_id: 'c', isDeleted: false, createdAt: new Date('2026-10-01') },
+  {
+    id: '1',
+    partner_id: '7',
+    elchi_market_id: '500',
+    external_seller_id: 'a',
+    isDeleted: false,
+    createdAt: new Date('2026-10-02'),
+  },
+  {
+    id: '2',
+    partner_id: '7',
+    elchi_market_id: '501',
+    external_seller_id: 'b',
+    isDeleted: false,
+    createdAt: new Date('2026-10-01'),
+  },
+  {
+    id: '3',
+    partner_id: '8',
+    elchi_market_id: '600',
+    external_seller_id: 'c',
+    isDeleted: false,
+    createdAt: new Date('2026-10-01'),
+  },
 ];
 
 const FLOW: Row[] = [
@@ -37,7 +58,12 @@ function build(opts: { orderDown?: boolean } = {}) {
     partnerRepo: {
       find: jest.fn().mockResolvedValue([
         { id: '7', name: 'Beepost', kind: 'delivery_service', is_active: true },
-        { id: '8', name: 'Elchi Marketplace', kind: 'marketplace', is_active: true },
+        {
+          id: '8',
+          name: 'Elchi Marketplace',
+          kind: 'marketplace',
+          is_active: true,
+        },
       ]),
       findOne: jest.fn(({ where }: Row) =>
         Promise.resolve(
@@ -60,7 +86,13 @@ function build(opts: { orderDown?: boolean } = {}) {
     partnerWebhookOutboxRepo: {
       createQueryBuilder: () => {
         const qb: Row = {};
-        for (const m of ['select', 'addSelect', 'where', 'groupBy', 'addGroupBy']) {
+        for (const m of [
+          'select',
+          'addSelect',
+          'where',
+          'groupBy',
+          'addGroupBy',
+        ]) {
           qb[m] = () => qb;
         }
         qb.getRawMany = () => Promise.resolve([]);

@@ -45,7 +45,8 @@ function harness(result: {
   const svc = new IntegrationOrderViewsService({
     createQueryBuilder,
   } as never);
-  const sql = () => calls.map(([, s]) => s).filter((s) => typeof s === 'string');
+  const sql = () =>
+    calls.map(([, s]) => s).filter((s) => typeof s === 'string');
   const param = (key: string) => {
     for (const [, , p] of calls) {
       if (p && typeof p === 'object' && key in (p as Row)) {
@@ -53,7 +54,12 @@ function harness(result: {
       }
     }
     for (const [name, p] of calls) {
-      if (name === 'setParameters' && p && typeof p === 'object' && key in (p as Row)) {
+      if (
+        name === 'setParameters' &&
+        p &&
+        typeof p === 'object' &&
+        key in (p as Row)
+      ) {
         return (p as Row)[key];
       }
     }
@@ -149,14 +155,17 @@ describe('externalUnsynced — sayt «Yuborilmagan eski buyurtmalar»', () => {
     expect(h.sql()).not.toContain('NOT (order.id = ANY(:exclude::bigint[]))');
   });
 
-  it.each([undefined, '', '   ', 5])('slug yo`q (%p) — so`rov ketmaydi', async (slug) => {
-    const h = harness({});
-    await expect(h.svc.externalUnsynced({ slug })).resolves.toEqual({
-      total: 0,
-      items: [],
-    });
-    expect(h.createQueryBuilder).not.toHaveBeenCalled();
-  });
+  it.each([undefined, '', '   ', 5])(
+    'slug yo`q (%p) — so`rov ketmaydi',
+    async (slug) => {
+      const h = harness({});
+      await expect(h.svc.externalUnsynced({ slug })).resolves.toEqual({
+        total: 0,
+        items: [],
+      });
+      expect(h.createQueryBuilder).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('externalOrders — sayt «Olingan buyurtmalar»', () => {
@@ -221,7 +230,9 @@ describe('courierAssignedOpenIds — 2-xil navbat tekshiruvi', () => {
 
   it.each(['0', '', 'abc', null])('kuryer yo`q (%p) — bo`sh', async (id) => {
     const h = harness({});
-    await expect(h.svc.courierAssignedOpenIds({ courier_id: id })).resolves.toEqual({
+    await expect(
+      h.svc.courierAssignedOpenIds({ courier_id: id }),
+    ).resolves.toEqual({
       ids: [],
     });
     expect(h.createQueryBuilder).not.toHaveBeenCalled();
@@ -233,7 +244,9 @@ describe('courierHeldSummary — 1-xil «Posilkalar» soni', () => {
     const h = harness({
       raw: { active: '163', cancelled_held: '4', active_amount: '41200000' },
     });
-    await expect(h.svc.courierHeldSummary({ courier_id: '5' })).resolves.toEqual({
+    await expect(
+      h.svc.courierHeldSummary({ courier_id: '5' }),
+    ).resolves.toEqual({
       active: 163,
       cancelled_held: 4,
       total: 167,
@@ -271,7 +284,9 @@ describe('marketFlowCounts — hamkor / marketplace sanoqlari', () => {
     await expect(
       h.svc.marketFlowCounts({ market_ids: ['9', '10', 'bad'] }),
     ).resolves.toEqual({
-      items: [{ market_id: '9', today: 21, in_transit: 40, awaiting_intake: 3 }],
+      items: [
+        { market_id: '9', today: 21, in_transit: 40, awaiting_intake: 3 },
+      ],
     });
     expect(h.param('marketIds')).toEqual(['9', '10']);
     expect(h.param('source')).toBe('external');
@@ -281,7 +296,10 @@ describe('marketFlowCounts — hamkor / marketplace sanoqlari', () => {
       Order_status.WAITING,
       Order_status.WAITING_CUSTOMER,
     ]);
-    expect(h.param('awaiting')).toEqual([Order_status.CREATED, Order_status.NEW]);
+    expect(h.param('awaiting')).toEqual([
+      Order_status.CREATED,
+      Order_status.NEW,
+    ]);
     expect(h.param('dayStart')).toBeInstanceOf(Date);
   });
 

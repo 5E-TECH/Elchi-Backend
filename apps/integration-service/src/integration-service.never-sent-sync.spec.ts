@@ -290,22 +290,32 @@ describe('enqueueNeverSentSync — «N tasini navbatga qo`shish»', () => {
   });
 
   it.each([
-    [{ status_sync_config: { ...SITE.status_sync_config, enabled: false } }, 'disabled'],
+    [
+      { status_sync_config: { ...SITE.status_sync_config, enabled: false } },
+      'disabled',
+    ],
     [{ status_sync_config: { external_update: {} } }, 'no_endpoint'],
     [{ is_active: false }, 'inactive'],
-  ])('to`silgan ulanish (%j) — 409 %s, hech narsa yozilmaydi', async (over, reason) => {
-    const { svc, saved, send } = makeService({ over });
-    const err = await rpcError(svc.enqueueNeverSentSync({ integration_id: '7' }));
-    expect(err.statusCode).toBe(409);
-    expect(err.data).toEqual({ reason });
-    expect(String(err.message)).toMatch(/\S/);
-    expect(saved).toEqual([]);
-    expect(send).not.toHaveBeenCalled();
-  });
+  ])(
+    'to`silgan ulanish (%j) — 409 %s, hech narsa yozilmaydi',
+    async (over, reason) => {
+      const { svc, saved, send } = makeService({ over });
+      const err = await rpcError(
+        svc.enqueueNeverSentSync({ integration_id: '7' }),
+      );
+      expect(err.statusCode).toBe(409);
+      expect(err.data).toEqual({ reason });
+      expect(String(err.message)).toMatch(/\S/);
+      expect(saved).toEqual([]);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 
   it('parallel bosish — qulf band, 409 busy', async () => {
     const { svc, saved, queryRunner } = makeService({ locked: false });
-    const err = await rpcError(svc.enqueueNeverSentSync({ integration_id: '7' }));
+    const err = await rpcError(
+      svc.enqueueNeverSentSync({ integration_id: '7' }),
+    );
     expect(err.statusCode).toBe(409);
     expect(err.data).toEqual({ reason: 'busy' });
     expect(saved).toEqual([]);

@@ -17,16 +17,17 @@ describe('IntegrationGatewayController — dizayn bo‘shliqlari yo‘llari', ()
   let app: INestApplication;
   let roles = ['admin'];
   const integrationClient = {
-    send: jest.fn((pattern: { cmd: string }, payload: Record<string, unknown>) =>
-      of({
-        statusCode: 200,
-        message: 'ok',
-        data:
-          pattern.cmd === 'integration.sync.never_sent' ||
-          pattern.cmd === 'integration.site.orders'
-            ? { items: [{ order_id: '58213' }], total: 1 }
-            : payload,
-      }),
+    send: jest.fn(
+      (pattern: { cmd: string }, payload: Record<string, unknown>) =>
+        of({
+          statusCode: 200,
+          message: 'ok',
+          data:
+            pattern.cmd === 'integration.sync.never_sent' ||
+            pattern.cmd === 'integration.site.orders'
+              ? { items: [{ order_id: '58213' }], total: 1 }
+              : payload,
+        }),
     ),
   };
   const orderClient = {
@@ -166,9 +167,7 @@ describe('IntegrationGatewayController — dizayn bo‘shliqlari yo‘llari', ()
   });
 
   it('POST :id/dispatch/test va GET :id/dispatch-flow', async () => {
-    await request(server())
-      .post('/integrations/7/dispatch/test')
-      .expect(200);
+    await request(server()).post('/integrations/7/dispatch/test').expect(200);
     expect(lastCall()).toEqual([
       { cmd: 'integration.dispatch.test' },
       { integration_id: '7', requester: { id: '1', roles: ['admin'] } },
@@ -191,7 +190,9 @@ describe('IntegrationGatewayController — dizayn bo‘shliqlari yo‘llari', ()
     '⭐ GET /integrations/dispatch-carriers — %s ham ko‘radi, `:id` ga tushmaydi',
     async (role) => {
       roles = [role];
-      await request(server()).get('/integrations/dispatch-carriers').expect(200);
+      await request(server())
+        .get('/integrations/dispatch-carriers')
+        .expect(200);
       expect(lastCall()[0]).toEqual({
         cmd: 'integration.dispatch.carrier_links',
       });

@@ -19,15 +19,20 @@ describe('/admin/carriers/:id/parcels — kuryer qo‘lidagi posilkalar (HTTP)',
   let roles = ['superadmin'];
   let orderDown = false;
   const integrationClient = {
-    send: jest.fn((pattern: { cmd: string }, payload: Record<string, unknown>) =>
-      of({
-        statusCode: 200,
-        message: 'ok',
-        data:
-          pattern.cmd === 'integration.carrier.find_one'
-            ? { id: payload.id, name: 'Toshkent Pochta', courier_user_id: '55' }
-            : payload,
-      }),
+    send: jest.fn(
+      (pattern: { cmd: string }, payload: Record<string, unknown>) =>
+        of({
+          statusCode: 200,
+          message: 'ok',
+          data:
+            pattern.cmd === 'integration.carrier.find_one'
+              ? {
+                  id: payload.id,
+                  name: 'Toshkent Pochta',
+                  courier_user_id: '55',
+                }
+              : payload,
+        }),
     ),
   };
   const orderClient = {
@@ -115,7 +120,7 @@ describe('/admin/carriers/:id/parcels — kuryer qo‘lidagi posilkalar (HTTP)',
   const server = () => app.getHttpServer() as Server;
   const listCall = () =>
     orderClient.send.mock.calls.find(
-      ([p]) => (p as { cmd: string }).cmd === 'order.find_all_enriched',
+      ([p]) => p.cmd === 'order.find_all_enriched',
     ) as unknown as [{ cmd: string }, { query: Record<string, unknown> }];
 
   it('⭐ akkaunt kuryeri qo‘lidagi to‘rt holat, admin ko‘rinishi + sanoq', async () => {

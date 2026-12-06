@@ -1014,11 +1014,14 @@ export function normalizeDispatchConfig(
    * maydonlar (ism, telefon, SOATO, tenant) tozalanmaydi — bo'sh qiymat
    * ularda «o'zgarmaydi» degani.
    */
-  const cleared = (obj: Record<string, unknown> | null | undefined, key: string) =>
-    !!obj &&
-    key in obj &&
-    (obj[key] === null ||
-      (typeof obj[key] === 'string' && !(obj[key] as string).trim()));
+  const cleared = (
+    obj: Record<string, unknown> | null | undefined,
+    key: string,
+  ) => {
+    if (!obj || !(key in obj)) return false;
+    const value = obj[key];
+    return value === null || (typeof value === 'string' && !value.trim());
+  };
   const sender =
     senderIn === null
       ? undefined

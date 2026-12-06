@@ -206,7 +206,8 @@ export class CarrierAdminGatewayController {
   @Get(':id/parcels')
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiOperation({
-    summary: 'Kompaniya kuryerida hozir turgan posilkalar (sahifa, holat filtri)',
+    summary:
+      'Kompaniya kuryerida hozir turgan posilkalar (sahifa, holat filtri)',
     description:
       'Holatlar: `on the road`, `waiting`, `waiting_customer` (faol) va `cancelled` (kuryer qo‘lidagi bekor, hali qaytarilmagan). ' +
       '`status` — vergul bilan, berilmasa to‘rttasi; noma’lum qiymat — 400. `summary` — filtrsiz sanoq va faollar summasi ' +
@@ -271,8 +272,7 @@ export class CarrierAdminGatewayController {
       this.parcelsSummary(courierId),
     ]);
     const rows = (Array.isArray(list?.data) ? list.data : []).filter(
-      (row): row is Record<string, unknown> =>
-        !!row && typeof row === 'object',
+      (row): row is Record<string, unknown> => !!row && typeof row === 'object',
     );
     return successRes(
       {

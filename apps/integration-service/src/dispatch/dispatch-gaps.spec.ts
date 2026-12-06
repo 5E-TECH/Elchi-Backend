@@ -316,7 +316,9 @@ describe('dispatchFlow — «Oqim» sanoqlari', () => {
     );
     const since = new Date(flow.since).getTime();
     expect(before - since).toBeGreaterThanOrEqual(30 * 86_400_000 - 1000);
-    const where = calls.find(([n, a]) => n === 'where' && a === 's.integration_id = :id');
+    const where = calls.find(
+      ([n, a]) => n === 'where' && a === 's.integration_id = :id',
+    );
     expect(where?.[2]).toEqual({ id: '7' });
     const params = calls.find(([n]) => n === 'setParameters')?.[1] as Row;
     expect(params.delivered).toEqual(['sold', 'paid', 'partly_paid', 'closed']);
@@ -363,9 +365,9 @@ describe('sweepCarrierDispatch — hodisa yo`qolsa navbatga', () => {
     );
     const since = new Date(payload.assigned_since).getTime();
     expect(Date.now() - since).toBeLessThanOrEqual(24 * 3_600_000 + 1000);
-    expect(s.shipmentRepo.save.mock.calls.map((c: Row[]) => c[0].order_id)).toEqual(
-      ['11', '13'],
-    );
+    expect(
+      s.shipmentRepo.save.mock.calls.map((c: Row[]) => c[0].order_id),
+    ).toEqual(['11', '13']);
     expect(s.shipmentRepo.save.mock.calls[0][0]).toEqual(
       expect.objectContaining({
         integration_id: '7',
@@ -433,7 +435,10 @@ describe('listDispatchCarrierLinks — /dispatch kuryer tanlovi', () => {
               id: '9',
               name: 'Ekspress',
               courier_user_id: '605',
-              dispatch_config: { template: 'elchi_standard', auto_dispatch: false },
+              dispatch_config: {
+                template: 'elchi_standard',
+                auto_dispatch: false,
+              },
             },
           ],
         ]),

@@ -44,7 +44,7 @@ const ref = (value: unknown): { id: string; name: string | null } | null => {
  * (chaqiruvchi 400 beradi).
  */
 export function parseCarrierParcelStatuses(raw: unknown): string[] | null {
-  const parts = String(raw ?? '')
+  const parts = (typeof raw === 'string' ? raw : '')
     .split(',')
     .map((part) => part.trim().toLowerCase().replace(/_/g, ' '))
     .filter(Boolean)

@@ -1,7 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { formatOrderNumber, Order_status, startOfBusinessDay } from '@app/common';
+import {
+  formatOrderNumber,
+  Order_status,
+  startOfBusinessDay,
+} from '@app/common';
 import { Order, Order_source } from '../entities/order.entity';
 
 /**
@@ -45,7 +49,7 @@ export const SITE_TERMINAL_STATUSES: readonly Order_status[] = [
 export function siteSyncActionForStatus(
   status: unknown,
 ): 'sold' | 'canceled' | null {
-  const s = String(status ?? '') as Order_status;
+  const s = (typeof status === 'string' ? status : '') as Order_status;
   if (SITE_SOLD_STATUSES.includes(s)) return 'sold';
   if (SITE_CANCELED_STATUSES.includes(s)) return 'canceled';
   return null;
@@ -98,11 +102,18 @@ const intIn = (value: unknown, def: number, min: number, max: number) => {
 };
 
 const isTrue = (value: unknown) =>
-  value === true || String(value ?? '').trim().toLowerCase() === 'true';
+  value === true ||
+  (typeof value === 'string' && value.trim().toLowerCase() === 'true');
 
 const iso = (value: unknown): string | null => {
   if (value === null || value === undefined || value === '') return null;
-  const d = value instanceof Date ? value : new Date(String(value));
+  const d =
+    value instanceof Date
+      ? value
+      : typeof value === 'string' || typeof value === 'number'
+        ? new Date(value)
+        : null;
+  if (!d) return null;
   return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 };
 
@@ -299,10 +310,7 @@ export class IntegrationOrderViewsService {
     if (!ID_RE.test(courierId) || courierId === '0') return empty;
     const raw = await this.orders
       .createQueryBuilder('order')
-      .select(
-        'COUNT(*) FILTER (WHERE order.status IN (:...active))',
-        'active',
-      )
+      .select('COUNT(*) FILTER (WHERE order.status IN (:...active))', 'active')
       .addSelect(
         'COUNT(*) FILTER (WHERE order.status = :cancelled)',
         'cancelled_held',
@@ -363,9 +371,7 @@ export class IntegrationOrderViewsService {
       .where('order.isDeleted = false')
       .andWhere('order.source = :source', { source: Order_source.EXTERNAL })
       .andWhere('order.market_id IN (:...marketIds)', { marketIds })
-      .andWhere(
-        '(order.createdAt >= :dayStart OR order.status IN (:...open))',
-      )
+      .andWhere('(order.createdAt >= :dayStart OR order.status IN (:...open))')
       .setParameters({
         dayStart: startOfBusinessDay(new Date()),
         inTransit: [...PARTNER_IN_TRANSIT_STATUSES],
