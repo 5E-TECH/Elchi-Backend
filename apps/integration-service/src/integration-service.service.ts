@@ -67,7 +67,10 @@ import {
   ProviderShipment,
   type ShipmentDispatchState,
 } from './entities/provider-shipment.entity';
-import { CarrierAccountService } from './carrier/carrier-account.service';
+import {
+  CARRIER_LINK_PROVIDER,
+  type CarrierLinkProvider,
+} from './dispatch/carrier-link.token';
 import {
   autoDispatchEnabled,
   autoRetryEnabled,
@@ -591,7 +594,8 @@ export class IntegrationServiceService {
      * identity/branch buyruqlari. Ixtiyoriy: eski speclar buzilmasin.
      */
     @Optional()
-    private readonly carrierAccounts?: CarrierAccountService,
+    @Inject(CARRIER_LINK_PROVIDER)
+    private readonly carrierAccounts?: CarrierLinkProvider,
   ) {}
 
   private badRequest(message: string): never {

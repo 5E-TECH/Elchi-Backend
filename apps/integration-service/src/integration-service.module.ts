@@ -37,6 +37,7 @@ import { SyncQueueScheduler } from './sync-queue.scheduler';
 import { ReconcileScheduler } from './reconcile.scheduler';
 import { PartnerWebhookDigestScheduler } from './partner-webhook-digest.scheduler';
 import { DispatchQueueScheduler } from './dispatch/dispatch-queue.scheduler';
+import { CARRIER_LINK_PROVIDER } from './dispatch/carrier-link.token';
 
 @Module({
   imports: [
@@ -99,6 +100,8 @@ import { DispatchQueueScheduler } from './dispatch/dispatch-queue.scheduler';
     ReconcileScheduler,
     PartnerWebhookDigestScheduler,
     DispatchQueueScheduler,
+    // 2-xil yetkazuvchi kuryerini bog'lash (1-xil bilan AYNI identity/branch).
+    { provide: CARRIER_LINK_PROVIDER, useExisting: CarrierAccountService },
   ],
 })
 export class IntegrationServiceModule {}

@@ -1,0 +1,788 @@
+process.env.INTEGRATION_CREDENTIAL_SECRET =
+  process.env.INTEGRATION_CREDENTIAL_SECRET ?? 'x'.repeat(40);
+
+import { RpcException } from '@nestjs/microservices';
+import { IntegrationServiceService } from '../integration-service.service';
+import { signElchiStandardWebhook } from './dispatch-templates';
+
+/**
+ * 2-XIL YETKAZUVCHI — servis darajasi (2026-12-03): order-service
+ * hodisalari → navbat (idempotent), ishchi (jo'natish / qayta urinish /
+ * bekor), webhook imzosi, kompaniya haqi va ogohlantirish toshqinsizligi.
+ */
+
+const LDG = {
+  id: '7',
+  slug: 'fcargo-ldg',
+  name: 'FCargo (LDG)',
+  role: 'carrier',
+  is_active: true,
+  courier_user_id: '604',
+  api_key: 'test_pk_1',
+  dispatch_config: {
+    template: 'ldg',
+    tenant_domain: 'elchi',
+    sender: {
+      name: 'Elchi',
+      phone: '+998712000000',
+      region_soato: '1726',
+      district_soato: '1726294',
+      address: 'Chilonzor',
+    },
+  },
+  inbound_status_mapping: {
+    RECEIVED: { status: 'waiting', action: 'receive' },
+    IN_TRANSIT: { status: 'waiting', action: 'receive' },
+    DELIVERED: { status: 'sold', action: 'sell' },
+    RETURNED: { status: 'cancelled (sent)', action: 'return_to_sender' },
+    CANCELLED: { status: 'cancelled', action: 'cancel' },
+  },
+  dispatch_alert_at: null,
+  signature_alert_at: null,
+};
+
+const ORDER = {
+  id: '58501',
+  status: 'on the road',
+  courier_id: '604',
+  total_price: 500000,
+  paid_online_amount: 0,
+  where_deliver: 'address',
+  customer: { name: 'Ali', phone_number: '+998901112233' },
+  region: { sato_code: '1703', name: 'Andijon' },
+  district: { sato_code: '1703203', name: 'Asaka' },
+  items: [{ product_name: 'Telefon', quantity: 1 }],
+};
+
+type Row = Record<string, any>;
+
+function qbChain(affected = 1) {
+  const chain: Record<string, jest.Mock> = {};
+  for (const m of ['update', 'set', 'where', 'andWhere']) {
+    chain[m] = jest.fn(() => chain);
+  }
+  chain.execute = jest.fn().mockResolvedValue({ affected });
+  return chain;
+}
+
+function svc(over: Record<string, unknown> = {}) {
+  const s = Object.create(
+    IntegrationServiceService.prototype,
+  ) as IntegrationServiceService & Record<string, any>;
+  Object.assign(
+    s,
+    {
+      logger: { warn: jest.fn(), log: jest.fn(), error: jest.fn() },
+      activityLog: { log: jest.fn().mockResolvedValue(undefined) },
+      integrationRepo: {
+        find: jest.fn().mockResolvedValue([LDG]),
+        findOne: jest.fn().mockResolvedValue(LDG),
+        createQueryBuilder: jest.fn(() => qbChain(1)),
+      },
+      shipmentRepo: {
+        findOne: jest.fn().mockResolvedValue(null),
+        find: jest.fn().mockResolvedValue([]),
+        create: jest.fn((d: Row) => ({ ...d })),
+        save: jest.fn((d: Row) => Promise.resolve({ id: 's1', ...d })),
+        update: jest.fn().mockResolvedValue({ affected: 1 }),
+        count: jest.fn().mockResolvedValue(3),
+      },
+      decryptCredential: (v: string | null) => v,
+      kickDispatchQueue: jest.fn(),
+      adminNotificationGroupId: () => '-100123',
+      sendAdminNotification: jest.fn().mockResolvedValue(true),
+      auditActor: () => ({}),
+    },
+    over,
+  );
+  return s;
+}
+
+const rpc = (statusCode: number, http_status?: number, message = 'boom') =>
+  new RpcException({
+    statusCode,
+    message,
+    ...(http_status ? { http_status } : {}),
+  });
+
+describe("order-service hodisasi: kuryer o'zgardi", () => {
+  it("bog'langan kuryerga biriktirildi — navbatga (queued, yangi Idempotency-Key)", async () => {
+    const s = svc();
+    const res = await s.onCarrierCourierChanged({
+      order_id: '58501',
+      courier_id: '604',
+      previous_courier_id: null,
+    });
+    expect(res).toEqual({ dispatch: 'queued' });
+    const saved = s.shipmentRepo.save.mock.calls[0][0];
+    expect(saved).toMatchObject({
+      order_id: '58501',
+      integration_id: '7',
+      dispatch_state: 'queued',
+    });
+    expect(saved.next_attempt_at).toBeInstanceOf(Date);
+    expect(saved.last_request_id).toMatch(/^elchi-58501-/);
+    expect(s.kickDispatchQueue).toHaveBeenCalled();
+  });
+
+  it("bog'lanmagan (oddiy) kuryer — hech narsa", async () => {
+    const s = svc();
+    expect(
+      await s.onCarrierCourierChanged({ order_id: '58501', courier_id: '999' }),
+    ).toEqual({});
+    expect(s.shipmentRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('IDEMPOTENT: ayni buyurtma qayta kelsa (queued / ochiq sent) — yangi posilka yo‘q', async () => {
+    for (const row of [
+      { id: 's1', order_id: '58501', integration_id: '7', dispatch_state: 'queued' },
+      {
+        id: 's1',
+        order_id: '58501',
+        integration_id: '7',
+        dispatch_state: 'sent',
+        external_ref: '29',
+        internal_status: 'waiting',
+      },
+    ]) {
+      const s = svc();
+      s.shipmentRepo.findOne.mockResolvedValue({ isDeleted: false, ...row });
+      expect(
+        await s.onCarrierCourierChanged({ order_id: '58501', courier_id: '604' }),
+      ).toEqual({ dispatch: 'already' });
+      expect(s.shipmentRepo.save).not.toHaveBeenCalled();
+      expect(s.shipmentRepo.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('yiqilgan (failed) — qayta biriktirish = qayta navbat (urinishlar 0)', async () => {
+    const s = svc();
+    s.shipmentRepo.findOne.mockResolvedValue({
+      id: 's1',
+      order_id: '58501',
+      integration_id: '7',
+      dispatch_state: 'failed',
+      isDeleted: false,
+    });
+    expect(
+      await s.onCarrierCourierChanged({ order_id: '58501', courier_id: '604' }),
+    ).toEqual({ dispatch: 'queued' });
+    expect(s.shipmentRepo.update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ dispatch_state: 'queued', send_attempts: 0 }),
+    );
+  });
+
+  it("yakunlangan posilka (qaytgan) — YANGI raund, eski ma'lumot meta.previous'da", async () => {
+    const s = svc();
+    s.shipmentRepo.findOne.mockResolvedValue({
+      id: 's1',
+      order_id: '58501',
+      integration_id: '7',
+      dispatch_state: 'sent',
+      external_ref: '29',
+      internal_status: 'cancelled (sent)',
+      last_request_id: 'elchi-58501-old',
+      isDeleted: false,
+    });
+    await s.onCarrierCourierChanged({ order_id: '58501', courier_id: '604' });
+    const patch = s.shipmentRepo.update.mock.calls[0][1];
+    expect(patch).toMatchObject({
+      dispatch_state: 'queued',
+      external_ref: null,
+      internal_status: null,
+      meta: { previous: { external_ref: '29' } },
+    });
+    expect(patch.last_request_id).not.toBe('elchi-58501-old');
+  });
+
+  it("posilka kompaniyadan olindi (eski kuryer bog'langan) — bekor so'rovi navbatga", async () => {
+    const s = svc();
+    s.shipmentRepo.findOne.mockResolvedValue({
+      id: 's1',
+      order_id: '58501',
+      integration_id: '7',
+      dispatch_state: 'sent',
+      external_ref: '29',
+      internal_status: 'waiting',
+      isDeleted: false,
+    });
+    const res = await s.onCarrierCourierChanged({
+      order_id: '58501',
+      courier_id: '111',
+      previous_courier_id: '604',
+    });
+    expect(res).toEqual({ cancel: 'cancel_pending' });
+    expect(s.shipmentRepo.update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({
+        dispatch_state: 'cancel_pending',
+        meta: expect.objectContaining({ cancel_reason: 'courier_changed' }),
+      }),
+    );
+  });
+
+  it("hali yuborilmagan (queued) posilka olindi — kompaniyaga hech narsa, skipped", async () => {
+    const s = svc();
+    s.shipmentRepo.findOne.mockResolvedValue({
+      id: 's1',
+      order_id: '58501',
+      integration_id: '7',
+      dispatch_state: 'queued',
+      isDeleted: false,
+    });
+    expect(
+      await s.onCarrierCourierChanged({
+        order_id: '58501',
+        courier_id: null,
+        previous_courier_id: '604',
+      }),
+    ).toEqual({ cancel: 'skipped' });
+    expect(s.shipmentRepo.update.mock.calls[0][1]).toMatchObject({
+      dispatch_state: 'skipped',
+      next_attempt_at: null,
+    });
+  });
+
+  it("avtomatik jo'natish o'chiq — disabled", async () => {
+    const s = svc();
+    s.integrationRepo.find.mockResolvedValue([
+      { ...LDG, dispatch_config: { ...LDG.dispatch_config, auto_dispatch: false } },
+    ]);
+    expect(
+      await s.onCarrierCourierChanged({ order_id: '58501', courier_id: '604' }),
+    ).toEqual({ dispatch: 'disabled' });
+  });
+});
+
+describe('order-service hodisasi: buyurtma bekor qilindi', () => {
+  const sent = {
+    id: 's1',
+    order_id: '58501',
+    integration_id: '7',
+    dispatch_state: 'sent',
+    external_ref: '29',
+    internal_status: 'waiting',
+    isDeleted: false,
+  };
+
+  it("posilka kompaniyada ochiq — bekor so'rovi", async () => {
+    const s = svc();
+    s.shipmentRepo.findOne.mockResolvedValue(sent);
+    expect(
+      await s.onCarrierOrderStatusChanged({
+        order_id: '58501',
+        from_status: 'waiting',
+        to_status: 'cancelled',
+      }),
+    ).toEqual({ cancel: 'cancel_pending' });
+  });
+
+  it('AKS SADO YO‘Q: bekorni kompaniya o‘zi aytgan (ichki holat yakuniy) — yuborilmaydi', async () => {
+    const s = svc();
+    s.shipmentRepo.findOne.mockResolvedValue({
+      ...sent,
+      internal_status: 'cancelled',
+    });
+    expect(
+      await s.onCarrierOrderStatusChanged({
+        order_id: '58501',
+        to_status: 'cancelled',
+      }),
+    ).toEqual({ cancel: 'terminal' });
+    expect(s.shipmentRepo.update).not.toHaveBeenCalled();
+  });
+
+  it("bekor bo'lmagan holat / bog'lanmagan ulanish — e'tiborsiz", async () => {
+    const s = svc();
+    expect(
+      await s.onCarrierOrderStatusChanged({ order_id: '1', to_status: 'sold' }),
+    ).toEqual({ skipped: 'not_a_cancel' });
+    s.shipmentRepo.findOne.mockResolvedValue(sent);
+    s.integrationRepo.findOne.mockResolvedValue({ ...LDG, courier_user_id: null });
+    expect(
+      await s.onCarrierOrderStatusChanged({
+        order_id: '58501',
+        to_status: 'cancelled',
+      }),
+    ).toEqual({ skipped: 'not_linked' });
+  });
+});
+
+describe('Navbat ishchisi — jo‘natish', () => {
+  const queued = {
+    id: 's1',
+    order_id: '58501',
+    integration_id: '7',
+    dispatch_state: 'queued',
+    last_request_id: 'elchi-58501-k1',
+    send_attempts: 0,
+    next_attempt_at: new Date(0),
+  };
+
+  function worker(over: Record<string, unknown> = {}) {
+    const s = svc({
+      rmqRequest: jest.fn().mockResolvedValue({ data: ORDER }),
+      dispatchShipment: jest.fn().mockResolvedValue({ statusCode: 201 }),
+      ...over,
+    });
+    s.shipmentRepo.find.mockResolvedValue([queued]);
+    return s;
+  }
+
+  it('muvaffaqiyat: oldindan o‘qilgan buyurtma va AYNI kalit bilan, keyin sent', async () => {
+    const s = worker();
+    const res = await s.processDispatchQueue(10);
+    expect(res).toMatchObject({ claimed: 1, sent: 1 });
+    expect(s.dispatchShipment).toHaveBeenCalledWith({
+      integration_id: '7',
+      order_id: '58501',
+      context: { idempotency_key: 'elchi-58501-k1' },
+      prefetched_order: ORDER,
+    });
+    expect(s.shipmentRepo.update).toHaveBeenLastCalledWith(
+      { id: 's1' },
+      { dispatch_state: 'sent', next_attempt_at: null },
+    );
+  });
+
+  it('boshqa replika band qilgan (affected 0) — yubormaydi', async () => {
+    const s = worker();
+    s.shipmentRepo.update.mockResolvedValueOnce({ affected: 0 });
+    const res = await s.processDispatchQueue(10);
+    expect(res.claimed).toBe(0);
+    expect(s.dispatchShipment).not.toHaveBeenCalled();
+  });
+
+  it('buyurtma shu orada boshqa kuryerga o‘tgan — skipped, yuborilmaydi', async () => {
+    const s = worker({
+      rmqRequest: jest.fn().mockResolvedValue({ data: { ...ORDER, courier_id: '111' } }),
+    });
+    const res = await s.processDispatchQueue(10);
+    expect(res.skipped).toBe(1);
+    expect(s.dispatchShipment).not.toHaveBeenCalled();
+  });
+
+  it('vaqtinchalik xato (503) — qayta navbat, 2 daqiqa × urinish', async () => {
+    const s = worker({
+      dispatchShipment: jest.fn().mockRejectedValue(rpc(502, 503)),
+    });
+    s.shipmentRepo.findOne.mockResolvedValue({ ...queued, send_attempts: 2 });
+    const before = Date.now();
+    const res = await s.processDispatchQueue(10);
+    expect(res.retry).toBe(1);
+    const patch = s.shipmentRepo.update.mock.calls.at(-1)[1];
+    expect(patch.dispatch_state).toBe('queued');
+    expect(patch.send_attempts).toBe(2);
+    expect(patch.next_attempt_at.getTime() - before).toBeGreaterThanOrEqual(
+      4 * 60_000 - 1000,
+    );
+    expect(s.sendAdminNotification).not.toHaveBeenCalled();
+  });
+
+  it('429 urinishga sanalmaydi, 60 s dan keyin', async () => {
+    const s = worker({
+      dispatchShipment: jest.fn().mockRejectedValue(rpc(429, 429)),
+    });
+    s.shipmentRepo.findOne.mockResolvedValue({ ...queued, send_attempts: 3 });
+    await s.processDispatchQueue(10);
+    const patch = s.shipmentRepo.update.mock.calls.at(-1)[1];
+    expect(patch.send_attempts).toBe(2);
+    expect(patch.dispatch_state).toBe('queued');
+  });
+
+  it("doimiy xato (400: sozlama/ma'lumot) — failed + admin Telegram", async () => {
+    const s = worker({
+      dispatchShipment: jest
+        .fn()
+        .mockRejectedValue(rpc(400, undefined, "SOATO yo'q")),
+    });
+    s.shipmentRepo.findOne.mockResolvedValue({ ...queued, send_attempts: 1 });
+    const res = await s.processDispatchQueue(10);
+    expect(res.failed).toBe(1);
+    expect(s.shipmentRepo.update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({
+        dispatch_state: 'failed',
+        next_attempt_at: null,
+        last_error: "SOATO yo'q",
+      }),
+    );
+    expect(s.sendAdminNotification).toHaveBeenCalledWith(
+      expect.stringContaining('YUBORILMADI'),
+    );
+  });
+
+  it('urinishlar tugadi (8) — failed', async () => {
+    const s = worker({
+      dispatchShipment: jest.fn().mockRejectedValue(rpc(502, 502)),
+    });
+    s.shipmentRepo.findOne.mockResolvedValue({ ...queued, send_attempts: 8 });
+    const res = await s.processDispatchQueue(10);
+    expect(res.failed).toBe(1);
+  });
+});
+
+describe('Navbat ishchisi — bekor so‘rovi', () => {
+  const pending = {
+    id: 's1',
+    order_id: '58501',
+    integration_id: '7',
+    dispatch_state: 'cancel_pending',
+    external_ref: '29',
+    cancel_attempts: 0,
+    meta: { cancel_reason: 'order_cancelled' },
+  };
+
+  it('LDG: POST /orders/29/cancel (kalit sarlavhada) → cancelled', async () => {
+    const s = svc({
+      executeExternalRequest: jest.fn().mockResolvedValue({ data: { raw: {} } }),
+    });
+    s.shipmentRepo.find.mockResolvedValue([pending]);
+    const res = await s.processDispatchQueue(10);
+    expect(res.cancelled).toBe(1);
+    expect(s.executeExternalRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        slug: 'fcargo-ldg',
+        endpoint: '/orders/29/cancel',
+        method: 'POST',
+        use_auth: false,
+        headers: expect.objectContaining({ 'X-API-Key': 'test_pk_1' }),
+      }),
+    );
+  });
+
+  it("bekor yo'li yo'q (custom, cancel sozlanmagan) — cancel_failed + ogohlantirish", async () => {
+    const s = svc({ executeExternalRequest: jest.fn() });
+    s.integrationRepo.findOne.mockResolvedValue({
+      ...LDG,
+      dispatch_config: { endpoint: '/orders' },
+    });
+    s.shipmentRepo.find.mockResolvedValue([pending]);
+    const res = await s.processDispatchQueue(10);
+    expect(res.cancel_failed).toBe(1);
+    expect(s.executeExternalRequest).not.toHaveBeenCalled();
+    expect(s.sendAdminNotification).toHaveBeenCalled();
+  });
+
+  it("bekor tugagach posilka boshqa 2-xil kompaniyaga navbatga (meta.next_dispatch)", async () => {
+    const other = { ...LDG, id: '8', slug: 'other' };
+    const s = svc({
+      executeExternalRequest: jest.fn().mockResolvedValue({ data: { raw: {} } }),
+    });
+    s.integrationRepo.findOne.mockImplementation(({ where }: Row) =>
+      Promise.resolve(where.id === '8' ? other : LDG),
+    );
+    const row = { ...pending, meta: { next_dispatch: { integration_id: '8' } } };
+    s.shipmentRepo.find.mockResolvedValue([row]);
+    s.shipmentRepo.findOne.mockResolvedValue(row);
+    await s.processDispatchQueue(10);
+    expect(s.shipmentRepo.update).toHaveBeenLastCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ integration_id: '8', dispatch_state: 'queued' }),
+    );
+  });
+});
+
+describe('Shablonli jo‘natish (dispatchShipment → LDG)', () => {
+  function dispatcher(raw: unknown, over: Record<string, unknown> = {}) {
+    return svc({
+      rmqRequest: jest.fn().mockResolvedValue({ data: ORDER }),
+      executeExternalRequest: jest.fn().mockResolvedValue({ data: { raw } }),
+      upsertShipment: jest.fn().mockResolvedValue({}),
+      ...over,
+    });
+  }
+
+  it('javobdan raqam va kuzatuv kodi yoziladi, holat sent', async () => {
+    const s = dispatcher({
+      success: true,
+      data: { order_id: 29, tracking_number: 'PKG1', status: { code: 'created' } },
+    });
+    const res: any = await s.dispatchShipment({ integration_id: '7', order_id: '58501' });
+    expect(res.data).toMatchObject({ external_ref: '29', tracking_number: 'PKG1' });
+    expect(s.executeExternalRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ endpoint: '/orders', use_auth: false }),
+    );
+    expect(s.upsertShipment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        external_ref: '29',
+        tracking_number: 'PKG1',
+        provider_status: 'created',
+        dispatch_state: 'sent',
+        last_error: null,
+      }),
+    );
+  });
+
+  it('«allaqachon bor» — xato emas, webhook bog‘laydi', async () => {
+    const s = dispatcher(null, {
+      executeExternalRequest: jest
+        .fn()
+        .mockRejectedValue(rpc(422, 422, 'external_order_id already exists')),
+    });
+    const res: any = await s.dispatchShipment({ integration_id: '7', order_id: '58501' });
+    expect(res.data.already_exists).toBe(true);
+    expect(s.upsertShipment).toHaveBeenCalledWith(
+      expect.objectContaining({ dispatch_state: 'sent' }),
+    );
+  });
+
+  it("SOATO yo'q — 400, kompaniyaga so'rov ketmaydi, last_error yoziladi", async () => {
+    const s = dispatcher(null, {
+      rmqRequest: jest
+        .fn()
+        .mockResolvedValue({ data: { ...ORDER, district: { sato_code: null } } }),
+    });
+    await expect(
+      s.dispatchShipment({ integration_id: '7', order_id: '58501' }),
+    ).rejects.toBeInstanceOf(RpcException);
+    expect(s.executeExternalRequest).not.toHaveBeenCalled();
+    expect(s.upsertShipment).toHaveBeenCalledWith(
+      expect.objectContaining({ last_error: expect.stringMatching(/SOATO/) }),
+    );
+  });
+});
+
+describe('Kompaniya statusi → buyurtma (amallar va haq)', () => {
+  const shipment = {
+    id: 's1',
+    order_id: '58501',
+    integration_id: '7',
+    external_ref: '29',
+    internal_status: 'waiting',
+    dispatch_state: 'sent',
+  };
+
+  function applier(over: Record<string, unknown> = {}) {
+    return svc({
+      upsertShipment: jest.fn().mockResolvedValue({}),
+      actAsLinkedCourier: jest.fn().mockResolvedValue('ok'),
+      recordProviderReceivable: jest.fn().mockResolvedValue({}),
+      cancelProviderReceivable: jest.fn().mockResolvedValue(undefined),
+      rmqRequest: jest.fn((_client: unknown, { cmd }: { cmd: string }) => {
+        if (cmd === 'order.provider.mark') {
+          return Promise.resolve({
+            data: { cod_collected: 450000, where_deliver: 'center' },
+          });
+        }
+        if (cmd === 'identity.courier.find_by_ids') {
+          return Promise.resolve({
+            data: [{ id: '604', tariff_home: 28000, tariff_center: 22000 }],
+          });
+        }
+        return Promise.resolve(null);
+      }),
+      ...over,
+    });
+  }
+  const call = (s: any, status: string, row: Row = shipment) =>
+    s.applyProviderStatusToShipment(LDG, row, status, null);
+  const cmds = (s: any) => s.rmqRequest.mock.calls.map((c: any[]) => c[1].cmd);
+
+  it("DELIVERED — sotuv, qarz COD 450 000, haq 22 000 (markazga tarifi)", async () => {
+    const s = applier();
+    const res = await call(s, 'DELIVERED');
+    expect(res.outcome).toBe('updated');
+    expect(s.rmqRequest.mock.calls[0][2]).toMatchObject({ action: 'sell' });
+    expect(s.recordProviderReceivable).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: 450000,
+        fee: 22000,
+        fee_source: 'courier_tariff',
+      }),
+    );
+  });
+
+  it('RECEIVED — kuryer nomidan skan-qabul (waiting), pul yo‘q', async () => {
+    const s = applier();
+    await call(s, 'RECEIVED', { ...shipment, internal_status: null });
+    expect(s.actAsLinkedCourier).toHaveBeenCalledWith(LDG, 'receive', '58501');
+    expect(cmds(s)).not.toContain('order.provider.mark');
+  });
+
+  it("RETURNED — buyurtma bekor + qaytarish pochtasi (cancelled (sent))", async () => {
+    const s = applier();
+    await call(s, 'RETURNED');
+    expect(s.rmqRequest.mock.calls[0][2]).toMatchObject({ action: 'cancel' });
+    expect(s.cancelProviderReceivable).toHaveBeenCalled();
+    expect(s.actAsLinkedCourier).toHaveBeenCalledWith(LDG, 'return_post', '58501');
+  });
+
+  it('ORQAGA QAYTMAYDI: sotilgandan keyin kelgan IN_TRANSIT — faqat kompaniya statusi', async () => {
+    const s = applier();
+    const res = await call(s, 'IN_TRANSIT', { ...shipment, internal_status: 'sold' });
+    expect(res.outcome).toBe('unchanged');
+    expect(s.actAsLinkedCourier).not.toHaveBeenCalled();
+    expect(s.upsertShipment).toHaveBeenCalledWith(
+      expect.not.objectContaining({ internal_status: expect.anything() }),
+    );
+  });
+
+  it("navbatdagi bekor so'rovi yakuniy statusdan keyin ortiqcha — bekor qilinadi", async () => {
+    const s = applier();
+    await call(s, 'DELIVERED', { ...shipment, dispatch_state: 'cancel_pending' });
+    expect(s.shipmentRepo.update).toHaveBeenCalledWith(
+      { id: 's1' },
+      { dispatch_state: 'sent', next_attempt_at: null },
+    );
+  });
+});
+
+describe('Kompaniya haqi — qarz va balans', () => {
+  it("kuryer bog'lanmagan — haq 0 (eski ma'no), tarif o'qilmadi — unavailable", async () => {
+    const s = svc({ rmqRequest: jest.fn().mockResolvedValue(null) });
+    expect(
+      await s.resolveCarrierFee({ ...LDG, courier_user_id: null }, '1', 'address'),
+    ).toEqual({ fee: 0, source: null });
+    expect(await s.resolveCarrierFee(LDG, '1', 'address')).toEqual({
+      fee: 0,
+      source: 'unavailable',
+    });
+  });
+
+  it('haq COD dan oshmaydi (qarzda COD gacha kesiladi)', async () => {
+    const s = svc({
+      receivableRepo: {
+        findOne: jest.fn().mockResolvedValue(null),
+        create: jest.fn((d: Row) => d),
+        save: jest.fn((d: Row) => Promise.resolve({ id: 'r1', ...d })),
+      },
+    });
+    const saved = await s.recordProviderReceivable({
+      integration_id: '7',
+      order_id: '1',
+      amount: 10000,
+      fee: 28000,
+      fee_source: 'courier_tariff',
+    });
+    expect(saved).toMatchObject({ amount: '10000.00', fee: '10000.00' });
+  });
+
+  it("balans: yig'ilgan − haq = ular bizga qarzdor; to'lanadigan = netto − avans", async () => {
+    const qb: Row = {};
+    for (const m of ['select', 'addSelect', 'where', 'andWhere']) {
+      qb[m] = jest.fn(() => qb);
+    }
+    qb.getRawOne = jest
+      .fn()
+      .mockResolvedValue({ sum: '48600000', fee: '3052000', count: '212' });
+    const s = svc({
+      receivableRepo: { createQueryBuilder: jest.fn(() => qb) },
+      remittanceRepo: {},
+      computeRemittanceAdvance: jest.fn().mockResolvedValue(100_000_00),
+    });
+    const res: any = await s.getProviderBalance('7');
+    expect(res.data).toMatchObject({
+      outstanding_amount: 48_600_000,
+      fee_amount: 3_052_000,
+      net_outstanding_amount: 45_548_000,
+      advance_balance: 100_000,
+      payable_amount: 45_448_000,
+    });
+  });
+});
+
+describe('Admin ogohlantirishlari — toshqinsiz', () => {
+  it('oynada allaqachon yuborilgan (band qilib bo‘lmadi) — xabar YO‘Q', async () => {
+    const s = svc();
+    s.integrationRepo.createQueryBuilder.mockReturnValue(qbChain(0));
+    expect(
+      await s.alertCarrierFailure(LDG, {
+        kind: 'dispatch',
+        order_id: '1',
+        attempts: 8,
+        message: 'x',
+      }),
+    ).toBe(false);
+    expect(s.sendAdminNotification).not.toHaveBeenCalled();
+  });
+
+  it('yuborilmadi — band bo‘shatiladi (keyingi xatoda qayta)', async () => {
+    const s = svc({ sendAdminNotification: jest.fn().mockResolvedValue(false) });
+    const release = qbChain(1);
+    s.integrationRepo.createQueryBuilder
+      .mockReturnValueOnce(qbChain(1))
+      .mockReturnValueOnce(release);
+    await s.alertRejectedSignature(LDG, 'no_match');
+    expect(release.set).toHaveBeenCalledWith(
+      expect.objectContaining({ signature_alert_at: null }),
+    );
+  });
+
+  it('band qilish SQL: oyna (soniya) va updatedAt tegilmaydi', async () => {
+    const s = svc();
+    const chain = qbChain(1);
+    s.integrationRepo.createQueryBuilder.mockReturnValue(chain);
+    await s.alertRejectedSignature(LDG, 'no_match');
+    expect(chain.andWhere).toHaveBeenCalledWith(
+      expect.stringContaining('signature_alert_at IS NULL'),
+      { secs: 3600 },
+    );
+    expect(chain.set.mock.calls[0][0].updatedAt()).toBe('"updatedAt"');
+    expect(s.sendAdminNotification).toHaveBeenCalledWith(
+      expect.stringContaining('RAD ETILDI'),
+    );
+  });
+});
+
+describe('Kiruvchi webhook — Elchi standarti imzosi', () => {
+  const ELCHI = {
+    ...LDG,
+    slug: 'kompaniya',
+    dispatch_config: { template: 'elchi_standard' },
+    webhook_secret: 'enc',
+    webhook_id_header: 'x-elchi-delivery-id',
+  };
+  const body = JSON.stringify({
+    event: 'shipment.status',
+    external_ref: 'A1',
+    status: 'delivered',
+  });
+
+  function receiver() {
+    return svc({
+      decryptCredential: () => 'whsec_x',
+      isWebhookPreviousSecretWithinWindow: () => false,
+      saveWebhookLog: jest.fn().mockResolvedValue({ id: 'log1' }),
+      webhookLogRepo: { findOne: jest.fn().mockResolvedValue(null) },
+      applyVerifiedWebhook: jest.fn().mockResolvedValue({ ok: true, code: 200 }),
+      alertRejectedSignature: jest.fn().mockResolvedValue(true),
+    });
+  }
+
+  it("to'g'ri imzo — qabul, delivery id replay himoyasi uchun o'qiladi", async () => {
+    const s = receiver();
+    s.integrationRepo.findOne.mockResolvedValue(ELCHI);
+    const ts = String(Math.floor(Date.now() / 1000));
+    const res = await s.receiveWebhook({
+      slug: 'kompaniya',
+      raw_body: body,
+      headers: {
+        'X-Elchi-Timestamp': ts,
+        'X-Elchi-Signature': signElchiStandardWebhook('whsec_x', ts, body),
+        'X-Elchi-Delivery-Id': 'dlv-1',
+      },
+    });
+    expect(res).toEqual({ ok: true, code: 200 });
+    expect(s.saveWebhookLog).toHaveBeenCalledWith(
+      expect.objectContaining({ delivery_id: 'dlv-1', signature_valid: true }),
+    );
+  });
+
+  it("noto'g'ri imzo — 401 va admin ogohlantirishi", async () => {
+    const s = receiver();
+    s.integrationRepo.findOne.mockResolvedValue(ELCHI);
+    const res = await s.receiveWebhook({
+      slug: 'kompaniya',
+      raw_body: body,
+      headers: {
+        'x-elchi-timestamp': String(Math.floor(Date.now() / 1000)),
+        'x-elchi-signature': 'a'.repeat(64),
+      },
+    });
+    expect(res).toEqual({ ok: false, code: 401, reason: 'invalid_signature' });
+    expect(s.alertRejectedSignature).toHaveBeenCalledWith(ELCHI, 'no_match');
+    expect(s.applyVerifiedWebhook).not.toHaveBeenCalled();
+  });
+});
