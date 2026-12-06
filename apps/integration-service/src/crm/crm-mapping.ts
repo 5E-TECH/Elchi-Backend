@@ -173,9 +173,9 @@ export function resolveCrmDistrict(input: {
 }
 
 /**
- * «Moslashtirish» tavsiyasi: avval aniq nom, bo'lmasa taxminiy (≥ 0.85 va
- * ikkinchisidan kamida 0.05 oldinda). Operator tasdiqlaydi — avtomatik
- * yozilmaydi.
+ * «Moslashtirish» tavsiyasi: avval aniq nom, bo'lmasa taxminiy (≥ 0.75 va
+ * ikkinchisidan kamida 0.05 oldinda; «Qibrai» → «Qibray», «Чиланзарский» →
+ * «Chilonzor»). Operator tasdiqlaydi — avtomatik yozilmaydi.
  */
 export function suggestDistrict(
   value: string,
@@ -197,7 +197,7 @@ export function suggestDistrict(
   const [best, second] = scored;
   if (
     best &&
-    best.score >= 0.85 &&
+    best.score >= 0.75 &&
     (!second || best.score - second.score >= 0.05)
   ) {
     return { district: best.d, match: 'fuzzy' };
