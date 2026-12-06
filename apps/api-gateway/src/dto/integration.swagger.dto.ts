@@ -377,10 +377,10 @@ export class CreateIntegrationRequestDto {
       add_note: true,
     },
     description:
-      "CRM ulagichi (amoCRM / Kommo, Bitrix24). Qismlab birlashtiriladi: berilmagan kalit saqlanadi; " +
+      'CRM ulagichi (amoCRM / Kommo, Bitrix24). Qismlab birlashtiriladi: berilmagan kalit saqlanadi; ' +
       "`field_map` / `district_value_map` / `result_stage_map` da `null` yoki `''` — kalitni o'chiradi. " +
       'Bitrix24: `webhook_url` (+ `category_id`, `bitrix_application_token`). Sirlar (`token`, `webhook_url`, ' +
-      "`bitrix_application_token`) shifrlanadi va javobda qaytmaydi (`has_*`). `rotate_inbound_token: true` — " +
+      '`bitrix_application_token`) shifrlanadi va javobda qaytmaydi (`has_*`). `rotate_inbound_token: true` — ' +
       "maxfiy havola kaliti yangilanadi (amoCRM webhookini qayta o'rnating). `null` — ulagichni olib tashlash. " +
       "Berilsa rol `source`, toifa `crm` bo'ladi.",
   })
@@ -740,10 +740,10 @@ export class UpdateIntegrationRequestDto {
       add_note: true,
     },
     description:
-      "CRM ulagichi (amoCRM / Kommo, Bitrix24). Qismlab birlashtiriladi: berilmagan kalit saqlanadi; " +
+      'CRM ulagichi (amoCRM / Kommo, Bitrix24). Qismlab birlashtiriladi: berilmagan kalit saqlanadi; ' +
       "`field_map` / `district_value_map` / `result_stage_map` da `null` yoki `''` — kalitni o'chiradi. " +
       'Bitrix24: `webhook_url` (+ `category_id`, `bitrix_application_token`). Sirlar (`token`, `webhook_url`, ' +
-      "`bitrix_application_token`) shifrlanadi va javobda qaytmaydi (`has_*`). `rotate_inbound_token: true` — " +
+      '`bitrix_application_token`) shifrlanadi va javobda qaytmaydi (`has_*`). `rotate_inbound_token: true` — ' +
       "maxfiy havola kaliti yangilanadi (amoCRM webhookini qayta o'rnating). `null` — ulagichni olib tashlash. " +
       "Berilsa rol `source`, toifa `crm` bo'ladi.",
   })

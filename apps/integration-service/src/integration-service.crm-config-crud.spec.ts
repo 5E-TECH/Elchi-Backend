@@ -84,7 +84,11 @@ describe('crm_config — yaratish va tahrirlash', () => {
     await expect(
       svc.createIntegration({
         name: 'X',
-        crm_config: { provider: 'amocrm', base_url: 'evil.example.com', token: TOKEN },
+        crm_config: {
+          provider: 'amocrm',
+          base_url: 'evil.example.com',
+          token: TOKEN,
+        },
       }),
     ).rejects.toBeInstanceOf(RpcException);
     expect(saved).toHaveLength(0);
@@ -136,7 +140,7 @@ describe('crm_config — yaratish va tahrirlash', () => {
   it('DTO: crm_config qabul qilinadi (whitelist), null — tozalash', async () => {
     const errorsFor = async (cls: any, payload: Row) =>
       (
-        await validate(plainToInstance(cls, payload) as object, {
+        await validate(plainToInstance<object, Row>(cls, payload), {
           whitelist: true,
           forbidNonWhitelisted: true,
         })
@@ -144,9 +148,15 @@ describe('crm_config — yaratish va tahrirlash', () => {
     expect(
       await errorsFor(CreateIntegrationRequestDto, {
         name: 'Mebel',
-        crm_config: { provider: 'amocrm', base_url: 'a.amocrm.ru', token: TOKEN },
+        crm_config: {
+          provider: 'amocrm',
+          base_url: 'a.amocrm.ru',
+          token: TOKEN,
+        },
       }),
     ).toEqual([]);
-    expect(await errorsFor(UpdateIntegrationRequestDto, { crm_config: null })).toEqual([]);
+    expect(
+      await errorsFor(UpdateIntegrationRequestDto, { crm_config: null }),
+    ).toEqual([]);
   });
 });

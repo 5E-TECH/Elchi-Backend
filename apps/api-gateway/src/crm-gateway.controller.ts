@@ -106,7 +106,8 @@ export class CrmGatewayController {
   @Get(':id/crm/district-suggestions')
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiOperation({
-    summary: "Tuman ro'yxati qiymatlari → Elchi tumani (saqlangan yoki tavsiya)",
+    summary:
+      "Tuman ro'yxati qiymatlari → Elchi tumani (saqlangan yoki tavsiya)",
   })
   @ApiParam({ name: 'id', type: String })
   districtSuggestions(

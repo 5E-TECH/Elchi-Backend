@@ -30,7 +30,12 @@ const CRM: Row = {
     token: 'enc:x:y',
     pipeline_id: '7482913',
     create_stage_id: '61234502',
-    result_stage_map: { sold: '142', canceled: '143', rollback: null, waiting: null },
+    result_stage_map: {
+      sold: '142',
+      canceled: '143',
+      rollback: null,
+      waiting: null,
+    },
     add_note: false,
   },
 };
@@ -48,11 +53,15 @@ function makeService(over: Row = {}, lastQueueRow: Row | null = null) {
     findOne: jest.fn(() => Promise.resolve(lastQueueRow)),
     find: jest.fn(() => Promise.resolve([])),
     create: jest.fn((row: Row) => row),
-    save: jest.fn((row: Row) => Promise.resolve({ id: row.id ?? 'q1', ...row })),
+    save: jest.fn((row: Row) =>
+      Promise.resolve({ id: row.id ?? 'q1', ...row }),
+    ),
   };
   svc.activityLog = { log: jest.fn().mockResolvedValue(undefined) };
   svc.writeSyncHistoryAttempt = jest.fn().mockResolvedValue(undefined);
-  svc.notifyAdminsAboutPermanentFailure = jest.fn().mockResolvedValue(undefined);
+  svc.notifyAdminsAboutPermanentFailure = jest
+    .fn()
+    .mockResolvedValue(undefined);
   svc.executeExternalRequest = jest.fn();
   svc.crmService = {
     sendResult: jest.fn().mockResolvedValue({
@@ -98,25 +107,40 @@ describe("CRM natijasi: navbatga qo'ymaslik sabablari", () => {
 
   it("bosqich «o'zgartirmaslik» va izoh o'chiq — `no_stage`; izoh yoqilsa yuboriladi", async () => {
     const off = makeService();
-    await expect(reason(off.svc, off.integration, 'waiting')).resolves.toBe('no_stage');
-    const note = makeService({ crm_config: { ...CRM.crm_config, add_note: true } });
-    await expect(reason(note.svc, note.integration, 'waiting')).resolves.toBeNull();
+    await expect(reason(off.svc, off.integration, 'waiting')).resolves.toBe(
+      'no_stage',
+    );
+    const note = makeService({
+      crm_config: { ...CRM.crm_config, add_note: true },
+    });
+    await expect(
+      reason(note.svc, note.integration, 'waiting'),
+    ).resolves.toBeNull();
   });
 
   it('ketma-ket takror (bekor bir marta) va o`chirilgan status yuborilmaydi', async () => {
     const dup = makeService({}, { action: 'canceled' });
-    await expect(reason(dup.svc, dup.integration, 'canceled')).resolves.toBe('duplicate');
+    await expect(reason(dup.svc, dup.integration, 'canceled')).resolves.toBe(
+      'duplicate',
+    );
     const off = makeService({ status_sync_config: { skip_actions: ['sold'] } });
-    await expect(reason(off.svc, off.integration, 'sold')).resolves.toBe('action_off');
+    await expect(reason(off.svc, off.integration, 'sold')).resolves.toBe(
+      'action_off',
+    );
     const disabled = makeService({ status_sync_config: { enabled: false } });
-    await expect(reason(disabled.svc, disabled.integration, 'sold')).resolves.toBe('disabled');
+    await expect(
+      reason(disabled.svc, disabled.integration, 'sold'),
+    ).resolves.toBe('disabled');
   });
 });
 
 describe('CRM natijasi: navbat qatorini yuborish', () => {
   it('⭐ adapter chaqiriladi, HTTP shablon (`buildStatusUpdateRequest`) ishlatilmaydi', async () => {
     const { svc, integration } = makeService();
-    const build = jest.spyOn(IntegrationServiceService.prototype as any, 'buildStatusUpdateRequest');
+    const build = jest.spyOn(
+      IntegrationServiceService.prototype as any,
+      'buildStatusUpdateRequest',
+    );
     const queue = await svc.processQueueItem(queueRow());
     expect(svc.crmService.sendResult).toHaveBeenCalledWith(
       integration,
@@ -124,7 +148,10 @@ describe('CRM natijasi: navbat qatorini yuborish', () => {
     );
     expect(build).not.toHaveBeenCalled();
     expect(svc.executeExternalRequest).not.toHaveBeenCalled();
-    expect(queue).toMatchObject({ status: 'completed', external_status: '142' });
+    expect(queue).toMatchObject({
+      status: 'completed',
+      external_status: '142',
+    });
     expect(svc.writeSyncHistoryAttempt).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'success' }),
     );
@@ -145,9 +172,13 @@ describe('CRM natijasi: navbat qatorini yuborish', () => {
   it('oddiy sayt ulanishi o`zgarmadi — HTTP yo`li ishlaydi', async () => {
     const { svc } = makeService({
       crm_config: null,
-      status_sync_config: { external_update: { endpoint: '/orders/{id}/status', method: 'PUT' } },
+      status_sync_config: {
+        external_update: { endpoint: '/orders/{id}/status', method: 'PUT' },
+      },
     });
-    svc.executeExternalRequest.mockResolvedValue({ data: { raw: { success: true } } });
+    svc.executeExternalRequest.mockResolvedValue({
+      data: { raw: { success: true } },
+    });
     const queue = await svc.processQueueItem(queueRow());
     expect(svc.crmService.sendResult).not.toHaveBeenCalled();
     expect(svc.executeExternalRequest).toHaveBeenCalledTimes(1);

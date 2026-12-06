@@ -38,7 +38,9 @@ export class CrmScheduler implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     if (!this.config.get<boolean>('CRM_CRON_ENABLED', true)) {
-      this.logger.warn('CRM_CRON_ENABLED=false — CRM qayta urinish va tozalash o`chiq.');
+      this.logger.warn(
+        'CRM_CRON_ENABLED=false — CRM qayta urinish va tozalash o`chiq.',
+      );
       return;
     }
     const expression = this.config.get<string>('CRM_CRON_EXPR', '0 * * * * *');
@@ -72,7 +74,8 @@ export class CrmScheduler implements OnModuleInit, OnModuleDestroy {
         this.lastPurgeAt = now.getTime();
         try {
           const deleted = await this.crm.purgeExpired(now);
-          if (deleted > 0) this.logger.log(`crm deal events purge: deleted=${deleted}`);
+          if (deleted > 0)
+            this.logger.log(`crm deal events purge: deleted=${deleted}`);
         } catch (err) {
           this.fail('purgeExpired', err);
         }

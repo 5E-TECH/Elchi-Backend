@@ -73,7 +73,7 @@ export function parseCrmPrice(value: CrmValue): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
   const text = String(value)
     .split('|')[0]
-    .replace(/[\s  ]/g, '')
+    .replace(/[\s\u00a0\u202f]/g, '')
     .replace(/(so'?m|sum|uzs|сум)$/i, '');
   if (!text) return null;
   if (!/^\d+(?:[.,]\d{1,2})?$/.test(text)) return NaN;
@@ -250,7 +250,9 @@ export function buildCrmOrderDraft(
     'CRM mijoz';
   const address = asText(readCrmValue(deal, map.address));
   const districtText = asText(readCrmValue(deal, map.district));
-  const districtRaw = map.district ? asText(deal.raw[map.district] ?? null) : null;
+  const districtRaw = map.district
+    ? asText(deal.raw[map.district] ?? null)
+    : null;
   const regionText = asText(readCrmValue(deal, map.region));
   const priceValue = readCrmValue(deal, map.total_price);
   const price = parseCrmPrice(priceValue);

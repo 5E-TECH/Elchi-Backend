@@ -875,7 +875,9 @@ export const integrationValidationSchema = Joi.object({
     ),
   CRM_CRON_EXPR: Joi.string()
     .default('0 * * * * *')
-    .description('Cron expression for the CRM deals tick. Default: every minute.'),
+    .description(
+      'Cron expression for the CRM deals tick. Default: every minute.',
+    ),
 });
 
 export const analyticsValidationSchema = Joi.object({

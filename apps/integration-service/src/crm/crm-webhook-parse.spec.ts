@@ -51,7 +51,12 @@ describe('CRM xabarini o`qish', () => {
         stage_id: '61234502',
         pipeline_id: '7482913',
       },
-      { deal_id: '20432', event: 'status', stage_id: '555', pipeline_id: '999' },
+      {
+        deal_id: '20432',
+        event: 'status',
+        stage_id: '555',
+        pipeline_id: '999',
+      },
     ]);
   });
 
@@ -116,6 +121,8 @@ describe('CRM xabarini o`qish', () => {
       ).events,
     ).toEqual([]);
     expect(parseCrmWebhookBody(Buffer.from(''), null)).toBeNull();
-    expect(parseCrmWebhookBody(Buffer.from('{oops'), 'application/json')).toBeNull();
+    expect(
+      parseCrmWebhookBody(Buffer.from('{oops'), 'application/json'),
+    ).toBeNull();
   });
 });

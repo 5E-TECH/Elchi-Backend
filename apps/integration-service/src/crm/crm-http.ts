@@ -235,5 +235,7 @@ function readProviderErrorMessage(data: unknown): string | null {
 function truncateData(data: unknown): unknown {
   if (data === null || data === undefined) return null;
   const s = typeof data === 'string' ? data : JSON.stringify(data);
-  return s.length > 1000 ? { truncated: true, preview: s.slice(0, 1000) } : data;
+  return s.length > 1000
+    ? { truncated: true, preview: s.slice(0, 1000) }
+    : data;
 }

@@ -57,16 +57,16 @@ describe('CRM webhook tanasi', () => {
   });
 
   it('`crm` nomli oddiy ulanish (`/webhooks/crm`, HMAC) umumiy parserda qoladi', async () => {
-    const res = await request(makeApp())
-      .post('/webhooks/crm')
-      .send({ a: 1 });
+    const res = await request(makeApp()).post('/webhooks/crm').send({ a: 1 });
     expect(res.body).toEqual({ raw: false, body: { a: 1 } });
   });
 });
 
 describe('WebhookGatewayController.receiveCrm', () => {
   it('xom tana base64 + Content-Type bilan uzatiladi, kod qaytadi', async () => {
-    const send = jest.fn(() => of({ ok: true, code: 200, accepted: 2, reason: null }));
+    const send = jest.fn(() =>
+      of({ ok: true, code: 200, accepted: 2, reason: null }),
+    );
     const controller = new WebhookGatewayController({ send } as never);
     const json = jest.fn();
     const status = jest.fn(() => ({ json }));
@@ -74,7 +74,10 @@ describe('WebhookGatewayController.receiveCrm', () => {
     await controller.receiveCrm(
       'mebel-amo',
       'tok123',
-      { body, headers: { 'content-type': 'application/x-www-form-urlencoded' } } as never,
+      {
+        body,
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      } as never,
       { status } as never,
     );
     expect(send).toHaveBeenCalledWith(
@@ -91,7 +94,9 @@ describe('WebhookGatewayController.receiveCrm', () => {
   });
 
   it('noto`g`ri kalit — integration-service 404 si o`zgarishsiz', async () => {
-    const send = jest.fn(() => of({ ok: false, code: 404, accepted: 0, reason: 'not_found' }));
+    const send = jest.fn(() =>
+      of({ ok: false, code: 404, accepted: 0, reason: 'not_found' }),
+    );
     const controller = new WebhookGatewayController({ send } as never);
     const json = jest.fn();
     const status = jest.fn(() => ({ json }));

@@ -65,9 +65,7 @@ export class CrmController {
 
   @MessagePattern({ cmd: 'integration.crm.uninstall_webhook' })
   uninstallWebhook(@Payload() data: any, @Ctx() context: RmqContext) {
-    return this.run(context, () =>
-      this.crm.uninstallWebhook(String(data?.id)),
-    );
+    return this.run(context, () => this.crm.uninstallWebhook(String(data?.id)));
   }
 
   @MessagePattern({ cmd: 'integration.crm.summary' })

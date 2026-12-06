@@ -76,7 +76,9 @@ export function parseCrmWebhookBody(
   const text = (Buffer.isBuffer(raw) ? raw.toString('utf8') : raw).trim();
   if (!text) return null;
   const looksJson =
-    /json/i.test(contentType ?? '') || text.startsWith('{') || text.startsWith('[');
+    /json/i.test(contentType ?? '') ||
+    text.startsWith('{') ||
+    text.startsWith('[');
   if (looksJson) {
     try {
       const parsed: unknown = JSON.parse(text);

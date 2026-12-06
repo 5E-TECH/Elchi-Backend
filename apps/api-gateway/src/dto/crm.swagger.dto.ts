@@ -34,7 +34,7 @@ export class CrmConnectTestRequestDto {
   @ApiPropertyOptional({
     example: 'https://firma.bitrix24.uz/rest/1/abc123def456/',
     description:
-      "Bitrix24: kiruvchi webhook havolasi (`crm` ruxsati bilan). Sir — javobda qaytmaydi.",
+      'Bitrix24: kiruvchi webhook havolasi (`crm` ruxsati bilan). Sir — javobda qaytmaydi.',
   })
   @IsOptional()
   @IsString()
@@ -43,7 +43,7 @@ export class CrmConnectTestRequestDto {
 
   @ApiPropertyOptional({
     description:
-      "amoCRM: shaxsiy integratsiyaning uzoq muddatli kaliti. Sir — javobda qaytmaydi.",
+      'amoCRM: shaxsiy integratsiyaning uzoq muddatli kaliti. Sir — javobda qaytmaydi.',
   })
   @IsOptional()
   @IsString()
@@ -53,7 +53,7 @@ export class CrmConnectTestRequestDto {
   @ApiPropertyOptional({
     example: '42',
     description:
-      "Sozlamani tahrirlashda: kalit/havola kiritilmasa shu ulanishda saqlangani ishlatiladi.",
+      'Sozlamani tahrirlashda: kalit/havola kiritilmasa shu ulanishda saqlangani ishlatiladi.',
   })
   @IsOptional()
   @IsString()
@@ -151,8 +151,18 @@ export const CRM_FIELDS_EXAMPLE = {
           { id: '1002', value: 'Qibray' },
         ],
       },
-      { ref: 'contact.PHONE', name: 'Telefon', entity: 'contact', type: 'multitext' },
-      { ref: 'products', name: 'Mahsulotlar katalogi', entity: 'products', type: 'products' },
+      {
+        ref: 'contact.PHONE',
+        name: 'Telefon',
+        entity: 'contact',
+        type: 'multitext',
+      },
+      {
+        ref: 'products',
+        name: 'Mahsulotlar katalogi',
+        entity: 'products',
+        type: 'products',
+      },
     ],
     suggested_field_map: {
       customer_name: 'contact.name',
@@ -210,7 +220,11 @@ export const CRM_DEAL_EVENTS_EXAMPLE = {
         reason: 'district_unresolved',
         reason_text: "Tuman Elchi'da moslanmagan",
         detail: "Tuman «Qibray» Elchi'da moslanmagan",
-        meta: { district_value: 'Qibray', district_raw: '1002', field_ref: 'lead.cf.583921' },
+        meta: {
+          district_value: 'Qibray',
+          district_raw: '1002',
+          field_ref: 'lead.cf.583921',
+        },
         order_id: null,
         stage_id: '61234502',
         attempts: 1,

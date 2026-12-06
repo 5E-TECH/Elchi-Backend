@@ -142,7 +142,8 @@ export class CrmService {
     cfg: StoredCrmConfig;
   }> {
     const integrationId = String(id ?? '').trim();
-    if (!/^\d{1,19}$/.test(integrationId)) this.fail("integration id noto'g'ri");
+    if (!/^\d{1,19}$/.test(integrationId))
+      this.fail("integration id noto'g'ri");
     const integration = await this.integrationRepo.findOne({
       where: { id: integrationId, isDeleted: false },
     });
@@ -195,8 +196,7 @@ export class CrmService {
   private crmFail(provider: CrmProvider, error: unknown): never {
     if (error instanceof RpcException) throw error;
     if (error instanceof CrmConfigError) this.fail(error.message, 400);
-    const status =
-      error instanceof CrmApiError && error.isNotFound ? 404 : 502;
+    const status = error instanceof CrmApiError && error.isNotFound ? 404 : 502;
     this.fail(this.humanizeError(provider, error), status);
   }
 
@@ -232,7 +232,7 @@ export class CrmService {
     integration.crm_config = cfg;
     await this.integrationRepo.update(
       { id: integration.id },
-      { crm_config: cfg as unknown as ExternalIntegration['crm_config'] },
+      { crm_config: cfg },
     );
   }
 
@@ -386,9 +386,11 @@ export class CrmService {
    */
   async districtSuggestions(id: string, fieldRefInput?: string) {
     const { integration, cfg } = await this.loadIntegration(id);
-    const fieldRef = String(fieldRefInput ?? cfg.field_map?.district ?? '').trim();
+    const fieldRef = String(
+      fieldRefInput ?? cfg.field_map?.district ?? '',
+    ).trim();
     if (!fieldRef) {
-      this.fail("Tuman maydoni tanlanmagan (field_map.district)");
+      this.fail('Tuman maydoni tanlanmagan (field_map.district)');
     }
     let districts: ElchiDistrict[];
     try {
@@ -407,7 +409,8 @@ export class CrmService {
     const valueMap = cfg.district_value_map ?? {};
     const byId = new Map(districts.map((d) => [d.id, d]));
     const describe = (value: string, enumId: string | null) => {
-      const savedId = valueMap[value] ?? (enumId ? valueMap[enumId] : undefined);
+      const savedId =
+        valueMap[value] ?? (enumId ? valueMap[enumId] : undefined);
       const saved = savedId ? byId.get(savedId) : undefined;
       if (saved) {
         return {
@@ -566,7 +569,10 @@ export class CrmService {
 
   async installWebhook(id: string) {
     const { integration, cfg } = await this.loadIntegration(id);
-    const url = await this.inboundUrl(integration, integration.crm_config ?? cfg);
+    const url = await this.inboundUrl(
+      integration,
+      integration.crm_config ?? cfg,
+    );
     const current = integration.crm_config ?? cfg;
     if (cfg.provider === 'bitrix24') {
       return successRes({
@@ -636,7 +642,11 @@ export class CrmService {
       webhook_destination: null,
       webhook_installed_at: null,
     });
-    return successRes({ provider: cfg.provider, uninstalled: true, manual: false });
+    return successRes({
+      provider: cfg.provider,
+      uninstalled: true,
+      manual: false,
+    });
   }
 
   // ───────────────────────── kiruvchi xabar ─────────────────────────
@@ -656,7 +666,12 @@ export class CrmService {
     token?: string;
     raw_body_base64?: string;
     content_type?: string | null;
-  }): Promise<{ ok: boolean; code: number; accepted: number; reason: string | null }> {
+  }): Promise<{
+    ok: boolean;
+    code: number;
+    accepted: number;
+    reason: string | null;
+  }> {
     const slug = String(input?.slug ?? '').trim();
     const token = String(input?.token ?? '').trim();
     const notFound = { ok: false, code: 404, accepted: 0, reason: 'not_found' };
@@ -678,7 +693,10 @@ export class CrmService {
       return notFound;
     }
 
-    if (integration.is_active === false || integration.webhook_enabled === false) {
+    if (
+      integration.is_active === false ||
+      integration.webhook_enabled === false
+    ) {
       return { ok: true, code: 200, accepted: 0, reason: 'inactive' };
     }
 
@@ -695,7 +713,12 @@ export class CrmService {
         this.logger.warn(
           `CRM webhook ${slug}: amoCRM akkaunti mos emas (${parsed.amo_subdomain})`,
         );
-        return { ok: false, code: 403, accepted: 0, reason: 'account_mismatch' };
+        return {
+          ok: false,
+          code: 403,
+          accepted: 0,
+          reason: 'account_mismatch',
+        };
       }
     }
     if (cfg.provider === 'bitrix24') {
@@ -705,7 +728,9 @@ export class CrmService {
         (!parsed.bitrix_application_token ||
           !constantTimeEquals(parsed.bitrix_application_token, expectedApp))
       ) {
-        this.logger.warn(`CRM webhook ${slug}: Bitrix24 application_token mos emas`);
+        this.logger.warn(
+          `CRM webhook ${slug}: Bitrix24 application_token mos emas`,
+        );
         return {
           ok: false,
           code: 401,
@@ -1136,7 +1161,10 @@ export class CrmService {
       try {
         const res = await firstValueFrom(
           this.orderClient
-            .send<Record<string, any>>({ cmd: 'order.find_by_id' }, { id: orderId })
+            .send<Record<string, any>>(
+              { cmd: 'order.find_by_id' },
+              { id: orderId },
+            )
             .pipe(timeout(8000)),
         );
         const order = (res?.data ?? res) as Record<string, any> | null;
@@ -1180,7 +1208,10 @@ export class CrmService {
       this.syncQueueRepo.count({
         where: {
           integration_id: integrationId,
-          status: In(['failed', 'permanently_failed']) as unknown as SyncQueue['status'],
+          status: In([
+            'failed',
+            'permanently_failed',
+          ]) as unknown as SyncQueue['status'],
           updatedAt: MoreThanOrEqual(since),
           isDeleted: false,
         },
@@ -1211,7 +1242,10 @@ export class CrmService {
       this.fail(`status: ${allowed.join(' | ')}`);
     }
     const page = Math.max(1, Math.floor(Number(query?.page) || 1));
-    const limit = Math.min(100, Math.max(1, Math.floor(Number(query?.limit) || 20)));
+    const limit = Math.min(
+      100,
+      Math.max(1, Math.floor(Number(query?.limit) || 20)),
+    );
     const [rows, total] = await this.eventRepo.findAndCount({
       where: {
         integration_id: String(integration.id),
@@ -1267,7 +1301,11 @@ export class CrmService {
     if (!crmInboundReady(cfg) || !integration.market_id) {
       this.fail(CRM_SKIP_REASON_TEXT.not_configured);
     }
-    const result = await this.processDeal(integration, row.deal_id, 'reprocess');
+    const result = await this.processDeal(
+      integration,
+      row.deal_id,
+      'reprocess',
+    );
     return successRes(this.toEventView(cfg, result));
   }
 

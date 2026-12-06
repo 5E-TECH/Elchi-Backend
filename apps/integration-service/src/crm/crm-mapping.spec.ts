@@ -9,10 +9,34 @@ import {
 import type { CrmDeal, StoredCrmConfig } from './crm.types';
 
 const DISTRICTS: ElchiDistrict[] = [
-  { id: '12', name: 'Chilonzor tumani', region_id: '1', region_name: 'Toshkent shahri', sato_code: '1726294' },
-  { id: '45', name: 'Qibray tumani', region_id: '2', region_name: 'Toshkent viloyati', sato_code: '1727233' },
-  { id: '70', name: 'Yangiobod', region_id: '2', region_name: 'Toshkent viloyati', sato_code: null },
-  { id: '71', name: 'Yangiobod', region_id: '3', region_name: 'Jizzax viloyati', sato_code: null },
+  {
+    id: '12',
+    name: 'Chilonzor tumani',
+    region_id: '1',
+    region_name: 'Toshkent shahri',
+    sato_code: '1726294',
+  },
+  {
+    id: '45',
+    name: 'Qibray tumani',
+    region_id: '2',
+    region_name: 'Toshkent viloyati',
+    sato_code: '1727233',
+  },
+  {
+    id: '70',
+    name: 'Yangiobod',
+    region_id: '2',
+    region_name: 'Toshkent viloyati',
+    sato_code: null,
+  },
+  {
+    id: '71',
+    name: 'Yangiobod',
+    region_id: '3',
+    region_name: 'Jizzax viloyati',
+    sato_code: null,
+  },
 ];
 
 function deal(values: CrmDeal['values'], raw: CrmDeal['raw'] = {}): CrmDeal {
@@ -57,43 +81,74 @@ describe('Bitim → buyurtma xaritasi', () => {
   it('tuman: operator xaritasi → SOATO → aniq nom; raqamli ro`yxat id`si Elchi id deb o`qilmaydi', () => {
     const base = { region: null, districts: DISTRICTS };
     expect(
-      resolveCrmDistrict({ ...base, text: 'qibray (VIL.)', raw: '1002', valueMap: CFG.district_value_map })
-        .district?.id,
+      resolveCrmDistrict({
+        ...base,
+        text: 'qibray (VIL.)',
+        raw: '1002',
+        valueMap: CFG.district_value_map,
+      }).district?.id,
     ).toBe('45');
     expect(
-      resolveCrmDistrict({ ...base, text: null, raw: '1002', valueMap: { '1002': '12' } })
-        .district?.id,
+      resolveCrmDistrict({
+        ...base,
+        text: null,
+        raw: '1002',
+        valueMap: { '1002': '12' },
+      }).district?.id,
     ).toBe('12');
     expect(
-      resolveCrmDistrict({ ...base, text: '1726294', raw: null, valueMap: {} }).via,
+      resolveCrmDistrict({ ...base, text: '1726294', raw: null, valueMap: {} })
+        .via,
     ).toBe('sato');
     expect(
-      resolveCrmDistrict({ ...base, text: 'ЧИЛОНЗОР тумани', raw: null, valueMap: {} })
-        .district?.id,
+      resolveCrmDistrict({
+        ...base,
+        text: 'ЧИЛОНЗОР тумани',
+        raw: null,
+        valueMap: {},
+      }).district?.id,
     ).toBe('12');
     // Rus shakli aniq mos emas — buyurtmada taxmin qilinmaydi (faqat tavsiya).
     expect(
-      resolveCrmDistrict({ ...base, text: 'Чиланзарский район', raw: null, valueMap: {} })
-        .district,
+      resolveCrmDistrict({
+        ...base,
+        text: 'Чиланзарский район',
+        raw: null,
+        valueMap: {},
+      }).district,
     ).toBeNull();
     // "12" — CRM ro'yxat id'si, Elchi tumani EMAS.
     expect(
-      resolveCrmDistrict({ ...base, text: null, raw: '12', valueMap: {} }).district,
+      resolveCrmDistrict({ ...base, text: null, raw: '12', valueMap: {} })
+        .district,
     ).toBeNull();
   });
 
   it('bir xil nomli tuman: viloyat bilan ajratiladi, ajralmasa — noaniq', () => {
     expect(
-      resolveCrmDistrict({ text: 'Yangiobod', raw: null, region: 'Jizzax', valueMap: {}, districts: DISTRICTS })
-        .district?.id,
+      resolveCrmDistrict({
+        text: 'Yangiobod',
+        raw: null,
+        region: 'Jizzax',
+        valueMap: {},
+        districts: DISTRICTS,
+      }).district?.id,
     ).toBe('71');
-    const amb = resolveCrmDistrict({ text: 'Yangiobod', raw: null, region: null, valueMap: {}, districts: DISTRICTS });
+    const amb = resolveCrmDistrict({
+      text: 'Yangiobod',
+      raw: null,
+      region: null,
+      valueMap: {},
+      districts: DISTRICTS,
+    });
     expect(amb.district).toBeNull();
     expect(amb.ambiguous).toBe(true);
   });
 
   it('tavsiya: aniq yoki taxminiy (faqat moslash oynasi uchun)', () => {
-    expect(suggestDistrict('Chilonzor', DISTRICTS)).toMatchObject({ match: 'exact' });
+    expect(suggestDistrict('Chilonzor', DISTRICTS)).toMatchObject({
+      match: 'exact',
+    });
     expect(suggestDistrict('Qibrai', DISTRICTS)).toMatchObject({
       match: 'fuzzy',
       district: { id: '45' },

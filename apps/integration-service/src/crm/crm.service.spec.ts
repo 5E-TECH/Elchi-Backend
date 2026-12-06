@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/require-await -- soxta repo/adapterlar async */
 // Shifrlash kaliti servis yaratilganda o'qiladi — importdan OLDIN.
 process.env.INTEGRATION_CREDENTIAL_SECRET =
   process.env.INTEGRATION_CREDENTIAL_SECRET ?? 'x'.repeat(40);
@@ -19,9 +20,27 @@ const box = new CrmSecretBox();
 const INBOUND = 'inb0und-secret-token-0123456789abcdef';
 
 const DISTRICTS = [
-  { id: '12', name: 'Chilonzor tumani', region_id: '1', region: { name: 'Toshkent shahri' }, sato_code: '1726294' },
-  { id: '45', name: 'Qibray tumani', region_id: '2', region: { name: 'Toshkent viloyati' }, sato_code: '1727233' },
-  { id: '99', name: 'Eski tuman', region_id: '2', region: { name: 'X' }, isDeleted: true },
+  {
+    id: '12',
+    name: 'Chilonzor tumani',
+    region_id: '1',
+    region: { name: 'Toshkent shahri' },
+    sato_code: '1726294',
+  },
+  {
+    id: '45',
+    name: 'Qibray tumani',
+    region_id: '2',
+    region: { name: 'Toshkent viloyati' },
+    sato_code: '1727233',
+  },
+  {
+    id: '99',
+    name: 'Eski tuman',
+    region_id: '2',
+    region: { name: 'X' },
+    isDeleted: true,
+  },
 ];
 
 function amoConfig(over: Partial<StoredCrmConfig> = {}): StoredCrmConfig {
@@ -37,7 +56,12 @@ function amoConfig(over: Partial<StoredCrmConfig> = {}): StoredCrmConfig {
       items: 'products',
     },
     district_value_map: {},
-    result_stage_map: { sold: '142', canceled: '143', rollback: null, waiting: null },
+    result_stage_map: {
+      sold: '142',
+      canceled: '143',
+      rollback: null,
+      waiting: null,
+    },
     add_note: true,
     inbound_token: box.encrypt(INBOUND),
     ...over,
@@ -58,7 +82,10 @@ function integrationRow(over: Record<string, unknown> = {}) {
   } as any;
 }
 
-function makeDeal(over: Partial<CrmDeal> = {}, values: CrmDeal['values'] = {}): CrmDeal {
+function makeDeal(
+  over: Partial<CrmDeal> = {},
+  values: CrmDeal['values'] = {},
+): CrmDeal {
   const v = {
     'lead.name': 'Divan',
     'lead.price': 250000,
@@ -92,11 +119,19 @@ function memoryEvents() {
     );
   return {
     rows,
-    findOne: jest.fn(async ({ where }: any) => rows.find((r) => matches(r, where)) ?? null),
+    findOne: jest.fn(
+      async ({ where }: any) => rows.find((r) => matches(r, where)) ?? null,
+    ),
     create: jest.fn((dto: any) => ({ ...dto })),
     save: jest.fn(async (row: any) => {
       if (!row.id) {
-        if (rows.some((r) => r.integration_id === row.integration_id && r.deal_id === row.deal_id)) {
+        if (
+          rows.some(
+            (r) =>
+              r.integration_id === row.integration_id &&
+              r.deal_id === row.deal_id,
+          )
+        ) {
           throw Object.assign(new Error('dup'), { code: '23505' });
         }
         row.id = String(++seq);
@@ -106,23 +141,30 @@ function memoryEvents() {
       row.updatedAt = new Date();
       return row;
     }),
-    find: jest.fn(async ({ where }: any) => rows.filter((r) => matches(r, where ?? {}))),
+    find: jest.fn(async ({ where }: any) =>
+      rows.filter((r) => matches(r, where ?? {})),
+    ),
     findAndCount: jest.fn(async ({ where, skip, take }: any) => {
       const list = rows.filter((r) => matches(r, where ?? {}));
       return [list.slice(skip, skip + take), list.length];
     }),
-    count: jest.fn(async ({ where }: any) => rows.filter((r) => matches(r, where)).length),
+    count: jest.fn(
+      async ({ where }: any) => rows.filter((r) => matches(r, where)).length,
+    ),
     delete: jest.fn(async () => ({ affected: 0 })),
   };
 }
 
-function setup(opts: {
-  integration?: any;
-  deal?: CrmDeal | Error;
-  orderReply?: unknown;
-  claimConflict?: boolean;
-} = {}) {
-  const integration = 'integration' in opts ? opts.integration : integrationRow();
+function setup(
+  opts: {
+    integration?: any;
+    deal?: CrmDeal | Error;
+    orderReply?: unknown;
+    claimConflict?: boolean;
+  } = {},
+) {
+  const integration =
+    'integration' in opts ? opts.integration : integrationRow();
   const integrationRepo: any = {
     findOne: jest.fn(async () => integration),
     update: jest.fn(async () => undefined),
@@ -131,7 +173,8 @@ function setup(opts: {
   const dealRefRepo: any = {
     create: jest.fn((dto: any) => ({ ...dto })),
     save: jest.fn(async (row: any) => {
-      if (opts.claimConflict) throw Object.assign(new Error('dup'), { code: '23505' });
+      if (opts.claimConflict)
+        throw Object.assign(new Error('dup'), { code: '23505' });
       return { id: 'ref1', ...row };
     }),
     update: jest.fn(async () => undefined),
@@ -142,7 +185,11 @@ function setup(opts: {
     provider: 'amocrm',
     getAccount: jest.fn(async () => ({ name: 'Mebel savdo' })),
     listPipelines: jest.fn(async () => [
-      { id: '7482913', name: 'Onlayn savdo', stages: [{ id: '61234502', name: 'Tayyor', sort: 1 }] },
+      {
+        id: '7482913',
+        name: 'Onlayn savdo',
+        stages: [{ id: '61234502', name: 'Tayyor', sort: 1 }],
+      },
     ]),
     listFields: jest.fn(async () => [
       {
@@ -172,7 +219,10 @@ function setup(opts: {
   const activityLog: any = { log: jest.fn(async () => undefined) };
   const orderSend = jest.fn((pattern: { cmd: string }) => {
     if (pattern.cmd === 'order.find_by_id') {
-      return of({ statusCode: 200, data: { id: '58420', total_price: 250000 } });
+      return of({
+        statusCode: 200,
+        data: { id: '58420', total_price: 250000 },
+      });
     }
     const reply = opts.orderReply ?? {
       data: { created: [{ id: '58420', external_id: '20431' }], skipped: [] },
@@ -190,10 +240,24 @@ function setup(opts: {
     { send: orderSend } as any,
     { send: logisticsSend } as any,
   );
-  return { service, integration, integrationRepo, events, dealRefRepo, adapter, factory, orderSend, activityLog };
+  return {
+    service,
+    integration,
+    integrationRepo,
+    events,
+    dealRefRepo,
+    adapter,
+    factory,
+    orderSend,
+    activityLog,
+  };
 }
 
-const AMO_FORM = (stage = '61234502', pipeline = '7482913', subdomain = 'mebelsavdo') =>
+const AMO_FORM = (
+  stage = '61234502',
+  pipeline = '7482913',
+  subdomain = 'mebelsavdo',
+) =>
   Buffer.from(
     [
       'leads[status][0][id]=20431',
@@ -207,11 +271,19 @@ describe('CrmService — kiruvchi bitim', () => {
   it('noto`g`ri slug yoki kalit — 404 (qaysi biri — aytilmaydi)', async () => {
     const { service, adapter } = setup();
     await expect(
-      service.receiveWebhook({ slug: 'mebel-amo', token: 'wrong', raw_body_base64: AMO_FORM() }),
+      service.receiveWebhook({
+        slug: 'mebel-amo',
+        token: 'wrong',
+        raw_body_base64: AMO_FORM(),
+      }),
     ).resolves.toMatchObject({ ok: false, code: 404, reason: 'not_found' });
     const none = setup({ integration: null });
     await expect(
-      none.service.receiveWebhook({ slug: 'x', token: INBOUND, raw_body_base64: AMO_FORM() }),
+      none.service.receiveWebhook({
+        slug: 'x',
+        token: INBOUND,
+        raw_body_base64: AMO_FORM(),
+      }),
     ).resolves.toMatchObject({ code: 404 });
     expect(adapter.getDeal).not.toHaveBeenCalled();
   });
@@ -225,10 +297,15 @@ describe('CrmService — kiruvchi bitim', () => {
       content_type: 'application/x-www-form-urlencoded',
     });
     expect(res).toEqual({ ok: true, code: 200, accepted: 1, reason: null });
-    expect(events.rows[0]).toMatchObject({ deal_id: '20431', status: 'pending' });
+    expect(events.rows[0]).toMatchObject({
+      deal_id: '20431',
+      status: 'pending',
+    });
 
     await service.drain();
-    const call = orderSend.mock.calls.find(([p]) => p.cmd === 'order.receive_external')!;
+    const call = orderSend.mock.calls.find(
+      ([p]) => p.cmd === 'order.receive_external',
+    )!;
     expect(call[1]).toEqual({
       integration_id: '42',
       orders: [
@@ -246,24 +323,46 @@ describe('CrmService — kiruvchi bitim', () => {
       options: { strict: true, normalized: true },
     });
     expect(dealRefRepo.save).toHaveBeenCalledTimes(1);
-    expect(dealRefRepo.update).toHaveBeenCalledWith({ id: 'ref1' }, { order_id: '58420' });
-    expect(events.rows[0]).toMatchObject({ status: 'created', order_id: '58420', deal_name: 'Divan' });
+    expect(dealRefRepo.update).toHaveBeenCalledWith(
+      { id: 'ref1' },
+      { order_id: '58420' },
+    );
+    expect(events.rows[0]).toMatchObject({
+      status: 'created',
+      order_id: '58420',
+      deal_name: 'Divan',
+    });
     expect(activityLog.log).toHaveBeenCalledWith(
       expect.objectContaining({
         entity_id: '58420',
-        new_value: expect.objectContaining({ source: 'crm_connector', deal_id: '20431' }),
+        new_value: expect.objectContaining({
+          source: 'crm_connector',
+          deal_id: '20431',
+        }),
       }),
     );
   });
 
   it('amoCRM: boshqa bosqich — API`siz `ignored/wrong_stage`; boshqa voronka — yozilmaydi', async () => {
     const { service, adapter, events } = setup();
-    await service.receiveWebhook({ slug: 'mebel-amo', token: INBOUND, raw_body_base64: AMO_FORM('61234501') });
-    await service.receiveWebhook({ slug: 'mebel-amo', token: INBOUND, raw_body_base64: AMO_FORM('1', '999') });
+    await service.receiveWebhook({
+      slug: 'mebel-amo',
+      token: INBOUND,
+      raw_body_base64: AMO_FORM('61234501'),
+    });
+    await service.receiveWebhook({
+      slug: 'mebel-amo',
+      token: INBOUND,
+      raw_body_base64: AMO_FORM('1', '999'),
+    });
     await service.drain();
     expect(adapter.getDeal).not.toHaveBeenCalled();
     expect(events.rows).toHaveLength(1);
-    expect(events.rows[0]).toMatchObject({ status: 'ignored', reason: 'wrong_stage', stage_id: '61234501' });
+    expect(events.rows[0]).toMatchObject({
+      status: 'ignored',
+      reason: 'wrong_stage',
+      stage_id: '61234501',
+    });
   });
 
   it('boshqa amoCRM akkaunti — 403; ulanish o`chiq — 200, ishlanmaydi', async () => {
@@ -278,50 +377,98 @@ describe('CrmService — kiruvchi bitim', () => {
 
     const b = setup({ integration: integrationRow({ is_active: false }) });
     await expect(
-      b.service.receiveWebhook({ slug: 'mebel-amo', token: INBOUND, raw_body_base64: AMO_FORM() }),
-    ).resolves.toEqual({ ok: true, code: 200, accepted: 0, reason: 'inactive' });
+      b.service.receiveWebhook({
+        slug: 'mebel-amo',
+        token: INBOUND,
+        raw_body_base64: AMO_FORM(),
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      code: 200,
+      accepted: 0,
+      reason: 'inactive',
+    });
     expect(b.adapter.getDeal).not.toHaveBeenCalled();
   });
 
   it('dublikat: buyurtma bo`lgan bitim qayta ishlanmaydi; band qilish to`qnashuvi — `duplicate`', async () => {
     const a = setup();
-    a.events.rows.push({ id: '1', integration_id: '42', deal_id: '20431', status: 'created', order_id: '1', attempts: 1 });
+    a.events.rows.push({
+      id: '1',
+      integration_id: '42',
+      deal_id: '20431',
+      status: 'created',
+      order_id: '1',
+      attempts: 1,
+    });
     await expect(
-      a.service.receiveWebhook({ slug: 'mebel-amo', token: INBOUND, raw_body_base64: AMO_FORM() }),
+      a.service.receiveWebhook({
+        slug: 'mebel-amo',
+        token: INBOUND,
+        raw_body_base64: AMO_FORM(),
+      }),
     ).resolves.toMatchObject({ accepted: 0 });
     await a.service.drain();
     expect(a.adapter.getDeal).not.toHaveBeenCalled();
 
     const b = setup({ claimConflict: true });
-    await b.service.receiveWebhook({ slug: 'mebel-amo', token: INBOUND, raw_body_base64: AMO_FORM() });
+    await b.service.receiveWebhook({
+      slug: 'mebel-amo',
+      token: INBOUND,
+      raw_body_base64: AMO_FORM(),
+    });
     await b.service.drain();
-    expect(b.orderSend.mock.calls.some(([p]) => p.cmd === 'order.receive_external')).toBe(false);
-    expect(b.events.rows[0]).toMatchObject({ status: 'ignored', reason: 'duplicate' });
+    expect(
+      b.orderSend.mock.calls.some(([p]) => p.cmd === 'order.receive_external'),
+    ).toBe(false);
+    expect(b.events.rows[0]).toMatchObject({
+      status: 'ignored',
+      reason: 'duplicate',
+    });
   });
 
   it.each([
     ['phone_missing', makeDeal({}, { 'contact.PHONE': null })],
     ['district_unresolved', makeDeal({}, { 'lead.cf.583921': 'Marsdagi' })],
     ['price_invalid', makeDeal({}, { 'lead.price': 0 })],
-  ])('to`siq `%s` — buyurtma YARATILMAYDI, sabab yoziladi', async (reason, deal) => {
-    const { service, orderSend, events, dealRefRepo } = setup({ deal });
-    await service.receiveWebhook({ slug: 'mebel-amo', token: INBOUND, raw_body_base64: AMO_FORM() });
-    await service.drain();
-    expect(orderSend.mock.calls.some(([p]) => p.cmd === 'order.receive_external')).toBe(false);
-    expect(dealRefRepo.save).not.toHaveBeenCalled();
-    expect(events.rows[0]).toMatchObject({ status: 'skipped', reason });
-    if (reason === 'district_unresolved') {
-      expect(events.rows[0].meta).toMatchObject({ district_value: 'Marsdagi' });
-    }
-  });
+  ])(
+    'to`siq `%s` — buyurtma YARATILMAYDI, sabab yoziladi',
+    async (reason, deal) => {
+      const { service, orderSend, events, dealRefRepo } = setup({ deal });
+      await service.receiveWebhook({
+        slug: 'mebel-amo',
+        token: INBOUND,
+        raw_body_base64: AMO_FORM(),
+      });
+      await service.drain();
+      expect(
+        orderSend.mock.calls.some(([p]) => p.cmd === 'order.receive_external'),
+      ).toBe(false);
+      expect(dealRefRepo.save).not.toHaveBeenCalled();
+      expect(events.rows[0]).toMatchObject({ status: 'skipped', reason });
+      if (reason === 'district_unresolved') {
+        expect(events.rows[0].meta).toMatchObject({
+          district_value: 'Marsdagi',
+        });
+      }
+    },
+  );
 
   it('order-service rad etsa — band qilish bo`shatiladi; qabul yopiq — `intake_closed`; CRM xatosi — `api_error`', async () => {
     const a = setup({
-      orderReply: { data: { created: [], skipped: [{ external_id: '20431', reason: 'customer_create_failed' }] } },
+      orderReply: {
+        data: {
+          created: [],
+          skipped: [{ external_id: '20431', reason: 'customer_create_failed' }],
+        },
+      },
     });
     await a.service.processDeal(a.integration, '20431', 'test');
     expect(a.dealRefRepo.delete).toHaveBeenCalledWith({ id: 'ref1' });
-    expect(a.events.rows[0]).toMatchObject({ status: 'skipped', reason: 'customer_create_failed' });
+    expect(a.events.rows[0]).toMatchObject({
+      status: 'skipped',
+      reason: 'customer_create_failed',
+    });
 
     const closed = new RpcException({
       statusCode: 409,
@@ -332,17 +479,32 @@ describe('CrmService — kiruvchi bitim', () => {
     const b = setup({ orderReply: closed });
     await b.service.processDeal(b.integration, '20431', 'test');
     expect(b.dealRefRepo.delete).toHaveBeenCalled();
-    expect(b.events.rows[0]).toMatchObject({ status: 'skipped', reason: 'intake_closed' });
+    expect(b.events.rows[0]).toMatchObject({
+      status: 'skipped',
+      reason: 'intake_closed',
+    });
 
     const c = setup({ deal: new CrmApiError('Unauthorized', 401) });
     await c.service.processDeal(c.integration, '20431', 'test');
-    expect(c.events.rows[0]).toMatchObject({ status: 'skipped', reason: 'api_error' });
+    expect(c.events.rows[0]).toMatchObject({
+      status: 'skipped',
+      reason: 'api_error',
+    });
     expect(c.events.rows[0].detail).toContain('amoCRM kalitni rad etdi');
   });
 
   it('`created` qatori keyingi `wrong_stage` bilan almashtirilmaydi', async () => {
-    const { service, integration, events } = setup({ deal: makeDeal({ stage_id: '142' }) });
-    events.rows.push({ id: '1', integration_id: '42', deal_id: '20431', status: 'created', order_id: '58420', attempts: 1 });
+    const { service, integration, events } = setup({
+      deal: makeDeal({ stage_id: '142' }),
+    });
+    events.rows.push({
+      id: '1',
+      integration_id: '42',
+      deal_id: '20431',
+      status: 'created',
+      order_id: '58420',
+      attempts: 1,
+    });
     const row = await service.processDeal(integration, '20431', 'status');
     expect(row).toMatchObject({ status: 'created', order_id: '58420' });
   });
@@ -351,7 +513,9 @@ describe('CrmService — kiruvchi bitim', () => {
     const cfg: StoredCrmConfig = {
       provider: 'bitrix24',
       base_url: 'https://firma.bitrix24.uz',
-      webhook_url: box.encrypt('https://firma.bitrix24.uz/rest/1/abc123def456/'),
+      webhook_url: box.encrypt(
+        'https://firma.bitrix24.uz/rest/1/abc123def456/',
+      ),
       category_id: '0',
       create_stage_id: 'PREPARATION',
       field_map: {},
@@ -369,14 +533,26 @@ describe('CrmService — kiruvchi bitim', () => {
       deal: makeDeal({ id: '1187', pipeline_id: '0', stage_id: 'NEW' }),
     });
     await expect(
-      service.receiveWebhook({ slug: 'bx', token: INBOUND, raw_body_base64: body('wrong-token-1') }),
+      service.receiveWebhook({
+        slug: 'bx',
+        token: INBOUND,
+        raw_body_base64: body('wrong-token-1'),
+      }),
     ).resolves.toMatchObject({ code: 401, reason: 'bad_application_token' });
     await expect(
-      service.receiveWebhook({ slug: 'bx', token: INBOUND, raw_body_base64: body('k3y9app0token77') }),
+      service.receiveWebhook({
+        slug: 'bx',
+        token: INBOUND,
+        raw_body_base64: body('k3y9app0token77'),
+      }),
     ).resolves.toMatchObject({ code: 200, accepted: 1 });
     expect(integrationRepo.update).toHaveBeenCalledWith(
       { id: '42' },
-      { crm_config: expect.objectContaining({ webhook_installed_at: expect.any(String) }) },
+      {
+        crm_config: expect.objectContaining({
+          webhook_installed_at: expect.any(String),
+        }),
+      },
     );
     await service.drain();
   });
@@ -386,7 +562,10 @@ describe('CrmService — ulash ustasi', () => {
   it('preview — oxirgi bitim xaritalanadi, buyurtma YARATILMAYDI', async () => {
     const { service, orderSend, adapter, dealRefRepo } = setup();
     const res: any = await service.preview('42');
-    expect(adapter.findLatestDealId).toHaveBeenCalledWith('7482913', '61234502');
+    expect(adapter.findLatestDealId).toHaveBeenCalledWith(
+      '7482913',
+      '61234502',
+    );
     expect(res.data.order_preview).toMatchObject({
       customer_name: 'Dilnoza Karimova',
       phone: '+998901234567',
@@ -396,19 +575,36 @@ describe('CrmService — ulash ustasi', () => {
     });
     expect(res.data.reason).toBeNull();
     expect(res.data.deal).toMatchObject({ id: '20431', in_create_stage: true });
-    expect(orderSend.mock.calls.some(([p]) => p.cmd === 'order.receive_external')).toBe(false);
+    expect(
+      orderSend.mock.calls.some(([p]) => p.cmd === 'order.receive_external'),
+    ).toBe(false);
     expect(dealRefRepo.save).not.toHaveBeenCalled();
   });
 
   it('tuman tavsiyalari: saqlangan, aniq, taxminiy va moslanmagan qiymatlar', async () => {
     const { service } = setup({
-      integration: integrationRow({ crm_config: amoConfig({ district_value_map: { Marsdagi: '45' } }) }),
+      integration: integrationRow({
+        crm_config: amoConfig({ district_value_map: { Marsdagi: '45' } }),
+      }),
     });
     const res: any = await service.districtSuggestions('42');
     expect(res.data.items).toEqual([
-      expect.objectContaining({ value: 'Chilonzor', enum_id: '1001', district_id: '12', match: 'exact' }),
-      expect.objectContaining({ value: 'Qibrai', district_id: '45', match: 'fuzzy' }),
-      expect.objectContaining({ value: 'Marsdagi', district_id: '45', match: 'saved' }),
+      expect.objectContaining({
+        value: 'Chilonzor',
+        enum_id: '1001',
+        district_id: '12',
+        match: 'exact',
+      }),
+      expect.objectContaining({
+        value: 'Qibrai',
+        district_id: '45',
+        match: 'fuzzy',
+      }),
+      expect.objectContaining({
+        value: 'Marsdagi',
+        district_id: '45',
+        match: 'saved',
+      }),
     ]);
     expect(res.data).toMatchObject({ is_list: true, matched: 3, total: 3 });
   });
@@ -425,17 +621,30 @@ describe('CrmService — ulash ustasi', () => {
       base_url: 'https://mebelsavdo.amocrm.ru',
       token: 'long-lived-token-abcdefghijkl',
     });
-    expect(ok.data).toMatchObject({ ok: true, account_name: 'Mebel savdo', pipelines: [expect.any(Object)] });
+    expect(ok.data).toMatchObject({
+      ok: true,
+      account_name: 'Mebel savdo',
+      pipelines: [expect.any(Object)],
+    });
 
-    adapter.getAccount.mockRejectedValueOnce(new CrmApiError('Unauthorized', 401));
+    adapter.getAccount.mockRejectedValueOnce(
+      new CrmApiError('Unauthorized', 401),
+    );
     const bad: any = await service.connectTest({
       provider: 'amocrm',
       base_url: 'mebelsavdo.amocrm.ru',
       token: 'long-lived-token-abcdefghijkl',
     });
-    expect(bad.data).toMatchObject({ ok: false, error: expect.stringContaining('amoCRM kalitni rad etdi') });
+    expect(bad.data).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('amoCRM kalitni rad etdi'),
+    });
 
-    const badUrl: any = await service.connectTest({ provider: 'amocrm', base_url: 'evil.com', token: 'x' });
+    const badUrl: any = await service.connectTest({
+      provider: 'amocrm',
+      base_url: 'evil.com',
+      token: 'x',
+    });
     expect(badUrl.data.ok).toBe(false);
   });
 
@@ -457,7 +666,14 @@ describe('CrmService — ulash ustasi', () => {
       const b = setup({
         integration: integrationRow({
           slug: 'bx',
-          crm_config: { ...amoConfig(), provider: 'bitrix24', token: null, webhook_url: box.encrypt('https://f.bitrix24.uz/rest/1/abcdefgh12/') },
+          crm_config: {
+            ...amoConfig(),
+            provider: 'bitrix24',
+            token: null,
+            webhook_url: box.encrypt(
+              'https://f.bitrix24.uz/rest/1/abcdefgh12/',
+            ),
+          },
         }),
       });
       const manual: any = await b.service.installWebhook('42');
@@ -469,7 +685,9 @@ describe('CrmService — ulash ustasi', () => {
       expect(b.adapter.installWebhook).not.toHaveBeenCalled();
 
       delete process.env.PUBLIC_API_BASE_URL;
-      await expect(setup().service.installWebhook('42')).rejects.toBeInstanceOf(RpcException);
+      await expect(setup().service.installWebhook('42')).rejects.toBeInstanceOf(
+        RpcException,
+      );
     } finally {
       if (prev === undefined) delete process.env.PUBLIC_API_BASE_URL;
       else process.env.PUBLIC_API_BASE_URL = prev;
@@ -477,28 +695,56 @@ describe('CrmService — ulash ustasi', () => {
   });
 
   it('CRM ulagichi yo`q ulanish — 400', async () => {
-    const { service } = setup({ integration: integrationRow({ crm_config: null }) });
+    const { service } = setup({
+      integration: integrationRow({ crm_config: null }),
+    });
     await expect(service.fields('42')).rejects.toBeInstanceOf(RpcException);
   });
 });
 
 describe('CrmService — CRM sahifasi va natija', () => {
   it('reprocess: xarita tuzatilgach bitim buyurtmaga aylanadi; created — 409', async () => {
-    const { service, events, integration } = setup({ deal: makeDeal({}, { 'lead.cf.583921': 'Marsdagi' }) });
+    const { service, events, integration } = setup({
+      deal: makeDeal({}, { 'lead.cf.583921': 'Marsdagi' }),
+    });
     await service.processDeal(integration, '20431', 'status');
-    expect(events.rows[0]).toMatchObject({ status: 'skipped', reason: 'district_unresolved' });
+    expect(events.rows[0]).toMatchObject({
+      status: 'skipped',
+      reason: 'district_unresolved',
+    });
 
-    integration.crm_config = amoConfig({ district_value_map: { Marsdagi: '45' } });
+    integration.crm_config = amoConfig({
+      district_value_map: { Marsdagi: '45' },
+    });
     const res: any = await service.reprocessDealEvent('42', events.rows[0].id);
-    expect(res.data).toMatchObject({ status: 'created', order_id: '58420', reason: null });
-    await expect(service.reprocessDealEvent('42', events.rows[0].id)).rejects.toBeInstanceOf(RpcException);
+    expect(res.data).toMatchObject({
+      status: 'created',
+      order_id: '58420',
+      reason: null,
+    });
+    await expect(
+      service.reprocessDealEvent('42', events.rows[0].id),
+    ).rejects.toBeInstanceOf(RpcException);
   });
 
   it('summary va ro`yxat (sabab matni, CRM havolasi)', async () => {
     const { service, events } = setup();
     events.rows.push(
-      { id: '1', integration_id: '42', deal_id: '1', status: 'created', attempts: 1 },
-      { id: '2', integration_id: '42', deal_id: '2', status: 'skipped', reason: 'phone_missing', attempts: 1 },
+      {
+        id: '1',
+        integration_id: '42',
+        deal_id: '1',
+        status: 'created',
+        attempts: 1,
+      },
+      {
+        id: '2',
+        integration_id: '42',
+        deal_id: '2',
+        status: 'skipped',
+        reason: 'phone_missing',
+        attempts: 1,
+      },
     );
     const sum: any = await service.summary('42');
     expect(sum.data).toMatchObject({
@@ -526,21 +772,36 @@ describe('CrmService — CRM sahifasi va natija', () => {
       action: 'sold',
     });
     expect(adapter.moveDeal).toHaveBeenCalledWith('20431', '142', '7482913');
-    expect(adapter.addNote).toHaveBeenCalledWith('20431', "Elchi #58420: sotildi, 250 000 so'm");
+    expect(adapter.addNote).toHaveBeenCalledWith(
+      '20431',
+      "Elchi #58420: sotildi, 250 000 so'm",
+    );
     expect(res.data).toMatchObject({ stage_id: '142', action: 'sold' });
 
     adapter.moveDeal.mockClear();
-    await service.sendResult(integration, { order_id: '58420', external_order_id: '20431', action: 'waiting' });
+    await service.sendResult(integration, {
+      order_id: '58420',
+      external_order_id: '20431',
+      action: 'waiting',
+    });
     expect(adapter.moveDeal).not.toHaveBeenCalled();
-    expect(adapter.addNote).toHaveBeenLastCalledWith('20431', "Elchi #58420: kutilmoqda, 250 000 so'm");
+    expect(adapter.addNote).toHaveBeenLastCalledWith(
+      '20431',
+      "Elchi #58420: kutilmoqda, 250 000 so'm",
+    );
   });
 
   it('retryDue: osilgan `pending` va vaqtinchalik sabablar qayta ishlanadi', async () => {
     const { service, events, adapter } = setup();
     const old = new Date(Date.now() - 60 * 60 * 1000);
-    events.rows.push(
-      { id: '1', integration_id: '42', deal_id: '20431', status: 'pending', attempts: 0, updatedAt: old },
-    );
+    events.rows.push({
+      id: '1',
+      integration_id: '42',
+      deal_id: '20431',
+      status: 'pending',
+      attempts: 0,
+      updatedAt: old,
+    });
     // `find` soxtasi operatorlarni tekshirmaydi — natija sonini emas, ishlovni tekshiramiz.
     const scheduled = await service.retryDue(new Date());
     expect(scheduled).toBeGreaterThanOrEqual(1);

@@ -24,7 +24,10 @@ import { raw, type NextFunction, type Request, type Response } from 'express';
  */
 export const CRM_WEBHOOK_BODY_LIMIT_BYTES = 64 * 1024;
 
-export const CRM_WEBHOOK_PATHS: string[] = ['/webhooks/crm', '/v1/webhooks/crm'];
+export const CRM_WEBHOOK_PATHS: string[] = [
+  '/webhooks/crm',
+  '/v1/webhooks/crm',
+];
 
 export function applyCrmWebhookBodyParser(app: INestApplication): void {
   const parse = raw({ type: () => true, limit: CRM_WEBHOOK_BODY_LIMIT_BYTES });
@@ -40,7 +43,9 @@ export function applyCrmWebhookBodyParser(app: INestApplication): void {
       return;
     }
     parse(req, res, (error?: unknown) => {
-      if ((error as { type?: unknown } | undefined)?.type === 'entity.too.large') {
+      if (
+        (error as { type?: unknown } | undefined)?.type === 'entity.too.large'
+      ) {
         next(new PayloadTooLargeException('CRM xabari juda katta'));
         return;
       }

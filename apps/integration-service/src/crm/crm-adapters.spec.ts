@@ -8,30 +8,46 @@ import { CrmApiError, CrmHttpClient, resetCrmHttpThrottle } from './crm-http';
  * tana.
  */
 
-type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
-type Route = (call: Call) => { status?: number; body?: unknown; headers?: Record<string, string> } | undefined;
+type Call = {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+};
+type Route = (
+  call: Call,
+) =>
+  | { status?: number; body?: unknown; headers?: Record<string, string> }
+  | undefined;
 
 function fakeHttp(route: Route, minIntervalMs = 0) {
   const calls: Call[] = [];
   const sleeps: number[] = [];
-  const fetch = jest.fn(async (url: string, init: RequestInit) => {
+  const fetch = jest.fn((url: string, init: RequestInit) => {
     const call: Call = {
       url,
       method: String(init.method),
       headers: (init.headers ?? {}) as Record<string, string>,
-      body: init.body ? JSON.parse(String(init.body)) : undefined,
+      body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
     };
     calls.push(call);
     const res = route(call) ?? { status: 404, body: { title: 'Not found' } };
     const status = res.status ?? 200;
-    return new Response(
-      status === 204 || res.body === undefined ? null : JSON.stringify(res.body),
-      { status, headers: res.headers },
+    return Promise.resolve(
+      new Response(
+        status === 204 || res.body === undefined
+          ? null
+          : JSON.stringify(res.body),
+        { status, headers: res.headers },
+      ),
     );
   });
   const http = new CrmHttpClient({
     minIntervalMs,
-    fetch: fetch as unknown as (url: string, init: RequestInit) => Promise<Response>,
+    fetch: fetch as unknown as (
+      url: string,
+      init: RequestInit,
+    ) => Promise<Response>,
     sleep: (ms) => {
       sleeps.push(ms);
       return Promise.resolve();
@@ -56,11 +72,17 @@ describe('amoCRM adapteri', () => {
               _embedded: {
                 pipelines: [
                   {
-                    id: 2, name: 'Ulgurji', sort: 20,
-                    _embedded: { statuses: [{ id: 142, name: 'Yetkazildi', sort: 10000 }] },
+                    id: 2,
+                    name: 'Ulgurji',
+                    sort: 20,
+                    _embedded: {
+                      statuses: [{ id: 142, name: 'Yetkazildi', sort: 10000 }],
+                    },
                   },
                   {
-                    id: 7482913, name: 'Onlayn savdo', sort: 10,
+                    id: 7482913,
+                    name: 'Onlayn savdo',
+                    sort: 10,
                     _embedded: {
                       statuses: [
                         { id: 61234502, name: 'Yetkazishga tayyor', sort: 20 },
@@ -74,7 +96,11 @@ describe('amoCRM adapteri', () => {
           }
         : undefined,
     );
-    const pipelines = await new AmoCrmAdapter(AMO, 'TOKEN', http).listPipelines();
+    const pipelines = await new AmoCrmAdapter(
+      AMO,
+      'TOKEN',
+      http,
+    ).listPipelines();
     expect(calls[0].headers.Authorization).toBe('Bearer TOKEN');
     expect(pipelines.map((p) => p.name)).toEqual(['Onlayn savdo', 'Ulgurji']);
     expect(pipelines[0].stages).toEqual([
@@ -92,8 +118,13 @@ describe('amoCRM adapteri', () => {
               custom_fields: [
                 { id: 583920, name: 'Yetkazish manzili', type: 'text' },
                 {
-                  id: 583921, name: 'Tuman', type: 'select',
-                  enums: [{ id: 1001, value: 'Chilonzor' }, { id: 1002, value: 'Qibray' }],
+                  id: 583921,
+                  name: 'Tuman',
+                  type: 'select',
+                  enums: [
+                    { id: 1001, value: 'Chilonzor' },
+                    { id: 1002, value: 'Qibray' },
+                  ],
                 },
               ],
             },
@@ -102,7 +133,13 @@ describe('amoCRM adapteri', () => {
         };
       }
       if (c.url.includes('/leads/custom_fields?limit=250&page=2')) {
-        return { body: { _embedded: { custom_fields: [{ id: 583922, name: 'Izoh', type: 'textarea' }] } } };
+        return {
+          body: {
+            _embedded: {
+              custom_fields: [{ id: 583922, name: 'Izoh', type: 'textarea' }],
+            },
+          },
+        };
       }
       if (c.url.includes('/contacts/custom_fields')) {
         return {
@@ -119,12 +156,22 @@ describe('amoCRM adapteri', () => {
       return undefined;
     });
     const fields = await new AmoCrmAdapter(AMO, 'T', http).listFields();
-    expect(calls.filter((c) => c.url.includes('/leads/custom_fields'))).toHaveLength(2);
+    expect(
+      calls.filter((c) => c.url.includes('/leads/custom_fields')),
+    ).toHaveLength(2);
     const refs = fields.map((f) => f.ref);
     expect(refs).toEqual(
       expect.arrayContaining([
-        'lead.name', 'lead.price', 'lead.cf.583920', 'lead.cf.583921', 'lead.cf.583922',
-        'contact.name', 'contact.PHONE', 'contact.PHONE.2', 'contact.cf.13', 'products',
+        'lead.name',
+        'lead.price',
+        'lead.cf.583920',
+        'lead.cf.583921',
+        'lead.cf.583922',
+        'contact.name',
+        'contact.PHONE',
+        'contact.PHONE.2',
+        'contact.cf.13',
+        'products',
       ]),
     );
     // PHONE maxsus maydoni `contact.PHONE` bo'lib chiqadi, takrorlanmaydi.
@@ -137,17 +184,36 @@ describe('amoCRM adapteri', () => {
 
   it('bitim: kontakt telefonlari, ro`yxat qiymati (matn + id), katalog mahsulotlari', async () => {
     const { http, calls } = fakeHttp((c) => {
-      if (c.url.endsWith('/api/v4/leads/20431?with=contacts,catalog_elements')) {
+      if (
+        c.url.endsWith('/api/v4/leads/20431?with=contacts,catalog_elements')
+      ) {
         return {
           body: {
-            id: 20431, name: 'Divan', price: 250000, status_id: 61234502, pipeline_id: 7482913,
+            id: 20431,
+            name: 'Divan',
+            price: 250000,
+            status_id: 61234502,
+            pipeline_id: 7482913,
             custom_fields_values: [
-              { field_id: 583920, field_name: 'Manzil', values: [{ value: 'Chilonzor 7-kvartal' }] },
-              { field_id: 583921, field_name: 'Tuman', values: [{ value: 'Qibray', enum_id: 1002 }] },
+              {
+                field_id: 583920,
+                field_name: 'Manzil',
+                values: [{ value: 'Chilonzor 7-kvartal' }],
+              },
+              {
+                field_id: 583921,
+                field_name: 'Tuman',
+                values: [{ value: 'Qibray', enum_id: 1002 }],
+              },
             ],
             _embedded: {
-              contacts: [{ id: 5, is_main: false }, { id: 9, is_main: true }],
-              catalog_elements: [{ id: 301, metadata: { quantity: 2, catalog_id: 77 } }],
+              contacts: [
+                { id: 5, is_main: false },
+                { id: 9, is_main: true },
+              ],
+              catalog_elements: [
+                { id: 301, metadata: { quantity: 2, catalog_id: 77 } },
+              ],
             },
           },
         };
@@ -155,11 +221,16 @@ describe('amoCRM adapteri', () => {
       if (c.url.endsWith('/api/v4/contacts/9')) {
         return {
           body: {
-            id: 9, name: 'Dilnoza Karimova',
+            id: 9,
+            name: 'Dilnoza Karimova',
             custom_fields_values: [
               {
-                field_id: 11, field_code: 'PHONE',
-                values: [{ value: '+998 90 123 45 67', enum_code: 'MOB' }, { value: '+998711234567' }],
+                field_id: 11,
+                field_code: 'PHONE',
+                values: [
+                  { value: '+998 90 123 45 67', enum_code: 'MOB' },
+                  { value: '+998711234567' },
+                ],
               },
             ],
           },
@@ -171,8 +242,11 @@ describe('amoCRM adapteri', () => {
             _embedded: {
               elements: [
                 {
-                  id: 301, name: 'Divan "Comfort"',
-                  custom_fields_values: [{ field_code: 'PRICE', values: [{ value: 125000 }] }],
+                  id: 301,
+                  name: 'Divan "Comfort"',
+                  custom_fields_values: [
+                    { field_code: 'PRICE', values: [{ value: 125000 }] },
+                  ],
                 },
               ],
             },
@@ -206,7 +280,9 @@ describe('amoCRM adapteri', () => {
 
   it('bitim yo`q (204) — NOT_FOUND xatosi', async () => {
     const { http } = fakeHttp(() => ({ status: 204 }));
-    await expect(new AmoCrmAdapter(AMO, 'T', http).getDeal('1')).rejects.toMatchObject({
+    await expect(
+      new AmoCrmAdapter(AMO, 'T', http).getDeal('1'),
+    ).rejects.toMatchObject({
       isNotFound: true,
     });
   });
@@ -226,7 +302,10 @@ describe('amoCRM adapteri', () => {
     ]);
     expect(calls[0].body).toEqual({ status_id: 142, pipeline_id: 7482913 });
     expect(calls[1].body).toEqual([
-      { note_type: 'common', params: { text: "Elchi #58420: sotildi, 250 000 so'm" } },
+      {
+        note_type: 'common',
+        params: { text: "Elchi #58420: sotildi, 250 000 so'm" },
+      },
     ]);
     expect(calls[2].body).toEqual({
       destination: 'https://api.elchi.uz/webhooks/crm/mebel/tok',
@@ -238,21 +317,32 @@ describe('amoCRM adapteri', () => {
     let n = 0;
     const { http, sleeps } = fakeHttp(() =>
       ++n === 1
-        ? { status: 429, body: { title: 'Too Many Requests' }, headers: { 'retry-after': '2' } }
+        ? {
+            status: 429,
+            body: { title: 'Too Many Requests' },
+            headers: { 'retry-after': '2' },
+          }
         : { body: { name: 'Mebel savdo' } },
     );
-    await expect(new AmoCrmAdapter(AMO, 'T', http).getAccount()).resolves.toEqual({
+    await expect(
+      new AmoCrmAdapter(AMO, 'T', http).getAccount(),
+    ).resolves.toEqual({
       name: 'Mebel savdo',
     });
     expect(sleeps).toContain(2000);
 
-    const denied = fakeHttp(() => ({ status: 401, body: { title: 'Unauthorized' } }));
+    const denied = fakeHttp(() => ({
+      status: 401,
+      body: { title: 'Unauthorized' },
+    }));
     const err = await new AmoCrmAdapter(AMO, 'SECRET', denied.http)
       .getAccount()
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CrmApiError);
     expect((err as CrmApiError).status).toBe(401);
-    expect(JSON.stringify((err as CrmApiError).response)).not.toContain('SECRET');
+    expect(JSON.stringify((err as CrmApiError).response)).not.toContain(
+      'SECRET',
+    );
   });
 
   it('tezlik chegarasi: bir host`ga ketma-ket so`rovlar orasida kutish', async () => {
@@ -273,7 +363,10 @@ describe('Bitrix24 adapteri', () => {
     UF_CRM_TUMAN: {
       type: 'enumeration',
       formLabel: 'Tuman',
-      items: [{ ID: '45', VALUE: 'Chilonzor' }, { ID: '46', VALUE: 'Qibray' }],
+      items: [
+        { ID: '45', VALUE: 'Chilonzor' },
+        { ID: '46', VALUE: 'Qibray' },
+      ],
     },
     UF_CRM_ADDR: { type: 'address', formLabel: 'Manzil' },
   };
@@ -281,10 +374,15 @@ describe('Bitrix24 adapteri', () => {
   it('yo`nalishlar va bosqichlar (crm.category.list + crm.status.list)', async () => {
     const { http, calls } = fakeHttp((c) => {
       if (c.url.endsWith('crm.category.list.json')) {
-        return { body: { result: { categories: [{ id: 3, name: 'Onlayn', sort: 200 }] } } };
+        return {
+          body: {
+            result: { categories: [{ id: 3, name: 'Onlayn', sort: 200 }] },
+          },
+        };
       }
       if (c.url.endsWith('crm.status.list.json')) {
-        const entity = (c.body as { filter: { ENTITY_ID: string } }).filter.ENTITY_ID;
+        const entity = (c.body as { filter: { ENTITY_ID: string } }).filter
+          .ENTITY_ID;
         return {
           body: {
             result:
@@ -303,7 +401,11 @@ describe('Bitrix24 adapteri', () => {
     expect(calls[0].url).toBe(`${BX}crm.category.list.json`);
     expect(calls[0].body).toEqual({ entityTypeId: 2 });
     expect(pipelines).toEqual([
-      { id: '0', name: "Umumiy yo'nalish", stages: [{ id: 'NEW', name: 'Yangi', sort: 10 }] },
+      {
+        id: '0',
+        name: "Umumiy yo'nalish",
+        stages: [{ id: 'NEW', name: 'Yangi', sort: 10 }],
+      },
       {
         id: '3',
         name: 'Onlayn',
@@ -317,8 +419,10 @@ describe('Bitrix24 adapteri', () => {
 
   it('maydonlar: UF ro`yxat qiymatlari, kontakt telefoni, mahsulotlar', async () => {
     const { http } = fakeHttp((c) => {
-      if (c.url.endsWith('crm.deal.fields.json')) return { body: { result: dealFields } };
-      if (c.url.endsWith('crm.contact.fields.json')) return { body: { result: {} } };
+      if (c.url.endsWith('crm.deal.fields.json'))
+        return { body: { result: dealFields } };
+      if (c.url.endsWith('crm.contact.fields.json'))
+        return { body: { result: {} } };
       return undefined;
     });
     const fields = await new Bitrix24Adapter(BX, http).listFields();
@@ -327,10 +431,18 @@ describe('Bitrix24 adapteri', () => {
       name: 'Tuman',
       entity: 'deal',
       type: 'enumeration',
-      enums: [{ id: '45', value: 'Chilonzor' }, { id: '46', value: 'Qibray' }],
+      enums: [
+        { id: '45', value: 'Chilonzor' },
+        { id: '46', value: 'Qibray' },
+      ],
     });
     expect(fields.map((f) => f.ref)).toEqual(
-      expect.arrayContaining(['deal.OPPORTUNITY', 'contact.FULL_NAME', 'contact.PHONE', 'products']),
+      expect.arrayContaining([
+        'deal.OPPORTUNITY',
+        'contact.FULL_NAME',
+        'contact.PHONE',
+        'products',
+      ]),
     );
   });
 
@@ -340,27 +452,43 @@ describe('Bitrix24 adapteri', () => {
         return {
           body: {
             result: {
-              ID: '1187', TITLE: 'Divan', STAGE_ID: 'C3:PREPARATION', CATEGORY_ID: '3',
-              OPPORTUNITY: '250000.00', CONTACT_ID: '77', UF_CRM_TUMAN: '46',
+              ID: '1187',
+              TITLE: 'Divan',
+              STAGE_ID: 'C3:PREPARATION',
+              CATEGORY_ID: '3',
+              OPPORTUNITY: '250000.00',
+              CONTACT_ID: '77',
+              UF_CRM_TUMAN: '46',
               UF_CRM_ADDR: 'Qibray, Bobur ko`chasi 5|41.38;69.46|12',
             },
           },
         };
       }
-      if (c.url.endsWith('crm.deal.fields.json')) return { body: { result: dealFields } };
-      if (c.url.endsWith('crm.contact.fields.json')) return { body: { result: {} } };
+      if (c.url.endsWith('crm.deal.fields.json'))
+        return { body: { result: dealFields } };
+      if (c.url.endsWith('crm.contact.fields.json'))
+        return { body: { result: {} } };
       if (c.url.endsWith('crm.contact.get.json')) {
         return {
           body: {
             result: {
-              ID: '77', NAME: 'Dilnoza', LAST_NAME: 'Karimova',
-              PHONE: [{ ID: '1', VALUE: '+998901234567', VALUE_TYPE: 'MOBILE' }, { ID: '2', VALUE: '712345678' }],
+              ID: '77',
+              NAME: 'Dilnoza',
+              LAST_NAME: 'Karimova',
+              PHONE: [
+                { ID: '1', VALUE: '+998901234567', VALUE_TYPE: 'MOBILE' },
+                { ID: '2', VALUE: '712345678' },
+              ],
             },
           },
         };
       }
       if (c.url.endsWith('crm.deal.productrows.get.json')) {
-        return { body: { result: [{ PRODUCT_NAME: 'Divan', QUANTITY: 1, PRICE: 250000 }] } };
+        return {
+          body: {
+            result: [{ PRODUCT_NAME: 'Divan', QUANTITY: 1, PRICE: 250000 }],
+          },
+        };
       }
       return undefined;
     });
@@ -389,14 +517,21 @@ describe('Bitrix24 adapteri', () => {
       status: 400,
       body: { error: '', error_description: 'Not found' },
     }));
-    await expect(new Bitrix24Adapter(BX, missing.http).getDeal('9')).rejects.toMatchObject({
+    await expect(
+      new Bitrix24Adapter(BX, missing.http).getDeal('9'),
+    ).rejects.toMatchObject({
       isNotFound: true,
     });
     const denied = fakeHttp(() => ({
       status: 401,
-      body: { error: 'INVALID_CREDENTIALS', error_description: 'Invalid request credentials' },
+      body: {
+        error: 'INVALID_CREDENTIALS',
+        error_description: 'Invalid request credentials',
+      },
     }));
-    await expect(new Bitrix24Adapter(BX, denied.http).getAccount()).rejects.toMatchObject({
+    await expect(
+      new Bitrix24Adapter(BX, denied.http).getAccount(),
+    ).rejects.toMatchObject({
       status: 401,
       code: 'INVALID_CREDENTIALS',
     });
@@ -415,7 +550,11 @@ describe('Bitrix24 adapteri', () => {
     expect(calls[1]).toMatchObject({
       url: `${BX}crm.timeline.comment.add.json`,
       body: {
-        fields: { ENTITY_ID: 1187, ENTITY_TYPE: 'deal', COMMENT: "Elchi #58420: sotildi, 250 000 so'm" },
+        fields: {
+          ENTITY_ID: 1187,
+          ENTITY_TYPE: 'deal',
+          COMMENT: "Elchi #58420: sotildi, 250 000 so'm",
+        },
       },
     });
   });
@@ -424,7 +563,13 @@ describe('Bitrix24 adapteri', () => {
     let n = 0;
     const { http, sleeps } = fakeHttp(() =>
       ++n === 1
-        ? { status: 503, body: { error: 'QUERY_LIMIT_EXCEEDED', error_description: 'Too many requests' } }
+        ? {
+            status: 503,
+            body: {
+              error: 'QUERY_LIMIT_EXCEEDED',
+              error_description: 'Too many requests',
+            },
+          }
         : { body: { result: { ID: '1' } } },
     );
     await expect(new Bitrix24Adapter(BX, http).getAccount()).resolves.toEqual({

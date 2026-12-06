@@ -1,11 +1,6 @@
 import { CrmApiError, CrmHttpClient } from './crm-http';
 import { type CrmAdapter, crmList, crmText } from './crm-adapter';
-import type {
-  CrmDeal,
-  CrmField,
-  CrmPipeline,
-  CrmValue,
-} from './crm.types';
+import type { CrmDeal, CrmField, CrmPipeline, CrmValue } from './crm.types';
 
 /**
  * amoCRM / Kommo adapteri (API v4, shaxsiy integratsiyaning uzoq muddatli
@@ -139,10 +134,15 @@ export class AmoCrmAdapter implements CrmAdapter {
         entity: 'contact',
         type: 'text',
       },
-      { ref: 'contact.PHONE', name: 'Telefon', entity: 'contact', type: 'multitext' },
+      {
+        ref: 'contact.PHONE',
+        name: 'Telefon',
+        entity: 'contact',
+        type: 'multitext',
+      },
       {
         ref: 'contact.PHONE.2',
-        name: "Telefon (ikkinchi)",
+        name: 'Telefon (ikkinchi)',
         entity: 'contact',
         type: 'multitext',
       },
@@ -170,7 +170,8 @@ export class AmoCrmAdapter implements CrmAdapter {
     const values: Record<string, CrmValue> = {
       'lead.id': String(lead.id),
       'lead.name': crmText(lead.name),
-      'lead.price': typeof lead.price === 'number' ? lead.price : crmText(lead.price),
+      'lead.price':
+        typeof lead.price === 'number' ? lead.price : crmText(lead.price),
     };
     const raw: Record<string, CrmValue> = { ...values };
     readCustomFields('lead', lead.custom_fields_values, values, raw);
@@ -293,8 +294,7 @@ export class AmoCrmAdapter implements CrmAdapter {
       `/api/v4/leads?${params.join('&')}`,
     )) as { _embedded?: { leads?: unknown } } | null;
     const first = crmList(data?._embedded?.leads)[0] as
-      | Record<string, any>
-      | undefined;
+      Record<string, any> | undefined;
     return first?.id != null ? String(first.id) : null;
   }
 

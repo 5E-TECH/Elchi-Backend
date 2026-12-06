@@ -1,9 +1,4 @@
-import type {
-  CrmDeal,
-  CrmField,
-  CrmPipeline,
-  CrmProvider,
-} from './crm.types';
+import type { CrmDeal, CrmField, CrmPipeline, CrmProvider } from './crm.types';
 
 /**
  * CRM ADAPTERI — provayderga xos hamma narsa shu interfeys ortida.

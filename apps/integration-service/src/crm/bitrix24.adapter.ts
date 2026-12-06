@@ -1,11 +1,6 @@
 import { CrmApiError, CrmHttpClient } from './crm-http';
 import { type CrmAdapter, crmList, crmText } from './crm-adapter';
-import type {
-  CrmDeal,
-  CrmField,
-  CrmPipeline,
-  CrmValue,
-} from './crm.types';
+import type { CrmDeal, CrmField, CrmPipeline, CrmValue } from './crm.types';
 
 /**
  * Bitrix24 adapteri — do'kon bergan KIRUVCHI webhook havolasi orqali
@@ -180,7 +175,10 @@ export class Bitrix24Adapter implements CrmAdapter {
     const enumsOf = (meta: BitrixFieldMeta[string] | undefined) => {
       const items = crmList(meta?.items)
         .map((i) => i as { ID?: unknown; VALUE?: unknown })
-        .map((i) => ({ id: crmText(i.ID) ?? '', value: crmText(i.VALUE) ?? '' }))
+        .map((i) => ({
+          id: crmText(i.ID) ?? '',
+          value: crmText(i.VALUE) ?? '',
+        }))
         .filter((i) => i.id && i.value);
       return items.length ? { enums: items } : {};
     };
@@ -232,15 +230,8 @@ export class Bitrix24Adapter implements CrmAdapter {
       > | null;
     } catch (error) {
       // Bitrix24 yo'q bitimga 400 + «Not found» qaytaradi.
-      if (
-        error instanceof CrmApiError &&
-        /not\s*found/i.test(error.message)
-      ) {
-        throw new CrmApiError(
-          "Bitim CRM'da topilmadi",
-          404,
-          'NOT_FOUND',
-        );
+      if (error instanceof CrmApiError && /not\s*found/i.test(error.message)) {
+        throw new CrmApiError("Bitim CRM'da topilmadi", 404, 'NOT_FOUND');
       }
       throw error;
     }

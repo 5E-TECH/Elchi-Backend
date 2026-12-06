@@ -25,7 +25,8 @@ export class CrmConfigError extends Error {
 }
 
 /** amoCRM / Kommo domenlari — boshqa host'ga kalit yuborilmaydi. */
-const AMO_HOST_RE = /^[a-z0-9][a-z0-9-]{0,62}\.(amocrm\.ru|amocrm\.com|kommo\.com)$/;
+const AMO_HOST_RE =
+  /^[a-z0-9][a-z0-9-]{0,62}\.(amocrm\.ru|amocrm\.com|kommo\.com)$/;
 
 /**
  * amoCRM manzili: `mebelsavdo.amocrm.ru`, `https://mebelsavdo.amocrm.ru/leads`
@@ -67,10 +68,14 @@ export function normalizeBitrixWebhookUrl(input: unknown): {
     throw new CrmConfigError("Bitrix24 webhook havolasi noto'g'ri");
   }
   if (url.protocol !== 'https:') {
-    throw new CrmConfigError('Bitrix24 havolasi https:// bilan boshlanishi kerak');
+    throw new CrmConfigError(
+      'Bitrix24 havolasi https:// bilan boshlanishi kerak',
+    );
   }
   if (url.username || url.password) {
-    throw new CrmConfigError("Bitrix24 havolasida login/parol bo'lmasligi kerak");
+    throw new CrmConfigError(
+      "Bitrix24 havolasida login/parol bo'lmasligi kerak",
+    );
   }
   const match = /^\/rest\/(\d{1,10})\/([A-Za-z0-9_-]{8,64})(?:\/|$)/.exec(
     url.pathname,
@@ -118,7 +123,9 @@ export function crmResultPlanned(
 }
 
 /** Bitimdan buyurtma yaratish uchun yetarli sozlama bormi. */
-export function crmInboundReady(cfg: StoredCrmConfig | null | undefined): boolean {
+export function crmInboundReady(
+  cfg: StoredCrmConfig | null | undefined,
+): boolean {
   if (!cfg || !isCrmProvider(cfg.provider)) return false;
   if (!cfg.create_stage_id) return false;
   return cfg.provider === 'amocrm'
@@ -256,7 +263,11 @@ export function buildCrmConfigForStorage(
     if (patch.base_url !== undefined || !base.base_url) {
       base.base_url = normalizeAmoBaseUrl(patch.base_url ?? base.base_url);
     }
-    if (patch.token !== undefined && patch.token !== null && patch.token !== '') {
+    if (
+      patch.token !== undefined &&
+      patch.token !== null &&
+      patch.token !== ''
+    ) {
       const token = String(patch.token as string).trim();
       if (token.length < 20 || token.length > 4096 || /\s/.test(token)) {
         throw new CrmConfigError("amoCRM kaliti noto'g'ri");
@@ -293,7 +304,10 @@ export function buildCrmConfigForStorage(
   if (patch.field_map !== undefined && patch.field_map !== null) {
     base.field_map = mergeFieldMap(base.field_map ?? {}, patch.field_map);
   }
-  if (patch.district_value_map !== undefined && patch.district_value_map !== null) {
+  if (
+    patch.district_value_map !== undefined &&
+    patch.district_value_map !== null
+  ) {
     base.district_value_map = mergeDistrictMap(
       base.district_value_map ?? {},
       patch.district_value_map,

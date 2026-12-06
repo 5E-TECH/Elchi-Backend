@@ -537,7 +537,11 @@ describe('⭐ CRM ulagichi — `normalized` rejim (amoCRM / Bitrix24, 2026-12-06
   });
 
   it('`normalized` siz — avvalgidek ulanish xaritasi qo`llanadi', async () => {
-    const { res, created } = await runFull(CRM_ORDER, { strict: true }, withMapping);
+    const { res, created } = await runFull(
+      CRM_ORDER,
+      { strict: true },
+      withMapping,
+    );
     expect(created).toHaveLength(0);
     expect(res.data.skipped).toEqual([
       { external_id: '20431', reason: 'phone_missing' },

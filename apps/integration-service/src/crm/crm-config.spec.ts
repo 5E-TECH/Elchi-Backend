@@ -41,7 +41,9 @@ describe('crm_config — tekshirish va shifrlash', () => {
       base_url: 'https://firma.bitrix24.uz',
     });
     expect(() =>
-      normalizeBitrixWebhookUrl('http://firma.bitrix24.uz/rest/1/abc123def456/'),
+      normalizeBitrixWebhookUrl(
+        'http://firma.bitrix24.uz/rest/1/abc123def456/',
+      ),
     ).toThrow(CrmConfigError);
     expect(() =>
       normalizeBitrixWebhookUrl('https://firma.bitrix24.uz/crm/deal/'),
@@ -106,7 +108,10 @@ describe('crm_config — tekshirish va shifrlash', () => {
     );
     expect(next.token).toBe(first.token);
     expect(next.inbound_token).toBe(first.inbound_token);
-    expect(next.district_value_map).toEqual({ Chilonzor: '12', Yunusobod: '7' });
+    expect(next.district_value_map).toEqual({
+      Chilonzor: '12',
+      Yunusobod: '7',
+    });
     expect(next.field_map).toEqual({ address: 'lead.cf.1' });
     expect(next.add_note).toBe(false);
   });
@@ -125,7 +130,11 @@ describe('crm_config — tekshirish va shifrlash', () => {
       ),
     ).toThrow(/paid/);
     expect(() =>
-      buildCrmConfigForStorage({ ...base, field_map: { qr: 'lead.cf.1' } }, null, box),
+      buildCrmConfigForStorage(
+        { ...base, field_map: { qr: 'lead.cf.1' } },
+        null,
+        box,
+      ),
     ).toThrow(CrmConfigError);
     expect(() =>
       buildCrmConfigForStorage(
@@ -135,7 +144,11 @@ describe('crm_config — tekshirish va shifrlash', () => {
       ),
     ).toThrow(CrmConfigError);
     expect(() =>
-      buildCrmConfigForStorage({ provider: 'amocrm', base_url: 'x.amocrm.ru' }, null, box),
+      buildCrmConfigForStorage(
+        { provider: 'amocrm', base_url: 'x.amocrm.ru' },
+        null,
+        box,
+      ),
     ).toThrow(/kalit/);
   });
 
@@ -155,7 +168,9 @@ describe('crm_config — tekshirish va shifrlash', () => {
     expect(cfg.webhook_url).toMatch(/^enc:/);
     expect(cfg.category_id).toBe('0');
     expect(box.decrypt(cfg.bitrix_application_token)).toBe('k3y9app0token77');
-    expect(JSON.stringify(sanitizeCrmConfig(cfg))).not.toContain('abc123def456');
+    expect(JSON.stringify(sanitizeCrmConfig(cfg))).not.toContain(
+      'abc123def456',
+    );
   });
 
   it('rotate_inbound_token — yangi kalit, amoCRM webhook belgisi tozalanadi', () => {
@@ -167,7 +182,11 @@ describe('crm_config — tekshirish va shifrlash', () => {
       ),
       webhook_installed_at: '2026-12-01T00:00:00.000Z',
     };
-    const next = buildCrmConfigForStorage({ rotate_inbound_token: true }, first, box);
+    const next = buildCrmConfigForStorage(
+      { rotate_inbound_token: true },
+      first,
+      box,
+    );
     expect(box.decrypt(next.inbound_token)).not.toBe(
       box.decrypt(first.inbound_token),
     );

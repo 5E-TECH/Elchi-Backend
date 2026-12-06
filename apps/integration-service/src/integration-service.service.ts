@@ -6915,8 +6915,10 @@ export class IntegrationServiceService {
     let nextCrmConfig: ExternalIntegration['crm_config'] | undefined;
     if (crmInput !== undefined) {
       nextCrmConfig =
-        crmInput === null ? null : this.buildCrmConfig(crmInput, row.crm_config);
-      dto = { ...dto } as Partial<ExternalIntegration>;
+        crmInput === null
+          ? null
+          : this.buildCrmConfig(crmInput, row.crm_config);
+      dto = { ...dto };
       delete (dto as { crm_config?: unknown }).crm_config;
     }
 
