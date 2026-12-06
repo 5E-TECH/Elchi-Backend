@@ -322,17 +322,73 @@ export class CreateIntegrationRequestDto {
   @ApiPropertyOptional({
     type: Object,
     example: {
-      endpoint: '/v1/orders',
-      method: 'POST',
-      body_template: { receiver: '{{customer_name}}', cod: '{{cod_amount}}' },
-      response_paths: { external_ref: 'data.id', tracking: 'data.tracking' },
+      template: 'ldg',
+      tenant_domain: 'elchi',
+      sandbox: false,
+      sender: {
+        name: 'Elchi Pochta',
+        phone: '+998712000000',
+        region_soato: '1726',
+        district_soato: '1726269',
+        address: 'Chilonzor 9-kvartal, 12',
+      },
+      package_defaults: {
+        weight_kg: 1,
+        length_cm: 30,
+        width_cm: 20,
+        height_cm: 10,
+        seats: 1,
+      },
+      payer_type: 'sender',
+      auto_dispatch: true,
+      auto_retry: true,
     },
     description:
-      "Posilka jo'natish shabloni: endpoint, method, body_template, response_paths",
+      "Posilka jo'natish sozlamasi. `template`: `custom` (sukut — endpoint, " +
+      'method, body_template, response_paths, ixtiyoriy `cancel`), `ldg` ' +
+      '(LDG/FCargo: tenant_domain, sender, package_defaults, payer_type, sandbox), ' +
+      '`elchi_standard` (docs/public/DISPATCH_API.md: sender, package_defaults, ' +
+      'payer_type, sandbox, sandbox_api_url). `auto_dispatch` (sukut true) — ' +
+      "bog'langan kuryerga biriktirilganda avtomatik jo'natish; `auto_retry` " +
+      "(sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi.",
   })
   @IsOptional()
   @IsObject()
   dispatch_config?: Record<string, unknown>;
+
+  /**
+   * 2-XIL YETKAZUVCHI KURYERI — mavjud HQ kuryeri (faol, HQ'da, Carrier API
+   * akkauntiga bog'lanmagan). `courier` bilan birga berilmaydi. Tahrirlashda
+   * `null` — uzish (avtomatik jo'natish to'xtaydi).
+   */
+  @ApiPropertyOptional({
+    example: '604',
+    nullable: true,
+    description:
+      "Mavjud HQ kuryeri id'si (bigint satr). `courier` bilan birga emas; PATCH'da null — uzish.",
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(19)
+  courier_user_id?: string | null;
+
+  /** Yangi HQ kuryeri: nom (ixtiyoriy), telefon, kompaniya haqi (uyga / markazga). */
+  @ApiPropertyOptional({
+    type: Object,
+    example: {
+      name: 'FCargo (LDG) kuryeri',
+      phone: '+998971234567',
+      tariff_home: 28000,
+      tariff_center: 22000,
+    },
+    description:
+      "Ulanish bilan birga YANGI HQ kuryeri (SMS yo'q, tarif = kompaniya haqi). " +
+      '`courier_user_id` bilan birga emas.',
+  })
+  @IsOptional()
+  @IsObject()
+  courier?: Record<string, unknown>;
   @ApiPropertyOptional({ example: 'https://api.ozar.uz' })
   @IsOptional()
   @IsString()
@@ -647,17 +703,73 @@ export class UpdateIntegrationRequestDto {
   @ApiPropertyOptional({
     type: Object,
     example: {
-      endpoint: '/v1/orders',
-      method: 'POST',
-      body_template: { receiver: '{{customer_name}}', cod: '{{cod_amount}}' },
-      response_paths: { external_ref: 'data.id', tracking: 'data.tracking' },
+      template: 'ldg',
+      tenant_domain: 'elchi',
+      sandbox: false,
+      sender: {
+        name: 'Elchi Pochta',
+        phone: '+998712000000',
+        region_soato: '1726',
+        district_soato: '1726269',
+        address: 'Chilonzor 9-kvartal, 12',
+      },
+      package_defaults: {
+        weight_kg: 1,
+        length_cm: 30,
+        width_cm: 20,
+        height_cm: 10,
+        seats: 1,
+      },
+      payer_type: 'sender',
+      auto_dispatch: true,
+      auto_retry: true,
     },
     description:
-      "Posilka jo'natish shabloni: endpoint, method, body_template, response_paths",
+      "Posilka jo'natish sozlamasi. `template`: `custom` (sukut — endpoint, " +
+      'method, body_template, response_paths, ixtiyoriy `cancel`), `ldg` ' +
+      '(LDG/FCargo: tenant_domain, sender, package_defaults, payer_type, sandbox), ' +
+      '`elchi_standard` (docs/public/DISPATCH_API.md: sender, package_defaults, ' +
+      'payer_type, sandbox, sandbox_api_url). `auto_dispatch` (sukut true) — ' +
+      "bog'langan kuryerga biriktirilganda avtomatik jo'natish; `auto_retry` " +
+      "(sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi.",
   })
   @IsOptional()
   @IsObject()
   dispatch_config?: Record<string, unknown>;
+
+  /**
+   * 2-XIL YETKAZUVCHI KURYERI — mavjud HQ kuryeri (faol, HQ'da, Carrier API
+   * akkauntiga bog'lanmagan). `courier` bilan birga berilmaydi. Tahrirlashda
+   * `null` — uzish (avtomatik jo'natish to'xtaydi).
+   */
+  @ApiPropertyOptional({
+    example: '604',
+    nullable: true,
+    description:
+      "Mavjud HQ kuryeri id'si (bigint satr). `courier` bilan birga emas; PATCH'da null — uzish.",
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(19)
+  courier_user_id?: string | null;
+
+  /** Yangi HQ kuryeri: nom (ixtiyoriy), telefon, kompaniya haqi (uyga / markazga). */
+  @ApiPropertyOptional({
+    type: Object,
+    example: {
+      name: 'FCargo (LDG) kuryeri',
+      phone: '+998971234567',
+      tariff_home: 28000,
+      tariff_center: 22000,
+    },
+    description:
+      "Ulanish bilan birga YANGI HQ kuryeri (SMS yo'q, tarif = kompaniya haqi). " +
+      '`courier_user_id` bilan birga emas.',
+  })
+  @IsOptional()
+  @IsObject()
+  courier?: Record<string, unknown>;
 }
 
 export class QrSearchRequestDto {
@@ -881,6 +993,20 @@ export class StatusTestRequestDto {
   @IsOptional()
   @IsIn(['waiting', 'sold', 'canceled', 'rollback'])
   action?: string;
+}
+
+export class RetryFailedShipmentsRequestDto {
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['58501', '58502'],
+    description:
+      "Faqat shu buyurtmalar (≤ 500). Berilmasa — ulanishdagi barcha yiqilgan jo'natish va bekor so'rovlari.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsString({ each: true })
+  order_ids?: string[];
 }
 
 export class DispatchShipmentRequestDto {
