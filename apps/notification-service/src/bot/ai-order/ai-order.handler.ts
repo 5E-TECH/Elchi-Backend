@@ -273,6 +273,57 @@ export class AiOrderActions {
           this.ai.keepName(ctx, id, p.o, p.i),
         ),
       },
+      // Botda kabinetsiz tuzatish: yetkazish turi, viloyat, mahsulot qatorlari,
+      // qidiruv / katalog sahifalari (payload — faqat indekslar va id'lar).
+      {
+        action: AI_ORDER_ACTIONS.deliver,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) =>
+          this.ai.toggleDeliver(ctx, id, p.o),
+        ),
+      },
+      {
+        action: AI_ORDER_ACTIONS.region,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.openRegions(ctx, id, p.o)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.regionPick,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.pickRegion(ctx, id, p)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.itemMenu,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.openItemMenu(ctx, id, p)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.qty,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.changeQty(ctx, id, p)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.removeItem,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.removeItem(ctx, id, p)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.addItem,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.addItem(ctx, id, p.o)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.page,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.pageProducts(ctx, id, p)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.catalog,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) =>
+          this.ai.browseCatalog(ctx, id, p.o, p.i),
+        ),
+      },
     ];
   }
 }

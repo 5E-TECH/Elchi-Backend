@@ -1,4 +1,5 @@
 import { AI_MAX_CANDIDATES, escapeTelegramHtml } from '@app/common';
+import { formatSum } from '../courier/courier-cards';
 import type {
   AiPreviewItem,
   AiPreviewOrder,
@@ -18,6 +19,8 @@ export type AiPickSource = 'c' | 's';
 
 /** Preview kartasida «❓ … — tanlash» tugmalari soni (klaviatura cho'zilmasin). */
 export const AI_PICK_MAX_ENTRIES = 5;
+/** «🔎 Qidirish» / «📚 Katalog» natijalari — bir sahifada shuncha (◀️ ▶️). */
+export const AI_PICK_PAGE_SIZE = 8;
 /** Qidiruv so'rovi uzunligi (belgi). */
 export const AI_SEARCH_MIN_CHARS = 2;
 export const AI_SEARCH_MAX_CHARS = 100;
@@ -41,20 +44,47 @@ const validId = (value: unknown): string | null => {
   return /^[0-9A-Za-z_-]{1,40}$/.test(id) ? id : null;
 };
 
-/** `{ id, name }` ro'yxati — faqat to'g'ri shakldagilar, ko'pi bilan 5 ta. */
-export function productOptions(value: unknown): AiProductOption[] {
+/** Katalog narxi — nomanfiy son yoki null. */
+const priceOf = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/**
+ * `{ id, name, price? }` ro'yxati — faqat to'g'ri shakldagilar; AI nomzodlari
+ * ko'pi bilan 5 ta, qidiruv / katalog sahifasi — `AI_PICK_PAGE_SIZE`.
+ */
+export function productOptions(
+  value: unknown,
+  max: number = AI_MAX_CANDIDATES,
+): AiProductOption[] {
   if (!Array.isArray(value)) return [];
   const out: AiProductOption[] = [];
   for (const raw of value) {
-    const entry = raw as { id?: unknown; name?: unknown } | null;
+    const entry = raw as {
+      id?: unknown;
+      name?: unknown;
+      price?: unknown;
+    } | null;
     const id = validId(entry?.id);
     const name = clip(entry?.name, 255);
     if (!id || !name || out.some((o) => o.id === id)) continue;
-    out.push({ id, name });
-    if (out.length >= AI_MAX_CANDIDATES) break;
+    const price = priceOf(entry?.price);
+    out.push(price === null ? { id, name } : { id, name, price });
+    if (out.length >= max) break;
   }
   return out;
 }
+
+/** Item ro'yxati manbaga qarab (`s` — sahifalangan qidiruv / katalog). */
+export const itemOptions = (
+  item: AiPreviewItem,
+  source: AiPickSource,
+): AiProductOption[] =>
+  source === 's'
+    ? productOptions(item.search_results, AI_PICK_PAGE_SIZE)
+    : productOptions(item.candidates);
 
 /** Operator hal qilishi kerak bo'lgan item: katalog id'si yo'q, nomi bilan qoldirilmagan. */
 export const needsPick = (item: AiPreviewItem | null | undefined): boolean =>
@@ -95,17 +125,30 @@ export function pickerText(
   query?: string,
 ): string {
   const quantity = Math.max(1, Math.trunc(Number(item.quantity ?? 1)));
-  const head = `📦 <b>${order.index + 1}-buyurtma</b>: «${escapeTelegramHtml(clip(item.name, 80) || '—')}» ×${quantity} — katalogda aniq topilmadi.`;
+  const head = item.pending_add
+    ? `➕ <b>${order.index + 1}-buyurtma</b>: yangi mahsulot ×${quantity} — katalogdan tanlang.`
+    : item.product_id
+      ? `🔄 <b>${order.index + 1}-buyurtma</b>: «${escapeTelegramHtml(clip(item.name, 80) || '—')}» ×${quantity}\nHozir: ${escapeTelegramHtml(clip(item.resolved_name || item.name, 80) || '—')} — boshqasiga almashtirish.`
+      : `📦 <b>${order.index + 1}-buyurtma</b>: «${escapeTelegramHtml(clip(item.name, 80) || '—')}» ×${quantity} — katalogda aniq topilmadi.`;
   if (source === 's') {
-    const q = clip(query, 60);
+    const q = clip(query ?? item.search_query, 60);
+    const page = Math.max(1, Math.trunc(Number(item.search_page) || 1));
+    const total = Math.max(0, Math.trunc(Number(item.search_total) || 0));
+    const from = (page - 1) * AI_PICK_PAGE_SIZE + 1;
+    const range =
+      total > options.length
+        ? ` (${from}–${from + options.length - 1} / ${total})`
+        : '';
     return [
       head,
       '',
       options.length
         ? q
-          ? `🔎 «${escapeTelegramHtml(q)}» bo‘yicha topildi — mosini tanlang:`
-          : '🔎 Oxirgi qidiruv natijalari — mosini tanlang:'
-        : `🤷 «${escapeTelegramHtml(clip(query, 60))}» bo‘yicha mahsulot topilmadi — boshqa nom yozib yuboring yoki nomi bilan qoldiring.`,
+          ? `🔎 «${escapeTelegramHtml(q)}» bo‘yicha topildi${range} — mosini tanlang:`
+          : `📚 Katalog${range} — mosini tanlang yoki nomini yozib qidiring:`
+        : q
+          ? `🤷 «${escapeTelegramHtml(q)}» bo‘yicha mahsulot topilmadi — boshqa nom yozib yuboring${item.product_id || item.pending_add ? '' : ' yoki nomi bilan qoldiring'}.`
+          : '🤷 Katalogda mahsulot yo‘q.',
     ].join('\n');
   }
   return [
@@ -117,9 +160,11 @@ export function pickerText(
   ].join('\n');
 }
 
-/** Tanlash tugmasining matni (oddiy matn, HTML emas). */
+/** Tanlash tugmasining matni (oddiy matn, HTML emas): nom va katalog narxi. */
 export const optionLabel = (option: AiProductOption): string =>
-  `✅ ${clip(option.name, 50)}`;
+  typeof option.price === 'number' && option.price > 0
+    ? `✅ ${clip(option.name, 40)} · ${formatSum(option.price)}`
+    : `✅ ${clip(option.name, 50)}`;
 
 /**
  * Qoralamadagi item (preview `index` + item o'rni). Topilmasa — null
@@ -180,9 +225,7 @@ export function applyProductPick(
 ): AiPreviewOrder[] | null {
   const found = findItem(orders, orderIndex, itemIndex);
   if (!found || !Number.isInteger(k)) return null;
-  const list = productOptions(
-    source === 's' ? found.item.search_results : found.item.candidates,
-  );
+  const list = itemOptions(found.item, source === 's' ? 's' : 'c');
   const option = list[k as number];
   if (!option || typeof pid !== 'string' || option.id !== pid) return null;
   return patchItem(
@@ -192,12 +235,18 @@ export function applyProductPick(
     (item) => {
       const next: AiPreviewItem = {
         ...item,
+        // Qo'shilgan qatorning nomi — tanlangan mahsulot nomi.
+        ...(item.pending_add ? { name: option.name } : {}),
         product_id: option.id,
         resolved_name: option.name,
         unresolved: false,
       };
       delete next.keep_name;
       delete next.search_results;
+      delete next.search_query;
+      delete next.search_page;
+      delete next.search_total;
+      delete next.pending_add;
       return next;
     },
   );
@@ -222,25 +271,48 @@ export function applyKeepName(
   );
 }
 
-/** Qidiruv natijalari itemga yoziladi (keyingi «✅ …» bosish shu ro'yxatdan). */
+/**
+ * Qidiruv / katalog sahifasi itemga yoziladi (keyingi «✅ …» va ◀️ ▶️ shu
+ * so'rov va sahifadan).
+ */
 export function applySearchResults(
   orders: AiPreviewOrder[],
   orderIndex: number,
   itemIndex: number,
   results: AiProductOption[],
+  meta: { query?: string | null; page?: number; total?: number } = {},
 ): AiPreviewOrder[] {
   return patchItem(orders, orderIndex, itemIndex, (item) => ({
     ...item,
     search_results: results,
+    search_query: meta.query ?? null,
+    search_page: Math.max(1, Math.trunc(Number(meta.page) || 1)),
+    search_total: Math.max(results.length, Math.trunc(Number(meta.total) || 0)),
   }));
 }
 
 /**
- * `GET /product/my-products` javobi → `{ id, name }` (ko'pi bilan 5).
- * Gateway katalog javobini o'rasa ham (`data.data`) o'qiladi.
+ * `GET /product/my-products` javobi → `{ id, name, price? }` (bir sahifa) va
+ * jami soni. Gateway katalog javobini o'rasa ham (`data.data`) o'qiladi.
  */
 export function productsFromSearch(body: unknown): AiProductOption[] {
-  const b = body as { data?: unknown } | null;
-  const inner = (b?.data as { data?: unknown } | null)?.data;
-  return productOptions(Array.isArray(b?.data) ? b?.data : inner);
+  return productPageFromSearch(body).options;
+}
+
+export function productPageFromSearch(body: unknown): {
+  options: AiProductOption[];
+  total: number;
+} {
+  const b = body as { data?: unknown; total?: unknown } | null;
+  const wrapped = b?.data as { data?: unknown; total?: unknown } | null;
+  const list = Array.isArray(b?.data) ? b?.data : wrapped?.data;
+  const options = productOptions(list, AI_PICK_PAGE_SIZE);
+  const total = Number(
+    Array.isArray(b?.data) ? b?.total : (wrapped?.total ?? b?.total),
+  );
+  return {
+    options,
+    total:
+      Number.isFinite(total) && total >= 0 ? Math.trunc(total) : options.length,
+  };
 }
