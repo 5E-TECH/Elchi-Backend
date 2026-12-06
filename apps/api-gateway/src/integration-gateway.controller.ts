@@ -514,15 +514,13 @@ export class IntegrationGatewayController {
     @Body() dto: CreateIntegrationRequestDto,
     @Req() req: { user?: { sub?: string; roles?: string[] } },
   ) {
-    return (
-      this.integrationClient
-        .send(
-          { cmd: 'integration.create' },
-          { dto: { ...dto, requester: this.auditActor(req) } },
-        )
-        // Yangi kuryer (identity, ≤ 10 s) + HQ tekshiruvi bilan.
-        .pipe(timeout(20_000))
-    );
+    // 20 s: yangi kuryer (identity, ≤ 10 s) + HQ tekshiruvi bilan.
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.create' },
+        { dto: { ...dto, requester: this.auditActor(req) } },
+      )
+      .pipe(timeout(20_000));
   }
 
   /**
