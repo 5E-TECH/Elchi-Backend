@@ -8,6 +8,7 @@ import {
   cabinetLinks,
   AI_BOT_IMAGE_MAX_BYTES,
   deterministicUuid,
+  escapeTelegramHtml,
   formatOrderNumber,
 } from '@app/common';
 import {
@@ -87,6 +88,13 @@ import {
   parseEditValue,
   storedDistrictOptions,
 } from './ai-order-edit';
+import {
+  AI_BALANCE_RETRY_TEXT,
+  WALLET_DENY_EMOJI,
+  isWalletDenyReason,
+  walletInfoOf,
+  walletPreviewLine,
+} from './ai-wallet-text';
 import {
   AI_OPERATOR_NONE_TEXT,
   AI_OPERATOR_PHONE_RETRY_TEXT,
@@ -258,6 +266,10 @@ const RETRYABLE_REASONS = new Set(['network', 'ai_error']);
  * NOMA'LUM: buyurtma belgilanadi, botda tuzatish yopiladi.
  */
 const NOT_CREATED_CODES: ReadonlySet<string> = new Set([
+  // AI hamyon (ega 2026-12-06): balans yetmadi / AI o'chiq / qarz chegarasi.
+  'ai_balance_insufficient',
+  'ai_disabled',
+  'ai_debt_limit',
   'validation_unavailable',
   'not_started',
   'create_failed',
@@ -298,6 +310,8 @@ interface ParseData {
   draft_id?: string;
   reason?: string;
   message?: string;
+  /** AI hamyon holati (`AI_BILLING_ENABLED=true`, market/operator). */
+  wallet?: unknown;
 }
 
 /** (AI ack) ai-confirm xato tanasi (gateway filtri — `code` + ro'yxatlar). */
@@ -737,10 +751,16 @@ export class AiOrderService implements OnModuleDestroy {
     const data = body?.data ?? {};
     if (data.ok !== true) {
       const reason = str(data.reason);
+      // AI hamyon rad etdi (balans yo'q / AI o'chiq / qarz / kunlik limit) —
+      // matn serverniki (summalar bilan); qayta urinish emas, «🌐 Kabinetda
+      // yaratish» (qo'lda yaratish yo'li).
+      const emoji = isWalletDenyReason(reason)
+        ? WALLET_DENY_EMOJI[reason]
+        : '❌';
       await this.fail(
         ctx,
         draft,
-        `❌ ${str(data.message) || 'AI javob bermadi'}`,
+        `${emoji} ${str(data.message) || 'AI javob bermadi'}`,
         RETRYABLE_REASONS.has(reason),
       );
       return;
@@ -753,7 +773,18 @@ export class AiOrderService implements OnModuleDestroy {
     }
     // «🎧 Operator» tanlovi — faqat market (market operatori operator_id
     // YUBORMAYDI, FE shartnomasi). Ro'yxat olinmasa — tanlov yo'q.
-    const input = await this.withSelectableOperators(telegramId, draft);
+    const withOperators = await this.withSelectableOperators(telegramId, draft);
+    // AI hamyon holati (server javobi) — preview ostidagi balans qatori.
+    const wallet = walletInfoOf(data.wallet);
+    const input: TelegramAiDraftInput = wallet
+      ? {
+          ...withOperators,
+          meta: {
+            ...(withOperators.meta ?? {}),
+            wallet: wallet as unknown as Record<string, unknown>,
+          },
+        }
+      : withOperators;
     if (
       !(await this.finish(draft, {
         status: 'preview',
@@ -1228,6 +1259,10 @@ export class AiOrderService implements OnModuleDestroy {
                 ? AI_OPERATOR_REJECTED_LOCKED_TEXT
                 : AI_OPERATOR_REJECTED_TEXT,
             ]
+          : []),
+        // AI hamyon: balans yetmagan buyurtmalar qoralamada qoladi.
+        ...(results.some((r) => str(r.code) === 'ai_balance_insufficient')
+          ? [AI_BALANCE_RETRY_TEXT]
           : []),
         orders.some(confirmAttempted)
           ? AI_RETRY_HINT_TEXT
@@ -2124,7 +2159,10 @@ export class AiOrderService implements OnModuleDestroy {
     await this.show(
       ctx,
       draft,
-      aiPreviewText((draft.orders ?? []) as AiPreviewOrder[]),
+      this.withWalletLine(
+        draft,
+        aiPreviewText((draft.orders ?? []) as AiPreviewOrder[]),
+      ),
       await this.previewRows(ctx, draft),
       'HTML',
     );
@@ -2221,11 +2259,17 @@ export class AiOrderService implements OnModuleDestroy {
     await this.show(
       ctx,
       draft,
-      `${aiPreviewText(previews)}\n\n${text}`,
+      `${this.withWalletLine(draft, aiPreviewText(previews))}\n\n${text}`,
       rows,
       'HTML',
     );
     return true;
+  }
+
+  /** AI hamyon qatori (bo'lsa) preview kartasi ostiga (HTML-escape). */
+  private withWalletLine(draft: TelegramAiDraft, text: string): string {
+    const line = walletPreviewLine(walletInfoOf(metaOf(draft.input).wallet));
+    return line ? `${text}\n\n${escapeTelegramHtml(line)}` : text;
   }
 
   /**

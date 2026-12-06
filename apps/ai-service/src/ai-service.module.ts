@@ -40,6 +40,7 @@ import { AiRuntimeProvider } from './ai-config/ai-runtime.provider';
 import { AiWalletController } from './wallet/ai-wallet.controller';
 import { AiWalletReconciler } from './wallet/ai-wallet.reconciler';
 import { AiWalletSettler } from './wallet/ai-wallet.settler';
+import { AiWalletNotifier } from './wallet/ai-wallet.notifier';
 import { AiWalletService } from './wallet/ai-wallet.service';
 
 /**
@@ -80,6 +81,10 @@ import { AiWalletService } from './wallet/ai-wallet.service';
     // AI hamyon tiklovchisi: band qilingan yechimning buyurtmasi yaratilganmi
     // (`order.ai_confirm.completed`, faqat o'qish).
     RmqModule.register({ name: 'ORDER' }),
+    // AI hamyon bildirishnomalari: market + operatorlari (identity, faqat
+    // o'qish) va `notification.dispatch`.
+    RmqModule.register({ name: 'IDENTITY' }),
+    RmqModule.register({ name: 'NOTIFICATION' }),
     // Xarajat jurnali (sink) va global kunlik shift (budget guard) portlari.
     ClaudeModule.forRoot({
       imports: [AiUsageModule, AiConfigModule],
@@ -123,6 +128,7 @@ import { AiWalletService } from './wallet/ai-wallet.service';
     // «Kassadan yechish»: tugagan kunlar haqi market kassasiga (00:00 dan
     // keyin 5 daqiqa ichida) va oldindan to'lov qoldig'i o'tkazmasi.
     AiWalletSettler,
+    AiWalletNotifier,
   ],
 })
 export class AiServiceModule {}

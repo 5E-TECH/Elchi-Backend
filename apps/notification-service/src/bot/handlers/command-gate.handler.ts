@@ -5,7 +5,7 @@ import type { BotContext, BotMessageHandler } from './bot-context';
 /**
  * (3ZfiXuaW #5) Buyruq reyestri rol bo'yicha va MINIMAL: umumiy `/start`,
  * `/help`, `/uzish`; kuryer `/ishim`, `/kun`, `/kassa`; market va uning
- * operatori `/status`, `/balans`. Qolgan hamma narsa — inline tugma.
+ * operatori `/status`, `/balans`, `/ai`. Qolgan hamma narsa — inline tugma.
  * Reyestrdagi buyruq:
  *  - guruhda — rad (guruh ko'rinish joyi, qaror/ma'lumot joyi emas);
  *  - bog'lanmagan chat — "avval ulang" (fail-closed, ma'lumot yo'q);
@@ -16,6 +16,8 @@ export const ROLE_COMMANDS: Readonly<Record<string, readonly string[]>> =
   Object.freeze({
     status: [Roles.MARKET, Roles.MARKET_OPERATOR],
     balans: [Roles.MARKET, Roles.MARKET_OPERATOR],
+    // AI hamyon (ega 2026-12-06): AI rejimi, balans, bugungi tahlillar.
+    ai: [Roles.MARKET, Roles.MARKET_OPERATOR],
     ishim: [Roles.COURIER],
     kun: [Roles.COURIER],
     kassa: [Roles.COURIER],

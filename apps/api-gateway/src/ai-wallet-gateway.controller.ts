@@ -229,13 +229,14 @@ export class AiWalletGatewayController {
     @Req() req: { user: JwtUser },
   ) {
     const marketId = this.marketIdParam(marketIdParam);
-    await this.loadMarket(marketId);
+    const market = await this.loadMarket(marketId);
     return successRes(
       await this.ai(AI_WALLET_CMD.setMode, {
         market_id: marketId,
         mode: dto?.mode,
         note: dto?.note,
         actor_id: req.user?.sub,
+        price_override: this.priceOf(market),
       }),
     );
   }
@@ -253,13 +254,14 @@ export class AiWalletGatewayController {
     @Headers('idempotency-key') idempotencyKey?: string,
   ) {
     const marketId = this.marketIdParam(marketIdParam);
-    await this.loadMarket(marketId);
+    const market = await this.loadMarket(marketId);
     return successRes(
       await this.ai(AI_WALLET_CMD.topup, {
         market_id: marketId,
         amount_uzs: dto?.amount_uzs,
         note: dto?.note,
         actor_id: req.user?.sub,
+        price_override: this.priceOf(market),
         ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
       }),
     );

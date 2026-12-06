@@ -91,6 +91,7 @@ export class AiWalletController {
       mode?: unknown;
       actor_id?: unknown;
       note?: unknown;
+      price_override?: unknown;
     },
     @Ctx() ctx: RmqContext,
   ) {
@@ -100,6 +101,7 @@ export class AiWalletController {
         mode: data?.mode,
         actor_id: data?.actor_id,
         note: data?.note,
+        price_override: data?.price_override,
       }),
     );
   }
@@ -113,6 +115,7 @@ export class AiWalletController {
       actor_id?: unknown;
       note?: unknown;
       idempotency_key?: unknown;
+      price_override?: unknown;
     },
     @Ctx() ctx: RmqContext,
   ) {
@@ -123,6 +126,7 @@ export class AiWalletController {
         actor_id: data?.actor_id,
         note: data?.note,
         idempotency_key: data?.idempotency_key,
+        price_override: data?.price_override,
       }),
     );
   }

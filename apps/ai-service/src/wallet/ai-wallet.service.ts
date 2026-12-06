@@ -39,6 +39,7 @@ import {
   globalAiOrderPriceUzs,
 } from '../usage/ai-order-price';
 import { nextTashkentMidnight, tashkentDay } from '../usage/tashkent-day';
+import { AiWalletNotifier } from './ai-wallet.notifier';
 
 /**
  * AI HAMYON (ega qarorlari 2026-12-06, Beepost modeli) — ai-service ichida,
@@ -238,6 +239,8 @@ export class AiWalletService {
     config: ConfigService,
     // Kassa rejimi qarz chegarasi uchun market kassasi qoldig'i (faqat o'qish).
     @Optional() @Inject('FINANCE') private readonly finance?: ClientProxy,
+    // Market va superadmin bildirishnomalari (fire-and-forget).
+    @Optional() private readonly notifier?: AiWalletNotifier,
   ) {
     this.globalPriceUzs = globalAiOrderPriceUzs(config);
     const nonNeg = (key: string, fallback: number): number => {
@@ -712,18 +715,25 @@ export class AiWalletService {
     }
     if (req.outcome === 'capture') {
       const orderId = optionalId(req.order_id);
-      const updated = rowsOf<{ market_id: string }>(
+      const updated = rowsOf<{
+        market_id: string;
+        billing_mode: string | null;
+        amount_uzs: string | number;
+      }>(
         await this.ds.query(
           `UPDATE ai_schema.ai_wallet_tx
               SET status = 'captured',
                   order_id = COALESCE($2::bigint, order_id),
                   updated_at = now()
             WHERE idempotency_key = $1 AND status = 'reserved'
-          RETURNING market_id::text`,
+          RETURNING market_id::text, billing_mode, amount_uzs`,
           [key, orderId],
         ),
       )[0];
       if (updated) {
+        if (updated.billing_mode === 'prepaid' && num(updated.amount_uzs) > 0) {
+          void this.balanceAlert(updated.market_id, num(updated.amount_uzs));
+        }
         await this.ds
           .query(ORDER_INCREMENT_SQL, [updated.market_id, tashkentDay(now)])
           .catch((error: unknown) =>
@@ -772,6 +782,100 @@ export class AiWalletService {
     throw new BadRequestException("outcome noto'g'ri");
   }
 
+  /**
+   * Oldindan to'lov: yechimdan keyin balans kam qoldimi / tugadimi — har
+   * holat uchun BIR marta (belgi atomik qo'yiladi; to'ldirish va rejim
+   * o'zgarishi belgilarni tozalaydi). Xato faqat WARN.
+   */
+  async balanceAlert(marketId: string, price: number): Promise<void> {
+    try {
+      const empty = rowsOf<{ balance_uzs: string }>(
+        await this.ds.query(
+          `UPDATE ai_schema.ai_wallets
+              SET empty_notified_at = now()
+            WHERE market_id = $1::bigint AND mode = 'prepaid'
+              AND balance_uzs < $2::numeric AND empty_notified_at IS NULL
+          RETURNING balance_uzs`,
+          [marketId, price],
+        ),
+      )[0];
+      if (empty) {
+        await this.notifier?.market(marketId, {
+          kind: 'empty',
+          balance: num(empty.balance_uzs),
+          price,
+        });
+        return;
+      }
+      const low = rowsOf<{ balance_uzs: string }>(
+        await this.ds.query(
+          `UPDATE ai_schema.ai_wallets
+              SET low_balance_notified_at = now()
+            WHERE market_id = $1::bigint AND mode = 'prepaid'
+              AND balance_uzs >= $2::numeric
+              AND balance_uzs < $2::numeric * $3::int
+              AND low_balance_notified_at IS NULL
+          RETURNING balance_uzs`,
+          [marketId, price, this.lowBalanceOrders],
+        ),
+      )[0];
+      if (low) {
+        await this.notifier?.market(marketId, {
+          kind: 'low_balance',
+          balance: num(low.balance_uzs),
+          price,
+        });
+      }
+    } catch (error) {
+      this.logger.warn(
+        `ai_wallet: market ${marketId} kam balans tekshiruvi ishlamadi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Superadmin kunlik ro'yxati: kam / tugagan balansli oldindan to'lov
+   * marketlari (belgilari qo'yilganlar). Kuniga BIR marta — replikalar
+   * orasida `last_digest_day` bilan da'vo qilinadi. `true` — yuborildi.
+   */
+  async lowBalanceDigest(now: Date = new Date()): Promise<boolean> {
+    const today = tashkentDay(now);
+    const claimed = rowsOf<{ id: number }>(
+      await this.ds.query(
+        `UPDATE ai_schema.ai_billing_settings
+            SET last_digest_day = $1::date
+          WHERE id = 1
+            AND (last_digest_day IS NULL OR last_digest_day < $1::date)
+        RETURNING id`,
+        [today],
+      ),
+    )[0];
+    if (!claimed) return false;
+    const rows = rowsOf<{
+      market_id: string;
+      balance_uzs: string;
+      empty: boolean;
+    }>(
+      await this.ds.query(
+        `SELECT market_id::text, balance_uzs,
+                (empty_notified_at IS NOT NULL) AS empty
+           FROM ai_schema.ai_wallets
+          WHERE mode = 'prepaid'
+            AND (low_balance_notified_at IS NOT NULL
+                 OR empty_notified_at IS NOT NULL)
+          ORDER BY balance_uzs, market_id`,
+      ),
+    );
+    await this.notifier?.superadminDigest(
+      rows.map((r) => ({
+        market_id: r.market_id,
+        balance_uzs: num(r.balance_uzs),
+        empty: r.empty === true,
+      })),
+    );
+    return true;
+  }
+
   // ─── Superadmin ───
 
   private async lockWallet(
@@ -807,6 +911,8 @@ export class AiWalletService {
     mode: unknown;
     actor_id: unknown;
     note?: unknown;
+    /** Bildirishnomadagi narx uchun (gateway market yozuvidan). */
+    price_override?: unknown;
   }): Promise<{
     mode: AiWalletMode;
     previous_mode: AiWalletMode;
@@ -821,7 +927,7 @@ export class AiWalletService {
     const mode = input.mode;
     const actor = optionalId(input?.actor_id);
     const note = cleanNote(input?.note);
-    return this.ds.transaction(async (manager) => {
+    const result = await this.ds.transaction(async (manager) => {
       const wallet = await this.lockWallet(manager, marketId);
       if (wallet.mode === mode) {
         return { mode, previous_mode: wallet.mode, transferred_uzs: 0 };
@@ -860,6 +966,14 @@ export class AiWalletService {
       );
       return { mode, previous_mode: wallet.mode, transferred_uzs: transferred };
     });
+    if (result.previous_mode !== result.mode) {
+      void this.notifier?.market(marketId, {
+        kind: 'mode',
+        mode,
+        price: this.priceFor(input?.price_override ?? null),
+      });
+    }
+    return result;
   }
 
   /**
@@ -873,6 +987,8 @@ export class AiWalletService {
     actor_id: unknown;
     note?: unknown;
     idempotency_key?: unknown;
+    /** Bildirishnomadagi «≈ N ta buyurtma» uchun (gateway market yozuvidan). */
+    price_override?: unknown;
   }): Promise<{ replay: boolean; balance_uzs: number; tx: AiWalletTxView }> {
     const marketId = assertMarketId(input?.market_id);
     const amount = assertAmount(input?.amount_uzs);
@@ -885,7 +1001,7 @@ export class AiWalletService {
       throw new BadRequestException("Idempotency-Key noto'g'ri");
     }
     const key = rawKey ? `topup:${marketId}:${rawKey}` : null;
-    return this.ds.transaction(async (manager) => {
+    const result = await this.ds.transaction(async (manager) => {
       if (key) {
         const existing = await this.findTx(key, manager, true);
         if (existing) {
@@ -924,6 +1040,15 @@ export class AiWalletService {
       )[0];
       return { replay: false, balance_uzs: balance, tx: toTxView(tx) };
     });
+    if (!result.replay) {
+      void this.notifier?.market(marketId, {
+        kind: 'topup',
+        amount,
+        balance: result.balance_uzs,
+        price: this.priceFor(input?.price_override ?? null),
+      });
+    }
+    return result;
   }
 
   /**
@@ -1177,6 +1302,7 @@ export class AiWalletService {
       }
       cutoff = d.toISOString();
     }
+    const before = await this.getSettings();
     await this.ds.query(
       `INSERT INTO ai_schema.ai_billing_settings (id, legacy_cutoff_at, updated_by, updated_at)
        VALUES (1, $1::timestamptz, $2::bigint, now())
@@ -1185,7 +1311,33 @@ export class AiWalletService {
               updated_by = EXCLUDED.updated_by, updated_at = now()`,
       [cutoff, optionalId(input.actor_id)],
     );
+    if (cutoff && cutoff !== before.legacy_cutoff_at) {
+      void this.notifyLegacyMarkets(cutoff);
+    }
     return this.getSettings();
+  }
+
+  /** Yangi legacy sana — har legacy marketga bir xabar (ketma-ket). */
+  private async notifyLegacyMarkets(cutoff: string): Promise<void> {
+    if (!this.notifier) return;
+    try {
+      const rows = rowsOf<{ market_id: string }>(
+        await this.ds.query(
+          `SELECT market_id::text FROM ai_schema.ai_wallets
+            WHERE mode = 'legacy' ORDER BY market_id`,
+        ),
+      );
+      for (const row of rows) {
+        await this.notifier.market(row.market_id, {
+          kind: 'legacy_cutoff',
+          cutoff,
+        });
+      }
+    } catch (error) {
+      this.logger.warn(
+        `ai_wallet: legacy xabarlari yuborilmadi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   // ─── Tiklovchi uchun ───

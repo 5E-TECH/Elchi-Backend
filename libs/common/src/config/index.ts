@@ -1265,6 +1265,8 @@ export const aiValidationSchema = Joi.object({
   // AI hamyon tiklovchisi: band qilingan pul buyurtmasi yaratilganmi
   // (`order.ai_confirm.completed`, faqat o'qish).
   RABBITMQ_ORDER_QUEUE: Joi.string().empty('').default('order_queue'),
+  // AI hamyon bildirishnomalari: market operatorlari ro'yxati (faqat o'qish).
+  RABBITMQ_IDENTITY_QUEUE: Joi.string().empty('').default('identity_queue'),
   RABBITMQ_ANALYTICS_QUEUE: Joi.string().empty('').default('analytics_queue'),
   RABBITMQ_BRANCH_QUEUE: Joi.string().empty('').default('branch_queue'),
   // ai-service navbatining prefetch'i (faqat kanal QoS). Bir vaqtda nechta

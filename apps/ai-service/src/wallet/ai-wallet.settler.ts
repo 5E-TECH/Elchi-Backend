@@ -10,7 +10,15 @@ import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout } from 'rxjs';
 import { DataSource } from 'typeorm';
 import { AI_FEE_FINANCE_CMD } from '@app/common';
-import { tashkentDay, tashkentDayStartIso } from '../usage/tashkent-day';
+import {
+  TASHKENT_UTC_OFFSET_MS,
+  tashkentDay,
+  tashkentDayStartIso,
+} from '../usage/tashkent-day';
+import { AiWalletService } from './ai-wallet.service';
+
+/** Superadmin kunlik «kam balans» ro'yxati shu soatdan keyin (Toshkent). */
+const DIGEST_HOUR = 9;
 
 /** Tekshiruv oralig'i — kun almashgach (00:00) shu muddat ichida yechiladi. */
 export const AI_WALLET_SETTLE_INTERVAL_MS = 5 * 60_000;
@@ -73,6 +81,8 @@ export class AiWalletSettler implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly ds: DataSource,
     @Optional() @Inject('FINANCE') private readonly finance?: ClientProxy,
+    // Superadmin kunlik «kam balans» ro'yxati (ixtiyoriy: spec'lar usiz).
+    @Optional() private readonly wallet?: AiWalletService,
   ) {}
 
   onModuleInit(): void {
@@ -105,6 +115,12 @@ export class AiWalletSettler implements OnModuleInit, OnModuleDestroy {
       out.claimed = await this.claim(now);
       out.settled = await this.postBatches();
       out.transferred = await this.postTransfers();
+      const hour = new Date(
+        now.getTime() + TASHKENT_UTC_OFFSET_MS,
+      ).getUTCHours();
+      if (this.wallet && hour >= DIGEST_HOUR) {
+        await this.wallet.lowBalanceDigest(now);
+      }
       if (out.claimed || out.settled || out.transferred) {
         this.logger.log(
           `ai_wallet_settle claimed=${out.claimed} settled=${out.settled} transferred=${out.transferred}`,

@@ -16,7 +16,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * - `ai_wallet_daily` — Toshkent kuni bo'yicha tahlil va yaratilgan
  *   buyurtmalar soni (kunlik tahlil limiti).
  * - `ai_billing_settings` — bitta qator: legacy bepul davr tugash sanasi
- *   (superadmin belgilaydi; NULL — sana yo'q, legacy ishlayveradi).
+ *   (superadmin belgilaydi; NULL — sana yo'q, legacy ishlayveradi) va
+ *   superadmin kunlik «kam balans» ro'yxati yuborilgan kun (replikalar
+ *   orasida bir marta).
  *
  * BACKFILL: oxirgi 60 kunda AI ishlatgan (parse yoki AI buyurtma) marketlar
  * `legacy` rejimida yoziladi — reliz ularni to'xtatmaydi; qolganlari qatorsiz
@@ -112,6 +114,7 @@ export class AiWallet1716000000271 implements MigrationInterface {
       CREATE TABLE IF NOT EXISTS "ai_schema"."ai_billing_settings" (
         "id" smallint PRIMARY KEY DEFAULT 1,
         "legacy_cutoff_at" timestamptz NULL,
+        "last_digest_day" date NULL,
         "updated_by" bigint NULL,
         "updated_at" timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT "CHK_AI_BILLING_SETTINGS_SINGLE" CHECK ("id" = 1)

@@ -115,6 +115,8 @@ describe('AiWalletGatewayController (ega 2026-12-06)', () => {
       note: 'naqd',
       actor_id: '1',
       idempotency_key: 'key-123456789',
+      // Bildirishnomadagi «≈ N ta buyurtma» uchun market narxi.
+      price_override: 250,
     });
     await expect(
       fx.controller.topup('abc', { amount_uzs: 1 }, { user: { sub: '1' } }),

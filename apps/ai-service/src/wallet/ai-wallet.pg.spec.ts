@@ -691,4 +691,141 @@ describePg('AiWalletService — real Postgres (mig 271)', () => {
     expect(open.ok).toBe(true);
     expect(open.state.cashbox_balance_uzs).toBeNull();
   });
+
+  // ─── Bildirishnomalar ───
+
+  const fakeNotifier = () => ({
+    market: jest.fn().mockResolvedValue(undefined),
+    superadminDigest: jest.fn().mockResolvedValue(undefined),
+  });
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+  it('kam balans va tugash — har biri BIR marta; to‘ldirish belgilarni tozalaydi', async () => {
+    const notifier = fakeNotifier();
+    const w = new AiWalletService(ds, config, undefined, notifier as never);
+    const market = nextMarket();
+    await w.setMode({ market_id: market, mode: 'prepaid', actor_id: '1' });
+    await w.topup({ market_id: market, amount_uzs: 3300, actor_id: '1' });
+    notifier.market.mockClear();
+    const spend = async (idx: number) => {
+      const k = key(market, idx);
+      await w.reserve({ key: k, market_id: market, price_override: null });
+      await w.finalize({
+        key: k,
+        outcome: 'capture',
+        order_id: String(900 + idx),
+      });
+      await tick();
+    };
+    await spend(0); // 3000 — hali kam emas (10 × 300 = 3000, < emas)
+    expect(notifier.market).not.toHaveBeenCalled();
+    await spend(1); // 2700 — kam
+    await spend(2); // 2400 — yana yuborilmaydi
+    const lows = notifier.market.mock.calls.filter(
+      ([, e]) => e.kind === 'low_balance',
+    );
+    expect(lows).toHaveLength(1);
+    expect(lows[0]).toEqual([
+      market,
+      { kind: 'low_balance', balance: 2700, price: 300 },
+    ]);
+    for (let i = 3; i < 11; i += 1) await spend(i); // 2400 → 0
+    const empties = notifier.market.mock.calls.filter(
+      ([, e]) => e.kind === 'empty',
+    );
+    expect(empties).toHaveLength(1);
+    expect(empties[0][1]).toMatchObject({ balance: 0 });
+
+    notifier.market.mockClear();
+    await w.topup({
+      market_id: market,
+      amount_uzs: 600,
+      actor_id: '1',
+      price_override: 300,
+    });
+    expect(notifier.market).toHaveBeenCalledWith(market, {
+      kind: 'topup',
+      amount: 600,
+      balance: 600,
+      price: 300,
+    });
+    await spend(20); // 300 — kam (yana ogohlantiriladi, chunki tozalangan)
+    expect(
+      notifier.market.mock.calls.filter(([, e]) => e.kind === 'low_balance'),
+    ).toHaveLength(1);
+  });
+
+  it('rejim o‘zgarishi xabari; bir xil rejim — xabarsiz', async () => {
+    const notifier = fakeNotifier();
+    const w = new AiWalletService(ds, config, undefined, notifier as never);
+    const market = nextMarket();
+    await w.setMode({
+      market_id: market,
+      mode: 'cashbox',
+      actor_id: '1',
+      price_override: 450,
+    });
+    await w.setMode({ market_id: market, mode: 'cashbox', actor_id: '1' });
+    await tick();
+    expect(notifier.market).toHaveBeenCalledTimes(1);
+    expect(notifier.market).toHaveBeenCalledWith(market, {
+      kind: 'mode',
+      mode: 'cashbox',
+      price: 450,
+    });
+  });
+
+  it('legacy sana belgilanganda — har legacy marketga xabar; ayni sana qayta — xabarsiz', async () => {
+    const notifier = fakeNotifier();
+    const w = new AiWalletService(ds, config, undefined, notifier as never);
+    const market = nextMarket();
+    await ds.query(
+      `INSERT INTO ai_schema.ai_wallets (market_id, mode) VALUES ($1, 'legacy')`,
+      [market],
+    );
+    await w.updateSettings({ legacy_cutoff_at: null, actor_id: '1' });
+    await w.updateSettings({
+      legacy_cutoff_at: '2099-02-01T00:00:00+05:00',
+      actor_id: '1',
+    });
+    await tick();
+    const mine = () =>
+      notifier.market.mock.calls.filter(([id]) => id === market);
+    expect(mine()).toEqual([
+      [market, { kind: 'legacy_cutoff', cutoff: '2099-01-31T19:00:00.000Z' }],
+    ]);
+    await w.updateSettings({
+      legacy_cutoff_at: '2099-02-01T00:00:00+05:00',
+      actor_id: '1',
+    });
+    await tick();
+    expect(mine()).toHaveLength(1);
+    await w.updateSettings({ legacy_cutoff_at: null, actor_id: '1' });
+  });
+
+  it('superadmin kunlik ro‘yxati — kuniga bir marta, faqat belgilangan prepaid marketlar', async () => {
+    const notifier = fakeNotifier();
+    const w = new AiWalletService(ds, config, undefined, notifier as never);
+    const market = nextMarket();
+    await w.setMode({ market_id: market, mode: 'prepaid', actor_id: '1' });
+    await ds.query(
+      `UPDATE ai_schema.ai_wallets SET empty_notified_at = now() WHERE market_id = $1`,
+      [market],
+    );
+    await ds.query(
+      `UPDATE ai_schema.ai_billing_settings SET last_digest_day = NULL WHERE id = 1`,
+    );
+    expect(await w.lowBalanceDigest()).toBe(true);
+    expect(await w.lowBalanceDigest()).toBe(false);
+    expect(notifier.superadminDigest).toHaveBeenCalledTimes(1);
+    const rows = notifier.superadminDigest.mock.calls[0][0] as Array<{
+      market_id: string;
+      empty: boolean;
+    }>;
+    expect(rows).toContainEqual({
+      market_id: market,
+      balance_uzs: 0,
+      empty: true,
+    });
+  });
 });
