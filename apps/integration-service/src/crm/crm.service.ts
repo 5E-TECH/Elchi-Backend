@@ -112,6 +112,13 @@ export class CrmService {
   private readonly box = new CrmSecretBox();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly queued = new Map<string, number>();
+  /**
+   * Navbatda turgan (hali boshlanmagan) bitimlar — bir bitim ikki marta
+   * navbatga qo'yilmaydi: ishlov bitimni API'dan ENG SO'NGGI holatda o'qiydi.
+   * Ishlov boshlanganda kalit o'chiriladi — shu payt kelgan yangi xabar
+   * yana bir o'tishni rejalashtiradi.
+   */
+  private readonly queuedDeals = new Set<string>();
   private districtsCache: { at: number; rows: ElchiDistrict[] } | null = null;
 
   constructor(
@@ -790,11 +797,28 @@ export class CrmService {
         });
       }
       accepted += 1;
-      this.schedule(integrationId, () =>
-        this.processDealById(integrationId, ev.deal_id, ev.event),
-      );
+      this.scheduleDeal(integrationId, ev.deal_id, ev.event);
     }
     return { ok: true, code: 200, accepted, reason: null };
+  }
+
+  private scheduleDeal(
+    integrationId: string,
+    dealId: string,
+    trigger: string,
+  ): void {
+    const key = `${integrationId}:${dealId}`;
+    if (this.queuedDeals.has(key)) return;
+    this.queuedDeals.add(key);
+    const queuedBefore = this.queued.get(integrationId) ?? 0;
+    this.schedule(integrationId, () => {
+      this.queuedDeals.delete(key);
+      return this.processDealById(integrationId, dealId, trigger);
+    });
+    // Navbat to'la — vazifa qo'yilmadi; kalit ham qolmasin.
+    if ((this.queued.get(integrationId) ?? 0) === queuedBefore) {
+      this.queuedDeals.delete(key);
+    }
   }
 
   /** Ulanish bo'yicha KETMA-KET fon ishi (CRM tezlik chegarasi, tartib). */
@@ -1347,12 +1371,10 @@ export class CrmService {
       }),
     ];
     for (const row of due) {
-      this.schedule(String(row.integration_id), () =>
-        this.processDealById(
-          String(row.integration_id),
-          row.deal_id,
-          row.status === 'pending' ? 'pending' : 'retry',
-        ),
+      this.scheduleDeal(
+        String(row.integration_id),
+        row.deal_id,
+        row.status === 'pending' ? 'pending' : 'retry',
       );
     }
     return due.length;
