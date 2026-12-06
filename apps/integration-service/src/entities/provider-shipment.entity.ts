@@ -14,6 +14,15 @@ import { BaseEntity } from '@app/common';
  * internal status, so the UI can show carrier wording while order flow keys
  * off our own vocabulary.
  */
+export type ShipmentDispatchState =
+  | 'queued'
+  | 'sent'
+  | 'failed'
+  | 'skipped'
+  | 'cancel_pending'
+  | 'cancelled'
+  | 'cancel_failed';
+
 @Entity({ name: 'provider_shipments' })
 @Index('IDX_SHIPMENT_ORDER', ['order_id'], { unique: true })
 @Index('IDX_SHIPMENT_INTEGRATION', ['integration_id'])
@@ -62,6 +71,22 @@ export class ProviderShipment extends BaseEntity {
   /** Idempotency key sent on the last outbound dispatch. */
   @Column({ type: 'varchar', length: 200, nullable: true })
   last_request_id!: string | null;
+
+  /**
+   * AVTOMATIK JO'NATISH NAVBATI (migratsiya 268): `queued` | `sent` |
+   * `failed` | `skipped` | `cancel_pending` | `cancelled` | `cancel_failed`.
+   * NULL — eski (qo'lda jo'natilgan yoki webhook yaratgan) qatorlar.
+   */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  dispatch_state!: ShipmentDispatchState | null;
+
+  /** Navbatdagi urinish vaqti (jo'natish yoki bekor). NULL — ish yo'q. */
+  @Column({ type: 'timestamptz', nullable: true })
+  next_attempt_at!: Date | null;
+
+  /** Kompaniyaga bekor so'rovi urinishlari. */
+  @Column({ type: 'int', default: 0 })
+  cancel_attempts!: number;
 
   /** Free-form provider metadata (label url, cost, etc.). */
   @Column({ type: 'jsonb', nullable: true })

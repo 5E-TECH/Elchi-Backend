@@ -17250,6 +17250,86 @@
         ]
       }
     },
+    "/integrations/{id}/shipments/retry": {
+      "post": {
+        "description": "Javob: `{ dispatch, cancel }` — qayta navbatga qo'yilganlar soni. Ulanish o'chiq — 409.",
+        "operationId": "IntegrationGatewayController_retryFailedShipments",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Integration id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryFailedShipmentsRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Yiqilgan jo'natish va bekor so'rovlarini qayta yuborish",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/webhook-secret/rotate": {
+      "post": {
+        "description": "Javob: `{ id, webhook_secret, inbound_webhook_path, inbound_webhook_url, previous_secret_valid_hours }`.",
+        "operationId": "IntegrationGatewayController_rotateWebhookSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Integration id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Webhook sekretini yangilash (faqat shu javobda ko‘rinadi)",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
     "/integrations/{id}/receivable-balance": {
       "get": {
         "operationId": "IntegrationGatewayController_getReceivableBalance",
@@ -38047,18 +38127,44 @@
           "dispatch_config": {
             "type": "object",
             "example": {
-              "endpoint": "/v1/orders",
-              "method": "POST",
-              "body_template": {
-                "receiver": "{{customer_name}}",
-                "cod": "{{cod_amount}}"
+              "template": "ldg",
+              "tenant_domain": "elchi",
+              "sandbox": false,
+              "sender": {
+                "name": "Elchi Pochta",
+                "phone": "+998712000000",
+                "region_soato": "1726",
+                "district_soato": "1726269",
+                "address": "Chilonzor 9-kvartal, 12"
               },
-              "response_paths": {
-                "external_ref": "data.id",
-                "tracking": "data.tracking"
-              }
+              "package_defaults": {
+                "weight_kg": 1,
+                "length_cm": 30,
+                "width_cm": 20,
+                "height_cm": 10,
+                "seats": 1
+              },
+              "payer_type": "sender",
+              "auto_dispatch": true,
+              "auto_retry": true
             },
-            "description": "Posilka jo'natish shabloni: endpoint, method, body_template, response_paths"
+            "description": "Posilka jo'natish sozlamasi. `template`: `custom` (sukut — endpoint, method, body_template, response_paths, ixtiyoriy `cancel`), `ldg` (LDG/FCargo: tenant_domain, sender, package_defaults, payer_type, sandbox), `elchi_standard` (docs/public/DISPATCH_API.md: sender, package_defaults, payer_type, sandbox, sandbox_api_url). `auto_dispatch` (sukut true) — bog'langan kuryerga biriktirilganda avtomatik jo'natish; `auto_retry` (sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi."
+          },
+          "courier_user_id": {
+            "type": "object",
+            "example": "604",
+            "nullable": true,
+            "description": "Mavjud HQ kuryeri id'si (bigint satr). `courier` bilan birga emas; PATCH'da null — uzish."
+          },
+          "courier": {
+            "type": "object",
+            "example": {
+              "name": "FCargo (LDG) kuryeri",
+              "phone": "+998971234567",
+              "tariff_home": 28000,
+              "tariff_center": 22000
+            },
+            "description": "Ulanish bilan birga YANGI HQ kuryeri (SMS yo'q, tarif = kompaniya haqi). `courier_user_id` bilan birga emas."
           },
           "api_url": {
             "type": "string",
@@ -38282,18 +38388,44 @@
           "dispatch_config": {
             "type": "object",
             "example": {
-              "endpoint": "/v1/orders",
-              "method": "POST",
-              "body_template": {
-                "receiver": "{{customer_name}}",
-                "cod": "{{cod_amount}}"
+              "template": "ldg",
+              "tenant_domain": "elchi",
+              "sandbox": false,
+              "sender": {
+                "name": "Elchi Pochta",
+                "phone": "+998712000000",
+                "region_soato": "1726",
+                "district_soato": "1726269",
+                "address": "Chilonzor 9-kvartal, 12"
               },
-              "response_paths": {
-                "external_ref": "data.id",
-                "tracking": "data.tracking"
-              }
+              "package_defaults": {
+                "weight_kg": 1,
+                "length_cm": 30,
+                "width_cm": 20,
+                "height_cm": 10,
+                "seats": 1
+              },
+              "payer_type": "sender",
+              "auto_dispatch": true,
+              "auto_retry": true
             },
-            "description": "Posilka jo'natish shabloni: endpoint, method, body_template, response_paths"
+            "description": "Posilka jo'natish sozlamasi. `template`: `custom` (sukut — endpoint, method, body_template, response_paths, ixtiyoriy `cancel`), `ldg` (LDG/FCargo: tenant_domain, sender, package_defaults, payer_type, sandbox), `elchi_standard` (docs/public/DISPATCH_API.md: sender, package_defaults, payer_type, sandbox, sandbox_api_url). `auto_dispatch` (sukut true) — bog'langan kuryerga biriktirilganda avtomatik jo'natish; `auto_retry` (sukut true). Shablonli ulanishda tahrirlash mavjudining USTIGA yoziladi."
+          },
+          "courier_user_id": {
+            "type": "object",
+            "example": "604",
+            "nullable": true,
+            "description": "Mavjud HQ kuryeri id'si (bigint satr). `courier` bilan birga emas; PATCH'da null — uzish."
+          },
+          "courier": {
+            "type": "object",
+            "example": {
+              "name": "FCargo (LDG) kuryeri",
+              "phone": "+998971234567",
+              "tariff_home": 28000,
+              "tariff_center": 22000
+            },
+            "description": "Ulanish bilan birga YANGI HQ kuryeri (SMS yo'q, tarif = kompaniya haqi). `courier_user_id` bilan birga emas."
           }
         }
       },
@@ -38511,6 +38643,22 @@
         "required": [
           "order_id"
         ]
+      },
+      "RetryFailedShipmentsRequestDto": {
+        "type": "object",
+        "properties": {
+          "order_ids": {
+            "example": [
+              "58501",
+              "58502"
+            ],
+            "description": "Faqat shu buyurtmalar (≤ 500). Berilmasa — ulanishdagi barcha yiqilgan jo'natish va bekor so'rovlari.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "CreateRemittanceRequestDto": {
         "type": "object",

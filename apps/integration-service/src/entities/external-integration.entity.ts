@@ -59,12 +59,77 @@ export type IntegrationCategory =
  */
 export type IntegrationMode = 'spec' | 'adapter';
 
+/**
+ * Jo'natish sozlamasi (`dispatch_config`). `template` (2026-12-03):
+ *
+ *  - `custom` (yoki yo'q) — avvalgidek: `endpoint` + `body_template` +
+ *    `response_paths` (o'zgarmagan).
+ *  - `ldg` — LDG / FCargo shabloni (`src/dispatch/dispatch-templates.ts`):
+ *    so'rov, javob, status lug'ati va imzo kodda; operator faqat API kalit,
+ *    `tenant_domain`, jo'natuvchi va sinov rejimini kiritadi.
+ *  - `elchi_standard` — BIZNING kontrakt (`docs/public/DISPATCH_API.md`).
+ */
+export type DispatchTemplate = 'custom' | 'ldg' | 'elchi_standard';
+
+export type DispatchConfig = {
+  template?: DispatchTemplate;
+  endpoint?: string;
+  method?: string;
+  use_auth?: boolean;
+  headers?: Record<string, string>;
+  query_template?: Record<string, unknown>;
+  body_template?: Record<string, unknown>;
+  response_paths?: {
+    external_ref?: string;
+    tracking_number?: string;
+    status?: string;
+  };
+  timeout_ms?: number;
+  /** `custom` uchun ixtiyoriy bekor so'rovi (`{{external_ref}}` bilan). */
+  cancel?: {
+    endpoint?: string;
+    method?: string;
+    body_template?: Record<string, unknown>;
+  };
+  /** Sinov rejimi: LDG — test serveri/kalit; Elchi standarti — `test: true`. */
+  sandbox?: boolean;
+  /** Sinov rejimidagi bosh manzil (berilmasa `api_url`). */
+  sandbox_api_url?: string;
+  /** LDG `X-Tenant-Domain`. */
+  tenant_domain?: string;
+  sender?: {
+    name?: string;
+    phone?: string;
+    region_soato?: string;
+    district_soato?: string;
+    address?: string;
+    branch_id?: number;
+  };
+  package_defaults?: {
+    weight_kg?: number;
+    length_cm?: number;
+    width_cm?: number;
+    height_cm?: number;
+    seats?: number;
+  };
+  /** Yetkazish haqini kim to'laydi (LDG `payer_type`). Sukut `sender`. */
+  payer_type?: 'sender' | 'receiver';
+  /** Kuryerga biriktirilganda avtomatik jo'natish (sukut true). */
+  auto_dispatch?: boolean;
+  /** Yiqilgan jo'natishni avtomatik qayta urinish (sukut true). */
+  auto_retry?: boolean;
+};
+
 @Entity({ name: 'external_integrations' })
 @Index('IDX_INTEGRATION_SLUG', ['slug'], { unique: true })
 @Index('IDX_INTEGRATION_ACTIVE', ['is_active'])
 @Index('IDX_INTEGRATION_MARKET', ['market_id'])
 @Index('IDX_INTEGRATION_STATUS', ['status'])
 @Index('IDX_INTEGRATION_ROLE', ['role'])
+@Index('UQ_INTEGRATION_COURIER_USER', ['courier_user_id'], {
+  unique: true,
+  where: 'courier_user_id IS NOT NULL AND is_deleted = false',
+})
 export class ExternalIntegration extends BaseEntity {
   @Column({ type: 'varchar' })
   name!: string;
@@ -245,20 +310,7 @@ export class ExternalIntegration extends BaseEntity {
    *   }
    */
   @Column({ type: 'jsonb', nullable: true })
-  dispatch_config!: {
-    endpoint?: string;
-    method?: string;
-    use_auth?: boolean;
-    headers?: Record<string, string>;
-    query_template?: Record<string, unknown>;
-    body_template?: Record<string, unknown>;
-    response_paths?: {
-      external_ref?: string;
-      tracking_number?: string;
-      status?: string;
-    };
-    timeout_ms?: number;
-  } | null;
+  dispatch_config!: DispatchConfig | null;
 
   /**
    * KIRUVCHI BUYURTMA YARATISH — CRM voronkasi uchun (audit P5/P7/EI-10).
@@ -347,6 +399,25 @@ export class ExternalIntegration extends BaseEntity {
     status_map?: Record<string, string[]>;
     amount_in_tiyin?: boolean;
   } | null;
+
+  /**
+   * «TASHQI YETKAZUVCHI, 2-XIL» (migratsiya 268) — ulanish Elchi'da BITTA HQ
+   * kuryeri bo'lib turadi: posilka shu kuryerga (istalgan yo'l bilan)
+   * biriktirilsa, Elchi uni ulanishning API'siga AVTOMATIK jo'natadi
+   * (`dispatch_config.auto_dispatch`, sukut yoqiq). Kompaniya haqi — shu
+   * kuryerning tarifi (`tariff_home` / `tariff_center`). O'chirilmagan
+   * qatorlar orasida noyob.
+   */
+  @Column({ type: 'bigint', nullable: true })
+  courier_user_id!: string | null;
+
+  /** Oxirgi «jo'natish yiqildi» admin ogohlantirishi (toshqinsiz, migratsiya 268). */
+  @Column({ type: 'timestamptz', nullable: true })
+  dispatch_alert_at!: Date | null;
+
+  /** Oxirgi «webhook imzosi rad etildi» admin ogohlantirishi (migratsiya 268). */
+  @Column({ type: 'timestamptz', nullable: true })
+  signature_alert_at!: Date | null;
 
   @Column({ type: 'timestamptz', nullable: true })
   last_sync_at!: Date | null;

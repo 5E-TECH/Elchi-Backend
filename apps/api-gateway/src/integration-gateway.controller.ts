@@ -53,6 +53,7 @@ import {
   FilterSyncHistoryQueryDto,
   IntegrationHealthcheckRequestDto,
   QrSearchRequestDto,
+  RetryFailedShipmentsRequestDto,
   RetrySyncManyRequestDto,
   RetrySyncRequestDto,
   StartSyncRequestDto,
@@ -513,12 +514,13 @@ export class IntegrationGatewayController {
     @Body() dto: CreateIntegrationRequestDto,
     @Req() req: { user?: { sub?: string; roles?: string[] } },
   ) {
+    // 20 s: yangi kuryer (identity, ≤ 10 s) + HQ tekshiruvi bilan.
     return this.integrationClient
       .send(
         { cmd: 'integration.create' },
         { dto: { ...dto, requester: this.auditActor(req) } },
       )
-      .pipe(timeout(8000));
+      .pipe(timeout(20_000));
   }
 
   /**
@@ -617,7 +619,7 @@ export class IntegrationGatewayController {
         { cmd: 'integration.update' },
         { id, dto: { ...dto, requester: this.auditActor(req) } },
       )
-      .pipe(timeout(8000));
+      .pipe(timeout(20_000));
   }
 
   @Delete(':id')
@@ -960,6 +962,62 @@ export class IntegrationGatewayController {
         .pipe(timeout(PROVIDER_RPC_TIMEOUT_MS)),
     );
     return this.attachOrderSummaries(response);
+  }
+
+  /**
+   * 2-xil yetkazuvchi: yiqilgan avtomatik jo'natishlar (`failed`) va bekor
+   * so'rovlari (`cancel_failed`) qayta navbatga — urinishlar 0 dan.
+   */
+  @Post(':id/shipments/retry')
+  @HttpCode(200)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: "Yiqilgan jo'natish va bekor so'rovlarini qayta yuborish",
+    description:
+      "Javob: `{ dispatch, cancel }` — qayta navbatga qo'yilganlar soni. Ulanish o'chiq — 409.",
+  })
+  @ApiParam({ name: 'id', description: 'Integration id' })
+  @ApiBody({ type: RetryFailedShipmentsRequestDto })
+  retryFailedShipments(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Body() dto: RetryFailedShipmentsRequestDto,
+    @Req() req: { user?: { sub?: string; roles?: string[] } },
+  ) {
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.shipment.retry_failed' },
+        {
+          integration_id: id,
+          order_ids: dto?.order_ids,
+          requester: this.auditActor(req),
+        },
+      )
+      .pipe(timeout(8000));
+  }
+
+  /**
+   * Kiruvchi webhook sekretini yangilash. Yangi sekret FAQAT shu javobda;
+   * eskisi rotatsiya oynasida (sukut 24 soat) ishlashda davom etadi.
+   */
+  @Post(':id/webhook-secret/rotate')
+  @HttpCode(200)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'Webhook sekretini yangilash (faqat shu javobda ko‘rinadi)',
+    description:
+      'Javob: `{ id, webhook_secret, inbound_webhook_path, inbound_webhook_url, previous_secret_valid_hours }`.',
+  })
+  @ApiParam({ name: 'id', description: 'Integration id' })
+  rotateWebhookSecret(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Req() req: { user?: { sub?: string; roles?: string[] } },
+  ) {
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.webhook_secret.rotate' },
+        { id, requester: this.auditActor(req) },
+      )
+      .pipe(timeout(8000));
   }
 
   @Get(':id/receivable-balance')
