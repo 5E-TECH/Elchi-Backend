@@ -95,11 +95,30 @@ export class CreateIntegrationRequestDto {
   @IsIn(['spec', 'adapter'])
   integration_mode?: string;
 
-  @ApiProperty({ example: 'api', enum: ['api', 'webhook', 'ftp'] })
+  /*
+    CRM ulagichi (`crm_config`, amoCRM / Bitrix24) bilan yaratishda quyidagi
+    to'rttasi ixtiyoriy: manzil CRM sozlamasidan olinadi, kalit `crm_config`
+    ichida. Berilsa — avvalgidek tekshiriladi.
+  */
+  @ApiProperty({
+    example: 'api',
+    enum: ['api', 'webhook', 'ftp'],
+    description: '`crm_config` bilan — ixtiyoriy',
+  })
+  @ValidateIf(
+    (o: CreateIntegrationRequestDto) => !o.crm_config || o.type !== undefined,
+  )
   @IsIn(['api', 'webhook', 'ftp'])
   type!: IntegrationType;
 
-  @ApiProperty({ example: 'https://api.ozar.uz' })
+  @ApiProperty({
+    example: 'https://api.ozar.uz',
+    description: '`crm_config` bilan — ixtiyoriy (CRM manzilidan olinadi)',
+  })
+  @ValidateIf(
+    (o: CreateIntegrationRequestDto) =>
+      !o.crm_config || o.base_url !== undefined,
+  )
   @IsString()
   @IsUrl()
   base_url!: string;
@@ -107,11 +126,23 @@ export class CreateIntegrationRequestDto {
   @ApiProperty({
     type: Object,
     example: { api_key: 'token_here', auth_type: 'api_key' },
+    description: '`crm_config` bilan — ixtiyoriy',
   })
+  @ValidateIf(
+    (o: CreateIntegrationRequestDto) =>
+      !o.crm_config || o.credentials !== undefined,
+  )
   @IsObject()
   credentials!: Record<string, unknown>;
 
-  @ApiProperty({ example: 'active', enum: ['active', 'inactive'] })
+  @ApiProperty({
+    example: 'active',
+    enum: ['active', 'inactive'],
+    description: '`crm_config` bilan — ixtiyoriy',
+  })
+  @ValidateIf(
+    (o: CreateIntegrationRequestDto) => !o.crm_config || o.status !== undefined,
+  )
   @IsIn(['active', 'inactive'])
   status!: IntegrationStatus;
 
