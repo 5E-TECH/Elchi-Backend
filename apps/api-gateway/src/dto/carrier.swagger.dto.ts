@@ -288,6 +288,111 @@ export class CarrierRequestsQueryDto {
   kind?: string;
 }
 
+/**
+ * `GET /admin/carriers/:id/parcels` — akkaunt kuryerida HOZIR turgan
+ * posilkalar. Holatlar: `on the road` (yoki `on_the_road`), `waiting`,
+ * `waiting_customer`, `cancelled` — vergul bilan; berilmasa — hammasi.
+ */
+export const CARRIER_PARCEL_STATUSES = [
+  'on the road',
+  'waiting',
+  'waiting_customer',
+  'cancelled',
+] as const;
+
+export class CarrierParcelsQueryDto {
+  @ApiPropertyOptional({ example: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10_000)
+  page?: number;
+
+  @ApiPropertyOptional({ example: 50, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @ApiPropertyOptional({
+    example: 'waiting,waiting_customer',
+    description:
+      'Vergul bilan: `on the road` (`on_the_road`), `waiting`, `waiting_customer`, `cancelled` (kuryer qo‘lidagi bekor, hali qaytarilmagan). Berilmasa — to‘rttasi ham.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  status?: string;
+}
+
+export class CarrierParcelsSummaryDto {
+  @ApiProperty({ example: 163, description: 'Faol: yo‘lda / kuryerda / mijozni kutmoqda' })
+  active!: number;
+
+  @ApiProperty({ example: 4, description: 'Bekor qilingan, hali kuryer qo‘lida (qaytarilmagan)' })
+  cancelled_held!: number;
+
+  @ApiProperty({ example: 167, description: '`active + cancelled_held`' })
+  total!: number;
+
+  @ApiProperty({ example: 41200000, description: 'Faol posilkalar summasi (so‘m, `total_price`)' })
+  active_amount!: number;
+}
+
+export class CarrierParcelItemDto {
+  @ApiProperty({ example: '58420' }) id!: string;
+  @ApiProperty({ example: 'EL-158420', nullable: true, type: String })
+  order_number!: string | null;
+  @ApiProperty({ example: 'waiting' }) status!: string;
+  @ApiProperty({ example: 250000 }) total_price!: number;
+  @ApiProperty({ example: 250000, description: 'Mijozdan naqd: total_price − paid_online_amount' })
+  cod_amount!: number;
+  @ApiProperty({ example: 'address', nullable: true, type: String })
+  where_deliver!: string | null;
+  @ApiProperty({
+    example: { name: 'Karimov J.', phone_number: '+998901234567' },
+    nullable: true,
+  })
+  customer!: { name: string | null; phone_number: string | null } | null;
+  @ApiProperty({ example: { id: '1', name: 'Toshkent sh.' }, nullable: true })
+  region!: { id: string; name: string | null } | null;
+  @ApiProperty({ example: { id: '12', name: 'Chilonzor' }, nullable: true })
+  district!: { id: string; name: string | null } | null;
+  @ApiProperty({ example: { id: '9', name: 'Moda House' }, nullable: true })
+  market!: { id: string; name: string | null } | null;
+  @ApiProperty({
+    example: '2026-12-05T09:12:00.000Z',
+    nullable: true,
+    type: String,
+    description: 'Kuryer qo‘liga o‘tgan payt',
+  })
+  last_handover_at!: string | null;
+  @ApiProperty({ example: '2026-12-04T10:00:00.000Z', nullable: true, type: String })
+  created_at!: string | null;
+}
+
+export class CarrierParcelsPageDto {
+  @ApiProperty({ type: [CarrierParcelItemDto] }) items!: CarrierParcelItemDto[];
+  @ApiProperty({ example: 167, description: 'Filtr bo‘yicha jami' }) total!: number;
+  @ApiProperty({ example: 1 }) page!: number;
+  @ApiProperty({ example: 50 }) limit!: number;
+  @ApiProperty({
+    type: CarrierParcelsSummaryDto,
+    nullable: true,
+    description: 'Filtrsiz sanoq (tab nishoni va «Ulardagi N posilka»); olinmasa `null`',
+  })
+  summary!: CarrierParcelsSummaryDto | null;
+}
+
+export class CarrierParcelsResponseDto {
+  @ApiProperty({ example: 200 }) statusCode!: number;
+  @ApiProperty({ example: 'carrier parcels' }) message!: string;
+  @ApiProperty({ type: CarrierParcelsPageDto }) data!: CarrierParcelsPageDto;
+}
+
 export class CarrierRequestLogItemDto {
   @ApiProperty({ example: '1024' }) id!: string;
   @ApiProperty({ enum: [...CARRIER_REQUEST_KINDS], example: 'status' })

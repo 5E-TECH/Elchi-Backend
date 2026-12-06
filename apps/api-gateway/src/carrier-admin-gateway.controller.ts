@@ -1,13 +1,16 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
   Inject,
+  Optional,
   Param,
   Patch,
   Post,
   Query,
   Req,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
@@ -24,8 +27,15 @@ import {
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { Roles } from './auth/roles.decorator';
 import { RolesGuard } from './auth/roles.guard';
+import { successRes } from '../../../libs/common/helpers/response';
+import {
+  parseCarrierParcelStatuses,
+  toCarrierParcelView,
+} from './carrier-parcels-view';
 import {
   CarrierActivityResponseDto,
+  CarrierParcelsQueryDto,
+  CarrierParcelsResponseDto,
   CarrierRequestLogPageResponseDto,
   CarrierRequestsQueryDto,
   CreateCarrierAccountRequestDto,
@@ -45,6 +55,18 @@ type AdminRequest = { user?: { sub?: string; roles?: string[] } };
  */
 const CARRIER_IDENTITY_TIMEOUT_MS = 20000;
 
+/** «Posilkalar» ro'yxati (order-service, boyitilgan) — sahifa ≤ 100. */
+const CARRIER_PARCELS_TIMEOUT_MS = 10_000;
+/** Tafsilotdagi «Ulardagi N posilka» soni — tez, aks holda `parcels: null`. */
+const CARRIER_PARCELS_SUMMARY_TIMEOUT_MS = 3_000;
+
+type ParcelsSummary = {
+  active: number;
+  cancelled_held: number;
+  total: number;
+  active_amount: number;
+};
+
 /**
  * Carrier API akkauntlarini boshqarish (admin) — tashqi yetkazuvchi
  * kompaniyaga kurier akkaunti va `X-Api-Key` berish.
@@ -62,7 +84,48 @@ const CARRIER_IDENTITY_TIMEOUT_MS = 20000;
 export class CarrierAdminGatewayController {
   constructor(
     @Inject('INTEGRATION') private readonly integrationClient: ClientProxy,
+    /**
+     * «Posilkalar» tabi (dizayn `carrier1-detail`): kuryer qo'lidagi
+     * buyurtmalar. Ixtiyoriy — yo'q bo'lsa ro'yxat 503, tafsilotda
+     * `parcels: null`.
+     */
+    @Optional() @Inject('ORDER') private readonly orderClient?: ClientProxy,
   ) {}
+
+  /** Akkaunt (kalitsiz) — `courier_user_id` uchun. Topilmasa integration 404 beradi. */
+  private async findAccount(id: string): Promise<Record<string, unknown>> {
+    const res = await firstValueFrom(
+      this.integrationClient
+        .send<{
+          data?: Record<string, unknown>;
+        }>({ cmd: 'integration.carrier.find_one' }, { id })
+        .pipe(timeout(8000)),
+    );
+    return res?.data ?? {};
+  }
+
+  /** Kuryer qo'lidagi posilkalar soni va summasi — fail-soft (`null`). */
+  private async parcelsSummary(
+    courierId: unknown,
+  ): Promise<ParcelsSummary | null> {
+    const id =
+      typeof courierId === 'string' || typeof courierId === 'number'
+        ? String(courierId)
+        : '';
+    if (!this.orderClient || !/^\d+$/.test(id)) return null;
+    try {
+      const res = await firstValueFrom(
+        this.orderClient
+          .send<{
+            data?: ParcelsSummary;
+          }>({ cmd: 'order.courier.held_summary' }, { courier_id: id })
+          .pipe(timeout(CARRIER_PARCELS_SUMMARY_TIMEOUT_MS)),
+      );
+      return res?.data ?? null;
+    } catch {
+      return null;
+    }
+  }
 
   private auditActor(req: AdminRequest) {
     return { id: req.user?.sub ?? null, roles: req.user?.roles ?? [] };
@@ -115,11 +178,112 @@ export class CarrierAdminGatewayController {
       '`status_map: null` bo‘lsa «Status lug‘ati» jadvali shu qiymatlar bilan ochiladi.',
   })
   @ApiParam({ name: 'id' })
-  findOne(@Param('id') id: string) {
-    return firstValueFrom(
+  async findOne(@Param('id') id: string) {
+    const response = await firstValueFrom(
       this.integrationClient
-        .send({ cmd: 'integration.carrier.find_one' }, { id })
+        .send<{
+          data?: Record<string, unknown>;
+        }>({ cmd: 'integration.carrier.find_one' }, { id })
         .pipe(timeout(8000)),
+    );
+    if (!this.orderClient || !response?.data) return response;
+    /**
+     * «Ulardagi posilkalar: N ta · summa» (dizayn `carrier1-detail`) —
+     * kuryer qo'lidagi posilkalar (`parcels`, fail-soft `null`). Ro'yxat —
+     * `GET /admin/carriers/:id/parcels`.
+     */
+    response.data.parcels = await this.parcelsSummary(
+      response.data.courier_user_id,
+    );
+    return response;
+  }
+
+  /**
+   * «POSILKALAR» TABI (dizayn `carrier1-detail`) — akkaunt kuryerida HOZIR
+   * turgan posilkalar (`holder_type = COURIER`, `holder_courier_id` = akkaunt
+   * kuryeri; GET /orders kuryer doirasi bilan bir xil). Eng yangisi birinchi.
+   */
+  @Get(':id/parcels')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'Kompaniya kuryerida hozir turgan posilkalar (sahifa, holat filtri)',
+    description:
+      'Holatlar: `on the road`, `waiting`, `waiting_customer` (faol) va `cancelled` (kuryer qo‘lidagi bekor, hali qaytarilmagan). ' +
+      '`status` — vergul bilan, berilmasa to‘rttasi; noma’lum qiymat — 400. `summary` — filtrsiz sanoq va faollar summasi ' +
+      '(`GET /admin/carriers/:id` dagi `parcels` bilan bir xil; olinmasa `null`). order-service javob bermasa — 503.',
+  })
+  @ApiParam({ name: 'id' })
+  @ApiOkResponse({ type: CarrierParcelsResponseDto })
+  async parcels(
+    @Param('id') id: string,
+    @Query() query: CarrierParcelsQueryDto,
+  ) {
+    const statuses = parseCarrierParcelStatuses(query.status);
+    if (!statuses) {
+      throw new BadRequestException(
+        "Noma'lum holat — ruxsat: on the road, waiting, waiting_customer, cancelled",
+      );
+    }
+    if (!this.orderClient) {
+      throw new ServiceUnavailableException(
+        "Buyurtmalar xizmati ulanmagan — qayta urinib ko'ring",
+      );
+    }
+    const account = await this.findAccount(id);
+    const courierId =
+      typeof account.courier_user_id === 'string' ||
+      typeof account.courier_user_id === 'number'
+        ? String(account.courier_user_id)
+        : '';
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 50;
+    if (!/^\d+$/.test(courierId)) {
+      return successRes(
+        { items: [], total: 0, page, limit, summary: null },
+        200,
+        'carrier parcels',
+      );
+    }
+    const [list, summary] = await Promise.all([
+      firstValueFrom(
+        this.orderClient
+          .send<{
+            data?: unknown[];
+            total?: number;
+          }>(
+            { cmd: 'order.find_all_enriched' },
+            {
+              query: {
+                holder_courier_ids: [courierId],
+                holder_type: 'COURIER',
+                status: statuses,
+                page,
+                limit,
+              },
+            },
+          )
+          .pipe(timeout(CARRIER_PARCELS_TIMEOUT_MS)),
+      ).catch(() => {
+        throw new ServiceUnavailableException(
+          "Buyurtmalar xizmati javob bermadi — qayta urinib ko'ring",
+        );
+      }),
+      this.parcelsSummary(courierId),
+    ]);
+    const rows = (Array.isArray(list?.data) ? list.data : []).filter(
+      (row): row is Record<string, unknown> =>
+        !!row && typeof row === 'object',
+    );
+    return successRes(
+      {
+        items: rows.map((row) => toCarrierParcelView(row)),
+        total: Number(list?.total ?? 0),
+        page,
+        limit,
+        summary,
+      },
+      200,
+      'carrier parcels',
     );
   }
 
