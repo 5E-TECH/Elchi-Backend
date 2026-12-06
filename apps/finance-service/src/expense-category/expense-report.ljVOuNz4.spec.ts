@@ -92,14 +92,20 @@ describe('ljVOuNz4 — buildExpenseReportSql', () => {
     }
   });
 
-  it('daftar manbalari — faqat xarajat', () => {
+  it('daftar manbalari — faqat xarajat (qo`shimcha xarajat daftardan emas)', () => {
     expect([...EXPENSE_REPORT_LEDGER_SOURCES].sort()).toEqual([
       'bills',
-      'cancel_extra_cost',
       'manual_expense',
       'salary',
-      'sell_extra_cost',
     ]);
+  });
+
+  it('qo`shimcha xarajat market kassasi oyoqlaridan, daftar tuzatishlari yo`q', () => {
+    expect(sql).not.toContain('rollback-extra');
+    expect(sql).not.toContain('extra-cost-neutralize');
+    expect(sql).toContain('b."cashbox_type" = \'markets\'');
+    expect(sql).toContain('k."source_type" = \'extra_cost\'');
+    expect(sql).toContain("'Qo''shimcha xarajat orqaga qaytarildi'");
   });
 
   it('sana filtri parametr bilan', () => {

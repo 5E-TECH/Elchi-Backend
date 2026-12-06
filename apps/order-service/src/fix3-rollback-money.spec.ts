@@ -21,6 +21,7 @@ import { RpcException } from '@nestjs/microservices';
 import { of, throwError } from 'rxjs';
 import {
   Cashbox_type,
+  isExtraCostLedgerEntry,
   Operation_type,
   Order_status,
   SettlementStatus,
@@ -278,13 +279,12 @@ const shape = (legs: Leg[]) =>
 const legsOf = (legs: Leg[], type: Cashbox_type) =>
   legs.filter((leg) => leg.cashbox_type === type);
 
+/** Daftardagi qo'shimcha xarajat yozuvlari (rollback-extra ham) — doim bo'sh. */
 const extraCostCorrections = (enqueued: Enqueued[]) =>
   enqueued.filter(
     (e) =>
       e.cmd === 'finance.financial_balance.record' &&
-      e.payload.source_type === 'correction' &&
-      typeof e.payload.comment === 'string' &&
-      e.payload.comment.includes('extra cost rollback'),
+      isExtraCostLedgerEntry(e.payload),
   );
 
 async function rpcError(promise: Promise<unknown>) {
@@ -546,15 +546,9 @@ describe('M5 — qo`shimcha xarajat deterministik qaytariladi (tarix evristikasi
       status: Order_status.WAITING,
       extra_cost: 0,
     });
-    // P&L ham qaytariladi (avval bekor rollbackida bu yozuv umuman yo'q edi).
-    expect(extraCostCorrections(h.enqueued)).toEqual([
-      expect.objectContaining({
-        payload: expect.objectContaining({
-          amount: 4000,
-          dedup_key: 'rollback-extra:req:rb-2',
-        }),
-      }),
-    ]);
+    // Daftarga teskari yozuv yo'q (ega 2026-12-06): qo'shimcha xarajat
+    // daftarga yozilmaydi, eskilari migratsiya 274 bilan neytrallangan.
+    expect(extraCostCorrections(h.enqueued)).toEqual([]);
   });
 
   it('sotilgan buyurtma: xarajat finance tarixi yozilmasdan oldin ham (tezkor rollback) qaytariladi', async () => {
@@ -573,10 +567,7 @@ describe('M5 — qo`shimcha xarajat deterministik qaytariladi (tarix evristikasi
       ['501', 5000],
       ['289', 5000],
     ]);
-    expect(extraCostCorrections(h.enqueued)).toHaveLength(1);
-    expect(extraCostCorrections(h.enqueued)[0].payload.dedup_key).toBe(
-      'rollback-extra:req:rb-3',
-    );
+    expect(extraCostCorrections(h.enqueued)).toEqual([]);
   });
 
   it('extra_cost 0 bo`lsa hech narsa qaytarilmaydi va snapshotga tegilmaydi', async () => {
@@ -1026,8 +1017,15 @@ const ledgerOf = (enqueued: Enqueued[], sourceType: string) =>
       e.payload.source_type === sourceType,
   );
 
-describe('M13 — qo`shimcha xarajat P&L yozuvlari urinish tokeni bilan', () => {
-  it('⭐ sotuv: sell_extra_cost dedup_key = sale:<sold_at> (sell_profit bilan bir xil token)', async () => {
+/**
+ * Ega 2026-12-06: qo'shimcha xarajat «Daftar»ga yozilmaydi — kompaniya pulini
+ * o'zgartirmaydi (market −E, kuryer/filial −E). Kassa oyoqlari avvalgidek.
+ */
+describe('qo`shimcha xarajat daftarga yozilmaydi (ega 2026-12-06)', () => {
+  const extraCostLegsOf = (legs: Leg[]) =>
+    legs.filter((leg) => leg.source_type === Source_type.EXTRA_COST);
+
+  it('⭐ sotuv: kassa oyoqlari bor, daftarda sell_extra_cost yo`q', async () => {
     const h = makeSellService();
 
     await h.s.sellOrder(COURIER, '7001', {
@@ -1035,15 +1033,14 @@ describe('M13 — qo`shimcha xarajat P&L yozuvlari urinish tokeni bilan', () => 
       extraCostApproved: true,
     });
 
-    const [entry] = ledgerOf(h.enqueued, 'sell_extra_cost');
-    expect(entry.payload.amount).toBe(-5000);
+    expect(ledgerOf(h.enqueued, 'sell_extra_cost')).toEqual([]);
+    expect(extraCostLegsOf(h.legs).map((leg) => leg.amount)).toEqual([
+      5000, 5000,
+    ]);
     expect(h.updates[0].sold_at).toEqual(expect.any(String));
-    expect(entry.payload.dedup_key).toBe(
-      `sale:${String(h.updates[0].sold_at)}`,
-    );
   });
 
-  it('bekor: cancel_extra_cost dedup_key = cancel:<so`rov epoxasi>', async () => {
+  it('bekor: kassa oyoqlari bor, daftarda cancel_extra_cost yo`q', async () => {
     const h = makeSellService();
 
     await h.s.cancelOrder(
@@ -1054,11 +1051,13 @@ describe('M13 — qo`shimcha xarajat P&L yozuvlari urinish tokeni bilan', () => 
       extraCostReplay(h.s),
     );
 
-    const [entry] = ledgerOf(h.enqueued, 'cancel_extra_cost');
-    expect(entry.payload.dedup_key).toBe('cancel:req:cancel-req-1');
+    expect(ledgerOf(h.enqueued, 'cancel_extra_cost')).toEqual([]);
+    expect(extraCostLegsOf(h.legs).map((leg) => leg.amount)).toEqual([
+      5000, 5000,
+    ]);
   });
 
-  it('qisman sotuv: dedup_key yoziladigan sold_at dan, extra_cost buyurtmaga yoziladi (M5)', async () => {
+  it('qisman sotuv: daftarda yo`q, extra_cost buyurtmaga yoziladi (M5)', async () => {
     const h = makeSellService();
 
     await h.s.partlySellOrder(COURIER, '7001', {
@@ -1068,10 +1067,8 @@ describe('M13 — qo`shimcha xarajat P&L yozuvlari urinish tokeni bilan', () => 
       extraCostApproved: true,
     });
 
-    const [entry] = ledgerOf(h.enqueued, 'sell_extra_cost');
-    expect(entry.payload.dedup_key).toBe(
-      `sale:${String(h.updates[0].sold_at)}`,
-    );
+    expect(ledgerOf(h.enqueued, 'sell_extra_cost')).toEqual([]);
+    expect(extraCostLegsOf(h.legs)).toHaveLength(2);
     expect(h.updates[0]).toMatchObject({
       extra_cost: 5000,
       total_price: 150000,

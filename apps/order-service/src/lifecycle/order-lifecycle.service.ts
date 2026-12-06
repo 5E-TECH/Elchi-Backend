@@ -52,6 +52,7 @@ import {
   CancelReason,
   Cashbox_type,
   EXTRA_COST_REJECT_REASON_LABELS,
+  EXTRA_COST_ROLLBACK_COMMENT,
   ExpenseProofCondition,
   ExtraCostRejectReason,
   Operation_type,
@@ -3686,22 +3687,8 @@ export class OrderLifecycleService {
           tx,
         );
       }
-      // Daftar (P&L): `finance.financial_balance.record` da aniq sana maydoni
-      // YO'Q — yozuv TASDIQ vaqti bilan tushadi (BeePost sotuv sanasini
-      // qo'yadi; bizda `operation_at` snapshot'da saqlanadi, izohda ko'rinadi).
-      await this.outbox.enqueue(
-        'FINANCE',
-        'finance.financial_balance.record',
-        {
-          amount: -amount,
-          source_type: snapshot.ledger_kind,
-          order_id: orderId,
-          related_user_id: String(approval.market_id),
-          comment: `Order #${orderId} ${snapshot.ledger_kind === 'cancel_extra_cost' ? 'cancel' : 'sell'} extra cost (deferred, ${snapshot.operation_at}) — ${legComment}`,
-          dedup_key: dedupEpoch,
-        },
-        { manager: tx },
-      );
+      // Daftar (`financial_balance_history`) ga yozilmaydi (ega 2026-12-06):
+      // qo'shimcha xarajat kompaniya pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
 
       await this.recordExtraCostSettlementRows(tx, {
         order_id: orderId,
@@ -6645,9 +6632,11 @@ export class OrderLifecycleService {
        * ko'radi). Sotilgan va bekor qilingan buyurtma uchun bitta yo'l.
        */
       if (extraCostAmount > 0) {
+        // Matn xarajat hisobotida market kassasidagi qaytarishni taniydi
+        // (`EXTRA_COST_ROLLBACK_COMMENTS`) — o'zgartirmang.
         const extraCostComment = isCancelledOriginal
-          ? "Bekor qilingan buyurtmaga yozilgan qo'shimcha xarajat orqaga qaytarildi"
-          : "Qo'shimcha xarajat orqaga qaytarildi";
+          ? EXTRA_COST_ROLLBACK_COMMENT.cancelled
+          : EXTRA_COST_ROLLBACK_COMMENT.sold;
         await pay({
           user_id: String(order.market_id),
           cashbox_type: Cashbox_type.FOR_MARKET,
@@ -6671,27 +6660,9 @@ export class OrderLifecycleService {
           });
         }
 
-        /**
-         * Moliyaviy balans: `sell_extra_cost` / `cancel_extra_cost` ning
-         * teskarisi. ⚠️ `dedup_key` SHART (audit M13): busiz yozuv
-         * (correction, order, '') bo'yicha bitta bo'lardi va ikkinchi
-         * sotuv → rollback zanjirida jimgina tashlab yuborilardi. Ilgari
-         * bekor qilingan buyurtmani qaytarishda bu yozuv umuman yo'q edi —
-         * kassa qaytardi, balans esa −E da qolardi.
-         */
-        await this.outbox.enqueue(
-          'FINANCE',
-          'finance.financial_balance.record',
-          {
-            amount: extraCostAmount,
-            source_type: 'correction',
-            order_id: String(order.id),
-            related_user_id: order.market_id ? String(order.market_id) : null,
-            comment: `Order #${order.id} extra cost rollback`,
-            dedup_key: `rollback-extra:${rollbackEpoch}`,
-          },
-          { manager: tx },
-        );
+        // Daftarga teskari yozuv YO'Q (ega 2026-12-06): qo'shimcha xarajatning
+        // o'zi ham daftarga yozilmaydi; eski −E yozuvlari migratsiya 274
+        // bilan neytrallangan — bu yerda +E yozilsa daftar ikki marta tuzalardi.
       }
 
       // Reverse the sale's cashbox legs EXACTLY (decoupled, snapshot-based) — the
@@ -13912,22 +13883,8 @@ export class OrderLifecycleService {
           });
         }
 
-        await this.outbox.enqueue(
-          'FINANCE',
-          'finance.financial_balance.record',
-          {
-            amount: -appliedExtraCost,
-            source_type: 'sell_extra_cost',
-            order_id: String(order.id),
-            related_user_id: order.market_id ? String(order.market_id) : null,
-            comment: `Order #${order.id} sell extra cost`,
-            // Urinish tokeni (audit M13): busiz rollback → qayta sotuvdagi
-            // xarajat (sell_extra_cost, order, '') bo'yicha jimgina
-            // tashlab yuborilardi. `sell_profit` bilan bir xil token.
-            dedup_key: this.saleLedgerKey(soldAt),
-          },
-          { manager: tx },
-        );
+        // Daftar (`financial_balance_history`) ga yozilmaydi (ega 2026-12-06):
+        // qo'shimcha xarajat kompaniya pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
       }
 
       /**
@@ -14477,21 +14434,8 @@ export class OrderLifecycleService {
           });
         }
 
-        await this.outbox.enqueue(
-          'FINANCE',
-          'finance.financial_balance.record',
-          {
-            amount: -appliedExtraCost,
-            source_type: 'cancel_extra_cost',
-            order_id: String(order.id),
-            related_user_id: order.market_id ? String(order.market_id) : null,
-            comment: `Order #${order.id} cancel extra cost`,
-            // Urinish tokeni (audit M13): rollbackdan keyingi qayta bekor
-            // qilish yangi yozuv ochadi, takroriy yetkazish esa bitta qoladi.
-            dedup_key: `cancel:${dedupEpoch}`,
-          },
-          { manager: tx },
-        );
+        // Daftar (`financial_balance_history`) ga yozilmaydi (ega 2026-12-06):
+        // qo'shimcha xarajat kompaniya pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
 
         /**
          * ⚠️ KREDIT QATORI — SETTLEMENT DAFTARI KASSA BILAN TENGLASHADI.
@@ -15888,20 +15832,8 @@ export class OrderLifecycleService {
           });
         }
 
-        await this.outbox.enqueue(
-          'FINANCE',
-          'finance.financial_balance.record',
-          {
-            amount: -appliedExtraCost,
-            source_type: 'sell_extra_cost',
-            order_id: String(order.id),
-            related_user_id: order.market_id ? String(order.market_id) : null,
-            comment: `Order #${order.id} sell extra cost`,
-            // Urinish tokeni (audit M13) — `sellOrder` dagi kabi.
-            dedup_key: this.saleLedgerKey(partlySoldAt),
-          },
-          { manager: tx },
-        );
+        // Daftar (`financial_balance_history`) ga yozilmaydi (ega 2026-12-06):
+        // qo'shimcha xarajat kompaniya pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
       }
 
       await this.updateFull(

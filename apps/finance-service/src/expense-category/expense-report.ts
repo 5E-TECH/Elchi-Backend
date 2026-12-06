@@ -1,5 +1,12 @@
 import { LEDGER_SOURCE_CATEGORY } from '@app/common/finance/expense-category';
-import { ExpenseCategory, FinancialSource_type } from '@app/common/enums';
+import { EXTRA_COST_ROLLBACK_COMMENTS } from '@app/common/finance/extra-cost-ledger';
+import {
+  Cashbox_type,
+  ExpenseCategory,
+  FinancialSource_type,
+  Operation_type,
+  Source_type,
+} from '@app/common/enums';
 
 /**
  * ljVOuNz4 — xarajat kategoriyalari bo'yicha jamlama (Balans → Tahlil).
@@ -15,8 +22,15 @@ import { ExpenseCategory, FinancialSource_type } from '@app/common/enums';
  *     (`uncategorized`), `other` ga qo'shilmaydi.
  *   • Kassalar orasidagi ko'chirishlar xarajat EMAS: kassa tomoni ruxsat
  *     ro'yxatida (`courier_payment`, `market_payment`, `branch_to_main` yo'q).
- *     Faqat MAIN va filial kassasi: kuryer/market kassasidagi `extra_cost`
- *     oyog'ining puli daftarda `sell_extra_cost` bo'lib turibdi.
+ *     Faqat MAIN va filial kassasi.
+ *   • Buyurtma qo'shimcha xarajati («Kuryer haqi») — MARKET kassasidagi
+ *     `extra_cost` chiqimidan (har xarajatga bitta oyoq, overage yo'lida ham),
+ *     rollback qaytarishi (`correction` kirimi, izoh
+ *     `EXTRA_COST_ROLLBACK_COMMENTS`) ayriladi. Daftar emas: 2026-12-06 dan
+ *     qo'shimcha xarajat daftarga yozilmaydi, eski `sell_extra_cost` /
+ *     `cancel_extra_cost` / `rollback-extra:*` va ularni neytrallagan
+ *     tuzatish hisobotda SANALMAYDI (ikki marta bo'lmasin). Prod'da eski
+ *     daftar yozuvlari market oyoqlari bilan birma-bir (115 = 115).
  *   • Qo'shaloq yozuv bir marta: kassa qatorining daftardagi jufti uchta kalit
  *     bilan topiladi — `cashbox-history:<id>` (qo'lda chiqim),
  *     `operator-payment:<source_id>` (operator to'lovi), `dedup_epoch` (investor
@@ -24,8 +38,7 @@ import { ExpenseCategory, FinancialSource_type } from '@app/common/enums';
  *   • `salary` kategoriyasi va `salary` manbasi aralashmaydi: kassadan
  *     "Xodimlar oyligi" bilan chiqim ham, operator to'lovi ham juftlik
  *     qoidasi bilan bir marta sanaladi.
- *   • Tuzatish (`correction`) xarajat emas, faqat `rollback-extra:*` —
- *     qaytarilgan `extra_cost`, Kuryer haqi jamidan ayriladi.
+ *   • Daftardagi tuzatish (`correction`) xarajat emas.
  */
 export type ExpenseReportTables = {
   ledger: string;
@@ -39,8 +52,6 @@ export const EXPENSE_REPORT_LEDGER_SOURCES: readonly FinancialSource_type[] =
     FinancialSource_type.MANUAL_EXPENSE,
     FinancialSource_type.BILLS,
     FinancialSource_type.SALARY,
-    FinancialSource_type.SELL_EXTRA_COST,
-    FinancialSource_type.CANCEL_EXTRA_COST,
   ]);
 
 const quote = (tablePath: string) =>
@@ -51,6 +62,10 @@ const quote = (tablePath: string) =>
 
 const SOURCES_SQL = EXPENSE_REPORT_LEDGER_SOURCES.map(
   (source) => `'${source}'`,
+).join(', ');
+
+const EXTRA_COST_ROLLBACK_COMMENTS_SQL = EXTRA_COST_ROLLBACK_COMMENTS.map(
+  (comment) => `'${comment.replace(/'/g, "''")}'`,
 ).join(', ');
 
 const SOURCE_CATEGORY_SQL = Object.entries(LEDGER_SOURCE_CATEGORY)
@@ -93,7 +108,6 @@ export function buildExpenseReportSql(
             THEN '${ExpenseCategory.OTHER}' END,
           CASE l."source_type"::text
             ${SOURCE_CATEGORY_SQL}
-            WHEN 'correction' THEN '${ExpenseCategory.COURIER_FEE}'
           END) AS category,
         -l."amount" AS amount
       FROM ${ledger} l
@@ -102,11 +116,8 @@ export function buildExpenseReportSql(
       LEFT JOIN ${categories} oc ON oc."id" = o."expense_category_id"
       WHERE l."is_deleted" = false
         ${dateSql('l."createdAt"')}
-        AND (
-          (l."amount" < 0 AND l."source_type"::text IN (${SOURCES_SQL}))
-          OR (l."source_type" = 'correction'
-            AND l."dedup_key" LIKE 'rollback-extra:%')
-        )
+        AND l."amount" < 0
+        AND l."source_type"::text IN (${SOURCES_SQL})
       UNION ALL
       SELECT
         COALESCE(c."ledger_category"::text,
@@ -132,6 +143,22 @@ export function buildExpenseReportSql(
               'operator-payment:' || k."source_id",
               NULLIF(k."dedup_epoch", '')
             )
+        )
+      UNION ALL
+      SELECT '${ExpenseCategory.COURIER_FEE}' AS category,
+        CASE WHEN k."operation_type" = '${Operation_type.EXPENSE}'
+          THEN k."amount" ELSE -k."amount" END AS amount
+      FROM ${history} k
+      JOIN ${cashbox} b ON b."id" = k."cashbox_id"
+      WHERE k."is_deleted" = false
+        ${dateSql('k."createdAt"')}
+        AND b."cashbox_type" = '${Cashbox_type.FOR_MARKET}'
+        AND (
+          (k."operation_type" = '${Operation_type.EXPENSE}'
+            AND k."source_type" = '${Source_type.EXTRA_COST}')
+          OR (k."operation_type" = '${Operation_type.INCOME}'
+            AND k."source_type" = '${Source_type.CORRECTION}'
+            AND k."comment" IN (${EXTRA_COST_ROLLBACK_COMMENTS_SQL}))
         )
     ) x
     GROUP BY x.category`;
