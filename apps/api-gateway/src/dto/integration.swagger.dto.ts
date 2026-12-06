@@ -321,6 +321,44 @@ export class CreateIntegrationRequestDto {
 
   @ApiPropertyOptional({
     type: Object,
+    nullable: true,
+    example: {
+      provider: 'amocrm',
+      base_url: 'mebelsavdo.amocrm.ru',
+      token: '<uzoq muddatli kalit>',
+      pipeline_id: '7482913',
+      create_stage_id: '61234502',
+      field_map: {
+        customer_name: 'contact.name',
+        phone: 'contact.PHONE',
+        address: 'lead.cf.583920',
+        district: 'lead.cf.583921',
+        total_price: 'lead.price',
+        items: 'products',
+      },
+      district_value_map: { Qibray: '45' },
+      result_stage_map: {
+        sold: '142',
+        canceled: '143',
+        rollback: '61234503',
+        waiting: null,
+      },
+      add_note: true,
+    },
+    description:
+      "CRM ulagichi (amoCRM / Kommo, Bitrix24). Qismlab birlashtiriladi: berilmagan kalit saqlanadi; " +
+      "`field_map` / `district_value_map` / `result_stage_map` da `null` yoki `''` — kalitni o'chiradi. " +
+      'Bitrix24: `webhook_url` (+ `category_id`, `bitrix_application_token`). Sirlar (`token`, `webhook_url`, ' +
+      "`bitrix_application_token`) shifrlanadi va javobda qaytmaydi (`has_*`). `rotate_inbound_token: true` — " +
+      "maxfiy havola kaliti yangilanadi (amoCRM webhookini qayta o'rnating). `null` — ulagichni olib tashlash. " +
+      "Berilsa rol `source`, toifa `crm` bo'ladi.",
+  })
+  @IsOptional()
+  @IsObject()
+  crm_config?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({
+    type: Object,
     example: {
       endpoint: '/v1/orders',
       method: 'POST',
@@ -643,6 +681,44 @@ export class UpdateIntegrationRequestDto {
   @IsOptional()
   @IsObject()
   payment_config?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: Object,
+    nullable: true,
+    example: {
+      provider: 'amocrm',
+      base_url: 'mebelsavdo.amocrm.ru',
+      token: '<uzoq muddatli kalit>',
+      pipeline_id: '7482913',
+      create_stage_id: '61234502',
+      field_map: {
+        customer_name: 'contact.name',
+        phone: 'contact.PHONE',
+        address: 'lead.cf.583920',
+        district: 'lead.cf.583921',
+        total_price: 'lead.price',
+        items: 'products',
+      },
+      district_value_map: { Qibray: '45' },
+      result_stage_map: {
+        sold: '142',
+        canceled: '143',
+        rollback: '61234503',
+        waiting: null,
+      },
+      add_note: true,
+    },
+    description:
+      "CRM ulagichi (amoCRM / Kommo, Bitrix24). Qismlab birlashtiriladi: berilmagan kalit saqlanadi; " +
+      "`field_map` / `district_value_map` / `result_stage_map` da `null` yoki `''` — kalitni o'chiradi. " +
+      'Bitrix24: `webhook_url` (+ `category_id`, `bitrix_application_token`). Sirlar (`token`, `webhook_url`, ' +
+      "`bitrix_application_token`) shifrlanadi va javobda qaytmaydi (`has_*`). `rotate_inbound_token: true` — " +
+      "maxfiy havola kaliti yangilanadi (amoCRM webhookini qayta o'rnating). `null` — ulagichni olib tashlash. " +
+      "Berilsa rol `source`, toifa `crm` bo'ladi.",
+  })
+  @IsOptional()
+  @IsObject()
+  crm_config?: Record<string, unknown> | null;
 
   @ApiPropertyOptional({
     type: Object,

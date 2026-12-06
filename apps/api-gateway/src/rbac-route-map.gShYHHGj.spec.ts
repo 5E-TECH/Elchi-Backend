@@ -240,6 +240,8 @@ const NO_ROLES_WHITELIST: readonly string[] = [
   'POST /telegram/webhook/:botSlug',
   'POST /users/me/telegram/link-code',
   'POST /webhooks/:slug',
+  // CRM ulagichi (amoCRM / Bitrix24) — maxfiy havola kaliti, integration-service tekshiradi.
+  'POST /webhooks/crm/:slug/:token',
   'POST /webhooks/sms/:provider',
   'GET /sms/stop/:token',
   // Partner API — o'z API-kalit guard'i (PartnerApiKeyGuard).

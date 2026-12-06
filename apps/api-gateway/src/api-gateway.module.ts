@@ -55,6 +55,7 @@ import {
   SmsPublicGatewayController,
 } from './sms-gateway.controller';
 import { IntegrationGatewayController } from './integration-gateway.controller';
+import { CrmGatewayController } from './crm-gateway.controller';
 import { WebhookGatewayController } from './webhook-gateway.controller';
 // (uCrzrElu) Telegram bot webhook'i — secret_token bilan, RMQ'ga o'tkazgich.
 import { TelegramWebhookController } from './telegram-webhook.controller';
@@ -184,6 +185,8 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     SmsGatewayController,
     SmsPublicGatewayController,
     IntegrationGatewayController,
+    // CRM ulagichlari (amoCRM / Bitrix24) — `/integrations/crm/*`, `:id/crm/*`.
+    CrmGatewayController,
     WebhookGatewayController,
     TelegramWebhookController,
     TelegramGatewayController,
