@@ -48,7 +48,11 @@ import {
   CreateSyncQueueRequestDto,
   CreateIntegrationRequestDto,
   CreateRemittanceRequestDto,
+  DispatchCarrierLinksResponseDto,
+  DispatchFlowQueryDto,
+  DispatchFlowResponseDto,
   DispatchShipmentRequestDto,
+  DispatchTestResponseDto,
   EnqueueNeverSentRequestDto,
   ExternalRequestDto,
   FilterSyncHistoryQueryDto,
@@ -78,6 +82,15 @@ const ORDER_SUMMARY_TIMEOUT_MS = 8_000;
  * (≤ 15 s) + navbat so'rovi; tashqi tarmoq yo'q.
  */
 const SITE_SYNC_TIMEOUT_MS = 30_000;
+/** Sinov posilkasi: kompaniya so'rovi ≤ 30 s (`dispatch_config.timeout_ms`) + zaxira. */
+const DISPATCH_TEST_TIMEOUT_MS = 40_000;
+
+const DISPATCH_TEST_DESCRIPTION =
+  'Sinov rejimida kompaniyaga BITTA sintetik posilka yuboradi (qabul qiluvchi — jo‘natuvchining o‘zi, COD 0) va javobni qaytaradi. ' +
+  'Elchi buyurtmasi YARATILMAYDI, navbatga yozilmaydi. Faqat LDG / «Elchi standarti» shabloni, `dispatch_config.sandbox = true` va ' +
+  '`sandbox_api_url` (asosiy API bilan bir xil xost emas) bo‘lsa — aks holda 400 (asosiy API’ga sinov posilkasi ketmaydi). ' +
+  'Jo‘natuvchi telefoni va SOATO kodlari kerak. Kompaniya xatosi ham 200: `ok: false`, `http_status`, `error`. ' +
+  'API kalit javobda va jurnalda ko‘rinmaydi (`response_excerpt` sirsiz, ≤ 2000 belgi).';
 
 interface ShipmentListResponse {
   data?: { items?: Array<Record<string, unknown>> } & Record<string, unknown>;
@@ -392,6 +405,34 @@ export class IntegrationGatewayController {
     return { statusCode: 200, message: 'Status catalog', data: STATUS_CATALOG };
   }
 
+  /**
+   * `/dispatch` «KURYERNI TANLANG» (dizayn `carrier2-assign`): 2-xil
+   * kompaniyaga bog'langan kuryerlar alohida guruhda, «Avtomatik
+   * jo'natiladi» belgisi bilan. `GET /integrations` faqat SA/ADMIN — bu
+   * yengil, SIRSIZ ro'yxat sahifaning barcha rollariga.
+   * ⚠️ `:id` marshrutlaridan OLDIN — aks holda "dispatch-carriers" id bo'lib o'qiladi.
+   */
+  @Get('dispatch-carriers')
+  @Roles(
+    RoleEnum.SUPERADMIN,
+    RoleEnum.ADMIN,
+    RoleEnum.MANAGER,
+    RoleEnum.REGISTRATOR,
+  )
+  @ApiOperation({
+    summary: '2-xil yetkazuvchiga bog‘langan kuryerlar (kuryer tanlovi uchun)',
+    description:
+      '`items[]`: `courier_user_id`, `integration_id`, `name`, `template` (`ldg | elchi_standard | custom`), `auto_dispatch`. ' +
+      'Faqat faol, `role = carrier`, kuryeri bog‘langan ulanishlar. Kalit, manzil va sozlama qaytmaydi. ' +
+      'Ro‘yxatda yo‘q kuryer — oddiy kuryer (`external_carrier: null` ma’nosida).',
+  })
+  @ApiOkResponse({ type: DispatchCarrierLinksResponseDto })
+  dispatchCarriers() {
+    return this.integrationClient
+      .send({ cmd: 'integration.dispatch.carrier_links' }, {})
+      .pipe(timeout(8000));
+  }
+
   @Get('webhook-logs')
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiOperation({
@@ -531,6 +572,32 @@ export class IntegrationGatewayController {
         { dto: { ...dto, requester: this.auditActor(req) } },
       )
       .pipe(timeout(20_000));
+  }
+
+  /**
+   * «SINOV POSILKASI BILAN TEKSHIRISH» — yaratish formasidan (hali
+   * saqlanmagan). Tana — yaratish bilan bir xil; HECH NARSA saqlanmaydi.
+   * ⚠️ `:id/test` dan OLDIN — aks holda "dispatch" id bo'lib o'qiladi.
+   */
+  @Post('dispatch/test')
+  @HttpCode(200)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: '2-xil: sinov posilkasi (yaratish formasidan, saqlanmaydi)',
+    description: DISPATCH_TEST_DESCRIPTION,
+  })
+  @ApiBody({ type: CreateIntegrationRequestDto })
+  @ApiOkResponse({ type: DispatchTestResponseDto })
+  testDispatchDraft(
+    @Body() dto: CreateIntegrationRequestDto,
+    @Req() req: { user?: { sub?: string; roles?: string[] } },
+  ) {
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.dispatch.test' },
+        { dto, requester: this.auditActor(req) },
+      )
+      .pipe(timeout(DISPATCH_TEST_TIMEOUT_MS));
   }
 
   /**
@@ -1109,6 +1176,55 @@ export class IntegrationGatewayController {
    * Kiruvchi webhook sekretini yangilash. Yangi sekret FAQAT shu javobda;
    * eskisi rotatsiya oynasida (sukut 24 soat) ishlashda davom etadi.
    */
+  /** «SINOV POSILKASI BILAN TEKSHIRISH» — saqlangan ulanish uchun (faqat sinov rejimi). */
+  @Post(':id/dispatch/test')
+  @HttpCode(200)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: '2-xil: sinov posilkasi (saqlangan ulanish)',
+    description: DISPATCH_TEST_DESCRIPTION,
+  })
+  @ApiOkResponse({ type: DispatchTestResponseDto })
+  testDispatch(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Req() req: { user?: { sub?: string; roles?: string[] } },
+  ) {
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.dispatch.test' },
+        { integration_id: id, requester: this.auditActor(req) },
+      )
+      .pipe(timeout(DISPATCH_TEST_TIMEOUT_MS));
+  }
+
+  /**
+   * «OQIM» (dizayn `carrier2-detail`): biriktirildi → yuborildi → kompaniya
+   * qabul qildi → yetkazildi · bekor, oxirgi `days` kun (sukut 30). Sukut
+   * davr `GET /integrations/:id` → `dispatch_summary.flow` da ham bor.
+   */
+  @Get(':id/dispatch-flow')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: '2-xil: posilkalar oqimi davr bo‘yicha',
+    description:
+      'Davr — posilka raundi boshlangan payt (kuryerga biriktirilgan). `assigned` — hammasi; `sent` — kompaniyaga yetgan ' +
+      '(raqami bor yoki yuborilgan/bekor so‘ralgan); `accepted` — kompaniya «yaratildi»dan keyingi status yuborgan; ' +
+      '`delivered` — sotildi/to‘landi/yopildi; `cancelled` — bekor/qaytarildi yoki biz kompaniyada bekor qildik. ' +
+      'Yuborilmaganlar = `assigned − sent`.',
+  })
+  @ApiOkResponse({ type: DispatchFlowResponseDto })
+  dispatchFlow(
+    @Param('id', ParseIntegrationIdPipe) id: string,
+    @Query() query: DispatchFlowQueryDto,
+  ) {
+    return this.integrationClient
+      .send(
+        { cmd: 'integration.dispatch.flow' },
+        { integration_id: id, days: query.days },
+      )
+      .pipe(timeout(8000));
+  }
+
   @Post(':id/webhook-secret/rotate')
   @HttpCode(200)
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)

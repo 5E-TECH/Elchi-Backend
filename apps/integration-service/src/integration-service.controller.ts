@@ -823,6 +823,51 @@ export class IntegrationServiceController {
     );
   }
 
+  /**
+   * 2-xil: sinov posilkasi (faqat sinov rejimi). `integration_id` — saqlangan
+   * ulanish; yo'q bo'lsa `dto` — yaratish formasi (hech narsa saqlanmaydi).
+   */
+  @MessagePattern({ cmd: 'integration.dispatch.test' })
+  testDispatch(
+    @Payload()
+    data: {
+      integration_id?: string;
+      dto?: Record<string, unknown>;
+      requester?: { id?: string; roles?: string[] } | null;
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.testDispatchParcel({
+        integration_id: data?.integration_id,
+        dto: data?.dto,
+        requester: data?.requester ?? null,
+      }),
+    );
+  }
+
+  /** 2-xil: «Oqim» — biriktirildi → yuborildi → qabul → yetkazildi · bekor. */
+  @MessagePattern({ cmd: 'integration.dispatch.flow' })
+  dispatchFlow(
+    @Payload() data: { integration_id?: string; days?: unknown },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.getDispatchFlow({
+        integration_id: String(data?.integration_id ?? ''),
+        days: data?.days,
+      }),
+    );
+  }
+
+  /** `/dispatch` kuryer tanlovi: 2-xil kompaniyaga bog'langan kuryerlar (sirsiz). */
+  @MessagePattern({ cmd: 'integration.dispatch.carrier_links' })
+  dispatchCarrierLinks(@Payload() _data: unknown, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.listDispatchCarrierLinks(),
+    );
+  }
+
   /** Webhook sekretini yangilash — yangisi faqat javobda (admin). */
   @MessagePattern({ cmd: 'integration.webhook_secret.rotate' })
   rotateWebhookSecret(
