@@ -640,6 +640,43 @@ export class IntegrationServiceController {
     );
   }
 
+  /** Sayt: navbatda yozuvi yo'q yakuniy buyurtmalar («Yuborilmagan eski»). */
+  @MessagePattern({ cmd: 'integration.sync.never_sent' })
+  neverSent(@Payload() data: any, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.listNeverSentSync({
+        integration_id: String(data?.integration_id ?? ''),
+        page: data?.page,
+        limit: data?.limit,
+      }),
+    );
+  }
+
+  /** Sayt: «Yuborilmagan eski»larni navbatga qo'yish (≤ 1000, idempotent). */
+  @MessagePattern({ cmd: 'integration.sync.never_sent.enqueue' })
+  enqueueNeverSent(@Payload() data: any, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.enqueueNeverSentSync({
+        integration_id: String(data?.integration_id ?? ''),
+        limit: data?.limit,
+        requester: data?.requester ?? null,
+      }),
+    );
+  }
+
+  /** Sayt: shu saytdan olingan buyurtmalar + oxirgi status hodisasi. */
+  @MessagePattern({ cmd: 'integration.site.orders' })
+  siteOrders(@Payload() data: any, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.listSiteOrders({
+        integration_id: String(data?.integration_id ?? ''),
+        page: data?.page,
+        limit: data?.limit,
+        today: data?.today,
+      }),
+    );
+  }
+
   @MessagePattern({ cmd: 'integration.sync.status_test' })
   statusTest(@Payload() data: any, @Ctx() context: RmqContext) {
     return this.executeAndAck(context, () =>
@@ -783,6 +820,51 @@ export class IntegrationServiceController {
   ) {
     return this.executeAndAck(context, () =>
       this.integrationService.retryFailedShipments(data ?? {}),
+    );
+  }
+
+  /**
+   * 2-xil: sinov posilkasi (faqat sinov rejimi). `integration_id` — saqlangan
+   * ulanish; yo'q bo'lsa `dto` — yaratish formasi (hech narsa saqlanmaydi).
+   */
+  @MessagePattern({ cmd: 'integration.dispatch.test' })
+  testDispatch(
+    @Payload()
+    data: {
+      integration_id?: string;
+      dto?: Record<string, unknown>;
+      requester?: { id?: string; roles?: string[] } | null;
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.testDispatchParcel({
+        integration_id: data?.integration_id,
+        dto: data?.dto,
+        requester: data?.requester ?? null,
+      }),
+    );
+  }
+
+  /** 2-xil: «Oqim» — biriktirildi → yuborildi → qabul → yetkazildi · bekor. */
+  @MessagePattern({ cmd: 'integration.dispatch.flow' })
+  dispatchFlow(
+    @Payload() data: { integration_id?: string; days?: unknown },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.getDispatchFlow({
+        integration_id: String(data?.integration_id ?? ''),
+        days: data?.days,
+      }),
+    );
+  }
+
+  /** `/dispatch` kuryer tanlovi: 2-xil kompaniyaga bog'langan kuryerlar (sirsiz). */
+  @MessagePattern({ cmd: 'integration.dispatch.carrier_links' })
+  dispatchCarrierLinks(@Payload() _data: unknown, @Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.listDispatchCarrierLinks(),
     );
   }
 

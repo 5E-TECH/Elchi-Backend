@@ -16077,6 +16077,40 @@
         ]
       }
     },
+    "/integrations/dispatch-carriers": {
+      "get": {
+        "description": "`items[]`: `courier_user_id`, `integration_id`, `name`, `template` (`ldg | elchi_standard | custom`), `auto_dispatch`. Faqat faol, `role = carrier`, kuryeri bog‘langan ulanishlar. Kalit, manzil va sozlama qaytmaydi. Ro‘yxatda yo‘q kuryer — oddiy kuryer (`external_carrier: null` ma’nosida).",
+        "operationId": "IntegrationGatewayController_dispatchCarriers",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchCarrierLinksResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "2-xil yetkazuvchiga bog‘langan kuryerlar (kuryer tanlovi uchun)",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "registrator"
+        ]
+      }
+    },
     "/integrations/webhook-logs": {
       "get": {
         "operationId": "IntegrationGatewayController_webhookLogs",
@@ -16295,6 +16329,48 @@
           }
         ],
         "summary": "Sync history list (pagination/filter/success rate)",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/dispatch/test": {
+      "post": {
+        "description": "Sinov rejimida kompaniyaga BITTA sintetik posilka yuboradi (qabul qiluvchi — jo‘natuvchining o‘zi, COD 0) va javobni qaytaradi. Elchi buyurtmasi YARATILMAYDI, navbatga yozilmaydi. Faqat LDG / «Elchi standarti» shabloni, `dispatch_config.sandbox = true` va `sandbox_api_url` (asosiy API bilan bir xil xost emas) bo‘lsa — aks holda 400 (asosiy API’ga sinov posilkasi ketmaydi). Jo‘natuvchi telefoni va SOATO kodlari kerak. Kompaniya xatosi ham 200: `ok: false`, `http_status`, `error`. API kalit javobda va jurnalda ko‘rinmaydi (`response_excerpt` sirsiz, ≤ 2000 belgi).",
+        "operationId": "IntegrationGatewayController_testDispatchDraft",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateIntegrationRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchTestResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "2-xil: sinov posilkasi (yaratish formasidan, saqlanmaydi)",
         "tags": [
           "Integrations"
         ],
@@ -16864,12 +16940,14 @@
             "name": "status",
             "required": false,
             "in": "query",
+            "description": "`never_sent` — «Yuborilmagan eski»: navbatda umuman yozuvi yo‘q yakuniy (sotilgan / bekor) buyurtmalar. Qatorlar `id: null`, `status: never_sent`, qo‘shimcha `would_send` / `skip_reason`; javobda `blocked_reason`. Har filtrda `counts.never_sent` (order-service javob bermasa `null`).",
             "schema": {
               "type": "string",
               "enum": [
                 "delivered",
                 "failed",
-                "queued"
+                "queued",
+                "never_sent"
               ]
             }
           },
@@ -16946,6 +17024,180 @@
           }
         ],
         "summary": "Retry selected failed status sync events",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/sync/never-sent": {
+      "get": {
+        "description": "Yakuniy holat: sotilgan / to‘langan / qisman to‘langan (saytga `sold`) va bekor / bekor (jo‘natilgan) / marketga qaytarilgan / yopilgan (`canceled`). «To‘landi» hodisasining o‘zi saytga ketmaydi. `would_send=false` bo‘lsa sababi `skip_reason` da; butun ulanish to‘silgan bo‘lsa `blocked_reason`. order-service javob bermasa — 503.",
+        "operationId": "IntegrationGatewayController_neverSentSync",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeverSentListResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sayt: navbatga hech qachon tushmagan yakuniy buyurtmalar",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/sync/never-sent/enqueue": {
+      "post": {
+        "description": "409 (`data.reason`): `inactive` — ulanish o‘chiq, `disabled` — status yuborish o‘chiq, `no_endpoint` — status yo‘li sozlanmagan, `busy` — shu sayt uchun boshqa navbatga qo‘yish ishlayapti. Operator o‘chirgan hodisa (`skip_actions`) qo‘yilmaydi. Navbatda yozuvi bor buyurtma hech qachon qayta qo‘yilmaydi (ikki marta bosish — ikkinchisida `queued: 0`).",
+        "operationId": "IntegrationGatewayController_enqueueNeverSentSync",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnqueueNeverSentRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeverSentEnqueueResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sayt: yuborilmagan eski buyurtmalarni navbatga qo‘yish",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/orders": {
+      "get": {
+        "description": "`today=true` — bugungi ish kuni (Toshkent). Qator: `order_id`, `order_number`, `external_order_id`, `status`, `total_price`, `created_at`, `sync` (shu buyurtmaning oxirgi navbat hodisasi: `action`, `external_status`, `status`, `attempts`, `last_error`, `synced_at` yoki `null`), `order` (mijoz, telefon, hudud — javob bo‘lmasa `null`).",
+        "operationId": "IntegrationGatewayController_siteOrders",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "today",
+            "required": false,
+            "in": "query",
+            "description": "`true` — faqat bugungi ish kunida olinganlar (Toshkent vaqti; `imported_orders.today` bilan bir xil).",
+            "schema": {
+              "example": "true",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sayt: shu saytdan olingan buyurtmalar (eng yangisi birinchi)",
         "tags": [
           "Integrations"
         ],
@@ -17286,6 +17538,100 @@
           }
         ],
         "summary": "Yiqilgan jo'natish va bekor so'rovlarini qayta yuborish",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/dispatch/test": {
+      "post": {
+        "description": "Sinov rejimida kompaniyaga BITTA sintetik posilka yuboradi (qabul qiluvchi — jo‘natuvchining o‘zi, COD 0) va javobni qaytaradi. Elchi buyurtmasi YARATILMAYDI, navbatga yozilmaydi. Faqat LDG / «Elchi standarti» shabloni, `dispatch_config.sandbox = true` va `sandbox_api_url` (asosiy API bilan bir xil xost emas) bo‘lsa — aks holda 400 (asosiy API’ga sinov posilkasi ketmaydi). Jo‘natuvchi telefoni va SOATO kodlari kerak. Kompaniya xatosi ham 200: `ok: false`, `http_status`, `error`. API kalit javobda va jurnalda ko‘rinmaydi (`response_excerpt` sirsiz, ≤ 2000 belgi).",
+        "operationId": "IntegrationGatewayController_testDispatch",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchTestResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "2-xil: sinov posilkasi (saqlangan ulanish)",
+        "tags": [
+          "Integrations"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/integrations/{id}/dispatch-flow": {
+      "get": {
+        "description": "Davr — posilka raundi boshlangan payt (kuryerga biriktirilgan). `assigned` — hammasi; `sent` — kompaniyaga yetgan (raqami bor yoki yuborilgan/bekor so‘ralgan); `accepted` — kompaniya «yaratildi»dan keyingi status yuborgan; `delivered` — sotildi/to‘landi/yopildi; `cancelled` — bekor/qaytarildi yoki biz kompaniyada bekor qildik. Yuborilmaganlar = `assigned − sent`.",
+        "operationId": "IntegrationGatewayController_dispatchFlow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "required": false,
+            "in": "query",
+            "description": "Sukut 30",
+            "schema": {
+              "minimum": 1,
+              "maximum": 365,
+              "example": 30,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchFlowResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "2-xil: posilkalar oqimi davr bo‘yicha",
         "tags": [
           "Integrations"
         ],
@@ -23551,6 +23897,7 @@
         ]
       },
       "get": {
+        "description": "Har qatorda `parcels {today, in_transit, awaiting_intake}` — «Bugun kelgan» (bugungi ish kuni, Toshkent) va «Yo‘lda» (`received`, `on the road`, `waiting`, `waiting_customer`): hamkor marketlariga hamkor API’si orqali kelgan posilkalar. order-service javob bermasa `parcels: null`.",
         "operationId": "PartnerAdminGatewayController_list",
         "parameters": [
           {
@@ -25412,6 +25759,78 @@
           }
         ],
         "summary": "Nom, IP ro‘yxati, rollback ruxsati va status lug‘atini yangilash. Kurier va kalit bu yerda o‘zgarmaydi.",
+        "tags": [
+          "Carriers (admin)"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/admin/carriers/{id}/parcels": {
+      "get": {
+        "description": "Holatlar: `on the road`, `waiting`, `waiting_customer` (faol) va `cancelled` (kuryer qo‘lidagi bekor, hali qaytarilmagan). `status` — vergul bilan, berilmasa to‘rttasi; noma’lum qiymat — 400. `summary` — filtrsiz sanoq va faollar summasi (`GET /admin/carriers/:id` dagi `parcels` bilan bir xil; olinmasa `null`). order-service javob bermasa — 503.",
+        "operationId": "CarrierAdminGatewayController_parcels",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 50,
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "description": "Vergul bilan: `on the road` (`on_the_road`), `waiting`, `waiting_customer`, `cancelled` (kuryer qo‘lidagi bekor, hali qaytarilmagan). Berilmasa — to‘rttasi ham.",
+            "schema": {
+              "example": "waiting,waiting_customer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierParcelsResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Kompaniya kuryerida hozir turgan posilkalar (sahifa, holat filtri)",
         "tags": [
           "Carriers (admin)"
         ],
@@ -38524,6 +38943,80 @@
           "phone"
         ]
       },
+      "DispatchCarrierLinkDto": {
+        "type": "object",
+        "properties": {
+          "courier_user_id": {
+            "type": "string",
+            "example": "312",
+            "description": "Kuryer (user) id — `GET /couriers` dagi `id`"
+          },
+          "integration_id": {
+            "type": "string",
+            "example": "14"
+          },
+          "name": {
+            "type": "string",
+            "example": "FCargo (LDG)"
+          },
+          "template": {
+            "type": "string",
+            "example": "ldg",
+            "enum": [
+              "ldg",
+              "elchi_standard",
+              "custom"
+            ]
+          },
+          "auto_dispatch": {
+            "type": "boolean",
+            "example": true,
+            "description": "Biriktirilganda avtomatik jo‘natiladi"
+          }
+        },
+        "required": [
+          "courier_user_id",
+          "integration_id",
+          "name",
+          "template",
+          "auto_dispatch"
+        ]
+      },
+      "DispatchCarrierLinksDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DispatchCarrierLinkDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "DispatchCarrierLinksResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "dispatch carrier links"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DispatchCarrierLinksDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
       "CreateIntegrationRequestDto": {
         "type": "object",
         "properties": {
@@ -38817,6 +39310,102 @@
           "base_url",
           "credentials",
           "status"
+        ]
+      },
+      "DispatchTestResultDto": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "example": true,
+            "description": "Kompaniya posilkani qabul qildi va raqam qaytardi"
+          },
+          "http_status": {
+            "type": "number",
+            "example": 201,
+            "nullable": true,
+            "description": "Kompaniya javob kodi (tarmoq xatosida `null`)"
+          },
+          "tracking_number": {
+            "type": "string",
+            "example": "FC-778812",
+            "nullable": true
+          },
+          "external_ref": {
+            "type": "string",
+            "example": "9912",
+            "nullable": true
+          },
+          "provider_status": {
+            "type": "string",
+            "example": "CREATED",
+            "nullable": true
+          },
+          "response_excerpt": {
+            "type": "string",
+            "example": "{\"success\":true,\"data\":{\"order_id\":9912,\"tracking_number\":\"FC-778812\"}}",
+            "nullable": true,
+            "description": "Javob parchasi (≤ 2000 belgi), kalit/token/sekret maydonlari `***`"
+          },
+          "error": {
+            "type": "string",
+            "example": null,
+            "nullable": true
+          },
+          "template": {
+            "type": "string",
+            "example": "ldg",
+            "enum": [
+              "ldg",
+              "elchi_standard"
+            ]
+          },
+          "sandbox": {
+            "type": "boolean",
+            "example": true
+          },
+          "request": {
+            "type": "object",
+            "example": {
+              "method": "POST",
+              "url": "https://sandbox.fcargo.uz/api/client/v1/orders",
+              "body": {}
+            },
+            "description": "Yuborilgan so‘rov (sarlavhalarsiz — kalit chiqmaydi)"
+          }
+        },
+        "required": [
+          "ok",
+          "http_status",
+          "tracking_number",
+          "external_ref",
+          "provider_status",
+          "response_excerpt",
+          "error",
+          "template",
+          "sandbox",
+          "request"
+        ]
+      },
+      "DispatchTestResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "sinov posilkasi qabul qilindi"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DispatchTestResultDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
         ]
       },
       "UpdateIntegrationRequestDto": {
@@ -39198,6 +39787,206 @@
           "queue_ids"
         ]
       },
+      "NeverSentItemDto": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "example": "58213"
+          },
+          "order_number": {
+            "type": "string",
+            "example": "EL-158213",
+            "nullable": true
+          },
+          "external_order_id": {
+            "type": "string",
+            "example": "LS-99701",
+            "description": "Saytdagi buyurtma raqami"
+          },
+          "status": {
+            "type": "string",
+            "example": "paid",
+            "description": "Elchi’dagi hozirgi holat"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "sold",
+              "canceled"
+            ],
+            "description": "Saytga ketadigan hodisa: sotilgan / to‘langan → `sold` («To‘landi» saytga ketmaydi), bekor / qaytarilgan / yopilgan → `canceled` (bir marta)"
+          },
+          "external_status": {
+            "type": "string",
+            "example": "completed",
+            "description": "Saytga ketadigan qiymat (sayt status lug‘atidan)"
+          },
+          "updated_at": {
+            "type": "string",
+            "example": "2026-12-01T10:00:00.000Z",
+            "nullable": true
+          },
+          "would_send": {
+            "type": "boolean",
+            "example": true
+          },
+          "skip_reason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "inactive",
+              "disabled",
+              "no_endpoint",
+              "action_off",
+              "no_stage"
+            ],
+            "description": "Nega yuborilmaydi: ulanish o‘chiq, status yuborish o‘chiq, status yo‘li yo‘q, operator shu hodisani o‘chirgan (`skip_actions`), CRM bosqichi tanlanmagan"
+          },
+          "order": {
+            "type": "object",
+            "description": "Gateway qo‘shadi: mijoz, telefon, summa (`order.summary_by_ids`); javob bo‘lmasa `null`"
+          }
+        },
+        "required": [
+          "order_id",
+          "order_number",
+          "external_order_id",
+          "status",
+          "action",
+          "external_status",
+          "updated_at",
+          "would_send",
+          "skip_reason"
+        ]
+      },
+      "NeverSentListDto": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number",
+            "example": 37
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeverSentItemDto"
+            }
+          },
+          "blocked_reason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "inactive",
+              "disabled",
+              "no_endpoint"
+            ],
+            "description": "Butun ulanish to‘silgan — navbatga qo‘shish 409 beradi"
+          },
+          "meta": {
+            "type": "object",
+            "example": {
+              "page": 1,
+              "limit": 20,
+              "total": 37,
+              "totalPages": 2
+            }
+          }
+        },
+        "required": [
+          "total",
+          "items",
+          "blocked_reason",
+          "meta"
+        ]
+      },
+      "NeverSentListResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/NeverSentListDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "EnqueueNeverSentRequestDto": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "example": 1000,
+            "maximum": 1000,
+            "description": "Bitta chaqiruvda ko‘pi bilan shuncha buyurtma (sukut va yuqori chegara 1000). Qolgani javobdagi `remaining`."
+          }
+        }
+      },
+      "NeverSentEnqueueDto": {
+        "type": "object",
+        "properties": {
+          "queued": {
+            "type": "number",
+            "example": 35,
+            "description": "Navbatga qo‘yilgan buyurtmalar"
+          },
+          "skipped": {
+            "type": "object",
+            "example": {
+              "action_off": 2,
+              "no_stage": 0,
+              "already_queued": 0
+            },
+            "description": "Qo‘yilmaganlari: `action_off` — operator o‘chirgan hodisa, `no_stage` — CRM bosqichi yo‘q, `already_queued` — shu orada jonli hodisa yozilgan"
+          },
+          "remaining": {
+            "type": "number",
+            "example": 0,
+            "description": "Chegara (1000) tufayli qolganlari — yana bosilsa qo‘yiladi"
+          },
+          "limit": {
+            "type": "number",
+            "example": 1000
+          }
+        },
+        "required": [
+          "queued",
+          "skipped",
+          "remaining",
+          "limit"
+        ]
+      },
+      "NeverSentEnqueueResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "35 ta buyurtma navbatga qo‘yildi"
+          },
+          "data": {
+            "$ref": "#/components/schemas/NeverSentEnqueueDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
       "StatusTestRequestDto": {
         "type": "object",
         "properties": {
@@ -39329,6 +40118,74 @@
             }
           }
         }
+      },
+      "DispatchFlowDto": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "number",
+            "example": 30
+          },
+          "since": {
+            "type": "string",
+            "example": "2026-11-06T12:00:00.000Z"
+          },
+          "assigned": {
+            "type": "number",
+            "example": 1240,
+            "description": "Biriktirildi (davrdagi barcha raundlar)"
+          },
+          "sent": {
+            "type": "number",
+            "example": 1238,
+            "description": "Kompaniyaga yuborildi"
+          },
+          "accepted": {
+            "type": "number",
+            "example": 1236,
+            "description": "Kompaniya qabul qildi"
+          },
+          "delivered": {
+            "type": "number",
+            "example": 1090,
+            "description": "Yetkazildi"
+          },
+          "cancelled": {
+            "type": "number",
+            "example": 98,
+            "description": "Bekor / qaytarildi"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "assigned",
+          "sent",
+          "accepted",
+          "delivered",
+          "cancelled"
+        ]
+      },
+      "DispatchFlowResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DispatchFlowDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
       },
       "CreateRemittanceRequestDto": {
         "type": "object",
@@ -41532,6 +42389,24 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "today": {
+            "type": "number",
+            "nullable": true,
+            "example": 21,
+            "description": "Sotuvchilar jadvali «Bugun»: shu Elchi marketiga bugungi ish kunida hamkor API’si orqali kelgan posilkalar (Toshkent). order-service javob bermasa `null`"
+          },
+          "in_transit": {
+            "type": "number",
+            "nullable": true,
+            "example": 40,
+            "description": "Yo‘lda: `received`, `on the road`, `waiting`, `waiting_customer`"
+          },
+          "awaiting_intake": {
+            "type": "number",
+            "nullable": true,
+            "example": 0,
+            "description": "Hamkor yubordi, Elchi hali qabul qilmagan (`created`, `new`)"
           }
         },
         "required": [
@@ -41544,7 +42419,10 @@
           "market_status",
           "market_name",
           "phone_number",
-          "created_at"
+          "created_at",
+          "today",
+          "in_transit",
+          "awaiting_intake"
         ]
       },
       "PartnerMarketListResponseDto": {
@@ -41867,6 +42745,31 @@
           "meaning_uz"
         ]
       },
+      "PartnerParcelCountsDto": {
+        "type": "object",
+        "properties": {
+          "today": {
+            "type": "number",
+            "example": 86,
+            "description": "Bugungi ish kunida kelgan (yaratilgan) posilkalar — Toshkent vaqti"
+          },
+          "in_transit": {
+            "type": "number",
+            "example": 412,
+            "description": "Yo‘lda — Elchi qo‘lida, yakunlanmagan: `received`, `on the road`, `waiting`, `waiting_customer`"
+          },
+          "awaiting_intake": {
+            "type": "number",
+            "example": 3,
+            "description": "Hamkor yubordi, Elchi hali qabul qilmagan: `created`, `new`"
+          }
+        },
+        "required": [
+          "today",
+          "in_transit",
+          "awaiting_intake"
+        ]
+      },
       "PartnerDetailDto": {
         "type": "object",
         "properties": {
@@ -41935,6 +42838,16 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "parcels": {
+            "nullable": true,
+            "description": "Posilka sanoqlari; order-service javob bermasa `null` (0 emas)",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PartnerParcelCountsDto"
+              }
+            ]
           }
         },
         "required": [
@@ -41950,7 +42863,8 @@
           "ip_allowlist",
           "status_map",
           "status_map_catalog",
-          "created_at"
+          "created_at",
+          "parcels"
         ]
       },
       "PartnerDetailResponseDto": {
@@ -43072,6 +43986,188 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "CarrierParcelItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "58420"
+          },
+          "order_number": {
+            "type": "string",
+            "example": "EL-158420",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "example": "waiting"
+          },
+          "total_price": {
+            "type": "number",
+            "example": 250000
+          },
+          "cod_amount": {
+            "type": "number",
+            "example": 250000,
+            "description": "Mijozdan naqd: total_price − paid_online_amount"
+          },
+          "where_deliver": {
+            "type": "string",
+            "example": "address",
+            "nullable": true
+          },
+          "customer": {
+            "type": "object",
+            "example": {
+              "name": "Karimov J.",
+              "phone_number": "+998901234567"
+            },
+            "nullable": true
+          },
+          "region": {
+            "type": "object",
+            "example": {
+              "id": "1",
+              "name": "Toshkent sh."
+            },
+            "nullable": true
+          },
+          "district": {
+            "type": "object",
+            "example": {
+              "id": "12",
+              "name": "Chilonzor"
+            },
+            "nullable": true
+          },
+          "market": {
+            "type": "object",
+            "example": {
+              "id": "9",
+              "name": "Moda House"
+            },
+            "nullable": true
+          },
+          "last_handover_at": {
+            "type": "string",
+            "example": "2026-12-05T09:12:00.000Z",
+            "nullable": true,
+            "description": "Kuryer qo‘liga o‘tgan payt"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-12-04T10:00:00.000Z",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "order_number",
+          "status",
+          "total_price",
+          "cod_amount",
+          "where_deliver",
+          "customer",
+          "region",
+          "district",
+          "market",
+          "last_handover_at",
+          "created_at"
+        ]
+      },
+      "CarrierParcelsSummaryDto": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "number",
+            "example": 163,
+            "description": "Faol: yo‘lda / kuryerda / mijozni kutmoqda"
+          },
+          "cancelled_held": {
+            "type": "number",
+            "example": 4,
+            "description": "Bekor qilingan, hali kuryer qo‘lida (qaytarilmagan)"
+          },
+          "total": {
+            "type": "number",
+            "example": 167,
+            "description": "`active + cancelled_held`"
+          },
+          "active_amount": {
+            "type": "number",
+            "example": 41200000,
+            "description": "Faol posilkalar summasi (so‘m, `total_price`)"
+          }
+        },
+        "required": [
+          "active",
+          "cancelled_held",
+          "total",
+          "active_amount"
+        ]
+      },
+      "CarrierParcelsPageDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarrierParcelItemDto"
+            }
+          },
+          "total": {
+            "type": "number",
+            "example": 167,
+            "description": "Filtr bo‘yicha jami"
+          },
+          "page": {
+            "type": "number",
+            "example": 1
+          },
+          "limit": {
+            "type": "number",
+            "example": 50
+          },
+          "summary": {
+            "nullable": true,
+            "description": "Filtrsiz sanoq (tab nishoni va «Ulardagi N posilka»); olinmasa `null`",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CarrierParcelsSummaryDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit",
+          "summary"
+        ]
+      },
+      "CarrierParcelsResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "carrier parcels"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CarrierParcelsPageDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
         ]
       },
       "CarrierRequestLogItemDto": {

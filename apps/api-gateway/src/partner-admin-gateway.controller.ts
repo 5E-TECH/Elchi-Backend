@@ -95,6 +95,10 @@ export class PartnerAdminGatewayController {
     summary:
       'Hamkorlar ro‘yxati (sirlarsiz). `?kind=delivery_service` — «Biz ' +
       "yetkazamiz», `?kind=marketplace` — «Marketplace'lar»; noma’lum → 400.",
+    description:
+      'Har qatorda `parcels {today, in_transit, awaiting_intake}` — «Bugun kelgan» (bugungi ish kuni, Toshkent) va «Yo‘lda» ' +
+      '(`received`, `on the road`, `waiting`, `waiting_customer`): hamkor marketlariga hamkor API’si orqali kelgan posilkalar. ' +
+      'order-service javob bermasa `parcels: null`.',
   })
   @ApiQuery({ name: 'kind', required: false, enum: PARTNER_KINDS })
   list(@Query('kind') kind?: string) {

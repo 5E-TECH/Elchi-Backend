@@ -42,6 +42,7 @@ import { CrmService } from './crm/crm.service';
 import { CrmScheduler } from './crm/crm.scheduler';
 import { CrmAdapterFactory } from './crm/crm-adapter.factory';
 import { DispatchQueueScheduler } from './dispatch/dispatch-queue.scheduler';
+import { DispatchSweepScheduler } from './dispatch/dispatch-sweep.scheduler';
 import { CARRIER_LINK_PROVIDER } from './dispatch/carrier-link.token';
 
 @Module({
@@ -111,6 +112,8 @@ import { CARRIER_LINK_PROVIDER } from './dispatch/carrier-link.token';
     CrmService,
     CrmScheduler,
     DispatchQueueScheduler,
+    // Hodisa yo'qolsa: kuryerga biriktirilgan, navbatda yo'q posilkalar (har 10 daqiqa).
+    DispatchSweepScheduler,
     // 2-xil yetkazuvchi kuryerini bog'lash (1-xil bilan AYNI identity/branch).
     { provide: CARRIER_LINK_PROVIDER, useExisting: CarrierAccountService },
   ],

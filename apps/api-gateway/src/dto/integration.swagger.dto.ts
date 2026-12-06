@@ -1066,9 +1066,15 @@ export class RetrySyncManyRequestDto {
 }
 
 export class SyncEventsQueryDto {
-  @ApiPropertyOptional({ enum: ['delivered', 'failed', 'queued'] })
+  @ApiPropertyOptional({
+    enum: ['delivered', 'failed', 'queued', 'never_sent'],
+    description:
+      '`never_sent` — «Yuborilmagan eski»: navbatda umuman yozuvi yo‘q yakuniy (sotilgan / bekor) buyurtmalar. ' +
+      'Qatorlar `id: null`, `status: never_sent`, qo‘shimcha `would_send` / `skip_reason`; javobda `blocked_reason`. ' +
+      'Har filtrda `counts.never_sent` (order-service javob bermasa `null`).',
+  })
   @IsOptional()
-  @IsIn(['delivered', 'failed', 'queued'])
+  @IsIn(['delivered', 'failed', 'queued', 'never_sent'])
   status?: string;
 
   @ApiPropertyOptional({ example: 1 })
@@ -1085,6 +1091,285 @@ export class SyncEventsQueryDto {
   @Min(1)
   @Max(100)
   limit?: number;
+}
+
+/** Sahifa (`page` ≥ 1, `limit` 1..100, sukut 20). */
+export class IntegrationPageQueryDto {
+  @ApiPropertyOptional({ example: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ example: 20, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+/** `GET /integrations/:id/orders` — saytdan olingan buyurtmalar. */
+export class SiteOrdersQueryDto extends IntegrationPageQueryDto {
+  @ApiPropertyOptional({
+    example: 'true',
+    description:
+      '`true` — faqat bugungi ish kunida olinganlar (Toshkent vaqti; `imported_orders.today` bilan bir xil).',
+  })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  today?: string;
+}
+
+/** `POST /integrations/:id/sync/never-sent/enqueue`. */
+export class EnqueueNeverSentRequestDto {
+  @ApiPropertyOptional({
+    example: 1000,
+    maximum: 1000,
+    description:
+      'Bitta chaqiruvda ko‘pi bilan shuncha buyurtma (sukut va yuqori chegara 1000). Qolgani javobdagi `remaining`.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  limit?: number;
+}
+
+/** «Yuborilmagan eski» qatori (`GET /integrations/:id/sync/never-sent`). */
+export class NeverSentItemDto {
+  @ApiProperty({ example: '58213' })
+  order_id!: string;
+
+  @ApiProperty({ example: 'EL-158213', nullable: true, type: String })
+  order_number!: string | null;
+
+  @ApiProperty({ example: 'LS-99701', description: 'Saytdagi buyurtma raqami' })
+  external_order_id!: string;
+
+  @ApiProperty({ example: 'paid', description: 'Elchi’dagi hozirgi holat' })
+  status!: string;
+
+  @ApiProperty({
+    enum: ['sold', 'canceled'],
+    description:
+      'Saytga ketadigan hodisa: sotilgan / to‘langan → `sold` («To‘landi» saytga ketmaydi), bekor / qaytarilgan / yopilgan → `canceled` (bir marta)',
+  })
+  action!: string;
+
+  @ApiProperty({
+    example: 'completed',
+    description: 'Saytga ketadigan qiymat (sayt status lug‘atidan)',
+  })
+  external_status!: string;
+
+  @ApiProperty({
+    example: '2026-12-01T10:00:00.000Z',
+    nullable: true,
+    type: String,
+  })
+  updated_at!: string | null;
+
+  @ApiProperty({ example: true })
+  would_send!: boolean;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    enum: ['inactive', 'disabled', 'no_endpoint', 'action_off', 'no_stage'],
+    description:
+      'Nega yuborilmaydi: ulanish o‘chiq, status yuborish o‘chiq, status yo‘li yo‘q, operator shu hodisani o‘chirgan (`skip_actions`), CRM bosqichi tanlanmagan',
+  })
+  skip_reason!: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Gateway qo‘shadi: mijoz, telefon, summa (`order.summary_by_ids`); javob bo‘lmasa `null`',
+  })
+  order?: Record<string, unknown> | null;
+}
+
+export class NeverSentListDto {
+  @ApiProperty({ example: 37 })
+  total!: number;
+
+  @ApiProperty({ type: [NeverSentItemDto] })
+  items!: NeverSentItemDto[];
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    enum: ['inactive', 'disabled', 'no_endpoint'],
+    description: 'Butun ulanish to‘silgan — navbatga qo‘shish 409 beradi',
+  })
+  blocked_reason!: string | null;
+
+  @ApiProperty({ example: { page: 1, limit: 20, total: 37, totalPages: 2 } })
+  meta!: Record<string, number>;
+}
+
+export class NeverSentListResponseDto {
+  @ApiProperty({ example: 200 })
+  statusCode!: number;
+
+  @ApiProperty({ example: 'success' })
+  message!: string;
+
+  @ApiProperty({ type: NeverSentListDto })
+  data!: NeverSentListDto;
+}
+
+export class NeverSentEnqueueDto {
+  @ApiProperty({ example: 35, description: 'Navbatga qo‘yilgan buyurtmalar' })
+  queued!: number;
+
+  @ApiProperty({
+    example: { action_off: 2, no_stage: 0, already_queued: 0 },
+    description:
+      'Qo‘yilmaganlari: `action_off` — operator o‘chirgan hodisa, `no_stage` — CRM bosqichi yo‘q, `already_queued` — shu orada jonli hodisa yozilgan',
+  })
+  skipped!: Record<string, number>;
+
+  @ApiProperty({
+    example: 0,
+    description: 'Chegara (1000) tufayli qolganlari — yana bosilsa qo‘yiladi',
+  })
+  remaining!: number;
+
+  @ApiProperty({ example: 1000 })
+  limit!: number;
+}
+
+export class NeverSentEnqueueResponseDto {
+  @ApiProperty({ example: 200 })
+  statusCode!: number;
+
+  @ApiProperty({ example: '35 ta buyurtma navbatga qo‘yildi' })
+  message!: string;
+
+  @ApiProperty({ type: NeverSentEnqueueDto })
+  data!: NeverSentEnqueueDto;
+}
+
+/** `GET /integrations/:id/dispatch-flow` — davr (kun). */
+export class DispatchFlowQueryDto {
+  @ApiPropertyOptional({
+    example: 30,
+    minimum: 1,
+    maximum: 365,
+    description: 'Sukut 30',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  days?: number;
+}
+
+export class DispatchFlowDto {
+  @ApiProperty({ example: 30 }) days!: number;
+  @ApiProperty({ example: '2026-11-06T12:00:00.000Z' }) since!: string;
+  @ApiProperty({
+    example: 1240,
+    description: 'Biriktirildi (davrdagi barcha raundlar)',
+  })
+  assigned!: number;
+  @ApiProperty({ example: 1238, description: 'Kompaniyaga yuborildi' })
+  sent!: number;
+  @ApiProperty({ example: 1236, description: 'Kompaniya qabul qildi' })
+  accepted!: number;
+  @ApiProperty({ example: 1090, description: 'Yetkazildi' }) delivered!: number;
+  @ApiProperty({ example: 98, description: 'Bekor / qaytarildi' })
+  cancelled!: number;
+}
+
+export class DispatchFlowResponseDto {
+  @ApiProperty({ example: 200 }) statusCode!: number;
+  @ApiProperty({ example: 'success' }) message!: string;
+  @ApiProperty({ type: DispatchFlowDto }) data!: DispatchFlowDto;
+}
+
+export class DispatchTestResultDto {
+  @ApiProperty({
+    example: true,
+    description: 'Kompaniya posilkani qabul qildi va raqam qaytardi',
+  })
+  ok!: boolean;
+  @ApiProperty({
+    example: 201,
+    nullable: true,
+    type: Number,
+    description: 'Kompaniya javob kodi (tarmoq xatosida `null`)',
+  })
+  http_status!: number | null;
+  @ApiProperty({ example: 'FC-778812', nullable: true, type: String })
+  tracking_number!: string | null;
+  @ApiProperty({ example: '9912', nullable: true, type: String })
+  external_ref!: string | null;
+  @ApiProperty({ example: 'CREATED', nullable: true, type: String })
+  provider_status!: string | null;
+  @ApiProperty({
+    example:
+      '{"success":true,"data":{"order_id":9912,"tracking_number":"FC-778812"}}',
+    nullable: true,
+    type: String,
+    description:
+      'Javob parchasi (≤ 2000 belgi), kalit/token/sekret maydonlari `***`',
+  })
+  response_excerpt!: string | null;
+  @ApiProperty({ example: null, nullable: true, type: String }) error!:
+    string | null;
+  @ApiProperty({ example: 'ldg', enum: ['ldg', 'elchi_standard'] })
+  template!: string;
+  @ApiProperty({ example: true }) sandbox!: boolean;
+  @ApiProperty({
+    example: {
+      method: 'POST',
+      url: 'https://sandbox.fcargo.uz/api/client/v1/orders',
+      body: {},
+    },
+    description: 'Yuborilgan so‘rov (sarlavhalarsiz — kalit chiqmaydi)',
+  })
+  request!: Record<string, unknown>;
+}
+
+export class DispatchTestResponseDto {
+  @ApiProperty({ example: 200 }) statusCode!: number;
+  @ApiProperty({ example: 'sinov posilkasi qabul qilindi' }) message!: string;
+  @ApiProperty({ type: DispatchTestResultDto }) data!: DispatchTestResultDto;
+}
+
+export class DispatchCarrierLinkDto {
+  @ApiProperty({
+    example: '312',
+    description: 'Kuryer (user) id — `GET /couriers` dagi `id`',
+  })
+  courier_user_id!: string;
+  @ApiProperty({ example: '14' }) integration_id!: string;
+  @ApiProperty({ example: 'FCargo (LDG)' }) name!: string;
+  @ApiProperty({ example: 'ldg', enum: ['ldg', 'elchi_standard', 'custom'] })
+  template!: string;
+  @ApiProperty({
+    example: true,
+    description: 'Biriktirilganda avtomatik jo‘natiladi',
+  })
+  auto_dispatch!: boolean;
+}
+
+export class DispatchCarrierLinksDto {
+  @ApiProperty({ type: [DispatchCarrierLinkDto] })
+  items!: DispatchCarrierLinkDto[];
+}
+
+export class DispatchCarrierLinksResponseDto {
+  @ApiProperty({ example: 200 }) statusCode!: number;
+  @ApiProperty({ example: 'dispatch carrier links' }) message!: string;
+  @ApiProperty({ type: DispatchCarrierLinksDto })
+  data!: DispatchCarrierLinksDto;
 }
 
 export class StatusTestRequestDto {
