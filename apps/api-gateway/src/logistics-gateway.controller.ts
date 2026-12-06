@@ -2347,7 +2347,9 @@ export class LogisticsGatewayController {
     description:
       "Ega qarori: ko'chirish paytida ESKI filialda, uning kuryerida yoki eski filialga yo'lda (HQ pochtasi / SENT partiya) turgan ochiq buyurtmalar eski filialda tugaydi — eski filial ularni o'z kuryeriga bera oladi (kuryer qaytargandan keyin ham, bekor/sotilgan buyurtma WAITING ga qaytarilsa ham). Ko'chirishdan keyin kelganlari faqat yangi filialga. " +
       "Viloyat o'zgarsa javob `data.coverage_exemptions: { created, by_branch: [{ branch_id, count }] }` — nechta buyurtma qaysi eski filialda tugashi. Tuman buyurtmalarini tekshirib bo'lmasa — 503, tuman o'zgarmaydi. " +
-      "D1: tuman «tekshirilmagan» (`assignment_review_required: true`) bo'lsa, viloyat o'zgarishi bilan belgi SHU saqlashda tushadi (`assignment_confirmed_by/at` — so'rovchi; audit `cleared_by_region_move`).",
+      "D1: tuman «tekshirilmagan» (`assignment_review_required: true`) bo'lsa, viloyat o'zgarishi bilan belgi SHU saqlashda tushadi (`assignment_confirmed_by/at` — so'rovchi; audit `cleared_by_region_move`). " +
+      "Prod 2026-12-06: xizmat viloyati o'zgarsa HQ'ning eski viloyat YANGI pochtasidagi shu tuman buyurtmalari (qabul qilingan, kuryer/partiyada emas) SUKUT BO'YICHA yangi viloyat YANGI pochtasiga ko'chadi — natija `data.rehome`, xato bo'lsa `data.rehome_error` (tuman baribir saqlangan). `rehome_open_orders: false` — ko'chirmaslik. " +
+      "Ko'chmay qolganlarini «Yangi pochtalar» (`GET /post/new`) ochilganda fonda o'zi ko'chiradi.",
   })
   @ApiParam({ name: 'id', description: 'District ID (id)' })
   @ApiBody({ type: UpdateDistrictRequestDto })
