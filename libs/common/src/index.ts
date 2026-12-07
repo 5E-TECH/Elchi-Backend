@@ -110,6 +110,7 @@ export * from './notification/bot-diagnostics';
 export * from './finance/payment-correction';
 export * from './finance/expense-category';
 export * from './finance/cashbox-receipt';
+export * from './finance/bot-cashier';
 export * from './finance/shift-account-check';
 export * from './finance/money';
 export * from './finance/pnl';

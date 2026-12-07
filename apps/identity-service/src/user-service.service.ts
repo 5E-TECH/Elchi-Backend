@@ -77,6 +77,7 @@ import {
   OLD_PASSWORD_REQUIRED,
   Roles,
   Status,
+  isBotCashierUser,
   isMarketResponsibleRole,
   isPersonNameRole,
   normalizePersonName,
@@ -200,6 +201,11 @@ const MARKET_OPERATOR_SELECTABLE_LIMIT = 500;
 const MARKET_TG_TOKEN_FORBIDDEN =
   "Market Telegram tokenini faqat superadmin ko'ra va almashtira oladi";
 const MARKET_TG_TOKEN_MARKET_NOT_FOUND = 'Market topilmadi';
+/** (Bot kassir yordamchisi) `bot_cashier_enabled` ni faqat superadmin o'zgartiradi. */
+export const BOT_CASHIER_FORBIDDEN_MESSAGE =
+  "Bot kassir yordamchisini faqat superadmin yoqa yoki o'chira oladi";
+export const BOT_CASHIER_ROLE_MESSAGE =
+  'Bot kassir yordamchisi faqat admin yoki superadmin uchun';
 const MARKET_TG_TOKEN_ROTATE_ALL_CONFIRM_REQUIRED = `Barcha market tokenlarini almashtirish uchun so'rov tanasida confirm: '${MARKET_TG_TOKEN_ROTATE_ALL_CONFIRM}' yuboring`;
 const MARKET_TG_TOKEN_ROTATE_FAILED =
   "Market Telegram tokenini almashtirib bo'lmadi — hech bir token o'zgarmadi. Qayta urinib ko'ring.";
@@ -2117,6 +2123,7 @@ export class UserServiceService implements OnModuleInit {
       add_order: admin.add_order,
       can_add_extra_cost: admin.can_add_extra_cost,
       can_sell_cancel: admin.can_sell_cancel,
+      bot_cashier_enabled: admin.bot_cashier_enabled ?? false,
       language: admin.language,
       ai_price_per_order: admin.ai_price_per_order ?? null,
       can_order_from_warehouse: admin.can_order_from_warehouse ?? false,
@@ -2245,6 +2252,20 @@ export class UserServiceService implements OnModuleInit {
         this.badRequest('Sotish/bekor ruxsati faqat manager uchun');
       }
       admin.can_sell_cancel = dto.can_sell_cancel;
+    }
+
+    // (Bot kassir yordamchisi, ega 2026-12-07) Botdan pul amallarini kiritish
+    // — FAQAT superadmin yoqadi/o'chiradi (admin o'zini ham, boshqa adminni
+    // ham yoqa olmaydi; `PATCH auth/my-profile` ham shu yerga keladi) va
+    // faqat admin/superadmin xodimga.
+    if (typeof dto.bot_cashier_enabled !== 'undefined') {
+      if (!this.hasRole(requester, Roles.SUPERADMIN)) {
+        this.forbidden(BOT_CASHIER_FORBIDDEN_MESSAGE);
+      }
+      if (![Roles.ADMIN, Roles.SUPERADMIN].includes(admin.role)) {
+        this.badRequest(BOT_CASHIER_ROLE_MESSAGE);
+      }
+      admin.bot_cashier_enabled = dto.bot_cashier_enabled === true;
     }
 
     if (
@@ -2392,6 +2413,7 @@ export class UserServiceService implements OnModuleInit {
         add_order: saved.add_order,
         can_add_extra_cost: saved.can_add_extra_cost,
         can_sell_cancel: saved.can_sell_cancel,
+        bot_cashier_enabled: saved.bot_cashier_enabled ?? false,
         language: saved.language,
         ai_price_per_order: saved.ai_price_per_order ?? null,
         can_order_from_warehouse: saved.can_order_from_warehouse ?? false,
@@ -6265,12 +6287,22 @@ export class UserServiceService implements OnModuleInit {
         status: Status;
         market_id: string | null;
         region_id: string | null;
+        /** Bot kassir yordamchisi — faqat admin/superadmin, superadmin yoqqan bo'lsa. */
+        bot_cashier_enabled: boolean;
       }
     >();
     if (!telegramIds.length) return result;
     const rows = await this.users.find({
       where: { telegram_id: In(telegramIds), isDeleted: false },
-      select: ['id', 'role', 'status', 'market_id', 'region_id', 'telegram_id'],
+      select: [
+        'id',
+        'role',
+        'status',
+        'market_id',
+        'region_id',
+        'telegram_id',
+        'bot_cashier_enabled',
+      ],
     });
     const byTelegram = new Map<string, User[]>();
     for (const row of rows) {
@@ -6303,6 +6335,7 @@ export class UserServiceService implements OnModuleInit {
               ? String(user.market_id)
               : null,
         region_id: user.region_id ? String(user.region_id) : null,
+        bot_cashier_enabled: isBotCashierUser(user),
       });
     }
     return result;

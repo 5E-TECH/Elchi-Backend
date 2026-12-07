@@ -60,6 +60,8 @@ import { PaymentCorrectionController } from './payment-correction/payment-correc
 import { CashboxReceipt } from './entities/cashbox-receipt.entity';
 import { CashboxReceiptService } from './cashbox-receipt/cashbox-receipt.service';
 import { CashboxReceiptController } from './cashbox-receipt/cashbox-receipt.controller';
+import { CashAssistantService } from './cash-assistant/cash-assistant.service';
+import { CashAssistantController } from './cash-assistant/cash-assistant.controller';
 import { CashboxReceiptCleanupScheduler } from './cashbox-receipt/cashbox-receipt-cleanup.scheduler';
 import { CASHBOX_RECEIPTS } from './cashbox-receipt/cashbox-receipt.token';
 import { PickupVisit } from './entities/pickup-visit.entity';
@@ -166,6 +168,7 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
     PaymentCorrectionController,
     // T3 — kassa cheki (sozlama, yuklash, bog'lash, AI).
     CashboxReceiptController,
+    CashAssistantController,
     // B824gOu5 — pickup tashrifi yozuvi, ro'yxat, daromad yig'indisi.
     PickupVisitController,
     // AI hamyon: «kassadan yechish» kunlik haqi va AI balansi o'tkazmasi.
@@ -195,6 +198,7 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
     ShiftAutoCloseScheduler,
     PaymentCorrectionService,
     CashboxReceiptService,
+    CashAssistantService,
     { provide: CASHBOX_RECEIPTS, useExisting: CashboxReceiptService },
     CashboxReceiptCleanupScheduler,
     PickupFifoService,

@@ -189,6 +189,15 @@ export class UpdateAdminRequestDto {
   @IsBoolean()
   can_sell_cancel?: boolean;
 
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      "Telegram botdagi AI kassir yordamchisi (botga xarajat/to'lov yozish yoki chek rasmi → AI → tasdiq → kassa). Faqat SUPERADMIN o'zgartiradi (boshqasi — 403) va faqat admin/superadmin xodimga (boshqa rol — 400); default false.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  bot_cashier_enabled?: boolean;
+
   @ApiPropertyOptional({ example: 'center', enum: ['center', 'address'] })
   @IsOptional()
   @IsEnum(['center', 'address'])

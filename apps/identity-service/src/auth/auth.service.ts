@@ -33,6 +33,7 @@ import {
   ActivityDescribeUz,
   ActivityLogMaintenanceService,
   ActivityLogService,
+  BOT_CASHIER_CLAIM,
   LOGIN_LOCKED,
   Roles,
   SESSION_TOO_NEW,
@@ -41,6 +42,7 @@ import {
   TELEGRAM_SCAN_SCOPE,
   captureException,
   computeHmacSignature,
+  isBotCashierUser,
   isPasswordPolicyCompliant,
   normalizeUzPhone,
   requestContext,
@@ -560,7 +562,11 @@ export class AuthService {
      *  - `scope: 'tg_scan'` (faqat Mini App) — gateway faqat skan oqimini
      *    o'tkazadi;
      *  - `pwd_change` — parolni almashtirish shart bo'lsa (parol talabini
-     *    Telegram orqali chetlab o'tib bo'lmasin; `PASSWORD_CHANGE_GATE`).
+     *    Telegram orqali chetlab o'tib bo'lmasin; `PASSWORD_CHANGE_GATE`);
+     *  - `bot_cashier` (faqat bot, faqat yoqilgan admin/superadmin) — gateway
+     *    pul endpointlarini Telegram tokeni bilan shusiz o'tkazmaydi
+     *    (`BotCashierGuard`). Bot har so'rovda yangi token oladi — superadmin
+     *    o'chirsa keyingi so'rovdayoq amal qiladi.
      */
     const payload = this.withPasswordChangeClaim(
       await this.createTokenPayload(user),
@@ -572,6 +578,9 @@ export class AuthService {
         auth: 'telegram',
         tg_id: id,
         ...(via === 'mini_app' ? { scope: TELEGRAM_SCAN_SCOPE } : {}),
+        ...(via === 'bot' && isBotCashierUser(user)
+          ? { [BOT_CASHIER_CLAIM]: true }
+          : {}),
       },
       {
         expiresIn: (this.configService.get<string>(

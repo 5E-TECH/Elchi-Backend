@@ -13486,6 +13486,41 @@
         ]
       }
     },
+    "/finance/cash-assistant/parse": {
+      "post": {
+        "description": "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp ≤ 5 MB, saqlanmaydi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (≤ 5: `{ type: market|courier|branch, id, name, balance }`); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+        "operationId": "CashAssistantGatewayController_parse",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CashAssistantParseSwaggerDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
     "/notifications/audience/preview": {
       "post": {
         "operationId": "NotificationCampaignGatewayController_previewAudience",
@@ -32380,6 +32415,11 @@
             "example": true,
             "description": "HYBRID filial menejerining SOTISH/BEKOR qila olishini boshqaradi (#4). Faqat admin/superadmin o‘zgartira oladi; default false."
           },
+          "bot_cashier_enabled": {
+            "type": "boolean",
+            "example": true,
+            "description": "Telegram botdagi AI kassir yordamchisi (botga xarajat/to'lov yozish yoki chek rasmi → AI → tasdiq → kassa). Faqat SUPERADMIN o'zgartiradi (boshqasi — 403) va faqat admin/superadmin xodimga (boshqa rol — 400); default false."
+          },
           "default_tariff": {
             "type": "string",
             "example": "center",
@@ -37932,6 +37972,21 @@
           "user_id"
         ]
       },
+      "CashAssistantParseSwaggerDto": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Admin matni: kimga / kimdan qancha, naqd yoki karta (masalan «Baraka MChJ ga ijara 2 mln naqd»). Rasm bo'lsa — uning izohi; ≤ 1000 belgi.",
+            "maxLength": 1000
+          },
+          "photo": {
+            "type": "string",
+            "format": "binary",
+            "description": "Ixtiyoriy chek / o'tkazma skrinshoti: jpeg / png / webp, ≤ 5 MB. SAQLANMAYDI — faqat o'qiladi (biriktirish — tasdiqdan keyin `POST /finance/receipts`)."
+          }
+        }
+      },
       "AudienceSegmentDto": {
         "type": "object",
         "properties": {
@@ -40428,9 +40483,10 @@
               "waiting",
               "sold",
               "canceled",
-              "rollback"
+              "rollback",
+              "returned_to_market"
             ],
-            "description": "Sukut: waiting («Kutilmoqda»)"
+            "description": "Sukut: waiting («Kutilmoqda»). `returned_to_market` — «Marketga topshirildi» (sayt xaritasidagi qiymat)"
           }
         },
         "required": [

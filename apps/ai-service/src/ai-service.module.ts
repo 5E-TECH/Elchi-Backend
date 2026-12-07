@@ -15,6 +15,7 @@ import { AiDraftService } from './draft/ai-draft.service';
 import { DistrictPickService } from './district-pick/district-pick.service';
 import { BalanceScreenshotService } from './balance-screenshot/balance-screenshot.service';
 import { ReceiptExtractService } from './receipt-extract/receipt-extract.service';
+import { CashIntentService } from './cash-intent/cash-intent.service';
 import {
   AiOrderDraft,
   AiOrderDraftItem,
@@ -109,6 +110,8 @@ import { AiWalletService } from './wallet/ai-wallet.service';
     // kiZgTybn — smena yopishda karta qoldig'i skrinshoti.
     BalanceScreenshotService,
     ReceiptExtractService,
+    // Bot kassir yordamchisi — admin matni/cheki → kassa amali taklifi.
+    CashIntentService,
     // F7PWp6cK — AI moliyaviy yordamchi.
     AssistantReader,
     AssistantStore,
