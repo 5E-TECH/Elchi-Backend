@@ -96,8 +96,7 @@ export class CashAssistantService {
           : false,
         amounts.length
           ? this.safe(
-              () =>
-                this.similarRecent(manager, input?.operation, amounts, now),
+              () => this.similarRecent(manager, input?.operation, amounts, now),
               [] as CashAssistantSimilarRow[],
             )
           : ([] as CashAssistantSimilarRow[]),
@@ -167,7 +166,11 @@ export class CashAssistantService {
     const movements = operation ? MOVEMENT_TYPES[operation] : undefined;
     if (!sources && !movements) return [];
     const main = await manager.findOne(Cashbox, {
-      where: { user_id: '0', cashbox_type: Cashbox_type.MAIN, isDeleted: false },
+      where: {
+        user_id: '0',
+        cashbox_type: Cashbox_type.MAIN,
+        isDeleted: false,
+      },
     });
     if (!main) return [];
     const since = new Date(

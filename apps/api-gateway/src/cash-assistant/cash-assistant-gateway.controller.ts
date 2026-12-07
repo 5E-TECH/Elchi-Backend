@@ -1,0 +1,597 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  HttpCode,
+  Inject,
+  Logger,
+  Optional,
+  Post,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ClientProxy } from '@nestjs/microservices';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { memoryStorage } from 'multer';
+import { createHash } from 'node:crypto';
+import { firstValueFrom, timeout } from 'rxjs';
+import {
+  AI_CASH_INTENT_PATTERN,
+  CASHBOX_RECEIPT_MAX_BYTES,
+  CASH_INTENT_MAX_CARDS,
+  CASH_INTENT_MAX_CATEGORIES,
+  Cashbox_type,
+  FINANCE_CASH_ASSISTANT_PRECHECK,
+  Roles as RoleEnum,
+  matchesDeclaredType,
+  stripImageMetadata,
+  type AiCashIntentReceipt,
+  type AiCashIntentResponse,
+  type CashAssistantPrecheckResult,
+  type CashIntentCardRef,
+  type CashIntentCategoryRef,
+  type CashIntentOperation,
+} from '@app/common';
+import { BotCashierRequired } from '../auth/bot-cashier.guard';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Roles } from '../auth/roles.decorator';
+import { RolesGuard } from '../auth/roles.guard';
+import { prepareReceiptAiImage } from '../finance-gateway.controller';
+import {
+  CashAssistantParseRequestDto,
+  CashAssistantParseSwaggerDto,
+} from './cash-assistant.dto';
+
+/** AI javobini kutish (bot 70 s kutadi). */
+export const CASH_ASSISTANT_AI_TIMEOUT_MS = 60_000;
+const RPC_TIMEOUT_MS = 8_000;
+const CANDIDATE_LIMIT = 5;
+/** Chek summasi va yozilgan summa farqi shundan katta bo'lsa — «farq». */
+const AMOUNT_TOLERANCE = 1;
+const MIME_TYPES: ReadonlySet<string> = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
+
+interface JwtUser {
+  sub: string;
+  role?: string;
+  roles?: string[];
+}
+
+export type CashAssistantCandidateType = 'market' | 'courier' | 'branch';
+
+export interface CashAssistantCandidate {
+  type: CashAssistantCandidateType;
+  id: string;
+  name: string;
+  /** Kontragent kassasi qoldig'i (market — HQ qarzi, kuryer — topshirishi kerak). */
+  balance: number | null;
+}
+
+/** Qaysi amalda kimni qidiramiz (xarajat — firma izohga, qidiruv yo'q). */
+export const CANDIDATE_TYPE_BY_OPERATION: Partial<
+  Record<CashIntentOperation, CashAssistantCandidateType>
+> = {
+  market_payment: 'market',
+  courier_receive: 'courier',
+  branch_receive: 'branch',
+};
+
+const CASHBOX_TYPE_BY_CANDIDATE: Record<
+  CashAssistantCandidateType,
+  Cashbox_type
+> = {
+  market: Cashbox_type.FOR_MARKET,
+  courier: Cashbox_type.FOR_COURIER,
+  branch: Cashbox_type.BRANCH,
+};
+
+/** Qidiruvni buzadigan umumiy so'zlar («Jasur kuryer» → «Jasur»). */
+const GENERIC_WORDS_RE =
+  /(?<![\p{L}\p{N}])(kuryer|kurier|courier|курьер|filial|филиал|branch|market|маркет|do['ʻ‘’]?kon|магазин|firma|фирма)\p{L}*/giu;
+
+export function counterpartySearchTerms(name: string | null): string[] {
+  const raw = String(name ?? '')
+    .replace(/[%_\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  if (!raw) return [];
+  const cleaned = raw
+    .replace(GENERIC_WORDS_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const primary = cleaned.length >= 2 ? cleaned : raw;
+  const words = primary.split(' ').filter((w) => w.length >= 3);
+  const longest = words.sort((a, b) => b.length - a.length)[0];
+  return longest && longest !== primary ? [primary, longest] : [primary];
+}
+
+export interface CashAssistantChecks {
+  duplicate_photo: boolean;
+  duplicate_reference: boolean;
+  similar_recent: CashAssistantPrecheckResult['similar_recent'];
+  /** Chekdagi summa ≠ yozilgan summa (ikkalasi bor) — admin tanlaydi (ega qarori 4). */
+  amount_mismatch: boolean;
+  /** Chekdagi kartamiz tomoni HQ kartalaridan biriga mos (bo'lsa). */
+  receipt_card_match: { side: 'recipient' | 'payer'; card_id: string } | null;
+  /** Chekda bizning tomon kartasi bor, lekin HQ kartalariga mos emas. */
+  card_mismatch: boolean;
+}
+
+/**
+ * Chekdagi qaysi tomon BIZNING (HQ) kartamiz: qabulda — oluvchi, to'lovda —
+ * to'lovchi; `card_to_market` (pul market kartasiga) va karta↔naqd — tekshirilmaydi.
+ */
+export function ourReceiptSides(
+  operation: CashIntentOperation,
+  method: string | null,
+): Array<'recipient' | 'payer'> {
+  if (method === 'card_to_market' || method === 'cash') return [];
+  switch (operation) {
+    case 'courier_receive':
+    case 'branch_receive':
+      return ['recipient'];
+    case 'expense':
+    case 'market_payment':
+      return ['payer'];
+    case 'card_transfer':
+      return ['payer', 'recipient'];
+    default:
+      return [];
+  }
+}
+
+export function receiptChecks(input: {
+  operation: CashIntentOperation;
+  method: string | null;
+  amount: number | null;
+  receipt: AiCashIntentReceipt | null;
+  cards: readonly CashIntentCardRef[];
+}): Pick<
+  CashAssistantChecks,
+  'amount_mismatch' | 'receipt_card_match' | 'card_mismatch'
+> {
+  const { receipt } = input;
+  const amount_mismatch =
+    !!receipt &&
+    receipt.amount !== null &&
+    input.amount !== null &&
+    Math.abs(receipt.amount - input.amount) > AMOUNT_TOLERANCE;
+  let receipt_card_match: CashAssistantChecks['receipt_card_match'] = null;
+  let card_mismatch = false;
+  const known = input.cards.filter((card) => card.last4);
+  if (receipt && known.length) {
+    for (const side of ourReceiptSides(input.operation, input.method)) {
+      const last4 =
+        side === 'recipient'
+          ? receipt.recipient_card_last4
+          : receipt.payer_card_last4;
+      if (!last4) continue;
+      const card = known.find((c) => c.last4 === last4);
+      if (card) {
+        receipt_card_match ??= { side, card_id: card.id };
+      } else {
+        card_mismatch = true;
+      }
+    }
+  }
+  return { amount_mismatch, receipt_card_match, card_mismatch };
+}
+
+/**
+ * Bot kassir yordamchisi (ega 2026-12-07) — admin matni / chek rasmi → kassa
+ * amali TAKLIFI. HECH NARSA YOZMAYDI: pul faqat admin botda tasdiqlagach,
+ * bot MAVJUD endpointlarni (`PATCH /finance/cashbox/spend` va h.k.) shu
+ * adminning tokeni bilan chaqirganda yoziladi.
+ */
+@ApiTags('Finance')
+@Controller('finance/cash-assistant')
+export class CashAssistantGatewayController {
+  private readonly logger = new Logger('CashAssistant');
+
+  constructor(
+    @Inject('FINANCE') private readonly financeClient: ClientProxy,
+    @Inject('IDENTITY') private readonly identityClient: ClientProxy,
+    @Inject('BRANCH') private readonly branchClient: ClientProxy,
+    @Optional() @Inject('AI') private readonly aiClient?: ClientProxy,
+  ) {}
+
+  private rpc<T>(
+    client: ClientProxy,
+    cmd: string,
+    payload: object,
+    ms = RPC_TIMEOUT_MS,
+  ): Promise<T> {
+    return firstValueFrom(client.send<T>({ cmd }, payload).pipe(timeout(ms)));
+  }
+
+  private roles(user: JwtUser): string[] {
+    return Array.from(
+      new Set(
+        [...(Array.isArray(user?.roles) ? user.roles : []), user?.role]
+          .map((r) =>
+            String(r ?? '')
+              .trim()
+              .toLowerCase(),
+          )
+          .filter(Boolean),
+      ),
+    );
+  }
+
+  @Post('parse')
+  @HttpCode(200)
+  // Faqat superadmin yoqqan bot tokeni (veb tokeni ham 403 — AI xarajati).
+  @BotCashierRequired()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiBearerAuth()
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ type: CashAssistantParseSwaggerDto })
+  @ApiOperation({
+    summary: '(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi',
+    description:
+      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp ≤ 5 MB, saqlanmaydi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (≤ 5: `{ type: market|courier|branch, id, name, balance }`); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+  })
+  @UseInterceptors(
+    FileInterceptor('photo', {
+      storage: memoryStorage(),
+      limits: { fileSize: 2 * CASHBOX_RECEIPT_MAX_BYTES, files: 1 },
+    }),
+  )
+  async parse(
+    @Req() req: { user: JwtUser },
+    @Body() dto: CashAssistantParseRequestDto,
+    @UploadedFile()
+    photo: { buffer?: Buffer; mimetype?: string; size?: number } | undefined,
+  ) {
+    const user = req.user;
+    const text = String(dto?.text ?? '').trim();
+    const image = photo?.buffer?.length ? this.readPhoto(photo) : null;
+    if (!text && !image) {
+      throw new BadRequestException('Matn yoki chek rasmi kerak');
+    }
+    // Ro'yxatlar bo'lmasa ham AI ishlaydi (kategoriya / karta — null, bot so'raydi).
+    const [categories, cards, receiptSettings] = await Promise.all([
+      this.loadCategories().catch(() => [] as CashIntentCategoryRef[]),
+      this.loadCards().catch(() => [] as CashIntentCardRef[]),
+      this.rpc<{ data?: unknown }>(
+        this.financeClient,
+        'finance.receipt.settings.get',
+        {},
+      )
+        .then((r) => r?.data ?? null)
+        .catch(() => null),
+    ]);
+    const ai = await this.callAi({
+      text,
+      image,
+      categories,
+      cards,
+      user,
+    });
+    if (!ai.ok) {
+      return {
+        statusCode: 200,
+        message: 'Cash assistant proposal',
+        data: {
+          proposal: null,
+          ai_error: ai.reason,
+          receipt: null,
+          candidates: [],
+          checks: null,
+          receipt_settings: receiptSettings,
+          categories,
+          cards,
+          photo_sha256: image?.sha256 ?? null,
+        },
+      };
+    }
+    const proposal = { ...ai };
+    const local = receiptChecks({
+      operation: proposal.operation,
+      method: proposal.method,
+      amount: proposal.amount,
+      receipt: proposal.receipt,
+      cards,
+    });
+    // Chekdagi kartamiz aniq bo'lsa va AI tanlamagan bo'lsa — to'ldiramiz.
+    if (local.receipt_card_match) {
+      const { side, card_id } = local.receipt_card_match;
+      if (proposal.operation === 'card_transfer') {
+        if (side === 'payer') proposal.from_card_id ??= card_id;
+        else proposal.to_card_id ??= card_id;
+      } else {
+        proposal.card_id ??= card_id;
+      }
+    }
+    const amounts = [proposal.amount, proposal.receipt?.amount].filter(
+      (v): v is number => typeof v === 'number' && v > 0,
+    );
+    const [candidates, precheck] = await Promise.all([
+      this.findCandidates(proposal.operation, proposal.counterparty_name, user),
+      this.rpc<
+        { data?: CashAssistantPrecheckResult } | CashAssistantPrecheckResult
+      >(this.financeClient, FINANCE_CASH_ASSISTANT_PRECHECK, {
+        operation: proposal.operation,
+        amounts,
+        file_sha256: image?.sha256 ?? null,
+        receipt_reference: proposal.receipt?.reference ?? null,
+      })
+        .then((r) =>
+          r && 'data' in r && r.data
+            ? r.data
+            : (r as CashAssistantPrecheckResult),
+        )
+        .catch(() => null),
+    ]);
+    const fields = {
+      operation: proposal.operation,
+      amount: proposal.amount,
+      method: proposal.method,
+      convert_direction: proposal.convert_direction,
+      category_id: proposal.category_id,
+      card_id: proposal.card_id,
+      from_card_id: proposal.from_card_id,
+      to_card_id: proposal.to_card_id,
+      counterparty_name: proposal.counterparty_name,
+      comment: proposal.comment,
+      confidence: proposal.confidence,
+    };
+    const checks: CashAssistantChecks = {
+      duplicate_photo: precheck?.duplicate_photo === true,
+      duplicate_reference: precheck?.duplicate_reference === true,
+      similar_recent: Array.isArray(precheck?.similar_recent)
+        ? precheck.similar_recent
+        : [],
+      ...local,
+    };
+    return {
+      statusCode: 200,
+      message: 'Cash assistant proposal',
+      data: {
+        proposal: fields,
+        ai_error: null,
+        receipt: proposal.receipt,
+        candidates,
+        checks,
+        receipt_settings: receiptSettings,
+        categories,
+        cards,
+        photo_sha256: image?.sha256 ?? null,
+      },
+    };
+  }
+
+  /** `POST /finance/receipts` bilan bir xil tekshiruv; sha256 — saqlanadigan fayl bilan bir xil. */
+  private readPhoto(photo: { buffer?: Buffer; mimetype?: string }) {
+    const buffer = photo.buffer as Buffer;
+    const mime = String(photo.mimetype ?? '').toLowerCase();
+    if (!MIME_TYPES.has(mime)) {
+      throw new BadRequestException(
+        'Faqat jpeg, png yoki webp rasm qabul qilinadi',
+      );
+    }
+    if (buffer.length > CASHBOX_RECEIPT_MAX_BYTES) {
+      throw new BadRequestException('Rasm hajmi 5 MB dan oshmasligi kerak');
+    }
+    if (!matchesDeclaredType(buffer, mime)) {
+      throw new BadRequestException(
+        "Fayl mazmuni e'lon qilingan turga mos emas",
+      );
+    }
+    const clean = stripImageMetadata(buffer, mime);
+    if (!clean) {
+      throw new BadRequestException("Rasm buzilgan yoki o'qib bo'lmaydi");
+    }
+    return {
+      clean,
+      mime,
+      sha256: createHash('sha256').update(clean).digest('hex'),
+    };
+  }
+
+  private async callAi(input: {
+    text: string;
+    image: { clean: Buffer; mime: string } | null;
+    categories: CashIntentCategoryRef[];
+    cards: CashIntentCardRef[];
+    user: JwtUser;
+  }): Promise<AiCashIntentResponse> {
+    if (!this.aiClient) return { ok: false, reason: 'disabled' };
+    let imagePart = {};
+    if (input.image) {
+      const prepared = await prepareReceiptAiImage(
+        input.image.clean.toString('base64'),
+        input.image.mime,
+      );
+      if ('reason' in prepared) {
+        throw new BadRequestException(
+          prepared.reason === 'too_large'
+            ? 'Rasm juda katta — kichikroq skrinshot yuboring'
+            : "Rasm buzilgan yoki o'qib bo'lmaydi",
+        );
+      }
+      imagePart = {
+        image_base64: prepared.image_base64,
+        media_type: prepared.media_type,
+      };
+    }
+    try {
+      return await firstValueFrom(
+        this.aiClient
+          .send<AiCashIntentResponse>(
+            { cmd: AI_CASH_INTENT_PATTERN },
+            {
+              text: input.text || null,
+              ...imagePart,
+              categories: input.categories,
+              cards: input.cards,
+              requester: {
+                id: String(input.user?.sub ?? ''),
+                roles: this.roles(input.user),
+              },
+              trace_id: `u${String(input.user?.sub ?? '')}`,
+              deadline_at: Date.now() + CASH_ASSISTANT_AI_TIMEOUT_MS - 5000,
+            },
+          )
+          .pipe(timeout(CASH_ASSISTANT_AI_TIMEOUT_MS)),
+      );
+    } catch {
+      // Logga faqat foydalanuvchi ID (matn / rasm YO'Q).
+      this.logger.warn(`cash_intent xatosi user=${String(input.user?.sub)}`);
+      return { ok: false, reason: 'network' };
+    }
+  }
+
+  private async loadCategories(): Promise<CashIntentCategoryRef[]> {
+    const res = await this.rpc<{ data?: { items?: unknown } }>(
+      this.financeClient,
+      'finance.cashbox.expense_categories.list',
+      { include_deleted: false },
+    );
+    const items = Array.isArray(res?.data?.items) ? res.data.items : [];
+    return items
+      .filter(
+        (row: Record<string, unknown>) =>
+          row?.is_deleted !== true && row?.id != null && row?.name,
+      )
+      .slice(0, CASH_INTENT_MAX_CATEGORIES)
+      .map((row: Record<string, unknown>) => ({
+        id: String(row.id),
+        name: String(row.name),
+      }));
+  }
+
+  /** HQ asosiy kassa kartalari (faollari) — `branch_id` siz = asosiy kassa. */
+  private async loadCards(): Promise<CashIntentCardRef[]> {
+    const res = await this.rpc<{ data?: { cards?: unknown } }>(
+      this.financeClient,
+      'finance.cashbox.cards.list',
+      { include_inactive: false },
+    );
+    const items = Array.isArray(res?.data?.cards) ? res.data.cards : [];
+    return items
+      .filter(
+        (row: Record<string, unknown>) =>
+          row?.id != null && row?.name && row?.is_active !== false,
+      )
+      .slice(0, CASH_INTENT_MAX_CARDS)
+      .map((row: Record<string, unknown>) => ({
+        id: String(row.id),
+        name: String(row.name),
+        last4:
+          typeof row.last4 === 'string' && /^\d{4}$/.test(row.last4)
+            ? row.last4
+            : null,
+        bank_name: typeof row.bank_name === 'string' ? row.bank_name : null,
+        is_default: row.is_default === true,
+      }));
+  }
+
+  /** Kontragent nomidan ≤ 5 nomzod (xato — bo'sh ro'yxat; bot qayta qidiradi). */
+  private async findCandidates(
+    operation: CashIntentOperation,
+    name: string | null,
+    user: JwtUser,
+  ): Promise<CashAssistantCandidate[]> {
+    const type = CANDIDATE_TYPE_BY_OPERATION[operation];
+    if (!type) return [];
+    try {
+      let rows: Array<{ id: string; name: string }> = [];
+      for (const term of counterpartySearchTerms(name)) {
+        rows = await this.searchCounterparty(type, term, user);
+        if (rows.length) break;
+      }
+      if (!rows.length) return [];
+      const balances = await this.balancesOf(
+        type,
+        rows.map((r) => r.id),
+      );
+      return rows.map((row) => ({
+        type,
+        id: row.id,
+        name: row.name,
+        balance: balances.get(row.id) ?? null,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  private async searchCounterparty(
+    type: CashAssistantCandidateType,
+    search: string,
+    user: JwtUser,
+  ): Promise<Array<{ id: string; name: string }>> {
+    const query = { search, page: 1, limit: CANDIDATE_LIMIT };
+    const res =
+      type === 'branch'
+        ? await this.rpc<{ data?: { items?: unknown } }>(
+            this.branchClient,
+            'branch.find_all',
+            {
+              requester: {
+                id: String(user?.sub ?? ''),
+                roles: this.roles(user),
+                branch_id: null,
+              },
+              query: { ...query, status: 'active' },
+            },
+          )
+        : await this.rpc<{ data?: { items?: unknown } }>(
+            this.identityClient,
+            type === 'market'
+              ? 'identity.market.find_all'
+              : 'identity.courier.find_all',
+            { query },
+          );
+    const items = Array.isArray(res?.data?.items) ? res.data.items : [];
+    return items
+      .filter((row: Record<string, unknown>) => row?.id != null && row?.name)
+      .slice(0, CANDIDATE_LIMIT)
+      .map((row: Record<string, unknown>) => ({
+        id: String(row.id),
+        name: String(row.name),
+      }));
+  }
+
+  private async balancesOf(
+    type: CashAssistantCandidateType,
+    ids: string[],
+  ): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    try {
+      const res = await this.rpc<{ data?: { items?: unknown } }>(
+        this.financeClient,
+        'finance.cashbox.find_by_users',
+        { user_ids: ids, cashbox_type: CASHBOX_TYPE_BY_CANDIDATE[type] },
+      );
+      const rows = Array.isArray(res?.data?.items) ? res.data.items : [];
+      for (const row of rows as Array<Record<string, unknown>>) {
+        const balance = Number(row?.balance);
+        const owner =
+          typeof row?.user_id === 'string' || typeof row?.user_id === 'number'
+            ? String(row.user_id)
+            : '';
+        if (owner && Number.isFinite(balance)) out.set(owner, balance);
+      }
+    } catch {
+      // qoldiqsiz ham ishlaydi
+    }
+    return out;
+  }
+}

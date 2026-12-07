@@ -34,7 +34,8 @@ export const isBotCashierUser = (user: {
  * ogohlantirish va superadmin xabari (faqat shubhali holat — ega qarori 3)
  * shu natijaga tayanadi.
  */
-export const FINANCE_CASH_ASSISTANT_PRECHECK = 'finance.cash_assistant.precheck';
+export const FINANCE_CASH_ASSISTANT_PRECHECK =
+  'finance.cash_assistant.precheck';
 
 /** «Shunga o'xshash amal» oynasi — so'nggi shuncha soat. */
 export const CASH_ASSISTANT_SIMILAR_HOURS = 24;

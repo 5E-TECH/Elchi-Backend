@@ -13,7 +13,10 @@ import {
 } from '../entities/cashbox-card-movement.entity';
 import { CashboxHistory } from '../entities/cashbox-history.entity';
 import { CashboxReceipt } from '../entities/cashbox-receipt.entity';
-import { CashAssistantService, normalizeAmounts } from './cash-assistant.service';
+import {
+  CashAssistantService,
+  normalizeAmounts,
+} from './cash-assistant.service';
 
 /**
  * Bot kassir yordamchisi — `finance.cash_assistant.precheck`, HAQIQIY Postgres
@@ -140,7 +143,7 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
 
     it('qoralama, o`chirilgan yoki QAYTARILGAN to`lov cheki — takror emas', async () => {
       await receipt({ state: 'draft' });
-      await receipt({ isDeleted: true } as Partial<CashboxReceipt>);
+      await receipt({ isDeleted: true });
       const paid = await history({
         source_type: Source_type.COURIER_PAYMENT,
         operation_type: Operation_type.INCOME,
@@ -161,14 +164,14 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
         history_id: String(h1.id),
         file_sha256: 'c'.repeat(64),
         ai_reference: 'TX-777',
-      } as Partial<CashboxReceipt>);
+      });
       const h2 = await history();
       await receipt({
         history_id: String(h2.id),
         file_sha256: 'd'.repeat(64),
         ai_reference: 'TX-OLD',
         uploaded_at: hoursAgo(91 * 24),
-      } as Partial<CashboxReceipt>);
+      });
       const check = (ref: string) =>
         service.precheck({ operation: 'expense', receipt_reference: ref }, NOW);
       await expect(check('TX-777')).resolves.toMatchObject({
@@ -185,7 +188,10 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
 
     it('sha256 formati noto`g`ri — so`rov yo`q, false', async () => {
       await expect(
-        service.precheck({ operation: 'expense', file_sha256: "' OR 1=1" }, NOW),
+        service.precheck(
+          { operation: 'expense', file_sha256: "' OR 1=1" },
+          NOW,
+        ),
       ).resolves.toMatchObject({ duplicate_photo: false });
     });
   });
@@ -242,10 +248,13 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
         source_type: Source_type.MARKET_PAYMENT,
         amount: 300_000,
       });
-      const first = async (operation: 'courier_receive' | 'branch_receive' | 'market_payment', amounts: number[]) =>
-        (await service.precheck({ operation, amounts }, NOW)).similar_recent.map(
-          (r) => r.id,
-        );
+      const first = async (
+        operation: 'courier_receive' | 'branch_receive' | 'market_payment',
+        amounts: number[],
+      ) =>
+        (
+          await service.precheck({ operation, amounts }, NOW)
+        ).similar_recent.map((r) => r.id);
       expect(await first('courier_receive', [1_500_000, 1_450_000])).toEqual([
         String(courier.id),
       ]);
