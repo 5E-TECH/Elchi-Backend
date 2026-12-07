@@ -10194,6 +10194,75 @@
         ]
       }
     },
+    "/finance/cashbox/courier/breakdown": {
+      "get": {
+        "operationId": "FinanceGatewayController_courierCashboxBreakdown",
+        "parameters": [
+          {
+            "name": "courier_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Kuryer kassasi tarkibi (topshirilmagan buyurtmalar, FIFO)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "courier",
+          "manager",
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/finance/cashbox/manager/breakdown": {
+      "get": {
+        "operationId": "FinanceGatewayController_managerCashboxBreakdown",
+        "parameters": [
+          {
+            "name": "branch_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Filial kassasi tarkibi: kuryerlardan olinishi va HQ'ga berilishi kerak (buyurtmalar bo'yicha)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "manager",
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
     "/finance/cashbox/financial-balanse": {
       "get": {
         "operationId": "FinanceGatewayController_financialBalance",
