@@ -2,7 +2,14 @@ import { Column, Entity, Index, ManyToOne, JoinColumn } from 'typeorm';
 import { BaseEntity } from '@app/common';
 import { ExternalIntegration } from './external-integration.entity';
 
-export type SyncAction = 'sold' | 'canceled' | 'paid' | 'rollback' | 'waiting';
+export type SyncAction =
+  | 'sold'
+  | 'canceled'
+  | 'paid'
+  | 'rollback'
+  | 'waiting'
+  /** Bekor posilka marketga topshirildi — faqat xaritada qiymati bor saytga. */
+  | 'returned_to_market';
 export type GenericSyncAction = 'create' | 'update' | 'delete';
 export type SyncStatus =
   | 'pending'

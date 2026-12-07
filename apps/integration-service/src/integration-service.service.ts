@@ -8284,28 +8284,64 @@ export class IntegrationServiceService {
     action: string,
     newStatus?: string,
   ): string {
-    const mapping = (integration.status_mapping ?? {}) as Record<
-      string,
-      unknown
-    >;
-    const lookup = (key?: string): string | null => {
-      if (!key) return null;
-      for (const candidate of [key, key.toLowerCase(), key.toUpperCase()]) {
-        const value = mapping[candidate];
-        if (value !== undefined && value !== null && toText(value) !== '') {
-          return toText(value);
-        }
-      }
-      return null;
-    };
     return (
-      lookup(action) ??
-      lookup(newStatus) ??
+      this.statusMappingValue(integration, action) ??
+      this.statusMappingValue(integration, newStatus) ??
       IntegrationServiceService.SITE_DEFAULT_STATUS[
         String(action ?? '').toLowerCase()
       ] ??
       String(action || newStatus || '')
     );
+  }
+
+  /** Sayt xaritasida shu kalitga qo'lda yozilgan qiymat (bo'sh — `null`). */
+  private statusMappingValue(
+    integration: ExternalIntegration,
+    key?: string,
+  ): string | null {
+    if (!key) return null;
+    const mapping = (integration.status_mapping ?? {}) as Record<
+      string,
+      unknown
+    >;
+    for (const candidate of [key, key.toLowerCase(), key.toUpperCase()]) {
+      const value = mapping[candidate];
+      if (value !== undefined && value !== null && toText(value) !== '') {
+        return toText(value);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * «MARKETGA TOPSHIRILDI» HODISASI (2026-12-07, Alion).
+   *
+   * Bekor posilka marketga topshirilganda order-service `canceled` +
+   * `new_status=returned_to_market` yuboradi (hamkorlar shuni kutadi).
+   * Saytda esa bu bekorning TAKRORI deb tashlanardi (`duplicate`): Alion
+   * xaritasida `returned_to_market: 8` yozilgan bo'lsa ham 8 hech qachon
+   * ketmasdi.
+   *
+   * Endi sayt xaritasida `returned_to_market` kalitiga qiymat yozilgan
+   * bo'lsa — bu alohida hodisa. Yozilmagan saytda (Beepost shaklidagi
+   * xarita) hammasi avvalgidek: bitta bekor. CRM ulagichiga tegilmaydi.
+   */
+  static readonly HANDOVER_SYNC_ACTION = 'returned_to_market';
+
+  private siteSyncAction(
+    integration: ExternalIntegration,
+    action: string,
+    newStatus?: string,
+  ): string {
+    if (
+      action.toLowerCase() !== 'canceled' ||
+      toText(newStatus).toLowerCase() !== Order_status.RETURNED_TO_MARKET ||
+      crmProviderOf(integration)
+    ) {
+      return action;
+    }
+    const handover = IntegrationServiceService.HANDOVER_SYNC_ACTION;
+    return this.statusMappingValue(integration, handover) ? handover : action;
   }
 
   /**
@@ -8340,12 +8376,14 @@ export class IntegrationServiceService {
    *    Bekor posilka 3 bosqichdan o'tadi (bekor → pochtaga → marketga),
    *    «mijoz kutilmoqda» bir necha marta takrorlanadi — sayt bitta xabar
    *    oladi. Qaytarishdan keyingi yangi bekor YUBORILADI (oxirgi hodisa
-   *    `rollback` bo'ladi).
+   *    `rollback` bo'ladi). «Marketga topshirildi» qiymati bekor bilan bir
+   *    xil bo'lsa (Inhayat, Lidershop: ikkalasi `7`) — u ham takror.
    */
   private async syncSkipReason(
     integration: ExternalIntegration,
     action: string,
     orderId: string,
+    externalStatus?: string | null,
   ): Promise<string | null> {
     const config = this.toSyncConfig(integration);
     if (config.enabled === false) return 'disabled';
@@ -8377,7 +8415,15 @@ export class IntegrationServiceService {
       },
       order: { createdAt: 'DESC' },
     });
-    if (last && toText(last.action).toLowerCase() === normalized) {
+    if (!last) return null;
+    const lastAction = toText(last.action).toLowerCase();
+    if (lastAction === normalized) return 'duplicate';
+    if (
+      normalized === IntegrationServiceService.HANDOVER_SYNC_ACTION &&
+      lastAction === 'canceled' &&
+      externalStatus != null &&
+      toText(last.external_status) === externalStatus
+    ) {
       return 'duplicate';
     }
     return null;
@@ -8394,6 +8440,7 @@ export class IntegrationServiceService {
       | 'paid'
       | 'rollback'
       | 'waiting'
+      | 'returned_to_market'
       | 'create'
       | 'update'
       | 'delete';
@@ -8440,16 +8487,29 @@ export class IntegrationServiceService {
       });
     }
 
+    const syncAction = isGenericAction
+      ? String(input.action)
+      : this.siteSyncAction(
+          integration,
+          String(input.action),
+          input.new_status,
+        );
+
+    const externalStatus = isGenericAction
+      ? null
+      : this.resolveExternalStatus(integration, syncAction, input.new_status);
+
     if (!isGenericAction) {
       const skip = await this.syncSkipReason(
         integration,
-        String(input.action),
+        syncAction,
         String(input.order_id),
+        externalStatus,
       );
       if (skip) {
         this.logger.log(
           `status navbatga qo'yilmadi (${skip}): integration=${integration.id} ` +
-            `order=${input.order_id} action=${input.action}`,
+            `order=${input.order_id} action=${syncAction}`,
         );
         return successRes(
           { skipped: true, reason: skip },
@@ -8459,15 +8519,11 @@ export class IntegrationServiceService {
       }
     }
 
-    const externalStatus = isGenericAction
-      ? null
-      : this.resolveExternalStatus(integration, input.action, input.new_status);
-
     const context = {
       order_id: String(input.order_id),
       external_order_id: String(input.external_order_id ?? ''),
       external_status: String(externalStatus),
-      action: String(input.action ?? ''),
+      action: syncAction,
       old_status: String(input.old_status ?? ''),
       new_status: String(input.new_status ?? ''),
     };
@@ -8475,7 +8531,7 @@ export class IntegrationServiceService {
     const queue = this.syncQueueRepo.create({
       order_id: input.order_id ? String(input.order_id) : null,
       integration_id: String(integration.id),
-      action: input.action,
+      action: syncAction as SyncQueue['action'],
       entity_type: isGenericAction ? String(input.entity_type) : null,
       entity_id: isGenericAction ? String(input.entity_id) : null,
       old_status: input.old_status ?? null,
