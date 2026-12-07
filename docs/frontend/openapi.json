@@ -23207,6 +23207,16 @@
             }
           },
           {
+            "name": "order_ref",
+            "required": false,
+            "in": "query",
+            "description": "Buyurtma ID («7175», «EL-107175») yoki telefon («+998 90 123 45 67») — shu buyurtma(lar)ga bog'liq barcha servislar qatorlari (kassa oyoqlari, pochta, sinxron). Telefon — mijozning asosiy/qo'shimcha raqami va buyurtmaning qo'shimcha raqami; eng yangi 200 ta buyurtma. Javobda `meta.related`.",
+            "schema": {
+              "example": "7175",
+              "type": "string"
+            }
+          },
+          {
             "name": "cursor",
             "required": false,
             "in": "query",
@@ -23420,6 +23430,16 @@
             "in": "query",
             "description": "Free-text across type/id/action/actor name/description (e.g. \"bekor\")",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order_ref",
+            "required": false,
+            "in": "query",
+            "description": "Buyurtma ID («7175», «EL-107175») yoki telefon («+998 90 123 45 67») — shu buyurtma(lar)ga bog'liq barcha servislar qatorlari (kassa oyoqlari, pochta, sinxron). Telefon — mijozning asosiy/qo'shimcha raqami va buyurtmaning qo'shimcha raqami; eng yangi 200 ta buyurtma. Javobda `meta.related`.",
+            "schema": {
+              "example": "7175",
               "type": "string"
             }
           },
