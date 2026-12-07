@@ -3,12 +3,12 @@ import { validateSync } from 'class-validator';
 import {
   CloseShiftRequestDto,
   CorrectPaymentAmountRequestDto,
-  CreateSalaryRequestDto,
   CreateCashboxRequestDto,
   MainCashboxManualRequestDto,
   PaymentBranchToMainRequestDto,
   PaymentFromCourierRequestDto,
   PaymentToMarketRequestDto,
+  PaySalaryRequestDto,
   RecordFinancialBalanceRequestDto,
 } from './finance.swagger.dto';
 import { CreateInvestmentDto } from './investor.swagger.dto';
@@ -154,12 +154,13 @@ describe('PR-D — pul summalari: 2 kasr xonasi va yuqori chegara', () => {
 
   it('S2: numeric(14,2) ustunlar — maosh va investitsiya ≤ 999 999 999 999,99', () => {
     expect(MONEY_MAX_NUMERIC_14_2).toBe(999_999_999_999.99);
-    const salary = { user_id: '5', salary_amount: 5e12 };
-    expect(errorsOf(CreateSalaryRequestDto, salary)).toContain(
-      "salary_amount 999 999 999 999,99 so'mdan oshmasligi kerak",
+    // 2026-12-07: eski `CreateSalaryRequestDto` o'rnida maosh to'lovi.
+    const salary = { user_id: '5', amount: 5e12, method: 'cash' };
+    expect(errorsOf(PaySalaryRequestDto, salary)).toContain(
+      "amount 999 999 999 999,99 so'mdan oshmasligi kerak",
     );
     expect(
-      errorsOf(CreateSalaryRequestDto, { ...salary, salary_amount: 5_000_000 }),
+      errorsOf(PaySalaryRequestDto, { ...salary, amount: 5_000_000 }),
     ).toEqual([]);
     expect(errorsOf(CreateInvestmentDto, { amount: 5e12 })).not.toEqual([]);
     expect(errorsOf(CreateInvestmentDto, { amount: 1_000.5 })).toEqual([]);

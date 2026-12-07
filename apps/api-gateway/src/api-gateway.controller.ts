@@ -980,6 +980,9 @@ export class ApiGatewayController {
               must_change_password: dto.must_change_password,
               salary: dto.salary,
               payment_day: dto.payment_day,
+              // (2026-12-07) ishga kirgan sana va maosh to'lovchisi.
+              hired_at: dto.hired_at,
+              salary_payer: dto.salary_payer,
               tariff_home: dto.tariff_home,
               tariff_center: dto.tariff_center,
               region_id: branchRegionId || undefined,

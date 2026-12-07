@@ -81,8 +81,8 @@ describe('YEThmZBn — findBranchesByUserIds', () => {
       statusCode: 200,
       message: 'User branches',
       data: [
-        { user_id: '21', branch: { id: '7', name: 'Andijon filiali' } },
-        { user_id: '13', branch: { id: '15', name: 'Samarqand filiali' } },
+        { user_id: '21', branch: { id: '7', name: 'Andijon filiali', type: null, ownership: null } },
+        { user_id: '13', branch: { id: '15', name: 'Samarqand filiali', type: null, ownership: null } },
         { user_id: '41', branch: null },
         { user_id: '99', branch: null },
       ],

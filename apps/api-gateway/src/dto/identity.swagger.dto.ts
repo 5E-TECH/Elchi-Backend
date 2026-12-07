@@ -10,6 +10,7 @@ import {
   IsString,
   IsBoolean,
   Matches,
+  MaxLength,
   Max,
   Min,
   MinLength,
@@ -30,6 +31,9 @@ const MUST_CHANGE_PASSWORD_DESCRIPTION =
 const MANUAL_PASSWORD_DESCRIPTION =
   "(aidsxJ2H) Faqat `password_mode: 'manual'` da (yoki `password_mode` yuborilmagan eski so'rovda). Kamida 6 belgi: 1 ta katta harf, 1 ta kichik harf va 1 ta raqam; oddiy parollar taqiqlangan";
 
+
+/** (2026-12-07) Kalendar sanasi `YYYY-MM-DD` (to'liq tekshiruv — identity). */
+const SALARY_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export class CreateAdminRequestDto {
   @ApiProperty({ example: 'Admin User' })
   @IsString()
@@ -68,10 +72,12 @@ export class CreateAdminRequestDto {
   @IsBoolean()
   must_change_password?: boolean;
 
-  @ApiProperty({ example: 3000000 })
+  /** (2026-12-07) Faqat superadmin (0 dan katta); admin/menejer — yubormaydi yoki 0. */
+  @ApiPropertyOptional({ example: 3000000 })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  salary!: number;
+  salary?: number;
 
   @ApiPropertyOptional({ example: 10 })
   @IsOptional()
@@ -79,6 +85,21 @@ export class CreateAdminRequestDto {
   @Min(1)
   @Max(30)
   payment_day?: number;
+
+  /** (2026-12-07) Ishga kirgan sana (kalendar), `YYYY-MM-DD`; bo'lmasa — bugun. */
+  @ApiPropertyOptional({ example: '2026-12-07' })
+  @IsOptional()
+  @Matches(SALARY_DATE_RE, { message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak" })
+  hired_at?: string;
+
+  /**
+   * (2026-12-07) Maoshni kim to'laydi: `hq` | `branch`; `null` — avtomatik
+   * (hamkor filial → filial, qolgani → HQ). Faqat superadmin.
+   */
+  @ApiPropertyOptional({ enum: ['hq', 'branch'], nullable: true })
+  @IsOptional()
+  @IsIn(['hq', 'branch', null])
+  salary_payer?: 'hq' | 'branch' | null;
 }
 
 /**
@@ -153,6 +174,28 @@ export class UpdateAdminRequestDto {
   @Min(1)
   @Max(30)
   payment_day?: number;
+
+  /** (2026-12-07) Ishga kirgan sana (kalendar), `YYYY-MM-DD`; bo'lmasa — bugun. */
+  @ApiPropertyOptional({ example: '2026-12-07' })
+  @IsOptional()
+  @Matches(SALARY_DATE_RE, { message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak" })
+  hired_at?: string;
+
+  /**
+   * (2026-12-07) Maoshni kim to'laydi: `hq` | `branch`; `null` — avtomatik
+   * (hamkor filial → filial, qolgani → HQ). Faqat superadmin.
+   */
+  @ApiPropertyOptional({ enum: ['hq', 'branch'], nullable: true })
+  @IsOptional()
+  @IsIn(['hq', 'branch', null])
+  salary_payer?: 'hq' | 'branch' | null;
+
+  /** (2026-12-07) Maosh o'zgarishi sababi — tarixga yoziladi. */
+  @ApiPropertyOptional({ example: 'Yillik oshirish' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  salary_change_reason?: string;
 
   @ApiPropertyOptional({ example: 11000 })
   @IsOptional()
@@ -500,6 +543,21 @@ export class CreateCourierRequestDto {
   @Max(30)
   payment_day?: number;
 
+  /** (2026-12-07) Ishga kirgan sana (kalendar), `YYYY-MM-DD`; bo'lmasa — bugun. */
+  @ApiPropertyOptional({ example: '2026-12-07' })
+  @IsOptional()
+  @Matches(SALARY_DATE_RE, { message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak" })
+  hired_at?: string;
+
+  /**
+   * (2026-12-07) Maoshni kim to'laydi: `hq` | `branch`; `null` — avtomatik
+   * (hamkor filial → filial, qolgani → HQ). Faqat superadmin.
+   */
+  @ApiPropertyOptional({ enum: ['hq', 'branch'], nullable: true })
+  @IsOptional()
+  @IsIn(['hq', 'branch', null])
+  salary_payer?: 'hq' | 'branch' | null;
+
   @ApiProperty({ example: 10000 })
   @IsNumber()
   @Min(0)
@@ -579,6 +637,21 @@ export class CreateManagerRequestDto {
   @Min(1)
   @Max(30)
   payment_day?: number;
+
+  /** (2026-12-07) Ishga kirgan sana (kalendar), `YYYY-MM-DD`; bo'lmasa — bugun. */
+  @ApiPropertyOptional({ example: '2026-12-07' })
+  @IsOptional()
+  @Matches(SALARY_DATE_RE, { message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak" })
+  hired_at?: string;
+
+  /**
+   * (2026-12-07) Maoshni kim to'laydi: `hq` | `branch`; `null` — avtomatik
+   * (hamkor filial → filial, qolgani → HQ). Faqat superadmin.
+   */
+  @ApiPropertyOptional({ enum: ['hq', 'branch'], nullable: true })
+  @IsOptional()
+  @IsIn(['hq', 'branch', null])
+  salary_payer?: 'hq' | 'branch' | null;
 
   @ApiPropertyOptional({ example: 10000 })
   @IsOptional()

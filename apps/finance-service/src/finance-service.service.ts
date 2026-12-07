@@ -122,8 +122,6 @@ import { FindHistoryDto } from './dto/history/find-history.dto';
 import { OpenShiftDto } from './dto/shift/open-shift.dto';
 import { CloseShiftDto } from './dto/shift/close-shift.dto';
 import { FindShiftsDto } from './dto/shift/find-shifts.dto';
-import { CreateSalaryDto } from './dto/salary/create-salary.dto';
-import { UpdateSalaryDto } from './dto/salary/update-salary.dto';
 import { FindSalaryByUserDto } from './dto/salary/find-salary-by-user.dto';
 import { FinanceNotificationService } from './notification/finance-notification.service';
 import { SettlementUnappliedService } from './settlement/settlement-unapplied.service';
@@ -2494,9 +2492,27 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         amount: number;
         source_type: FinancialSource_type;
         comment?: string | null;
+        /** (2026-12-07) Maosh: kimga to'langan (daftar `related_user_id`). */
+        related_user_id?: string | null;
+        /** (2026-12-07) Kategoriya kassa kategoriyasisiz (maosh → `salary`). */
+        expense_category?: ExpenseCategory | null;
       };
       /** T3 — qo'lda chiqim cheki (gateway `receipt_policy`), AYNI tranzaksiyada. */
       receipt?: ReceiptLinkRequest;
+      /**
+       * (2026-12-07) `salary` turi — faqat `SalaryService` (maosh hisobi bilan
+       * AYNI tranzaksiyada). RMQ / `PATCH /finance/cashbox/balance` rad etadi.
+       */
+      internalSalary?: boolean;
+      /**
+       * (2026-12-07) Kassa harakati bilan AYNI tranzaksiyada qo'shimcha yozuv
+       * (maosh hisobi, filial → HQ advance). Xato — kassa ham rollback.
+       * Takroriy (idempotent) so'rovda chaqirilmaydi.
+       */
+      inTx?: (
+        manager: EntityManager,
+        ctx: { cashbox: Cashbox; history: CashboxHistory },
+      ) => Promise<void>;
     },
   ) {
     // Captured after a successful (non-idempotent) commit so we can write the
@@ -2515,7 +2531,10 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         dto.source_type === Source_type.PAYMENT_REVERSAL ||
         dto.source_type === Source_type.PICKUP_FEE ||
         dto.source_type === Source_type.AI_FEE ||
-        dto.source_type === Source_type.AI_BALANCE_TRANSFER
+        dto.source_type === Source_type.AI_BALANCE_TRANSFER ||
+        // (2026-12-07) Maosh — faqat «Maosh to'lash» (xodim hisobi bilan).
+        (dto.source_type === Source_type.SALARY &&
+          options?.internalSalary !== true)
       ) {
         throw new BadRequestException(
           `${dto.source_type} turini qo'lda yozib bo'lmaydi`,
@@ -2737,10 +2756,22 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
               dedup_key: `cashbox-history:${String(savedHistory.id)}`,
               comment: options.financialLedger.comment ?? null,
               created_by: dto.created_by ?? null,
+              related_user_id: options.financialLedger.related_user_id ?? null,
               // ljVOuNz4 — kassa kategoriyasining yopiq ro'yxatdagi mosi.
-              expense_category: expenseCategory?.ledger_category ?? null,
+              expense_category:
+                options.financialLedger.expense_category ??
+                expenseCategory?.ledger_category ??
+                null,
             },
           );
+        }
+
+        // (2026-12-07) Maosh hisobi / filial advance — AYNI tranzaksiyada.
+        if (options?.inTx) {
+          await options.inTx(queryRunner.manager, {
+            cashbox: savedCashbox,
+            history: savedHistory,
+          });
         }
 
         // (ePpLHPX2) Market/kuryer kassasiga qo'lda kirim (MANUAL_INCOME) —
@@ -5023,113 +5054,52 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async createSalary(dto: CreateSalaryDto) {
-    try {
-      this.assertBigIntId(dto.user_id, 'user_id');
-      this.assertPositiveAmount(Number(dto.salary_amount), 'salary_amount');
-
-      const existing = await this.salaryRepo.findOne({
-        where: { user_id: dto.user_id },
-      });
-      if (existing) {
-        throw new BadRequestException(
-          'Bu foydalanuvchi uchun maosh yozuvi allaqachon mavjud',
-        );
-      }
-
-      const paymentDay = Number(dto.payment_day ?? 1);
-      if (paymentDay < 1 || paymentDay > 31) {
-        throw new BadRequestException(
-          "payment_day 1 dan 31 gacha bo'lishi kerak",
-        );
-      }
-
-      const salary = this.salaryRepo.create({
-        user_id: dto.user_id,
-        salary_amount: Number(dto.salary_amount),
-        have_to_pay:
-          dto.have_to_pay !== undefined
-            ? Number(dto.have_to_pay)
-            : Number(dto.salary_amount),
-        payment_day: paymentDay,
-      });
-
-      const saved = await this.salaryRepo.save(salary);
-      await this.activityLog.log({
-        entity_type: 'UserSalary',
-        entity_id: saved.id,
-        action: ActivityAction.CREATED,
-        new_value: {
-          salary_amount: saved.salary_amount,
-          payment_day: saved.payment_day,
-        },
-        user_id: dto.user_id ? String(dto.user_id) : null,
-        metadata: { user_id: dto.user_id },
-      });
-      return this.successRes(saved, 201, 'Salary created');
-    } catch (error) {
-      this.toRpcError(error);
-    }
+  /**
+   * (2026-12-07) Eski `finance.salary.create` / `finance.salary.update` olib
+   * tashlandi: ular orqali admin xodim hisobini (`have_to_pay`) istalgan
+   * qiymatga qo'ya olardi va hech qayerda tarix qolmasdi. Endi hisobni faqat
+   * `SalaryService` yozadi (oylik hisoblash, to'lov, qaytarish, superadmin
+   * tuzatishi — har biri `salary_entries` daftarida).
+   *
+   * Quyidagi uchtasi — `SalaryService` uchun ichki ko'priklar (kassa
+   * tranzaksiyasidagi filial → HQ advance va bank to'lovi daftar yozuvi).
+   */
+  enqueueSalaryBranchAdvanceInTx(
+    manager: EntityManager,
+    branchId: string,
+    amount: number,
+    requesterId: string | null,
+    token: string,
+  ): Promise<Record<string, unknown>> {
+    return this.enqueueSettlementAdvance(
+      manager,
+      'branch_to_hq',
+      branchId,
+      amount,
+      requesterId,
+      token,
+    );
   }
 
-  async updateSalary(dto: UpdateSalaryDto) {
-    try {
-      this.assertBigIntId(dto.user_id, 'user_id');
+  publishSettlementAdvanceNow(payload: Record<string, unknown>): Promise<void> {
+    return this.tryPublishAdvanceNow(payload);
+  }
 
-      const salary = await this.salaryRepo.findOne({
-        where: { user_id: dto.user_id },
-      });
-      if (!salary) {
-        throw new NotFoundException(
-          'Bu foydalanuvchi uchun maosh yozuvi topilmadi',
-        );
-      }
-
-      // Snapshot BEFORE mutating so logChange can diff only the changed fields.
-      const before = {
-        salary_amount: Number(salary.salary_amount),
-        have_to_pay: Number(salary.have_to_pay),
-        payment_day: Number(salary.payment_day),
-      };
-
-      if (dto.salary_amount !== undefined) {
-        this.assertPositiveAmount(Number(dto.salary_amount), 'salary_amount');
-        salary.salary_amount = Number(dto.salary_amount);
-      }
-      if (dto.have_to_pay !== undefined) {
-        salary.have_to_pay = Number(dto.have_to_pay);
-      }
-      if (dto.increase_have_to_pay_by !== undefined) {
-        salary.have_to_pay += Number(dto.increase_have_to_pay_by);
-      }
-      if (dto.payment_day !== undefined) {
-        const paymentDay = Number(dto.payment_day);
-        if (paymentDay < 1 || paymentDay > 31) {
-          throw new BadRequestException(
-            "payment_day 1 dan 31 gacha bo'lishi kerak",
-          );
-        }
-        salary.payment_day = paymentDay;
-      }
-
-      const saved = await this.salaryRepo.save(salary);
-      await this.activityLog.logChange({
-        entity_type: 'UserSalary',
-        entity_id: saved.id,
-        old_value: before,
-        new_value: {
-          salary_amount: Number(saved.salary_amount),
-          have_to_pay: Number(saved.have_to_pay),
-          payment_day: Number(saved.payment_day),
-        },
-        action: ActivityAction.UPDATED,
-        user_id: dto.user_id ? String(dto.user_id) : null,
-        metadata: { user_id: dto.user_id },
-      });
-      return this.successRes(saved, 200, 'Salary updated');
-    } catch (error) {
-      this.toRpcError(error);
-    }
+  appendSalaryLedgerInTx(
+    manager: EntityManager,
+    input: {
+      amount: number;
+      dedup_key: string;
+      related_user_id: string;
+      comment: string | null;
+      created_by: string | null;
+    },
+  ): Promise<FinancialBalanceHistory> {
+    return this.appendFinancialBalanceInTx(manager, {
+      ...input,
+      source_type: FinancialSource_type.SALARY,
+      expense_category: ExpenseCategory.SALARY,
+    });
   }
 
   async findSalaryByUser(data: FindSalaryByUserDto) {

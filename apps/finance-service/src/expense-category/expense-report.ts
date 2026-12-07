@@ -39,6 +39,9 @@ import {
  *     "Xodimlar oyligi" bilan chiqim ham, operator to'lovi ham juftlik
  *     qoidasi bilan bir marta sanaladi.
  *   • Daftardagi tuzatish (`correction`) xarajat emas.
+ *   • (2026-12-07) «Maosh to'lash»: kassa + daftar (`cashbox-history:<id>`)
+ *     yoki bank (faqat daftar) — bir marta; qaytarilgan to'lov (daftar +)
+ *     maosh jamidan ayriladi; hamkor filial maoshi (daftarsiz) — sanalmaydi.
  */
 export type ExpenseReportTables = {
   ledger: string;
@@ -116,7 +119,9 @@ export function buildExpenseReportSql(
       LEFT JOIN ${categories} oc ON oc."id" = o."expense_category_id"
       WHERE l."is_deleted" = false
         ${dateSql('l."createdAt"')}
-        AND l."amount" < 0
+        -- (2026-12-07) maosh to'lovi qaytarilsa (daftar +) — maosh
+        -- xarajatidan ayriladi.
+        AND (l."amount" < 0 OR l."source_type"::text = '${FinancialSource_type.SALARY}')
         AND l."source_type"::text IN (${SOURCES_SQL})
       UNION ALL
       SELECT
@@ -134,6 +139,10 @@ export function buildExpenseReportSql(
         AND k."operation_type" = 'expense'
         AND k."source_type" IN ('manual_expense', 'bills', 'salary')
         AND b."cashbox_type" IN ('main', 'branch')
+        -- (2026-12-07) Filial kassasidan maosh: o'zimizniki — daftar jufti
+        -- bilan (yuqorida), hamkor filialniki — uning o'z puli, HQ xarajati
+        -- emas.
+        AND NOT (k."source_type" = 'salary' AND b."cashbox_type" = 'branch')
         AND NOT EXISTS (
           SELECT 1 FROM ${ledger} t
           WHERE t."is_deleted" = false

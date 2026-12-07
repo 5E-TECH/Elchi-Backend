@@ -12,6 +12,7 @@ import {
 } from 'class-validator';
 import {
   Commission_type,
+  SalaryPayer,
   Status,
   Where_deliver,
   IsPasswordPolicy,
@@ -65,6 +66,20 @@ export class UpdateUserDto {
   @IsOptional()
   @IsNumber()
   payment_day?: number;
+
+  /** (2026-12-07) Ishga kirgan sana `YYYY-MM-DD` — faqat superadmin o'zgartiradi. */
+  @IsOptional()
+  @IsString()
+  hired_at?: string;
+
+  /** (2026-12-07) Maoshni kim to'laydi; `null` — avtomatik. Faqat superadmin. */
+  @IsOptional()
+  salary_payer?: SalaryPayer | null;
+
+  /** (2026-12-07) Maosh o'zgarishi sababi (tarixga yoziladi). */
+  @IsOptional()
+  @IsString()
+  salary_change_reason?: string;
 
   @IsOptional()
   @IsNumber()

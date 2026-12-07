@@ -6,6 +6,7 @@ import {
   ExpenseProofCondition,
   numericTransformer,
   Roles,
+  SalaryPayer,
   Status,
   Where_deliver,
 } from '@app/common';
@@ -83,6 +84,27 @@ export class User extends BaseEntity {
 
   @Column({ type: 'int', nullable: true })
   payment_day: number;
+
+  /**
+   * Ishga kirgan sana (`YYYY-MM-DD`, migratsiya 279; ega 2026-12-07 —
+   * kalendar bilan tanlanadi). To'lov kuni sukut bo'yicha shundan olinadi,
+   * birinchi oy maoshi ishlagan kunlar ulushi bilan hisoblanadi.
+   */
+  @Column({ type: 'date', nullable: true })
+  hired_at?: string | null;
+
+  /**
+   * Maoshni kim to'laydi (`SalaryPayer`, migratsiya 279). NULL — avtomatik:
+   * hamkor filial xodimi → filial, qolganlar → HQ. Faqat superadmin
+   * o'zgartiradi.
+   */
+  @Column({
+    type: 'enum',
+    enum: SalaryPayer,
+    enumName: 'admins_salary_payer_enum',
+    nullable: true,
+  })
+  salary_payer?: SalaryPayer | null;
 
   @Column({ type: 'bigint', nullable: true })
   region_id?: string | null;

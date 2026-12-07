@@ -240,18 +240,29 @@ describe('RBAC-19: admin o‘z profilini tahrirlaydi', () => {
     );
   });
 
-  it('o‘z-o‘zini tahrirlashda status va maosh baribir o‘zgarmaydi', async () => {
+  it('o‘z-o‘zini tahrirlashda status baribir o‘zgarmaydi (o‘zgarmagan maosh qayta yuborilsa ham)', async () => {
     const h = makeHarness({ rows: [adminRow('10')] });
 
     await h.service.updateUser(
       '10',
-      { status: Status.INACTIVE, salary: 99_999_999 } as never,
+      { status: Status.INACTIVE, salary: 1_000_000 } as never,
       admin10,
     );
 
     expect(h.saves.at(-1)).toEqual(
       expect.objectContaining({ status: Status.ACTIVE, salary: 1_000_000 }),
     );
+  });
+
+  it('2026-12-07: admin o‘z maoshini oshira olmaydi — jimgina emas, 403', async () => {
+    const h = makeHarness({ rows: [adminRow('10')] });
+
+    const err = await rpcErrorOf(
+      h.service.updateUser('10', { salary: 99_999_999 } as never, admin10),
+    );
+
+    expect(err.statusCode).toBe(403);
+    expect(h.saves).toHaveLength(0);
   });
 
   it('admin boshqa adminni hali ham tahrirlay olmaydi (403)', async () => {

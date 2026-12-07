@@ -22,8 +22,6 @@ import { FindHistoryDto } from './dto/history/find-history.dto';
 import { OpenShiftDto } from './dto/shift/open-shift.dto';
 import { CloseShiftDto } from './dto/shift/close-shift.dto';
 import { FindShiftsDto } from './dto/shift/find-shifts.dto';
-import { CreateSalaryDto } from './dto/salary/create-salary.dto';
-import { UpdateSalaryDto } from './dto/salary/update-salary.dto';
 import { FindSalaryByUserDto } from './dto/salary/find-salary-by-user.dto';
 import { RecordFinancialBalanceDto } from './dto/financial/record-financial-balance.dto';
 
@@ -413,20 +411,6 @@ export class FinanceServiceController {
   findAllShifts(@Payload() data: FindShiftsDto, @Ctx() context: RmqContext) {
     return this.executeAndAck(context, () =>
       this.financeService.findAllShifts(data),
-    );
-  }
-
-  @MessagePattern({ cmd: 'finance.salary.create' })
-  createSalary(@Payload() data: CreateSalaryDto, @Ctx() context: RmqContext) {
-    return this.executeAndAck(context, () =>
-      this.financeService.createSalary(data),
-    );
-  }
-
-  @MessagePattern({ cmd: 'finance.salary.update' })
-  updateSalary(@Payload() data: UpdateSalaryDto, @Ctx() context: RmqContext) {
-    return this.executeAndAck(context, () =>
-      this.financeService.updateSalary(data),
     );
   }
 

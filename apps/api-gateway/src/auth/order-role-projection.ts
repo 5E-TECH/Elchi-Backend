@@ -94,6 +94,9 @@ export const COURIER_HIDDEN_MARKET_PROFILE_FIELDS: readonly string[] = [
   'tariff_center',
   'salary',
   'payment_day',
+  // (2026-12-07) maosh shartlari.
+  'salary_payer',
+  'hired_at',
   'compensation_mode',
   'commission_type',
   'commission_value',
@@ -165,6 +168,8 @@ export const LOGIST_HIDDEN_ORDER_FIELDS: readonly string[] = Array.from(
     'snapshot_price',
     'salary',
     'payment_day',
+    'salary_payer',
+    'hired_at',
     'compensation_mode',
     'commission_type',
     'commission_value',

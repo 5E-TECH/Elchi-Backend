@@ -42,6 +42,19 @@ export enum BranchOwnership {
 }
 
 /**
+ * Xodim maoshini KIM to'laydi (ega 2026-12-07). `admins.salary_payer`:
+ *   HQ     → Asosiy kassadan (superadmin / admin to'laydi);
+ *   BRANCH → xodimning filiali kassasidan (shu filial menejeri to'laydi).
+ * NULL — avtomatik: hamkor (PARTNER) filial xodimi → BRANCH, qolganlar → HQ.
+ * Filialsiz yoki HQ filial xodimi — doim HQ. Qoida:
+ * `libs/common/src/finance/salary.ts` (`effectiveSalaryPayer`).
+ */
+export enum SalaryPayer {
+  HQ = 'hq',
+  BRANCH = 'branch',
+}
+
+/**
  * How a courier is compensated per order. Drives courierShare — the amount the
  * courier keeps from the COD they collect (the rest is owed up the chain).
  *   SALARY_ONLY          → keeps nothing per order (courierShare = 0); paid only

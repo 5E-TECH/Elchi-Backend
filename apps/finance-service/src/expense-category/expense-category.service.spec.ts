@@ -296,6 +296,7 @@ describe('Elchi Pochta №1 — ExpenseCategoryService', () => {
         sort_order: 2,
         is_deleted: false,
         is_default: false,
+        ledger_category: null,
         created_by: null,
         updated_by: null,
         created_at: createdAt,
