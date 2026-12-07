@@ -479,11 +479,13 @@ describe('e7KhaeOO — matn → AI preview (mavjud endpoint, operator JWT)', () 
     await send(ctx, ORDER_TEXT);
     await press(ctx, editButtons(ctx)['✏️ Tuzatish']);
     expect([...ctx.aiDrafts.rows.values()][0].status).toBe('preview');
-    // Ikki buyurtma — avval qaysi birini tuzatish so'raladi.
-    // Hammasi 🟢 (bo'shliq yo'q) — usta emas, tanlov (🟢/🟠 belgisi bilan).
+    // 2-buyurtma 🟠 (tuman yo'q) — «🛠» usta darhol uning tumanini so'raydi.
+    expect(Object.keys(editButtons(ctx))).toContain('📋 Boshqa tuzatish');
+    // «📋 Boshqa tuzatish» — avval qaysi buyurtmani tuzatish so'raladi.
+    await press(ctx, editButtons(ctx)['📋 Boshqa tuzatish']);
     expect(Object.keys(editButtons(ctx))).toEqual([
       '1) 🟢 Ali Valiyev',
-      '2) 🟢 Ali Valiyev',
+      '2) 🟠 Ali Valiyev',
       '↩️ Orqaga',
     ]);
     await press(ctx, editButtons(ctx)['↩️ Orqaga']);
