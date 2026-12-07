@@ -5,6 +5,7 @@ import {
   courierCardText,
   formatSum,
   opsForStatus,
+  opsForOrder,
   toCourierOrderView,
 } from './courier-cards';
 import {
@@ -471,4 +472,24 @@ it('callback nomlari 32 belgidan oshmaydi (telegram_bot_actions.action varchar(3
   for (const name of Object.values(COURIER_ACTIONS)) {
     expect(name.length).toBeLessThanOrEqual(32);
   }
+});
+
+describe('opsForOrder — server rollback qarori (ega 2026-12-07)', () => {
+  const view = (status: string, rollback?: unknown) =>
+    toCourierOrderView({ id: '7001', status, total_price: 1, rollback })!;
+
+  it('sold + rollback.allowed=false (market to`langan, kuryerga «Sotilgan») — tugma yo`q', () => {
+    expect(opsForOrder(view('sold', { allowed: false }))).toEqual([]);
+  });
+  it('sold + allowed=true yoki maydon yo`q — avvalgidek rollback', () => {
+    expect(opsForOrder(view('sold', { allowed: true }))).toEqual(['rollback']);
+    expect(opsForOrder(view('sold'))).toEqual(['rollback']);
+    expect(opsForOrder(view('sold', null))).toEqual(['rollback']);
+  });
+  it('waiting — sotish / bekor (rollback qarori ta`sir qilmaydi)', () => {
+    expect(opsForOrder(view('waiting', { allowed: false }))).toEqual([
+      'sell',
+      'cancel',
+    ]);
+  });
 });

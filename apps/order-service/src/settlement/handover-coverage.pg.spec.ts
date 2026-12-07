@@ -129,11 +129,11 @@ describePg('handover coverage ≡ haqiqiy FIFO (pg)', () => {
   const openIds = async (status: SettlementStatus) =>
     new Set(
       (
-        (await db.query(
+        await db.query<Array<{ id: string }>>(
           `SELECT id::text AS id FROM "${schema}".order_settlement
             WHERE status = $1 AND is_deleted = false`,
           [status],
-        )) as Array<{ id: string }>
+        )
       ).map((r) => r.id),
     );
 
@@ -242,7 +242,7 @@ describePg('handover coverage ≡ haqiqiy FIFO (pg)', () => {
           id: String(inserted.id),
           order_id: row.order_id,
           createdAt: inserted.createdAt,
-          leg: branchToHqLeg(row as never),
+          leg: branchToHqLeg(row),
         });
       }
       const carry =

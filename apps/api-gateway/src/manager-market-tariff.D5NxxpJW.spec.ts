@@ -240,7 +240,8 @@ describe('D5NxxpJW — order-gateway: ilgari proyeksiyasiz qaytgan javoblar', ()
         headers: {},
       } as never) as Promise<any>;
     expect((await sell('manager')).data).toEqual({ id: '81', status: 'sold' });
-    expect((await sell('courier')).data).toEqual(sold.data);
+    // Ega 2026-12-07: kuryerga ham market to'lovi summalari yo'q.
+    expect((await sell('courier')).data).toEqual({ id: '81', status: 'sold' });
   });
 
   it('⭐ GET /orders/:id/settlement — marketga tegadigan summa faqat superadmin/admin', async () => {

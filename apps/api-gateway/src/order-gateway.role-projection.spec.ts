@@ -154,10 +154,16 @@ function expectCourierView(row: Record<string, any>) {
     courier_share: 15000,
     sale_collectible_amount: 100000,
     paid_online_amount: 0,
-    // Frontend detali hozircha barcha rolga ko'rsatadi — saqlanadi.
-    to_be_paid: 80000,
-    paid_amount: 0,
   });
+  // Ega 2026-12-07: market to'lovi kuryerning ishi emas — summalar yo'q.
+  for (const key of [
+    'to_be_paid',
+    'paid_amount',
+    'sale_market_paid_amount',
+    'sale_market_paid_max',
+  ]) {
+    expect(row).not.toHaveProperty(key);
+  }
   expect(row.market).toMatchObject({
     name: 'TEST E2E Market',
     expense_proof_conditions: ['sell_extra_cost'],
@@ -416,7 +422,8 @@ describe('kH2zZsz3 — GET /orders/:id rol proyeksiyasi', () => {
     await expect(
       controller.findById('25', user('1', ['superadmin'])),
       // D1–D4: `rollback` (bu mock'da eligibility javobi yo'q — null).
-    ).resolves.toEqual({ ...row, rollback: null });
+      // Ega 2026-12-07: `handover` (bu mock'da javob yo'q — null).
+    ).resolves.toEqual({ ...row, rollback: null, handover: null });
   });
 
   it("⭐ D5NxxpJW: menejer (o'z filiali) — market tarifisiz", async () => {

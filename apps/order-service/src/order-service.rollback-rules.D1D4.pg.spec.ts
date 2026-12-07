@@ -946,7 +946,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
         (
           (await handover.statusForOrders({
             order_ids: ids,
-            requester: actor as never,
+            requester: actor,
           })) as Row
         ).data as Row
       ).items as Row[];
