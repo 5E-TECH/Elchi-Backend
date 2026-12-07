@@ -522,3 +522,50 @@ describe('executeExternalRequest — hamkor xato javobi', () => {
     );
   });
 });
+
+/**
+ * «ALLAQACHON SHU HOLATDA» (2026-12-07, prod Lidershop). Birinchi
+ * «Kutilmoqda» (1) ga Lidershop `success:false` qaytaradi, chunki buyurtma
+ * unda allaqachon «Yetkazilmoqda». Bu rad emas — 4 urinishli xato bo'lmasin.
+ */
+describe('«allaqachon shu holatda» javobi', () => {
+  const ALREADY = {
+    data: {
+      raw: {
+        msg: 'Buyurtma holati allaqachon "Yetkazilmoqda" holatida',
+        status: 400,
+        success: false,
+      },
+    },
+  };
+
+  it('⭐ «Kutilmoqda» — yetkazilgan hisoblanadi', async () => {
+    const { svc } = makeService({ slug: 'lidershop', name: 'Lidershop' });
+    svc.executeExternalRequest.mockResolvedValue(ALREADY);
+
+    const row = await svc.processQueueItem(
+      queueRow({ action: 'waiting', new_status: 'waiting' }),
+    );
+
+    expect(row.status).toBe('completed');
+    expect(row.last_error).toBeNull();
+  });
+
+  it('yakuniy statusda «allaqachon» — ziddiyat, yashirilmaydi', async () => {
+    const { svc } = makeService({ slug: 'lidershop', name: 'Lidershop' });
+    svc.executeExternalRequest.mockResolvedValue({
+      data: {
+        raw: {
+          msg: 'Buyurtma allaqachon bekor qilingan',
+          status: 400,
+          success: false,
+        },
+      },
+    });
+
+    const row = await svc.processQueueItem(queueRow());
+
+    expect(row.status).not.toBe('completed');
+    expect(row.last_error).toContain('allaqachon bekor');
+  });
+});

@@ -32380,6 +32380,11 @@
             "example": true,
             "description": "HYBRID filial menejerining SOTISH/BEKOR qila olishini boshqaradi (#4). Faqat admin/superadmin o‘zgartira oladi; default false."
           },
+          "bot_cashier_enabled": {
+            "type": "boolean",
+            "example": true,
+            "description": "Telegram botdagi AI kassir yordamchisi (botga xarajat/to'lov yozish yoki chek rasmi → AI → tasdiq → kassa). Faqat SUPERADMIN o'zgartiradi (boshqasi — 403) va faqat admin/superadmin xodimga (boshqa rol — 400); default false."
+          },
           "default_tariff": {
             "type": "string",
             "example": "center",
@@ -40428,9 +40433,10 @@
               "waiting",
               "sold",
               "canceled",
-              "rollback"
+              "rollback",
+              "returned_to_market"
             ],
-            "description": "Sukut: waiting («Kutilmoqda»)"
+            "description": "Sukut: waiting («Kutilmoqda»). `returned_to_market` — «Marketga topshirildi» (sayt xaritasidagi qiymat)"
           }
         },
         "required": [

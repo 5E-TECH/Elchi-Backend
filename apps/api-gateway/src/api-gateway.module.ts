@@ -17,6 +17,7 @@ import { PasswordChangeGuard } from './auth/password-change.guard';
 import { SessionRevocationService } from './auth/session-revocation.service';
 import { TelegramTokenStateService } from './auth/telegram-token-state.service';
 import { TelegramScanScopeGuard } from './auth/telegram-scan-scope.guard';
+import { BotCashierGuard } from './auth/bot-cashier.guard';
 import { LogistRegionScopeService } from './auth/logist-scope';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
@@ -315,6 +316,9 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     // (BOT-2 #2b) `scope: 'tg_scan'` (Telegram Mini App) tokeni — faqat skan
     // oqimi. JwtAuthGuard'dan KEYIN.
     { provide: APP_GUARD, useClass: TelegramScanScopeGuard },
+    // (Bot kassir yordamchisi) Telegram tokeni bilan kassa pul endpointlari —
+    // faqat superadmin yoqqan admin (`bot_cashier` claim). JwtAuthGuard'dan KEYIN.
+    { provide: APP_GUARD, useClass: BotCashierGuard },
   ],
 })
 export class ApiGatewayModule {}

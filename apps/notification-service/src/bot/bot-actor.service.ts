@@ -22,6 +22,11 @@ export interface BotActor {
   status: string;
   market_id: string | null;
   region_id: string | null;
+  /**
+   * Bot kassir yordamchisi — identity faqat yoqilgan admin/superadmin uchun
+   * `true` beradi (eski identity / test — maydon yo'q = o'chiq).
+   */
+  bot_cashier_enabled?: boolean;
 }
 
 /**
