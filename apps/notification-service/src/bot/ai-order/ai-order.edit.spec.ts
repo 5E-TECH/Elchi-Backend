@@ -245,21 +245,34 @@ describe('bot — tumanni tanlash', () => {
       '❌ Bekor',
     ]);
     await press(ctx, buttons(ctx)['📍 Tumanni tanlash']);
-    expect(lastShown(ctx)).toContain('AI taklif qilgan tumanlar');
+    // Beepost kabi: AI nomzodlari ⭐ bilan tepada, ostida viloyatning hamma
+    // tumanlari (AI adashsa ham bitta bosish).
+    expect(lastShown(ctx)).toContain(
+      '⭐ — AI taklifi, pastda — Test viloyat tumanlari:',
+    );
     const picker = buttons(ctx);
     expect(Object.keys(picker)).toEqual([
-      'Birinchi tuman',
-      'Ikkinchi tuman',
+      '⭐ Birinchi tuman',
+      '⭐ Ikkinchi tuman',
+      'Test tuman',
+      'Uchinchi tuman',
+      '🗺 Boshqa viloyat',
       '↩️ Orqaga',
     ]);
     const row = [...ctx.actions.rows.values()].find(
-      (r) => `a:${r.action_id}` === picker['Ikkinchi tuman'],
+      (r) => `a:${r.action_id}` === picker['⭐ Ikkinchi tuman'],
     )!;
     expect(row.payload).toEqual(
       expect.objectContaining({ o: 0, s: 'c', k: 1 }),
     );
+    const regional = [...ctx.actions.rows.values()].find(
+      (r) => `a:${r.action_id}` === picker['Uchinchi tuman'],
+    )!;
+    expect(regional.payload).toEqual(
+      expect.objectContaining({ o: 0, s: 'r', did: '13' }),
+    );
 
-    await press(ctx, picker['Ikkinchi tuman']);
+    await press(ctx, picker['⭐ Ikkinchi tuman']);
     expect(draftOrder(ctx)).toEqual(
       expect.objectContaining({
         district_id: '22',
@@ -291,6 +304,7 @@ describe('bot — tumanni tanlash', () => {
     expect(Object.keys(buttons(ctx))).toEqual([
       '• Test tuman',
       'Uchinchi tuman',
+      '🗺 Boshqa viloyat',
       '↩️ Orqaga',
     ]);
     await press(ctx, buttons(ctx)['Uchinchi tuman']);

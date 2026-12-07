@@ -78,8 +78,6 @@ export const AI_EDIT_ERRORS: Record<AiEditField, string> = {
     "💰 Narxni tushunmadim — so'mda yozing (masalan: 150 000, 150 ming, 1,5 mln).",
 };
 
-export const AI_EDIT_NO_DISTRICT_TEXT =
-  '📍 Viloyat aniqlanmadi — tuman nomini yozib yuboring (masalan: Chilonzor) yoki avval viloyatni tanlang.';
 export const AI_DISTRICT_LOAD_FAILED_TEXT =
   '❌ Tumanlar ro‘yxatini olib bo‘lmadi — birozdan so‘ng qayta urinib ko‘ring.';
 
@@ -395,10 +393,6 @@ export function needsDistrict(order: AiPreviewOrder): boolean {
   );
 }
 
-/** Botda tuman tanlab bo'ladimi (nomzod yoki viloyat bor). */
-export const canPickDistrict = (order: AiPreviewOrder): boolean =>
-  districtCandidates(order).length > 0 || Boolean(districtId(order.region_id));
-
 /**
  * Tuman tanlandi: `district_id` + ko'rsatish nomlari; birinchi tahrirda
  * AI taklifi `ai_district_id` ga saqlanadi (ack qoidasi uchun).
@@ -568,24 +562,29 @@ export function fixPromptText(head: string, field: AiEditField): string {
   return `${head}\n\n${escapeTelegramHtml(AI_EDIT_PROMPTS[field])}`;
 }
 
-/** Tuman tanlash oynasining matni (HTML). */
+/**
+ * Tuman tanlash oynasining matni (HTML): ⭐ — AI nomzodlari, ostida
+ * viloyatning hamma tumanlari.
+ */
 export function districtPickerText(
   order: AiPreviewOrder,
-  source: AiDistrictSource,
+  shown: { candidates: boolean; regional: boolean },
 ): string {
   const current = clip(order.district_name, 60);
+  const region = escapeTelegramHtml(clip(order.region_name, 60) || 'Viloyat');
   // Ro'yxat chegarasidan (40) ortiq tumanlar — jim kesilmaydi.
-  const hidden =
-    source === 'r'
-      ? Math.trunc(Number(order.district_options_total) || 0) -
-        storedDistrictOptions(order).length
-      : 0;
+  const hidden = shown.regional
+    ? Math.trunc(Number(order.district_options_total) || 0) -
+      storedDistrictOptions(order).length
+    : 0;
   return [
     `📍 <b>${order.index + 1}-buyurtma</b> — tumanni tanlang.`,
     current ? `Hozir: ${escapeTelegramHtml(current)}` : 'Hozir: —',
-    source === 'c'
-      ? 'AI taklif qilgan tumanlar:'
-      : `${escapeTelegramHtml(clip(order.region_name, 60) || 'Viloyat')} tumanlari:`,
+    shown.candidates && shown.regional
+      ? `⭐ — AI taklifi, pastda — ${region} tumanlari:`
+      : shown.candidates
+        ? '⭐ AI taklif qilgan tumanlar:'
+        : `${region} tumanlari:`,
     ...(hidden > 0
       ? [`… yana ${hidden} ta — ro‘yxatda bo‘lmasa nomini yozing.`]
       : []),

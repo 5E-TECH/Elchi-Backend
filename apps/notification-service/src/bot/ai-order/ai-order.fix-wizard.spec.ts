@@ -343,13 +343,15 @@ describe('bot — «🛠» tuzatish ustasi', () => {
     expect(lastShown(ctx)).toContain('Yetishmayapti: tuman, narx');
     expect(lastShown(ctx)).toContain('tumanni tanlang');
     expect(Object.keys(buttons(ctx))).toEqual([
-      'Birinchi tuman',
-      'Ikkinchi tuman',
+      '⭐ Birinchi tuman',
+      '⭐ Ikkinchi tuman',
+      'Tuman 3-1',
+      'Tuman 3-2',
       '🗺 Boshqa viloyat',
       '📋 Boshqa tuzatish',
       '↩️ Orqaga',
     ]);
-    await press(ctx, 'Ikkinchi tuman');
+    await press(ctx, '⭐ Ikkinchi tuman');
 
     expect(lastShown(ctx)).toContain('Yetishmayapti: narx');
     await send(ctx, '150 ming');

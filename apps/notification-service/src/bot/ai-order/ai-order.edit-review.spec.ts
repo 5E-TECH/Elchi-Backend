@@ -109,6 +109,16 @@ function setup(
         };
       } else if (path.startsWith('/district?')) {
         reply = options.district?.() ?? districts(2);
+      } else if (path === '/region') {
+        reply = {
+          status: 200,
+          body: {
+            data: [
+              { id: '3', name: 'Test viloyat' },
+              { id: '5', name: 'Boshqa viloyat' },
+            ],
+          },
+        };
       }
       return reply instanceof Error
         ? Promise.reject(reply)
@@ -299,11 +309,14 @@ describe('S6/S7 — tumanlar ro‘yxati', () => {
       await press(ctx, buttons(ctx)['📍 Tumanni tanlash']);
       expect(lastShown(ctx)).toBe(AI_DISTRICT_LOAD_FAILED_TEXT);
       expect(orders(ctx)[0].district_options).toBeUndefined();
-      expect(Object.keys(buttons(ctx))).toEqual(['↩️ Orqaga']);
+      expect(Object.keys(buttons(ctx))).toEqual([
+        '🗺 Boshqa viloyat',
+        '↩️ Orqaga',
+      ]);
     },
   );
 
-  it('S7: viloyat va nomzod yo‘q — kartada ham, menyuda ham 📍 yo‘q', async () => {
+  it('S7: viloyat va nomzod yo‘q — kartadagi 📍 darhol viloyat tugmalarini ochadi (Beepost kabi), viloyatdan keyin tumanlar', async () => {
     const { ctx } = setup([
       preview({
         ready: false,
@@ -315,9 +328,74 @@ describe('S6/S7 — tumanlar ro‘yxati', () => {
       }),
     ]);
     await send(ctx, ORDER_TEXT);
-    expect(Object.keys(buttons(ctx))).toEqual(['✏️ Tuzatish', '❌ Bekor']);
-    await press(ctx, buttons(ctx)['✏️ Tuzatish']);
-    expect(Object.keys(buttons(ctx))).not.toContain('📍 Tuman');
+    expect(Object.keys(buttons(ctx))).toEqual([
+      '📍 Tumanni tanlash',
+      '✏️ Tuzatish',
+      '❌ Bekor',
+    ]);
+    await press(ctx, buttons(ctx)['📍 Tumanni tanlash']);
+    expect(lastShown(ctx)).toContain('viloyatni tanlang');
+    expect(Object.keys(buttons(ctx))).toEqual([
+      'Boshqa viloyat',
+      'Test viloyat',
+      '↩️ Orqaga',
+    ]);
+    await press(ctx, buttons(ctx)['Test viloyat']);
+    expect(orders(ctx)[0].region_id).toBe('3');
+    expect(Object.keys(buttons(ctx))).toEqual([
+      'Tuman 01',
+      'Tuman 02',
+      '🗺 Boshqa viloyat',
+      '↩️ Orqaga',
+    ]);
+    await press(ctx, buttons(ctx)['Tuman 02']);
+    expect(orders(ctx)[0]).toEqual(
+      expect.objectContaining({ region_id: '3', district_id: '101' }),
+    );
+    expect(orders(ctx)[0].issues).toEqual([]);
+  });
+
+  it('S7: viloyat noma’lum, AI nomzodlari bor — ⭐ nomzodlar viloyati bilan, «🗺 Boshqa viloyat» oddiy rejimda ham', async () => {
+    const { ctx, calls } = setup([
+      preview({
+        ready: false,
+        issues: ['region_missing', 'district_missing'],
+        region_id: null,
+        region_name: null,
+        district_id: null,
+        district_name: null,
+        district_candidates: [
+          {
+            id: '21',
+            label: 'Test viloyat, Yangiobod',
+            region_name: 'Test viloyat',
+          },
+          {
+            id: '51',
+            label: 'Boshqa viloyat, Yangiobod',
+            region_name: 'Boshqa viloyat',
+          },
+        ],
+      }),
+    ]);
+    await send(ctx, ORDER_TEXT);
+    await press(ctx, buttons(ctx)['📍 Tumanni tanlash']);
+    // Viloyat noma'lum — tumanlar ro'yxati so'ralmaydi.
+    expect(calls.some((c) => c.path.startsWith('/district'))).toBe(false);
+    expect(lastShown(ctx)).toContain('⭐ AI taklif qilgan tumanlar:');
+    expect(Object.keys(buttons(ctx))).toEqual([
+      '⭐ Yangiobod (Test viloyat)',
+      '⭐ Yangiobod (Boshqa viloyat)',
+      '🗺 Boshqa viloyat',
+      '↩️ Orqaga',
+    ]);
+    await press(ctx, buttons(ctx)['⭐ Yangiobod (Boshqa viloyat)']);
+    expect(orders(ctx)[0]).toEqual(
+      expect.objectContaining({
+        district_id: '51',
+        region_name: 'Boshqa viloyat',
+      }),
+    );
   });
 
   it('S7: ikki buyurtma — 2-buyurtmaning (o=1) ismi va tumani tuzatiladi, 1-si tegilmaydi', async () => {
