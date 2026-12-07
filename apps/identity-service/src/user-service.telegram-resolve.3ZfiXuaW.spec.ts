@@ -46,6 +46,7 @@ describe('identity — identity.telegram.resolve (bot aktori)', () => {
       status: Status.ACTIVE,
       market_id: null,
       region_id: '3',
+      bot_cashier_enabled: false,
     });
   });
 

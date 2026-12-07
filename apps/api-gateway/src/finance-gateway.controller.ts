@@ -44,6 +44,7 @@ import {
 import type { Response } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
+import { BotCashierWhenTelegram } from './auth/bot-cashier.guard';
 import { Roles } from './auth/roles.decorator';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { Public } from './auth/public.decorator';
@@ -2369,6 +2370,8 @@ export class FinanceGatewayController {
   // best-effort fire-and-forget that silently lost it on any failure.
 
   @Post('cashbox/payment/courier')
+  // Bot kassir yordamchisi: Telegram tokeni — faqat `bot_cashier` claim bilan.
+  @BotCashierWhenTelegram()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN, RoleEnum.MANAGER)
   @ApiBearerAuth()
@@ -2535,6 +2538,8 @@ export class FinanceGatewayController {
   }
 
   @Post('cashbox/payment/market')
+  // Bot kassir yordamchisi: Telegram tokeni — faqat `bot_cashier` claim bilan.
+  @BotCashierWhenTelegram()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN, RoleEnum.MANAGER)
   @ApiBearerAuth()
@@ -2874,6 +2879,8 @@ export class FinanceGatewayController {
   }
 
   @Post('cashbox/payment/branch-to-main')
+  // Bot kassir yordamchisi: Telegram tokeni — faqat `bot_cashier` claim bilan.
+  @BotCashierWhenTelegram()
   @UseGuards(JwtAuthGuard, RolesGuard)
   // IjqTYQks — ega qarori #7 (2026-10-25 da qayta tasdiqlandi): menejer filial pulini HQ'ga O'TKAZMAYDI, HQ
   // (superadmin/admin) uni «Pul qabul qilish» orqali o'zi oladi. Ilgari MANAGER ham ro'yxatda edi va qaror faqat
@@ -3629,6 +3636,8 @@ export class FinanceGatewayController {
   }
 
   @Patch('cashbox/spend')
+  // Bot kassir yordamchisi: Telegram tokeni — faqat `bot_cashier` claim bilan.
+  @BotCashierWhenTelegram()
   @UseGuards(JwtAuthGuard, RolesGuard)
   // 63HO6cBU (P0, PR-B) — filialda «Kassadan xarajat» / «Kassani to'ldirish»
   // yo'q: menejer — 403 (RolesGuard). Faqat HQ asosiy kassasi.
@@ -5346,6 +5355,8 @@ export class FinanceGatewayController {
   }
 
   @Post('receipts')
+  // Bot kassir yordamchisi: Telegram tokeni — faqat `bot_cashier` claim bilan.
+  @BotCashierWhenTelegram()
   @UseGuards(JwtAuthGuard, RolesGuard)
   // 63HO6cBU (PR-B) — menejerda qo'lda chiqim yo'q → `manual_expense` cheki
   // ham yo'q (403).
@@ -6224,6 +6235,8 @@ export class FinanceGatewayController {
   }
 
   @Post('cashbox/cards/transfer')
+  // Bot kassir yordamchisi: Telegram tokeni — faqat `bot_cashier` claim bilan.
+  @BotCashierWhenTelegram()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiBearerAuth()
@@ -6251,6 +6264,8 @@ export class FinanceGatewayController {
   }
 
   @Post('cashbox/cards/convert')
+  // Bot kassir yordamchisi: Telegram tokeni — faqat `bot_cashier` claim bilan.
+  @BotCashierWhenTelegram()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiBearerAuth()

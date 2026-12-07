@@ -88,6 +88,11 @@ export class UpdateUserDto {
   @IsBoolean()
   can_sell_cancel?: boolean;
 
+  /** Bot kassir yordamchisi — faqat SUPERADMIN, faqat admin/superadmin xodimga. */
+  @IsOptional()
+  @IsBoolean()
+  bot_cashier_enabled?: boolean;
+
   @IsOptional()
   @IsEnum(Where_deliver)
   default_tariff?: Where_deliver;
