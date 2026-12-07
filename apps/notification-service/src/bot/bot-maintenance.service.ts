@@ -11,6 +11,8 @@ export interface BotPruneResult {
   dispatchKeys: number;
   /** (e7KhaeOO) muddati o'tgan AI qoralamalari — mijoz PII si o'chadi. */
   aiDrafts: number;
+  /** Bot kassir qoralamalari (24 soat) — chek ma'lumoti va izohlar o'chadi. */
+  cashierDrafts: number;
   /** (BOT-2 #4) 30 kundan eski bog'lash kodlari. */
   linkTokens: number;
   /** (BOT-3 #4) Yetim karta band qilishlari (yuborilmagan, outbox'da navbati yo'q). */
@@ -35,6 +37,7 @@ const rowCount = (result: unknown): number => {
  *  - `telegram_link_tokens`: 30 kundan eski bog'lash kodlari (BOT-2);
  *  - `notification_dispatch_keys`: 7 kundan eski dispatch dedup kalitlari;
  *  - `telegram_ai_drafts`: `expires_at` (24 soat) o'tgan qoralamalar (PII);
+ *  - `telegram_cashier_drafts`: `expires_at` (24 soat) o'tgan kassir qoralamalari;
  *  - `telegram_order_cards`: 1 soatdan eski `message_id` NULL band qilishlar,
  *    outbox'da navbati yo'q (jarayon claim va yuborish orasida o'lgan).
  * DELETE idempotent — ko'p replikada ham xavfsiz.
@@ -54,6 +57,7 @@ export class BotMaintenanceService {
       outbox: 0,
       dispatchKeys: 0,
       aiDrafts: 0,
+      cashierDrafts: 0,
       linkTokens: 0,
       cardClaims: 0,
     };
@@ -93,6 +97,11 @@ export class BotMaintenanceService {
           WHERE "expires_at" < now()`,
       ],
       [
+        'cashierDrafts',
+        `DELETE FROM "notification_schema"."telegram_cashier_drafts"
+          WHERE "expires_at" < now()`,
+      ],
+      [
         'linkTokens',
         `DELETE FROM "notification_schema"."telegram_link_tokens"
           WHERE "created_at" < now() - interval '30 days'`,
@@ -120,7 +129,7 @@ export class BotMaintenanceService {
     }
     if (Object.values(result).some((count) => count > 0)) {
       this.logger.log(
-        `telegram bot prune: sessiya ${result.sessions}, tugma ${result.actions}, limit ${result.rateLimits}, outbox ${result.outbox}, dedup ${result.dispatchKeys}, ai-draft ${result.aiDrafts}, ulash kodi ${result.linkTokens}, yetim karta ${result.cardClaims}`,
+        `telegram bot prune: sessiya ${result.sessions}, tugma ${result.actions}, limit ${result.rateLimits}, outbox ${result.outbox}, dedup ${result.dispatchKeys}, ai-draft ${result.aiDrafts}, kassir ${result.cashierDrafts}, ulash kodi ${result.linkTokens}, yetim karta ${result.cardClaims}`,
       );
     }
     return result;

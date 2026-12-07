@@ -72,6 +72,37 @@ function parseCursorTs(value: unknown): string | null {
 
 /** `activity_logs.trace_id` — VARCHAR(64). */
 const TRACE_ID_MAX = 64;
+
+/** `order_ids` / `customer_ids` filtri: bitta so'rovda eng ko'pi. */
+export const ACTIVITY_RELATED_IDS_MAX = 500;
+
+/**
+ * Kassa `source_id` si buyurtma id'si bo'lgan manbalar (`Source_type`):
+ * sotuv, bekor, qo'shimcha xarajat, qaytarish (rollback — `correction`).
+ */
+const ORDER_LINKED_CASHBOX_SOURCES = [
+  'sell',
+  'cancel',
+  'extra_cost',
+  'correction',
+];
+
+/**
+ * `order_ids` / `customer_ids` — `undefined` (filtr yo'q) yoki faqat sof
+ * raqamli id'lar (SQL'ga boshqa narsa tushmaydi), takrorsiz, chegaralangan.
+ * Massiv berilib hammasi yaroqsiz bo'lsa — `[]` (hech narsa topilmaydi).
+ */
+function sanitizeRelatedIds(value: unknown): string[] | null {
+  if (value === undefined || value === null) return null;
+  const list = Array.isArray(value) ? value : [value];
+  const ids = new Set<string>();
+  for (const v of list) {
+    const s = String(v ?? '').trim();
+    if (/^\d{1,19}$/.test(s)) ids.add(s);
+    if (ids.size >= ACTIVITY_RELATED_IDS_MAX) break;
+  }
+  return [...ids];
+}
 /** Tavsif — qisqa gap; himoya chegarasi (ustun `text`). */
 export const ACTIVITY_DESCRIPTION_MAX = 500;
 
@@ -380,6 +411,34 @@ export class ActivityLogService {
         '(a.entity_type ILIKE :s OR a.entity_id ILIKE :s OR a.action ILIKE :s OR a.user_name ILIKE :s OR a.description ILIKE :s)',
         { s: term },
       );
+    }
+    const relOrderIds = sanitizeRelatedIds(q.order_ids);
+    const relCustomerIds = sanitizeRelatedIds(q.customer_ids);
+    if (relOrderIds !== null || relCustomerIds !== null) {
+      const ors: string[] = [];
+      const params: Record<string, unknown> = {};
+      if (relOrderIds?.length) {
+        params.relOids = relOrderIds;
+        params.relSrcTypes = ORDER_LINKED_CASHBOX_SOURCES;
+        ors.push(
+          "(a.entity_type = 'Order' AND a.entity_id IN (:...relOids))",
+          "(a.metadata->>'order_id') IN (:...relOids)",
+          // Kassa oyog'i: `source_id` = buyurtma id'si faqat sotuv/bekor/
+          // qo'shimcha xarajat/qaytarish qatorlarida. Eski qatorlarda
+          // `source_type` yozilmagan — ular ham olinadi.
+          "(a.entity_type = 'Cashbox' AND a.action = 'finance.balance_update' AND (a.metadata->>'source_id') IN (:...relOids) AND COALESCE(a.metadata->>'source_type', '') IN ('', :...relSrcTypes))",
+          // Pochta/partiya/market qatorlari: `metadata.order_ids` massivi
+          // (raqam yoki satr bo'lishi mumkin — `_text` ikkalasini satrga keltiradi).
+          "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(a.metadata->'order_ids') = 'array' THEN a.metadata->'order_ids' ELSE '[]'::jsonb END) AS rel_oid(v) WHERE rel_oid.v IN (:...relOids))",
+        );
+      }
+      if (relCustomerIds?.length) {
+        params.relCids = relCustomerIds;
+        ors.push("(a.entity_type = 'User' AND a.entity_id IN (:...relCids))");
+      }
+      // Bog'liq id so'ralgan, lekin bo'sh — hech narsa mos kelmaydi (butun
+      // jurnal chiqib ketmasin).
+      qb.andWhere(ors.length ? `(${ors.join(' OR ')})` : '1 = 0', params);
     }
     return qb;
   }

@@ -725,13 +725,19 @@ export class ApiGatewayController {
     const {
       share_percent: sharePercent,
       profit_basis: profitBasis,
+      monthly_amount: monthlyAmount,
+      monthly_percent: monthlyPercent,
       share_started_at: shareStartedAt,
+      share_ends_at: shareEndsAt,
       ...loginDto
     } = dto;
     const shareFields = {
       share_percent: sharePercent,
       profit_basis: profitBasis,
+      monthly_amount: monthlyAmount,
+      monthly_percent: monthlyPercent,
       share_started_at: shareStartedAt,
+      share_ends_at: shareEndsAt,
     };
     await attach({
       phone_number: dto.phone_number,

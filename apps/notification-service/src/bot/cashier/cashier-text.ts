@@ -1,0 +1,889 @@
+import {
+  escapeTelegramHtml,
+  type AiCashIntentReceipt,
+  type CashIntentCardRef,
+  type CashIntentCategoryRef,
+  type CashIntentConvertDirection,
+  type CashIntentMethod,
+  type CashIntentOperation,
+} from '@app/common';
+
+/**
+ * Bot kassir yordamchisi (ega 2026-12-07) — sof funksiyalar: qoralama
+ * ko'rinishi, yetishmayotgan maydonlar, summa o'qish, endpoint so'rovi va
+ * shubhali holat sabablari. Pul yozuvi faqat MAVJUD endpointlar orqali.
+ */
+
+const esc = escapeTelegramHtml;
+
+export type CashierOperation = CashIntentOperation;
+export type CashierMethod = CashIntentMethod;
+export type CashierCounterpartyType = 'market' | 'courier' | 'branch';
+
+export interface CashierRef {
+  id: string;
+  title: string;
+  balance?: number | null;
+}
+
+export interface CashierCandidate {
+  type: CashierCounterpartyType;
+  id: string;
+  name: string;
+  balance: number | null;
+}
+
+export interface CashierChecks {
+  duplicate_photo: boolean;
+  duplicate_reference: boolean;
+  similar_recent: Array<{
+    kind: string;
+    id: string;
+    amount: number;
+    created_at: string;
+    comment: string | null;
+  }>;
+  amount_mismatch: boolean;
+  receipt_card_match: { side: string; card_id: string } | null;
+  card_mismatch: boolean;
+}
+
+export interface CashierReceiptSettings {
+  manual_expense?: { photo_required?: boolean };
+  hq_transfer?: { photo_required?: boolean };
+}
+
+/** `POST /finance/cash-assistant/parse` javobining saqlanadigan qismi. */
+export interface CashierParse {
+  ai_error: string | null;
+  receipt: AiCashIntentReceipt | null;
+  checks: CashierChecks | null;
+  candidates: CashierCandidate[];
+  /** «Marketga o'tkazma» da pul tushgan market qidiruvi natijasi. */
+  market_candidates?: CashierCandidate[];
+  categories: CashIntentCategoryRef[];
+  cards: CashIntentCardRef[];
+  receipt_settings: CashierReceiptSettings | null;
+  photo_sha256: string | null;
+  confidence: number | null;
+}
+
+/** Tahrirlanadigan joriy qiymatlar (tasdiqda shu yuboriladi). */
+export interface CashierProposal {
+  operation: CashierOperation;
+  /** Admin MATNIDAGI summa (AI o'qigan). */
+  typed_amount: number | null;
+  /** Chekdagi summa. */
+  receipt_amount: number | null;
+  /** Ikkalasi farq qilsa admin tanlovi (ega qarori 4). */
+  amount_choice: 'typed' | 'receipt' | null;
+  /** «✏️ Summa» bilan qo'lda kiritilgan — hammasidan ustun. */
+  manual_amount: number | null;
+  method: CashierMethod | null;
+  convert_direction: CashIntentConvertDirection | null;
+  category_id: string | null;
+  card_id: string | null;
+  from_card_id: string | null;
+  to_card_id: string | null;
+  /** Tanlangan market / kuryer / filial. */
+  counterparty: CashierRef | null;
+  /** AI o'qigan nom (xarajatda — firma, izohga yoziladi). */
+  counterparty_query: string | null;
+  /** «Marketga o'tkazma» da pul tushgan market. */
+  market: CashierRef | null;
+  comment: string | null;
+}
+
+export const OPERATION_LABELS: Record<CashierOperation, string> = {
+  expense: '💸 Xarajat (kassadan chiqim)',
+  market_payment: "🏪 Marketga to'lov",
+  courier_receive: '🛵 Kuryerdan qabul',
+  branch_receive: '🏢 Filialdan qabul',
+  card_transfer: "🔁 Kartadan kartaga o'tkazma",
+  card_convert: '💱 Karta ↔ naqd',
+  unknown: '❔ Aniqlanmadi',
+};
+
+export const METHOD_LABELS: Record<CashierMethod, string> = {
+  cash: '💵 Naqd',
+  card: '💳 Karta',
+  card_to_market: "🏪 Marketga o'tkazma",
+};
+
+export const CONVERT_LABELS: Record<CashIntentConvertDirection, string> = {
+  card_to_cash: '💳→💵 Kartadan naqdga',
+  cash_to_card: '💵→💳 Naqddan kartaga',
+};
+
+export const COUNTERPARTY_TYPE: Partial<
+  Record<CashierOperation, CashierCounterpartyType>
+> = {
+  market_payment: 'market',
+  courier_receive: 'courier',
+  branch_receive: 'branch',
+};
+
+export const COUNTERPARTY_LABELS: Record<CashierCounterpartyType, string> = {
+  market: 'Market',
+  courier: 'Kuryer',
+  branch: 'Filial',
+};
+
+/** Shu summadan katta amal — superadminga xabar (env bilan o'zgaradi). */
+export const BOT_CASHIER_ALERT_AMOUNT_DEFAULT = 10_000_000;
+/** Chek shu kundan eski bo'lsa — shubhali. */
+export const RECEIPT_OLD_DAYS = 3;
+/** Summalar farqi shundan katta bo'lsa — «farq» (gateway bilan bir xil). */
+const AMOUNT_TOLERANCE = 1;
+/** Izohga qo'shiladigan belgi (kassa tarixi va eksportda ko'rinadi). */
+export const BOT_COMMENT_SUFFIX = ' · Telegram bot';
+const COMMENT_MAX = 250;
+
+const isNum = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v);
+
+/** 1500000 → «1 500 000» (kasr bo'lsa — 2 xonagacha). */
+export function formatSum(value: number | null | undefined): string {
+  if (!isNum(value)) return '—';
+  const rounded = Math.round(value * 100) / 100;
+  const [int, frac] = Math.abs(rounded).toFixed(2).split('.');
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return `${rounded < 0 ? '−' : ''}${grouped}${frac === '00' ? '' : `,${frac}`}`;
+}
+
+/**
+ * Admin yozgan summa: «2 mln», «1,5 mln», «500 ming», «500k», «yarim
+ * million», «1 500 000», «1.500.000», «2000000 so'm». Tushunarsiz — null.
+ */
+export function parseUzAmount(raw: string): number | null {
+  const text = String(raw ?? '')
+    .toLowerCase()
+    .replace(/so['ʻ‘’`]?m|сум|sum|uzs/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return null;
+  if (/^(yarim|ярим)\s*(mln|million|миллион|млн)$/u.test(text)) {
+    return 500_000;
+  }
+  const match =
+    /^(\d+(?:[ .,]\d+)*)\s*(mlrd|milliard|миллиард|млрд|mln|million|миллион|млн|m|ming|минг|тыс|k|к)?\.?$/u.exec(
+      text,
+    );
+  if (!match) return null;
+  const unit = match[2] ?? '';
+  let numText = match[1];
+  let value: number;
+  if (unit) {
+    // «1,5 mln» / «1.5 mln» — kasr; «1 500 ming» — guruh.
+    const decimal = /^(\d+)[.,](\d{1,2})$/.exec(numText);
+    value = decimal
+      ? Number(`${decimal[1]}.${decimal[2]}`)
+      : Number(numText.replace(/[ .,]/g, ''));
+    const mult = /^(mlrd|milliard|миллиард|млрд)$/u.test(unit)
+      ? 1e9
+      : /^(mln|million|миллион|млн|m)$/u.test(unit)
+        ? 1e6
+        : 1e3;
+    value *= mult;
+  } else {
+    // Faqat 3 xonali guruhlar ajratgich bilan («1 500 000», «1.500.000»);
+    // «150000,50» — kasr.
+    const cents = /^(.*\d)[.,](\d{1,2})$/.exec(numText);
+    let fraction = 0;
+    if (cents && !/^\d{1,3}([ .,]\d{3})+$/.test(numText)) {
+      numText = cents[1];
+      fraction = Number(`0.${cents[2]}`);
+    }
+    if (!/^\d+$/.test(numText) && !/^\d{1,3}([ .,]\d{3})+$/.test(numText)) {
+      return null;
+    }
+    value = Number(numText.replace(/[ .,]/g, '')) + fraction;
+  }
+  if (!Number.isFinite(value) || value <= 0 || value >= 1e15) return null;
+  return Math.round(value * 100) / 100;
+}
+
+/** Amalda ishlatiladigan summa (qo'lda > tanlov > yozilgan > chekdagi). */
+export function effectiveAmount(p: CashierProposal): number | null {
+  if (isNum(p.manual_amount) && p.manual_amount > 0) return p.manual_amount;
+  if (needsAmountChoice(p)) return null;
+  if (p.amount_choice === 'receipt' && isNum(p.receipt_amount)) {
+    return p.receipt_amount;
+  }
+  if (isNum(p.typed_amount) && p.typed_amount > 0) return p.typed_amount;
+  if (isNum(p.receipt_amount) && p.receipt_amount > 0) return p.receipt_amount;
+  return null;
+}
+
+/** Chekdagi ≠ yozilgan va admin hali tanlamagan (ega qarori 4). */
+export function amountsDiffer(p: CashierProposal): boolean {
+  return (
+    isNum(p.typed_amount) &&
+    isNum(p.receipt_amount) &&
+    Math.abs(p.typed_amount - p.receipt_amount) > AMOUNT_TOLERANCE
+  );
+}
+
+export function needsAmountChoice(p: CashierProposal): boolean {
+  return (
+    amountsDiffer(p) &&
+    !(isNum(p.manual_amount) && p.manual_amount > 0) &&
+    p.amount_choice === null
+  );
+}
+
+/** Amal uchun ruxsat etilgan usullar. */
+export function methodsFor(operation: CashierOperation): CashierMethod[] {
+  switch (operation) {
+    case 'expense':
+    case 'market_payment':
+      return ['cash', 'card'];
+    case 'courier_receive':
+    case 'branch_receive':
+      return ['cash', 'card', 'card_to_market'];
+    default:
+      return [];
+  }
+}
+
+/** Qaysi chek turi biriktiriladi (yo'q — null; API qabul qilmaydi). */
+export function receiptKindFor(
+  p: CashierProposal,
+): 'manual_expense' | 'courier_to_hq' | 'branch_to_hq' | null {
+  if (p.operation === 'expense' && p.method === 'card') return 'manual_expense';
+  const transfer = p.method === 'card' || p.method === 'card_to_market';
+  if (p.operation === 'courier_receive' && transfer) return 'courier_to_hq';
+  if (p.operation === 'branch_receive' && transfer) return 'branch_to_hq';
+  return null;
+}
+
+/** Sozlama bo'yicha chek rasmi majburiymi (rasm yo'q bo'lsa tasdiq yo'q). */
+export function receiptRequired(
+  p: CashierProposal,
+  settings: CashierReceiptSettings | null,
+): boolean {
+  const kind = receiptKindFor(p);
+  if (!kind || !settings) return false;
+  return kind === 'manual_expense'
+    ? settings.manual_expense?.photo_required === true
+    : settings.hq_transfer?.photo_required === true;
+}
+
+export type CashierField =
+  | 'operation'
+  | 'amount'
+  | 'amount_choice'
+  | 'method'
+  | 'category'
+  | 'card'
+  | 'from_card'
+  | 'to_card'
+  | 'convert_direction'
+  | 'counterparty'
+  | 'market'
+  | 'receipt';
+
+export const FIELD_LABELS: Record<CashierField, string> = {
+  operation: 'amal turi',
+  amount: 'summa',
+  amount_choice: 'qaysi summa (chekdagi yoki yozilgan)',
+  method: "to'lov usuli",
+  category: 'xarajat kategoriyasi',
+  card: 'karta',
+  from_card: 'qaysi kartadan',
+  to_card: 'qaysi kartaga',
+  convert_direction: "yo'nalish (kartadan naqdga yoki aksincha)",
+  counterparty: 'kim (market / kuryer / filial)',
+  market: "pul tushgan market («Marketga o'tkazma»)",
+  receipt: "chek rasmi (sozlama bo'yicha majburiy — rasm bilan qayta yuboring)",
+};
+
+/** Tasdiqdan oldin to'ldirilishi shart bo'lgan maydonlar. */
+export function missingFields(
+  p: CashierProposal,
+  ctx: { hasPhoto: boolean; settings: CashierReceiptSettings | null },
+): CashierField[] {
+  const out: CashierField[] = [];
+  if (p.operation === 'unknown') return ['operation'];
+  if (needsAmountChoice(p)) out.push('amount_choice');
+  else if (effectiveAmount(p) === null) out.push('amount');
+  switch (p.operation) {
+    case 'expense':
+      if (!p.category_id) out.push('category');
+      if (!p.method || !methodsFor('expense').includes(p.method)) {
+        out.push('method');
+      }
+      break;
+    case 'market_payment':
+    case 'courier_receive':
+    case 'branch_receive':
+      if (!p.counterparty) out.push('counterparty');
+      if (!p.method || !methodsFor(p.operation).includes(p.method)) {
+        out.push('method');
+      }
+      if (p.method === 'card_to_market' && !p.market) out.push('market');
+      break;
+    case 'card_transfer':
+      if (!p.from_card_id) out.push('from_card');
+      if (!p.to_card_id || p.to_card_id === p.from_card_id) {
+        out.push('to_card');
+      }
+      break;
+    case 'card_convert':
+      if (!p.convert_direction) out.push('convert_direction');
+      if (!p.card_id) out.push('card');
+      break;
+  }
+  if (receiptRequired(p, ctx.settings) && !ctx.hasPhoto) out.push('receipt');
+  return out;
+}
+
+const clip = (value: unknown, max: number): string =>
+  typeof value === 'string'
+    ? value.replace(/\s+/g, ' ').trim().slice(0, max)
+    : '';
+
+/**
+ * Kassa tarixidagi izoh: xarajatda firma nomi ham (kontragent maydoni yo'q —
+ * ega qabul qilgan sukut), oxirida « · Telegram bot».
+ */
+export function buildComment(p: CashierProposal): string {
+  const parts: string[] = [];
+  const firm = clip(p.counterparty_query, 80);
+  const comment = clip(p.comment, 160);
+  if (p.operation === 'expense' && firm) parts.push(firm);
+  if (comment && comment.toLowerCase() !== firm.toLowerCase()) {
+    parts.push(comment);
+  }
+  const base =
+    parts.join(' — ') || OPERATION_LABELS[p.operation].replace(/^\S+\s/, '');
+  return `${base.slice(0, COMMENT_MAX - BOT_COMMENT_SUFFIX.length)}${BOT_COMMENT_SUFFIX}`;
+}
+
+export interface CashierRequest {
+  method: 'POST' | 'PATCH';
+  path: string;
+  body: Record<string, unknown>;
+}
+
+const apiMethod = (m: CashierMethod | null) =>
+  m === 'card' ? 'click' : m === 'card_to_market' ? 'click_to_market' : 'cash';
+
+/** Tasdiq → MAVJUD endpoint so'rovi (yetishmovchilik bo'lsa — null). */
+export function buildOperationRequest(
+  p: CashierProposal,
+  receiptId: string | null,
+): CashierRequest | null {
+  const amount = effectiveAmount(p);
+  if (amount === null) return null;
+  const comment = buildComment(p);
+  const payMethod = apiMethod(p.method);
+  const withCard =
+    payMethod === 'click' && p.card_id ? { card_id: p.card_id } : {};
+  const withReceipt =
+    receiptId && receiptKindFor(p) ? { receipt_id: receiptId } : {};
+  switch (p.operation) {
+    case 'expense':
+      if (!p.category_id) return null;
+      return {
+        method: 'PATCH',
+        path: '/finance/cashbox/spend',
+        body: {
+          amount,
+          type: payMethod,
+          expense_category_id: p.category_id,
+          comment,
+          ...withCard,
+          ...withReceipt,
+        },
+      };
+    case 'market_payment':
+      if (!p.counterparty) return null;
+      return {
+        method: 'POST',
+        path: '/finance/cashbox/payment/market',
+        body: {
+          market_id: p.counterparty.id,
+          amount,
+          payment_method: payMethod,
+          comment,
+          ...withCard,
+        },
+      };
+    case 'courier_receive':
+    case 'branch_receive': {
+      if (!p.counterparty) return null;
+      const toMarket =
+        payMethod === 'click_to_market' && p.market
+          ? { market_id: p.market.id }
+          : {};
+      if (payMethod === 'click_to_market' && !p.market) return null;
+      return p.operation === 'courier_receive'
+        ? {
+            method: 'POST',
+            path: '/finance/cashbox/payment/courier',
+            body: {
+              courier_id: p.counterparty.id,
+              amount,
+              payment_method: payMethod,
+              comment,
+              ...toMarket,
+              ...withCard,
+              ...withReceipt,
+            },
+          }
+        : {
+            method: 'POST',
+            path: '/finance/cashbox/payment/branch-to-main',
+            body: {
+              branch_id: p.counterparty.id,
+              amount,
+              payment_method: payMethod,
+              comment,
+              ...toMarket,
+              ...withCard,
+              ...withReceipt,
+            },
+          };
+    }
+    case 'card_transfer':
+      if (!p.from_card_id || !p.to_card_id) return null;
+      return {
+        method: 'POST',
+        path: '/finance/cashbox/cards/transfer',
+        body: {
+          from_card_id: p.from_card_id,
+          to_card_id: p.to_card_id,
+          amount,
+          comment,
+        },
+      };
+    case 'card_convert':
+      if (!p.card_id || !p.convert_direction) return null;
+      return {
+        method: 'POST',
+        path: '/finance/cashbox/cards/convert',
+        body: {
+          type: p.convert_direction,
+          card_id: p.card_id,
+          amount,
+          comment,
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+/** «06.12.2026 18:40», «2026-12-06», «06/12/26» → Date (UTC sana). */
+export function parseReceiptDate(text: string | null): Date | null {
+  const raw = String(text ?? '');
+  const dmy = /(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/.exec(raw);
+  const ymd = /(\d{4})[./-](\d{1,2})[./-](\d{1,2})/.exec(raw);
+  let y: number;
+  let m: number;
+  let d: number;
+  if (ymd) {
+    [y, m, d] = [Number(ymd[1]), Number(ymd[2]), Number(ymd[3])];
+  } else if (dmy) {
+    [d, m, y] = [Number(dmy[1]), Number(dmy[2]), Number(dmy[3])];
+    if (y < 100) y += 2000;
+  } else {
+    return null;
+  }
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Superadminga xabar sabablari (bo'sh — shubha yo'q; ega qarori 3). */
+export function suspicionReasons(input: {
+  proposal: CashierProposal;
+  parse: CashierParse;
+  amount: number;
+  alertAmount: number;
+  now: Date;
+}): string[] {
+  const { proposal: p, parse } = input;
+  const reasons: string[] = [];
+  if (amountsDiffer(p)) {
+    reasons.push(
+      `chekdagi summa (${formatSum(p.receipt_amount)}) yozilganidan (${formatSum(p.typed_amount)}) farq qildi — ${formatSum(input.amount)} tanlandi`,
+    );
+  }
+  if (parse.checks?.duplicate_photo)
+    reasons.push('chek rasmi avval ishlatilgan');
+  if (parse.checks?.duplicate_reference) {
+    reasons.push('chekdagi tranzaksiya raqami avval ishlatilgan');
+  }
+  if (parse.checks?.card_mismatch) {
+    reasons.push('chekdagi karta HQ kartalariga mos emas');
+  }
+  if (parse.checks?.similar_recent?.length) {
+    reasons.push("so'nggi 24 soatda shunday summali amal bor");
+  }
+  const date = parseReceiptDate(parse.receipt?.date ?? null);
+  if (
+    date &&
+    input.now.getTime() - date.getTime() > (RECEIPT_OLD_DAYS + 1) * 86_400_000
+  ) {
+    reasons.push(`chek sanasi ${RECEIPT_OLD_DAYS} kundan eski`);
+  }
+  if (input.amount >= input.alertAmount) {
+    reasons.push(`katta summa (≥ ${formatSum(input.alertAmount)})`);
+  }
+  return reasons;
+}
+
+const cardTitle = (cards: CashIntentCardRef[], id: string | null) => {
+  if (!id) return null;
+  const card = cards.find((c) => c.id === id);
+  if (!card) return `#${id}`;
+  return `${card.name}${card.last4 ? ` (*${card.last4})` : ''}`;
+};
+
+const categoryTitle = (list: CashIntentCategoryRef[], id: string | null) =>
+  id ? (list.find((c) => c.id === id)?.name ?? `#${id}`) : null;
+
+const timeOf = (iso: string) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  // Toshkent (UTC+5) — kassir ko'radigan vaqt.
+  const t = new Date(d.getTime() + 5 * 3_600_000);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return `${p2(t.getUTCDate())}.${p2(t.getUTCMonth() + 1)} ${p2(t.getUTCHours())}:${p2(t.getUTCMinutes())}`;
+};
+
+/** Ogohlantirishlar (karta ostida; tasdiqni to'smaydi). */
+export function warningLines(
+  p: CashierProposal,
+  parse: CashierParse,
+): string[] {
+  const lines: string[] = [];
+  if (amountsDiffer(p)) {
+    lines.push(
+      `Chekdagi summa (${formatSum(p.receipt_amount)}) yozilganidan (${formatSum(p.typed_amount)}) farq qiladi`,
+    );
+  }
+  if (parse.checks?.duplicate_photo)
+    lines.push('Bu chek rasmi avval ishlatilgan');
+  if (parse.checks?.duplicate_reference) {
+    lines.push('Chekdagi tranzaksiya raqami avval ishlatilgan');
+  }
+  if (parse.checks?.card_mismatch) {
+    lines.push('Chekdagi karta HQ kartalariga mos emas');
+  }
+  for (const row of parse.checks?.similar_recent ?? []) {
+    lines.push(
+      `So'nggi 24 soatda shunday amal bor: ${timeOf(row.created_at)}, ${formatSum(row.amount)}${row.comment ? ` — ${clip(row.comment, 60)}` : ''}`,
+    );
+  }
+  return lines;
+}
+
+/** Qoralama kartasi (HTML). `notice` — tepada (xato / natija). */
+export function renderPreview(input: {
+  proposal: CashierProposal;
+  parse: CashierParse;
+  hasPhoto: boolean;
+  notice?: string | null;
+}): string {
+  const { proposal: p, parse } = input;
+  const lines: string[] = [];
+  // Eslatma oddiy matn (server xabari ham) — HTML kartaga escape qilinadi.
+  if (input.notice) lines.push(esc(input.notice), '');
+  lines.push('🧾 <b>Kassa amali — tekshiring va tasdiqlang</b>', '');
+  lines.push(`Amal: <b>${esc(OPERATION_LABELS[p.operation])}</b>`);
+  const amount = effectiveAmount(p);
+  lines.push(
+    `Summa: <b>${amount === null ? '—' : `${formatSum(amount)} so'm`}</b>`,
+  );
+  if (p.operation === 'card_transfer') {
+    lines.push(
+      `Kartadan: ${esc(cardTitle(parse.cards, p.from_card_id) ?? '—')}`,
+      `Kartaga: ${esc(cardTitle(parse.cards, p.to_card_id) ?? '—')}`,
+    );
+  } else if (p.operation === 'card_convert') {
+    lines.push(
+      `Yo'nalish: ${p.convert_direction ? CONVERT_LABELS[p.convert_direction] : '—'}`,
+      `Karta: ${esc(cardTitle(parse.cards, p.card_id) ?? '—')}`,
+    );
+  } else if (p.operation !== 'unknown') {
+    const method = p.method ? METHOD_LABELS[p.method] : '—';
+    const card =
+      p.method === 'card'
+        ? ` — ${esc(cardTitle(parse.cards, p.card_id) ?? 'Asosiy karta')}`
+        : '';
+    lines.push(`Usul: ${method}${card}`);
+  }
+  if (p.operation === 'expense') {
+    lines.push(
+      `Kategoriya: ${esc(categoryTitle(parse.categories, p.category_id) ?? '—')}`,
+    );
+    if (p.counterparty_query) lines.push(`Kimga: ${esc(p.counterparty_query)}`);
+  }
+  const type = COUNTERPARTY_TYPE[p.operation];
+  if (type) {
+    const who = p.counterparty
+      ? `${esc(p.counterparty.title)}${isNum(p.counterparty.balance) ? ` <i>(kassasi: ${formatSum(p.counterparty.balance)})</i>` : ''}`
+      : p.counterparty_query
+        ? `❓ «${esc(p.counterparty_query)}» — tanlang`
+        : '—';
+    lines.push(`${COUNTERPARTY_LABELS[type]}: ${who}`);
+  }
+  if (p.method === 'card_to_market') {
+    lines.push(`Pul tushgan market: ${p.market ? esc(p.market.title) : '—'}`);
+  }
+  if (p.comment) lines.push(`Izoh: ${esc(clip(p.comment, 160))}`);
+  const r = parse.receipt;
+  if (r) {
+    const bits = [
+      isNum(r.amount)
+        ? `${formatSum(r.amount)} ${esc(r.currency ?? '')}`.trim()
+        : null,
+      r.date ? esc(r.date) : null,
+      r.bank ? esc(r.bank) : null,
+      r.payer_card_last4 ? `to'lovchi *${esc(r.payer_card_last4)}` : null,
+      r.recipient_card_last4 ? `oluvchi *${esc(r.recipient_card_last4)}` : null,
+      r.reference ? `№ ${esc(r.reference)}` : null,
+    ].filter(Boolean);
+    lines.push(`📎 Chek: ${bits.join(' · ') || "o'qilmadi"}`);
+  } else if (input.hasPhoto) {
+    lines.push("📎 Rasm: chek sifatida o'qilmadi");
+  }
+  const warnings = warningLines(p, parse);
+  if (warnings.length) {
+    lines.push('', '⚠️ <b>Diqqat:</b>', ...warnings.map((w) => `• ${esc(w)}`));
+  }
+  const missing = missingFields(p, {
+    hasPhoto: input.hasPhoto,
+    settings: parse.receipt_settings,
+  });
+  if (missing.length) {
+    lines.push(
+      '',
+      `❗ <b>Yetishmaydi:</b> ${missing.map((f) => FIELD_LABELS[f]).join(', ')}`,
+    );
+  } else {
+    lines.push('', "Hammasi to'g'ri bo'lsa — ✅ Tasdiqlash.");
+  }
+  return lines.join('\n');
+}
+
+/** Bajarilgan amal kartasi (tugmasiz). */
+export function renderDone(input: {
+  proposal: CashierProposal;
+  parse: CashierParse;
+  amount: number;
+}): string {
+  const { proposal: p, parse } = input;
+  const lines = [
+    '✅ <b>Kassaga yozildi</b>',
+    '',
+    `Amal: ${esc(OPERATION_LABELS[p.operation])}`,
+    `Summa: <b>${formatSum(input.amount)} so'm</b>`,
+  ];
+  const type = COUNTERPARTY_TYPE[p.operation];
+  if (type && p.counterparty) {
+    lines.push(`${COUNTERPARTY_LABELS[type]}: ${esc(p.counterparty.title)}`);
+  }
+  if (p.operation === 'expense') {
+    lines.push(
+      `Kategoriya: ${esc(categoryTitle(parse.categories, p.category_id) ?? '—')}`,
+    );
+  }
+  lines.push(`Izoh: ${esc(buildComment(p))}`);
+  return lines.join('\n');
+}
+
+/** Gateway javobidan qisqa server matni (xato kartasi uchun). */
+export function serverMessage(body: unknown): string {
+  const message = (body as { message?: unknown } | null)?.message;
+  if (typeof message === 'string') return message.slice(0, 300);
+  if (Array.isArray(message)) {
+    return message
+      .filter((m): m is string => typeof m === 'string')
+      .join('; ')
+      .slice(0, 300);
+  }
+  return '';
+}
+
+const strOf = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim()
+    ? v.trim()
+    : typeof v === 'number' && Number.isFinite(v)
+      ? String(v)
+      : null;
+
+const numOf = (v: unknown): number | null => {
+  const n = typeof v === 'string' ? Number(v) : v;
+  return isNum(n) ? n : null;
+};
+
+const oneOf = <T extends string>(v: unknown, list: readonly T[]): T | null =>
+  typeof v === 'string' && (list as readonly string[]).includes(v)
+    ? (v as T)
+    : null;
+
+const OPERATIONS: readonly CashierOperation[] = [
+  'expense',
+  'market_payment',
+  'courier_receive',
+  'branch_receive',
+  'card_transfer',
+  'card_convert',
+  'unknown',
+];
+const METHODS: readonly CashierMethod[] = ['cash', 'card', 'card_to_market'];
+const DIRECTIONS: readonly CashIntentConvertDirection[] = [
+  'card_to_cash',
+  'cash_to_card',
+];
+const CANDIDATE_TYPES: readonly CashierCounterpartyType[] = [
+  'market',
+  'courier',
+  'branch',
+];
+
+/** Gateway nomzodlari (`{type,id,name,balance}`) — noto'g'risi tashlanadi. */
+export function candidatesOf(value: unknown): CashierCandidate[] {
+  if (!Array.isArray(value)) return [];
+  const out: CashierCandidate[] = [];
+  for (const row of value as Array<Record<string, unknown>>) {
+    const type = oneOf(row?.type, CANDIDATE_TYPES);
+    const id = strOf(row?.id);
+    const name = strOf(row?.name);
+    if (!type || !id || !name) continue;
+    out.push({
+      type,
+      id,
+      name: name.slice(0, 80),
+      balance: numOf(row?.balance),
+    });
+  }
+  return out.slice(0, 5);
+}
+
+/** `POST /finance/cash-assistant/parse` `data` → saqlanadigan tahlil. */
+export function parseFromResponse(data: Record<string, unknown>): CashierParse {
+  const proposal = (data.proposal ?? null) as Record<string, unknown> | null;
+  return {
+    ai_error: strOf(data.ai_error),
+    receipt: (data.receipt ?? null) as AiCashIntentReceipt | null,
+    checks: (data.checks ?? null) as CashierChecks | null,
+    candidates: candidatesOf(data.candidates),
+    categories: Array.isArray(data.categories)
+      ? (data.categories as CashIntentCategoryRef[])
+      : [],
+    cards: Array.isArray(data.cards) ? (data.cards as CashIntentCardRef[]) : [],
+    receipt_settings: data.receipt_settings ?? null,
+    photo_sha256: strOf(data.photo_sha256),
+    confidence: numOf(proposal?.confidence),
+  };
+}
+
+const normName = (v: string) =>
+  v
+    .toLowerCase()
+    .replace(/[«»"'`ʻ‘’]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * Nomzodlardan avtomatik tanlov: bitta nomzod yoki nomi AYNAN mos yagona
+ * nomzod. Aks holda admin tugma bilan tanlaydi (pul noto'g'ri odamga
+ * yozilmasin — tasdiq kartasida nom baribir ko'rinadi).
+ */
+export function autoPick(
+  candidates: CashierCandidate[],
+  query: string | null,
+): CashierCandidate | null {
+  if (candidates.length === 1) return candidates[0];
+  const q = query ? normName(query) : '';
+  if (!q) return null;
+  const exact = candidates.filter((c) => normName(c.name) === q);
+  return exact.length === 1 ? exact[0] : null;
+}
+
+export const refOf = (c: CashierCandidate): CashierRef => ({
+  id: c.id,
+  title: c.name,
+  balance: c.balance,
+});
+
+/** AI taklifi → tahrirlanadigan boshlang'ich qiymatlar. */
+export function proposalFromParse(
+  data: Record<string, unknown>,
+  parse: CashierParse,
+): CashierProposal {
+  const raw = (data.proposal ?? {}) as Record<string, unknown>;
+  const operation = oneOf(raw.operation, OPERATIONS) ?? 'unknown';
+  const cardIds = new Set(parse.cards.map((c) => c.id));
+  const categoryIds = new Set(parse.categories.map((c) => c.id));
+  const card = (v: unknown) => {
+    const id = strOf(v);
+    return id && cardIds.has(id) ? id : null;
+  };
+  const method = oneOf(raw.method, METHODS);
+  const query = strOf(raw.counterparty_name)?.slice(0, 80) ?? null;
+  const type = COUNTERPARTY_TYPE[operation];
+  const picked = type
+    ? autoPick(
+        parse.candidates.filter((c) => c.type === type),
+        query,
+      )
+    : null;
+  const typed = numOf(raw.amount);
+  const receiptAmount = numOf(parse.receipt?.amount);
+  return {
+    operation,
+    typed_amount: typed !== null && typed > 0 ? typed : null,
+    receipt_amount:
+      receiptAmount !== null && receiptAmount > 0 ? receiptAmount : null,
+    amount_choice: null,
+    manual_amount: null,
+    method: method && methodsFor(operation).includes(method) ? method : null,
+    convert_direction: oneOf(raw.convert_direction, DIRECTIONS),
+    category_id: (() => {
+      const id = strOf(raw.category_id);
+      return id && categoryIds.has(id) ? id : null;
+    })(),
+    card_id: card(raw.card_id),
+    from_card_id: card(raw.from_card_id),
+    to_card_id: card(raw.to_card_id),
+    counterparty: picked ? refOf(picked) : null,
+    counterparty_query: query,
+    market: null,
+    comment: strOf(raw.comment)?.slice(0, 200) ?? null,
+  };
+}
+
+/**
+ * Amal turi o'zgardi — unga tegishli bo'lmagan maydonlar tozalanadi
+ * (summa, izoh va firma nomi qoladi).
+ */
+export function withOperation(
+  p: CashierProposal,
+  operation: CashierOperation,
+  candidates: CashierCandidate[],
+): CashierProposal {
+  if (p.operation === operation) return p;
+  const type = COUNTERPARTY_TYPE[operation];
+  const keepWho = type && type === COUNTERPARTY_TYPE[p.operation];
+  const picked =
+    type && !keepWho
+      ? autoPick(
+          candidates.filter((c) => c.type === type),
+          p.counterparty_query,
+        )
+      : null;
+  return {
+    ...p,
+    operation,
+    method:
+      p.method && methodsFor(operation).includes(p.method) ? p.method : null,
+    counterparty: keepWho ? p.counterparty : picked ? refOf(picked) : null,
+    market: methodsFor(operation).includes('card_to_market') ? p.market : null,
+  };
+}

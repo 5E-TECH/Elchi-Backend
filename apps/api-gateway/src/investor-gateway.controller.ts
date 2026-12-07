@@ -37,6 +37,7 @@ import {
   CreateInvestorInvestmentDto,
   CreateInvestorProfitShareDto,
   CreateProfitShareDto,
+  PayInvestorDto,
   SetInvestorShareTermsDto,
   UpdateInvestmentDto,
   UpdateInvestorDto,
@@ -378,15 +379,16 @@ export class InvestorGatewayController {
   }
 
   /**
-   * Ulush sharti (ega 2026-11-28, BeePost naqshi): «shu sanadan boshlab ulush
-   * X%, foyda asosi — sof foyda yoki daromad». Investor ulushi har kun o'sha
-   * kungi shart bilan hisoblanadi; o'tgan kunlar qayta yozilmaydi.
+   * Investor sharti (ega 2026-11-28 / 2026-12-07): «shu sanadan boshlab» sof
+   * foydadan yoki daromaddan ulush X%, yoki belgilangan oylik to'lov (summa
+   * yoki kapital foizi); ixtiyoriy tugash sanasi. O'tgan kunlar qayta
+   * yozilmaydi.
    */
   @Put('investors/:id/share-terms')
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
   @ApiOperation({
     summary:
-      'Investor ulush sharti: foiz, foyda asosi (net/gross) va qaysi kundan',
+      "Investor sharti: tur (net/gross/fixed), ulush yoki oylik to'lov, qaysi kundan, tugash sanasi",
   })
   @ApiParam({ name: 'id' })
   @ApiBody({ type: SetInvestorShareTermsDto })
@@ -398,6 +400,32 @@ export class InvestorGatewayController {
     return this.investorClient
       .send(
         { cmd: 'investor.share_terms.set' },
+        { id, dto, requester: this.toRequester(req) },
+      )
+      .pipe(timeout(8000));
+  }
+
+  /**
+   * Investorga to'lov (ega 2026-12-07): kabinetdagi «To'lov qilish». Summa
+   * Asosiy kassadan chiqim bo'ladi va «To'langan»ga qo'shiladi; kassada pul
+   * yetmasa — xato, hech narsa yozilmaydi.
+   */
+  @Post('investors/:id/payouts')
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiOperation({
+    summary:
+      "Investorga to'lov — Asosiy kassadan chiqim, «To'langan»ga qo'shiladi",
+  })
+  @ApiParam({ name: 'id' })
+  @ApiBody({ type: PayInvestorDto })
+  payInvestor(
+    @Param('id') id: string,
+    @Body() dto: PayInvestorDto,
+    @Req() req?: AuthedRequest,
+  ) {
+    return this.investorClient
+      .send(
+        { cmd: 'investor.payout.create' },
         { id, dto, requester: this.toRequester(req) },
       )
       .pipe(timeout(8000));

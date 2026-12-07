@@ -4,10 +4,12 @@ import {
   normalizeUzPhone,
 } from '@app/common';
 import { formatSum } from '../courier/courier-cards';
+import { AI_PLACE_TYPE_HINT, type AiPlaceOption } from './ai-place-pick';
 import {
   activeChecks,
   type AiDistrictOption,
   type AiPreviewOrder,
+  linkedReplacementId,
 } from './ai-preview';
 
 /**
@@ -77,7 +79,7 @@ export const AI_EDIT_ERRORS: Record<AiEditField, string> = {
 };
 
 export const AI_EDIT_NO_DISTRICT_TEXT =
-  '📍 Viloyat aniqlanmadi — tumanni botda tanlab bo‘lmaydi. Matnga viloyatni qo‘shib qayta yuboring yoki kabinetda yarating.';
+  '📍 Viloyat aniqlanmadi — tuman nomini yozib yuboring (masalan: Chilonzor) yoki avval viloyatni tanlang.';
 export const AI_DISTRICT_LOAD_FAILED_TEXT =
   '❌ Tumanlar ro‘yxatini olib bo‘lmadi — birozdan so‘ng qayta urinib ko‘ring.';
 
@@ -423,6 +425,43 @@ export function applyDistrictPick(
   });
 }
 
+/**
+ * Tuman nomi YOZIB tanlandi (`GET /district` dan, viloyati bilan): viloyat
+ * ham, tuman ham yoziladi; birinchi tahrirda AI tumani `ai_district_id` ga
+ * (AI ack qoidasi). Viloyat almashsa eski viloyat ro'yxatlari tozalanadi.
+ */
+export function applyPlacePick(
+  orders: AiPreviewOrder[],
+  orderIndex: number,
+  place: AiPlaceOption,
+): AiPreviewOrder[] | null {
+  if (!orders.some((o) => o.index === orderIndex)) return null;
+  return orders.map((o) => {
+    if (o.index !== orderIndex) return o;
+    const sameRegion = String(o.region_id ?? '') === place.region_id;
+    return {
+      ...o,
+      ai_district_id:
+        o.ai_district_id !== undefined
+          ? o.ai_district_id
+          : districtId(o.district_id),
+      region_id: place.region_id,
+      region_name: place.region_name ?? o.region_name ?? null,
+      district_id: place.id,
+      district_name: place.name,
+      place_options: null,
+      ...(sameRegion
+        ? {}
+        : {
+            district_candidates: [],
+            district_options: null,
+            district_options_total: undefined,
+          }),
+      issues: withoutIssues(o, ['district_missing', 'region_missing']),
+    };
+  });
+}
+
 /** «✏️ Tuzatish» menyusining matni (HTML) — joriy qiymatlar bilan. */
 export function editMenuText(order: AiPreviewOrder): string {
   const items = (order.items ?? [])
@@ -449,6 +488,86 @@ export function editMenuText(order: AiPreviewOrder): string {
   ].join('\n');
 }
 
+// ─── «🛠» tuzatish ustasi: yetishmagan maydonlarni ketma-ket so'rash ───
+
+/**
+ * Usta qadamlari (Beepost tartibida): ism → telefon → manzil joyi (viloyat /
+ * tuman) → narx → mahsulot. Faqat YARATISHNI TO'SADIGAN bo'shliqlar:
+ * `price_confirm`, `item_unresolved` va AI ogohlantirishlari «✅ Yaratish»
+ * da hal bo'ladi — usta ularni so'ramaydi.
+ */
+export type AiFixStep = 'name' | 'phone' | 'place' | 'price' | 'item';
+
+export const AI_FIX_STEP_LABELS: Record<AiFixStep, string> = {
+  name: 'ism',
+  phone: 'telefon',
+  place: 'tuman',
+  price: 'narx',
+  item: 'mahsulot',
+};
+
+/** Buyurtmada botda to'ldiriladigan bo'shliqlar (usta tartibida). */
+export function fixSteps(order: AiPreviewOrder): AiFixStep[] {
+  const issues = Array.isArray(order.issues) ? order.issues : [];
+  const items = Array.isArray(order.items) ? order.items : [];
+  const steps: AiFixStep[] = [];
+  if (!clip(order.customer_name, 120) || issues.includes('name_missing')) {
+    steps.push('name');
+  }
+  if (!clip(order.phone_number, 40) || issues.includes('phone_invalid')) {
+    steps.push('phone');
+  }
+  if (
+    !districtId(order.district_id) ||
+    issues.includes('district_missing') ||
+    issues.includes('region_missing')
+  ) {
+    steps.push('place');
+  }
+  // Bog'langan almashtirishda narx so'ralmaydi (bo'sh — 0, bepul almashtirish).
+  const price = order.total_price;
+  const hasPrice =
+    typeof price === 'number' && Number.isFinite(price) && price >= 0;
+  if (
+    !linkedReplacementId(order) &&
+    (!hasPrice || issues.includes('price_missing'))
+  ) {
+    steps.push('price');
+  }
+  if (
+    !items.length ||
+    issues.includes('items_missing') ||
+    items.some((item) => item?.pending_add === true)
+  ) {
+    steps.push('item');
+  }
+  return steps;
+}
+
+/**
+ * Usta sarlavhasi (HTML): avvalgi buyurtma tayyor bo'lgan bo'lsa «✅ …»,
+ * keyin «🛠 N-buyurtma — ism» va qolgan bo'shliqlar ro'yxati.
+ */
+export function fixHeader(
+  order: AiPreviewOrder,
+  steps: AiFixStep[],
+  done?: number | null,
+): string {
+  const name = clip(order.customer_name, 40);
+  return [
+    ...(Number.isInteger(done)
+      ? [`✅ ${(done as number) + 1}-buyurtma tayyor.`, '']
+      : []),
+    `🛠 <b>${order.index + 1}-buyurtma</b>${name ? ` — ${escapeTelegramHtml(name)}` : ''}`,
+    `Yetishmayapti: ${steps.map((step) => AI_FIX_STEP_LABELS[step]).join(', ')}`,
+  ].join('\n');
+}
+
+/** Ustaning matn bilan to'ldiriladigan qadami (ism / telefon / narx). */
+export function fixPromptText(head: string, field: AiEditField): string {
+  return `${head}\n\n${escapeTelegramHtml(AI_EDIT_PROMPTS[field])}`;
+}
+
 /** Tuman tanlash oynasining matni (HTML). */
 export function districtPickerText(
   order: AiPreviewOrder,
@@ -468,8 +587,9 @@ export function districtPickerText(
       ? 'AI taklif qilgan tumanlar:'
       : `${escapeTelegramHtml(clip(order.region_name, 60) || 'Viloyat')} tumanlari:`,
     ...(hidden > 0
-      ? [`… yana ${hidden} ta — kerakli tuman bo‘lmasa kabinetda yarating.`]
+      ? [`… yana ${hidden} ta — ro‘yxatda bo‘lmasa nomini yozing.`]
       : []),
+    escapeTelegramHtml(AI_PLACE_TYPE_HINT),
   ].join('\n');
 }
 
@@ -530,8 +650,9 @@ export const AI_REGION_MAX_OPTIONS = 20;
 
 /**
  * Viloyat tanlandi: viloyat yoziladi, tuman TOZALANADI (boshqa viloyat
- * tumani qolmasin) — keyin shu viloyat tumanlari ochiladi. Birinchi tahrirda
- * AI tumani `ai_district_id` ga saqlanadi (AI ack qoidasi).
+ * tumani qolmasin) — keyin shu viloyat tumanlari ochiladi (AI nomzodlari
+ * emas). Birinchi tahrirda AI tumani `ai_district_id` ga saqlanadi (AI ack
+ * qoidasi).
  */
 export function applyRegionPick(
   orders: AiPreviewOrder[],
@@ -551,7 +672,9 @@ export function applyRegionPick(
       region_id: region.id,
       region_name: region.name,
       ...(sameRegion
-        ? {}
+        ? // Viloyat ataylab tanlandi — tumanlar ro'yxati AI nomzodlari emas,
+          // shu viloyatning hamma tumanlari bo'lsin (nomzodlar noto'g'ri edi).
+          { district_candidates: [] }
         : {
             district_id: null,
             district_name: null,
@@ -668,6 +791,7 @@ export function regionPickerText(order: AiPreviewOrder): string {
     `🗺 <b>${order.index + 1}-buyurtma</b> — viloyatni tanlang.`,
     current ? `Hozir: ${escapeTelegramHtml(current)}` : 'Hozir: —',
     'Viloyat almashsa, tuman qaytadan tanlanadi.',
+    escapeTelegramHtml(AI_PLACE_TYPE_HINT),
   ].join('\n');
 }
 

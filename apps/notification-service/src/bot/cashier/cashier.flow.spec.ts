@@ -1,0 +1,523 @@
+import { Logger } from '@nestjs/common';
+import {
+  adminActor,
+  callbackUpdate,
+  makeRouter,
+  sentTexts,
+  textUpdate,
+} from '../testing/bot-kit-spec';
+import {
+  CASHIER_ALREADY_DONE_TEXT,
+  CASHIER_UNKNOWN_TEXT,
+  CASHIER_WORKING_TEXT,
+} from './cashier.service';
+
+/**
+ * Bot kassir yordamchisi (ega 2026-12-07) — router orqali to'liq oqim:
+ * matn / chek → «⏳» → fondagi tahlil → karta → ✅ → MAVJUD endpoint
+ * (adminning tokeni, `Idempotency-Key`). Bot o'zi pul yozmaydi.
+ */
+beforeEach(() => {
+  jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => jest.restoreAllMocks());
+
+const CHAT = 70;
+
+const parseData = (over: Record<string, unknown> = {}) => ({
+  proposal: {
+    operation: 'expense',
+    amount: 2_000_000,
+    method: 'cash',
+    convert_direction: null,
+    category_id: '3',
+    card_id: null,
+    from_card_id: null,
+    to_card_id: null,
+    counterparty_name: 'Baraka MChJ',
+    comment: 'ijara',
+    confidence: 0.9,
+    ...((over.proposal as Record<string, unknown>) ?? {}),
+  },
+  ai_error: null,
+  receipt: null,
+  candidates: [],
+  checks: {
+    duplicate_photo: false,
+    duplicate_reference: false,
+    similar_recent: [],
+    amount_mismatch: false,
+    receipt_card_match: null,
+    card_mismatch: false,
+  },
+  receipt_settings: {
+    manual_expense: { photo_required: false },
+    hq_transfer: { photo_required: false },
+  },
+  categories: [
+    { id: '3', name: 'Ijara' },
+    { id: '4', name: 'Kommunal' },
+  ],
+  cards: [
+    {
+      id: '11',
+      name: 'Humo HQ',
+      last4: '1234',
+      bank_name: null,
+      is_default: true,
+    },
+    {
+      id: '12',
+      name: 'Uzcard',
+      last4: '5678',
+      bank_name: null,
+      is_default: false,
+    },
+  ],
+  photo_sha256: null,
+  ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== 'proposal')),
+});
+
+type Reply = { status: number; body: unknown };
+type Route = (
+  method: string,
+  path: string,
+  body: unknown,
+  options: { idempotencyKey?: string } | undefined,
+) => Promise<Reply> | Reply | undefined;
+
+function setup(
+  options: {
+    parse?: Record<string, unknown>;
+    route?: Route;
+    actor?: ReturnType<typeof adminActor>;
+    env?: Record<string, unknown>;
+  } = {},
+) {
+  const gateway = jest.fn(
+    async (
+      _tg: string,
+      method: string,
+      path: string,
+      body: unknown,
+      opts?: { idempotencyKey?: string },
+    ): Promise<Reply> => {
+      const routed = await options.route?.(method, path, body, opts);
+      if (routed) return routed;
+      if (path === '/finance/cash-assistant/parse') {
+        return { status: 200, body: { data: parseData(options.parse) } };
+      }
+      if (
+        path.startsWith('/finance/cashbox/') ||
+        path === '/finance/receipts'
+      ) {
+        return { status: 200, body: { data: { ok: true } } };
+      }
+      return { status: 404, body: null };
+    },
+  );
+  const inbox = { dispatch: jest.fn(() => Promise.resolve({})) };
+  const ctx = makeRouter({
+    actor: options.actor ?? adminActor(String(CHAT)),
+    gateway,
+    inbox,
+    cashier: true,
+    env: options.env,
+  });
+  const calls = (pathPart: string) =>
+    gateway.mock.calls.filter(([, , path]) => path.includes(pathPart));
+  /** Oxirgi ko'rsatilgan karta (yangi xabar yoki tahrir) — matn va tugmalar. */
+  const card = () => {
+    const sends = ctx.outbox.send.mock.calls.map((call, i) => ({
+      order: ctx.outbox.send.mock.invocationCallOrder[i],
+      msg: call[0] as unknown as {
+        text?: string;
+        reply_markup?: {
+          inline_keyboard: Array<
+            Array<{ text: string; callback_data?: string }>
+          >;
+        };
+      },
+    }));
+    const edits = ctx.transport.editMessage.mock.calls.map((call, i) => ({
+      order: ctx.transport.editMessage.mock.invocationCallOrder[i],
+      msg: (call as unknown[])[2] as {
+        text?: string;
+        reply_markup?: {
+          inline_keyboard: Array<
+            Array<{ text: string; callback_data?: string }>
+          >;
+        };
+      },
+    }));
+    const last = [...sends, ...edits]
+      .filter((e) => e.msg?.text)
+      .sort((a, b) => a.order - b.order)
+      .at(-1)!.msg;
+    const buttons = Object.fromEntries(
+      (last.reply_markup?.inline_keyboard ?? [])
+        .flat()
+        .map((b) => [b.text, b.callback_data ?? '']),
+    );
+    return { text: last.text ?? '', buttons };
+  };
+  const send = async (text: string, updateId = 1) => {
+    await ctx.router.dispatch(
+      'elchi',
+      textUpdate(text, { chatId: CHAT, updateId }),
+    );
+    await ctx.cashierService?.idle();
+  };
+  const press = async (label: string) => {
+    const data = card().buttons[label];
+    if (!data) {
+      throw new Error(
+        `tugma yo'q: ${label}; bor: ${Object.keys(card().buttons).join(' | ')}`,
+      );
+    }
+    await ctx.router.dispatch('elchi', callbackUpdate(data, { chatId: CHAT }));
+  };
+  const draft = () => [...ctx.cashierDrafts.rows.values()][0];
+  return { ctx, gateway, inbox, calls, card, send, press, draft };
+}
+
+describe('Bot kassir — oqim', () => {
+  it('⭐ xarajat matni → «⏳» → karta → ✅ → PATCH /finance/cashbox/spend (Idempotency-Key, « · Telegram bot»)', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    expect(sentTexts(t.ctx)[0]).toBe(CASHIER_WORKING_TEXT);
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(1);
+    const form = t.calls('/finance/cash-assistant/parse')[0][3] as FormData;
+    expect(form.get('text')).toBe('Baraka MChJ ga ijara 2 mln naqd');
+    const preview = t.card();
+    expect(preview.text).toContain('2 000 000');
+    expect(preview.text).toContain('Ijara');
+    expect(preview.buttons['✅ Tasdiqlash']).toBeTruthy();
+    // Tasdiqdan oldin hech qanday pul endpointi chaqirilmaydi.
+    expect(t.calls('/finance/cashbox/')).toHaveLength(0);
+
+    await t.press('✅ Tasdiqlash');
+    const [call] = t.calls('/finance/cashbox/spend');
+    expect(call[1]).toBe('PATCH');
+    expect(call[3]).toEqual({
+      amount: 2_000_000,
+      type: 'cash',
+      expense_category_id: '3',
+      comment: 'Baraka MChJ — ijara · Telegram bot',
+    });
+    expect(call[4]).toMatchObject({
+      idempotencyKey: `tgc:${t.draft().id}:0`,
+    });
+    expect(t.draft().status).toBe('done');
+    expect(t.card().text).toContain('Kassaga yozildi');
+    // Shubha yo'q — superadminga xabar yo'q (ega qarori 3).
+    expect(t.inbox.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('⭐ yoqilmagan admin — kassir ishlamaydi (AI chaqirilmaydi, oldingidek javob)', async () => {
+    const t = setup({ actor: adminActor(String(CHAT), { enabled: false }) });
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
+    expect(t.ctx.cashierDrafts.rows.size).toBe(0);
+  });
+
+  it('⭐ market roli bayroq bilan ham kassir emas (faqat admin / superadmin)', async () => {
+    const t = setup({
+      actor: adminActor(String(CHAT), { role: 'market' }),
+    });
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
+  });
+
+  it('/start — yoqilgan adminga kassir ko‘rsatmasi; yoqilmaganga yo‘q', async () => {
+    const on = setup();
+    await on.send('/start');
+    expect(sentTexts(on.ctx).at(-1)).toContain('Kassir yordamchisi');
+    const off = setup({ actor: adminActor(String(CHAT), { enabled: false }) });
+    await off.send('/start');
+    expect(sentTexts(off.ctx).at(-1)).not.toContain('Kassir yordamchisi');
+  });
+
+  it('raqamsiz matn (salom, savol) — AI chaqirilmaydi', async () => {
+    const t = setup();
+    await t.send('qalaysiz, bugun ish qanday');
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
+  });
+
+  it('⭐ ikki marta ✅ — pul endpointi BIR marta, ikkinchisiga «allaqachon yozilgan»', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    const ok = t.card().buttons['✅ Tasdiqlash'];
+    await t.ctx.router.dispatch('elchi', callbackUpdate(ok, { chatId: CHAT }));
+    await t.ctx.router.dispatch('elchi', callbackUpdate(ok, { chatId: CHAT }));
+    expect(t.calls('/finance/cashbox/spend')).toHaveLength(1);
+    expect(sentTexts(t.ctx)).toContain(CASHIER_ALREADY_DONE_TEXT);
+  });
+
+  it('⭐ summa farqi (qaror 4): tanlanmaguncha ✅ yo‘q; «Chekdagi» → chek summasi yuboriladi va superadminga xabar', async () => {
+    const t = setup({
+      parse: {
+        proposal: { method: 'card' },
+        receipt: {
+          amount: 1_950_000,
+          currency: 'UZS',
+          date: null,
+          recipient_name: null,
+          recipient_card_last4: null,
+          payer_name: null,
+          payer_card_last4: '1234',
+          bank: null,
+          reference: null,
+        },
+      },
+    });
+    await t.send('Baraka MChJ ga ijara 2 mln kartadan');
+    let preview = t.card();
+    expect(preview.buttons['✅ Tasdiqlash']).toBeUndefined();
+    expect(preview.buttons['🧾 Chekdagi: 1 950 000']).toBeTruthy();
+    expect(preview.buttons['✍️ Men yozgan: 2 000 000']).toBeTruthy();
+    await t.press('🧾 Chekdagi: 1 950 000');
+    preview = t.card();
+    expect(preview.text).toContain('1 950 000');
+    await t.press('✅ Tasdiqlash');
+    const [call] = t.calls('/finance/cashbox/spend');
+    expect(call[3]).toMatchObject({ amount: 1_950_000, type: 'click' });
+    expect(t.inbox.dispatch).toHaveBeenCalledTimes(1);
+    const alert = (
+      t.inbox.dispatch.mock.calls as unknown as Array<[Record<string, any>]>
+    )[0][0];
+    expect(alert).toMatchObject({
+      type: 'finance.bot_cashier_alert',
+      roles: ['superadmin'],
+    });
+    expect(alert.body).toContain('farq');
+  });
+
+  it('⭐ marketga to‘lov: bir nechta nomzod → tugma bilan tanlanadi → payment/market', async () => {
+    const t = setup({
+      parse: {
+        proposal: {
+          operation: 'market_payment',
+          amount: 500_000,
+          category_id: null,
+          counterparty_name: 'Baraka',
+          comment: null,
+        },
+        candidates: [
+          { type: 'market', id: '21', name: 'Baraka Market', balance: -500000 },
+          { type: 'market', id: '22', name: 'Baraka Savdo', balance: 0 },
+        ],
+      },
+    });
+    await t.send('Baraka marketga 500 ming naqd berdim');
+    const preview = t.card();
+    expect(preview.buttons['✅ Tasdiqlash']).toBeUndefined();
+    await t.press('Baraka Savdo · 0');
+    await t.press('✅ Tasdiqlash');
+    const [call] = t.calls('/finance/cashbox/payment/market');
+    expect(call[3]).toMatchObject({
+      market_id: '22',
+      amount: 500_000,
+      payment_method: 'cash',
+    });
+  });
+
+  it('⭐ server rad etdi (400) — karta qaytadi, server matni; keyingi urinish YANGI kalit bilan', async () => {
+    let first = true;
+    const t = setup({
+      route: (_m, path) => {
+        if (path === '/finance/cashbox/spend' && first) {
+          first = false;
+          return {
+            status: 400,
+            body: { message: 'Kassada mablag‘ yetarli emas' },
+          };
+        }
+        return undefined;
+      },
+    });
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    await t.press('✅ Tasdiqlash');
+    expect(t.draft().status).toBe('preview');
+    expect(t.card().text).toContain('Kassada mablag‘ yetarli emas');
+    expect(t.card().buttons['✏️ Tuzatish']).toBeTruthy();
+    await t.press('✅ Tasdiqlash');
+    const keys = t
+      .calls('/finance/cashbox/spend')
+      .map((c) => (c[4] as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toEqual([`tgc:${t.draft().id}:0`, `tgc:${t.draft().id}:1`]);
+    expect(t.draft().status).toBe('done');
+  });
+
+  it('⭐ natija noma’lum (timeout) — tuzatish YOPIQ, «🔁 Qayta yuborish» AYNI kalit bilan', async () => {
+    let first = true;
+    const t = setup({
+      route: (_m, path) => {
+        if (path === '/finance/cashbox/spend' && first) {
+          first = false;
+          throw new Error('The operation was aborted due to timeout');
+        }
+        return undefined;
+      },
+    });
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    await t.press('✅ Tasdiqlash');
+    const locked = t.card();
+    expect(locked.text).toContain(CASHIER_UNKNOWN_TEXT.slice(0, 30));
+    expect(Object.keys(locked.buttons)).toEqual([
+      '🔁 Qayta yuborish',
+      '❌ Yopish',
+    ]);
+    await t.press('🔁 Qayta yuborish');
+    const keys = t
+      .calls('/finance/cashbox/spend')
+      .map((c) => (c[4] as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toEqual([`tgc:${t.draft().id}:0`, `tgc:${t.draft().id}:0`]);
+    expect(t.draft().status).toBe('done');
+  });
+
+  it('✏️ summa yozib tuzatiladi («1,5 mln») — yangi karta pastda, shu summa yuboriladi', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    await t.press('✏️ Tuzatish');
+    await t.press('💰 Summa');
+    expect(sentTexts(t.ctx).at(-1)).toContain('Summani yozing');
+    await t.send('1,5 mln', 5);
+    // Kiritish — yangi qoralama EMAS.
+    expect(t.ctx.cashierDrafts.rows.size).toBe(1);
+    expect(t.card().text).toContain('1 500 000');
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/cashbox/spend')[0][3]).toMatchObject({
+      amount: 1_500_000,
+    });
+  });
+
+  it('noto‘g‘ri summa — qayta so‘raladi, kutish davom etadi', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    await t.press('✏️ Tuzatish');
+    await t.press('💰 Summa');
+    await t.send('ko‘proq', 5);
+    expect(sentTexts(t.ctx).at(-1)).toContain('Summani tushunmadim');
+    await t.send('700 ming', 6);
+    expect(t.card().text).toContain('700 000');
+  });
+
+  it('❌ Bekor — kassaga hech narsa yozilmaydi', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    await t.press('❌ Bekor');
+    expect(t.draft().status).toBe('cancelled');
+    expect(t.calls('/finance/cashbox/')).toHaveLength(0);
+  });
+
+  it('⭐ katta summa (≥ BOT_CASHIER_ALERT_AMOUNT) — superadminga xabar', async () => {
+    const t = setup({ env: { BOT_CASHIER_ALERT_AMOUNT: '1000000' } });
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    await t.press('✅ Tasdiqlash');
+    expect(t.inbox.dispatch).toHaveBeenCalledTimes(1);
+    const alert = (
+      t.inbox.dispatch.mock.calls as unknown as Array<[Record<string, any>]>
+    )[0][0];
+    expect(alert.body).toContain('katta summa');
+    expect(alert.data).toMatchObject({
+      amount: 2_000_000,
+      operation: 'expense',
+    });
+  });
+
+  it('⭐ chek rasmi + kartali xarajat (chek majburiy) — avval POST /finance/receipts, keyin spend receipt_id bilan', async () => {
+    const t = setup({
+      parse: {
+        proposal: { method: 'card', card_id: '11' },
+        receipt_settings: {
+          manual_expense: { photo_required: true },
+          hq_transfer: { photo_required: false },
+        },
+      },
+      route: (_m, path) =>
+        path === '/finance/receipts'
+          ? { status: 201, body: { data: { receipt_id: '501' } } }
+          : undefined,
+    });
+    await t.ctx.router.dispatch('elchi', {
+      update_id: 9,
+      message: {
+        message_id: 3,
+        chat: { id: CHAT, type: 'private' },
+        from: { id: CHAT },
+        caption: 'Baraka MChJ ijara kartadan',
+        photo: [
+          {
+            file_id: 'ph1',
+            file_unique_id: 'u1',
+            width: 800,
+            height: 600,
+            file_size: 90_000,
+          },
+        ],
+      },
+    });
+    await t.ctx.cashierService!.idle();
+    const form = t.calls('/finance/cash-assistant/parse')[0][3] as FormData;
+    expect(form.get('text')).toBe('Baraka MChJ ijara kartadan');
+    expect(form.get('photo')).toBeTruthy();
+    await t.press('✅ Tasdiqlash');
+    const receipt = t.calls('/finance/receipts')[0][3] as FormData;
+    expect(receipt.get('kind')).toBe('manual_expense');
+    expect(t.calls('/finance/cashbox/spend')[0][3]).toMatchObject({
+      type: 'click',
+      card_id: '11',
+      receipt_id: '501',
+    });
+    expect(t.draft().receipt_id).toBe('501');
+  });
+
+  it('chek majburiy, rasm yo‘q (faqat matn) — ✅ chiqmaydi, «chek rasmi» yetishmaydi', async () => {
+    const t = setup({
+      parse: {
+        proposal: { method: 'card', card_id: '11' },
+        receipt_settings: {
+          manual_expense: { photo_required: true },
+          hq_transfer: { photo_required: false },
+        },
+      },
+    });
+    await t.send('Baraka MChJ ga ijara 2 mln kartadan');
+    expect(t.card().buttons['✅ Tasdiqlash']).toBeUndefined();
+    expect(t.card().text).toContain('chek rasmi');
+  });
+
+  it('⭐ AI xatosi — «🔁 Qayta urinish» (qayta tahlil, yangi qoralama emas)', async () => {
+    let fail = true;
+    const t = setup({
+      route: (_m, path) => {
+        if (path === '/finance/cash-assistant/parse' && fail) {
+          fail = false;
+          throw new Error('network');
+        }
+        return undefined;
+      },
+    });
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    expect(t.draft().status).toBe('failed');
+    await t.press('🔁 Qayta urinish');
+    await t.ctx.cashierService!.idle();
+    expect(t.ctx.cashierDrafts.rows.size).toBe(1);
+    expect(t.draft().status).toBe('preview');
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(2);
+  });
+
+  it('token yoqilmagan (403) — aniq matn, qayta urinish tugmasi yo‘q', async () => {
+    const t = setup({
+      route: (_m, path) =>
+        path === '/finance/cash-assistant/parse'
+          ? { status: 403, body: { message: 'Forbidden' } }
+          : undefined,
+    });
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    expect(t.card().text).toContain('yoqilmagan');
+    expect(t.card().buttons['🔁 Qayta urinish']).toBeUndefined();
+  });
+});

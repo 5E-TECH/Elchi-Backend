@@ -53,6 +53,7 @@ const zero = (period: string) => ({
   opex: 0,
   net: 0,
   other_income: 0,
+  other_expense: 0,
 });
 
 describe('GET /finance/pnl — tizim P&L grafigi', () => {

@@ -2,6 +2,12 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import {
+  buildTrackingAuditView,
+  normalizeTrackingAudience,
+  pairTrackingWithAudit,
+  type TrackingAuditLog,
+} from './domain/tracking-audit';
+import {
   Brackets,
   DataSource,
   In,
@@ -131,6 +137,22 @@ import { MarketCancelledHandoverSession } from './entities/market-cancelled-hand
 const SCAN_LIGHT_RPC_TIMEOUT_MS = 1_500;
 
 const CUSTOMER_SEARCH_LIMIT = 1000;
+/** Faoliyat jurnali qidiruvi: bitta so'rovda eng ko'p buyurtma (eng yangilari). */
+export const ACTIVITY_REF_ORDER_LIMIT = 200;
+
+/**
+ * Buyurtma tarixidagi «faqat jurnal» hodisalari (tracking'da yo'q) uchun
+ * matn — jurnal qatorida `description` bo'lmasa.
+ */
+const AUDIT_ONLY_ACTION_TEXT: Record<string, string> = {
+  updated: 'Buyurtma tahrirlandi',
+  'order.rollback': 'Buyurtma qaytarildi',
+  'order.operator_assigned': 'Operator biriktirildi',
+  'order.extra_cost_approved': "Qo'shimcha xarajat tasdiqlandi",
+  'order.extra_cost_auto_approved': "Qo'shimcha xarajat avtomatik tasdiqlandi",
+  'order.initiate_return': "Qaytarish so'raldi",
+  unassign: 'Biriktirish bekor qilindi',
+};
 const MAX_FETCH_ALL = 5000;
 
 /** Sayt importi buyurtmasining `operator` i: `external_<slug>` (`receiveExternalOrders`). */
@@ -629,6 +651,96 @@ export class OrderServiceService {
 
   async auditLogQuery(q: ActivityLogQuery) {
     return this.activityLog.query(q ?? {});
+  }
+
+  /**
+   * Faoliyat jurnali «Buyurtma ID yoki telefon» (ega 2026-12-07) → bog'liq
+   * buyurtma id'lari (gateway ularni har servisning `order_ids` filtriga beradi).
+   *  - «EL-100123» yoki 8 xonagacha sof raqam — buyurtma id'si (ko'rinadigan
+   *    raqam ham, `orderIdCandidatesFromSearch` qoidasi);
+   *  - 9+ xona yoki «+» bilan — telefon: mijozning asosiy VA qo'shimcha raqami
+   *    (identity, `match_extra_number`) hamda buyurtmaning `extra_number` i;
+   *  - boshqa matn — hech narsa (oddiy `search` ishlatiladi).
+   * Topilgan buyurtmalarga ota/bola buyurtmalar (qisman sotuv) qo'shiladi.
+   */
+  async resolveActivityOrderRefs(input: { query?: string }): Promise<{
+    kind: 'order' | 'phone' | 'none';
+    order_ids: string[];
+    customer_ids: string[];
+    truncated: boolean;
+  }> {
+    const LIMIT = ACTIVITY_REF_ORDER_LIMIT;
+    const raw = String(input?.query ?? '').trim();
+    const none = {
+      kind: 'none' as const,
+      order_ids: [],
+      customer_ids: [],
+      truncated: false,
+    };
+    if (!raw || raw.length > 40) return none;
+
+    const el = parseElOrderNumberSearch(raw);
+    const digits = raw.replace(/[\s()+\-#№]/gu, '');
+    const isPhone =
+      el === undefined &&
+      /^\d+$/.test(digits) &&
+      (raw.startsWith('+') || digits.length >= 9);
+
+    if (!isPhone) {
+      const seeds =
+        el === null
+          ? []
+          : el !== undefined
+            ? [el]
+            : /^\d{1,8}$/.test(digits)
+              ? orderIdCandidatesFromSearch(digits)
+              : [];
+      if (!seeds.length) return none;
+      const rows: Array<{ id: string }> = await this.orderRepo.manager.query(
+        `SELECT o.id::text AS id
+           FROM order_schema.orders o
+          WHERE o.id = ANY($1::bigint[])
+             OR o.parent_order_id = ANY($1::bigint[])
+             OR o.id IN (SELECT p.parent_order_id FROM order_schema.orders p
+                          WHERE p.id = ANY($1::bigint[]) AND p.parent_order_id IS NOT NULL)
+          ORDER BY o.id DESC
+          LIMIT ${LIMIT + 1}`,
+        [seeds],
+      );
+      return {
+        kind: 'order',
+        order_ids: rows.slice(0, LIMIT).map((r) => String(r.id)),
+        customer_ids: [],
+        truncated: rows.length > LIMIT,
+      };
+    }
+
+    // Telefon: oxirgi 9 xona (998 kodi bilan ham, kodsiz ham topilsin).
+    const tail = digits.slice(-9);
+    const found = await rmqSend<{ data: Array<{ id: string }> }>(
+      this.identityClient,
+      { cmd: 'identity.customer.search' },
+      { search: tail, limit: LIMIT + 1, match_extra_number: true },
+    ).catch(() => ({ data: [] as Array<{ id: string }> }));
+    const customer_ids = (found?.data ?? [])
+      .map((c) => String(c?.id ?? ''))
+      .filter((id) => /^\d{1,19}$/.test(id))
+      .slice(0, LIMIT);
+    const rows: Array<{ id: string }> = await this.orderRepo.manager.query(
+      `SELECT o.id::text AS id
+         FROM order_schema.orders o
+        WHERE o.customer_id = ANY($1::bigint[])
+           OR regexp_replace(COALESCE(o.extra_number, ''), '\\D', '', 'g') LIKE $2
+        ORDER BY o.id DESC
+        LIMIT ${LIMIT + 1}`,
+      [customer_ids, `%${tail}`],
+    );
+    return {
+      kind: 'phone',
+      order_ids: rows.slice(0, LIMIT).map((r) => String(r.id)),
+      customer_ids,
+      truncated: rows.length > LIMIT || (found?.data?.length ?? 0) > LIMIT,
+    };
   }
 
   async auditLogByEntity(
@@ -2848,7 +2960,13 @@ export class OrderServiceService {
     );
   }
 
-  async getTrackingByOrderId(id: string, pageRaw = 1, limitRaw = 20) {
+  async getTrackingByOrderId(
+    id: string,
+    pageRaw = 1,
+    limitRaw = 20,
+    audienceRaw?: unknown,
+  ) {
+    const audience = normalizeTrackingAudience(audienceRaw);
     const orderResult = await this.findById(id);
     const order = (orderResult as { data?: Order })?.data;
     const trackingOrderIds = Array.from(
@@ -2877,6 +2995,40 @@ export class OrderServiceService {
       this.handleDbError(error);
     }
 
+    // Ega 2026-12-07: to'liq iz — jurnal qatorlari (kim, eski→yangi, IP,
+    // qurilma). Market/logist (`external`) — avvalgidek, jurnalsiz. Jurnal
+    // o'qilmasa tarix baribir chiqadi.
+    let auditLogs: TrackingAuditLog[] = [];
+    if (audience !== 'external') {
+      try {
+        const perOrder = await Promise.all(
+          trackingOrderIds.map((orderId) =>
+            this.activityLog.findByEntity('Order', orderId, 500),
+          ),
+        );
+        auditLogs = perOrder.flat().map((l) => ({
+          id: l.id,
+          entity_id: String(l.entity_id),
+          action: l.action,
+          old_value: l.old_value ?? null,
+          new_value: l.new_value ?? null,
+          metadata: l.metadata ?? null,
+          description: l.description ?? null,
+          user_id: l.user_id ?? null,
+          user_name: l.user_name ?? null,
+          user_role: l.user_role ?? null,
+          trace_id: l.trace_id ?? null,
+          created_at: new Date(l.created_at),
+        }));
+      } catch (error) {
+        this.logger.warn(
+          `Order #${id} tarixi: jurnal o'qilmadi — ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
     const actorMap = await this.resolveTrackingActors(
       [
         ...rows.map((row) => row.changed_by),
@@ -2885,7 +3037,8 @@ export class OrderServiceService {
           row.from_courier_id,
           row.to_courier_id,
         ]),
-      ].filter((id): id is string => Boolean(id)),
+        ...auditLogs.map((log) => log.user_id),
+      ].filter((id): id is string => Boolean(id) && id !== 'system'),
     );
     const branchIds = Array.from(
       new Set(
@@ -3066,9 +3219,75 @@ export class OrderServiceService {
       };
     });
 
-    const timeline = [...trackingEvents, ...custodyEvents].sort(
-      (a, b) => b.created_at_ms - a.created_at_ms,
+    const { paired, unpaired } = pairTrackingWithAudit(
+      trackingEvents.map((event) => ({
+        key: String(event.id),
+        order_id: String(event.order_id),
+        action: String(event.action ?? ''),
+        to_status: event.to_status ? String(event.to_status) : null,
+        created_at_ms: event.created_at_ms,
+      })),
+      auditLogs,
     );
+    const trackingWithAudit = trackingEvents.map((event) => {
+      const group = paired.get(String(event.id));
+      return audience === 'external'
+        ? event
+        : {
+            ...event,
+            audit: group ? buildTrackingAuditView(group, audience) : null,
+          };
+    });
+    const auditEvents = unpaired.flatMap((log) => {
+      const audit = buildTrackingAuditView([log], audience, {
+        includeStatus: true,
+      });
+      const description =
+        log.description ?? AUDIT_ONLY_ACTION_TEXT[log.action] ?? null;
+      // Faqat texnik maydonlar (assigned_at…) o'zgargan qator — shovqin.
+      if (!audit || (!audit.changes.length && !description)) return [];
+      const actor = log.user_id
+        ? (actorMap.get(log.user_id) ??
+          (log.user_name
+            ? {
+                id: log.user_id,
+                name: log.user_name,
+                username: null,
+                phone_number: null,
+                role: log.user_role,
+                status: null,
+              }
+            : null))
+        : null;
+      return [
+        {
+          id: `audit:${String(log.id)}`,
+          event_type: 'audit',
+          order_id: log.entity_id,
+          action: log.action,
+          from_status: null,
+          to_status: null,
+          old_value: log.old_value,
+          new_value: log.new_value,
+          description,
+          changed_by: log.user_id ?? 'system',
+          changed_by_role:
+            actor?.role && log.user_id ? String(actor.role) : log.user_role,
+          actor,
+          metadata: null,
+          note: null,
+          audit,
+          created_at: this.toUzIsoString(log.created_at),
+          created_at_ms: log.created_at.getTime(),
+        },
+      ];
+    });
+
+    const timeline = [
+      ...trackingWithAudit,
+      ...custodyEvents,
+      ...auditEvents,
+    ].sort((a, b) => b.created_at_ms - a.created_at_ms);
     const total = timeline.length;
     const pageData = timeline
       .slice((page - 1) * limit, page * limit)

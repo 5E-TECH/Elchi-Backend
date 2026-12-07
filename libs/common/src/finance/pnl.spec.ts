@@ -56,6 +56,7 @@ describe('fillPnlSeries', () => {
     opex,
     net: gross - opex,
     other_income: 7,
+    other_expense: 3,
   });
 
   it('bo‘sh oy — 0, bor oy — o‘zgarishsiz (qayta hisoblanmaydi)', () => {
@@ -68,9 +69,23 @@ describe('fillPnlSeries', () => {
     );
     expect(items).toEqual([
       point('2026-09', 100, 30),
-      { period: '2026-10', gross: 0, opex: 0, net: 0, other_income: 0 },
+      {
+        period: '2026-10',
+        gross: 0,
+        opex: 0,
+        net: 0,
+        other_income: 0,
+        other_expense: 0,
+      },
       nov,
-      { period: '2026-12', gross: 0, opex: 0, net: 0, other_income: 0 },
+      {
+        period: '2026-12',
+        gross: 0,
+        opex: 0,
+        net: 0,
+        other_income: 0,
+        other_expense: 0,
+      },
     ]);
     expect(items[2]).toBe(nov);
   });

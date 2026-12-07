@@ -234,6 +234,7 @@ import {
   normalizeCanceledPostSender,
   type CancelHandoverMethod,
 } from '../cancel-return/cancel-return';
+import { snapshotEditedFields } from '../domain/tracking-audit';
 
 /** Market bekorlar QR'i (va uning yonidagi kod) amal qilish vaqti — 2 daqiqa. */
 const MARKET_CANCELLED_QR_TTL_SECONDS = 120;
@@ -6083,6 +6084,9 @@ export class OrderLifecycleService {
     const isManagerRequester = effectiveRole === 'manager';
     const order = await this.findById(id);
     const originalStatus = order.status;
+    // Jurnal uchun (to'liq iz): qaytarish paytidagi narx va market ulushi.
+    const saleTotalBeforeRollback = Number(order.total_price ?? 0) || 0;
+    const saleToBePaidBeforeRollback = Number(order.to_be_paid ?? 0) || 0;
     const isSuperAdmin = effectiveRole === 'superadmin';
     const isCourier = effectiveRole === 'courier';
 
@@ -6512,6 +6516,18 @@ export class OrderLifecycleService {
     // per-leg `:seq` suffix keeps the multiple reversal legs distinct.
     const rollbackEpoch = this.resolveDedupEpoch(requestId);
     let rollbackSeq = 0;
+    /**
+     * Ega 2026-12-07 (to'liq iz): teskari yozilgan kassa oyoqlari — jurnal
+     * qatorida «qaysi kassadan qancha qaytdi». Bitta tranzaksiya (qayta
+     * urinish yo'q), commit bo'lmasa jurnal ham yozilmaydi.
+     */
+    const reversedLegs: Array<{
+      cashbox_type: string;
+      user_id: string;
+      operation_type: string;
+      amount: number;
+      source_type: string;
+    }> = [];
     let finalStatus: Order_status = Order_status.WAITING;
     let mergedPartialChildren = 0;
     const queryRunner = this.dataSource.createQueryRunner();
@@ -6620,11 +6636,19 @@ export class OrderLifecycleService {
         // Sinf nomi orqali: `typeof this.…` bu metodda TS 5.9 da hal bo'lmaydi
         // (`partlySellOrder` dagi izohga qarang) — ma'nosi bir xil.
         data: Parameters<OrderLifecycleService['updateCashboxBalance']>[0],
-      ): Promise<void> =>
-        this.updateCashboxBalance(
+      ): Promise<void> => {
+        reversedLegs.push({
+          cashbox_type: String(data.cashbox_type),
+          user_id: String(data.user_id),
+          operation_type: String(data.operation_type),
+          amount: Number(data.amount) || 0,
+          source_type: String(data.source_type),
+        });
+        return this.updateCashboxBalance(
           { ...data, dedup_epoch: `${rollbackEpoch}:${rollbackSeq++}` },
           tx,
         );
+      };
 
       /**
        * Qo'shimcha xarajatni qaytarish (audit M5) — sotuv oyoqlarini teskari
@@ -7016,11 +7040,24 @@ export class OrderLifecycleService {
       entity_type: 'Order',
       entity_id: String(order.id),
       action: 'order.rollback',
-      old_value: { status: originalStatus },
+      description: ActivityDescribeUz.orderRolledBack(
+        order.id,
+        originalStatus,
+        finalStatus,
+        saleTotalBeforeRollback,
+      ),
+      // Qaytarish PAYTIDAGI summalar — keyin qayta sotilsa buyurtmada
+      // boshqa narx turadi (#7175: 820 000 sotuv qaytarildi, 420 000 ga qayta).
+      old_value: {
+        status: originalStatus,
+        total_price: saleTotalBeforeRollback,
+        to_be_paid: saleToBePaidBeforeRollback,
+      },
       new_value: { status: finalStatus },
       ...this.custody.auditActor(requester),
       metadata: {
         rollback_target: rollbackTarget,
+        reversed_legs: reversedLegs,
         merged_partial_children: mergedPartialChildren,
         // Qaysi kassalar teskari yozildi — sotuv yozgan oyoqlar (M1/LC-01).
         reversal_courier_id: saleCourierId,
@@ -16040,7 +16077,11 @@ export class OrderLifecycleService {
       entity_type: 'Order',
       entity_id: String(order.id),
       action: 'order.partly_sell',
-      description: ActivityDescribeUz.orderPartlySold(order.id, price),
+      description: ActivityDescribeUz.orderPartlySold(
+        order.id,
+        price,
+        oldTotalPrice,
+      ),
       old_value: { status: Order_status.WAITING, total_price: oldTotalPrice },
       new_value: { status: nextStatus, total_price: price },
       ...this.custody.auditActor(requester),
@@ -16700,6 +16741,9 @@ export class OrderLifecycleService {
     const previousHolderCourierId = order.holder_courier_id;
     // (ePpLHPX2) Kuryer o'zgardimi — `order.assigned_to_courier` uchun.
     const previousCourierId = order.courier_id;
+    // Ega 2026-12-07 (to'liq iz): tahrirlangan maydonlarning ESKI qiymati —
+    // jurnalda «oldin → keyin» (ilgari faqat yangi qiymat yozilardi).
+    const previousValues = snapshotEditedFields(order, dto);
 
     Object.assign(order, {
       market_id: dto.market_id ?? order.market_id,
@@ -17560,7 +17604,13 @@ export class OrderLifecycleService {
           oldStatus !== newStatus
             ? ActivityAction.STATUS_CHANGE
             : ActivityAction.UPDATED,
-        old_value: oldStatus !== newStatus ? { status: oldStatus } : null,
+        old_value: (() => {
+          const before: Record<string, unknown> = {
+            ...previousValues,
+            ...(oldStatus !== newStatus ? { status: oldStatus } : {}),
+          };
+          return Object.keys(before).length ? before : null;
+        })(),
         new_value: changeSet,
         ...this.custody.auditActor(requester),
         metadata: requester?.note ? { note: requester.note } : null,

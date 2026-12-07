@@ -314,3 +314,58 @@ describe('ActivityLogService.prune — ip/qurilma qisqa muddati (f2Ud5tju)', () 
     expect(stripCalls(repo).map((c) => c[1][1])).toEqual(['0', '5']);
   });
 });
+
+describe("ActivityLogService.query — bog'liq buyurtmalar (ega 2026-12-07)", () => {
+  const relatedCall = (qb: ReturnType<typeof makeService>['qb']) =>
+    qb.andWhere.mock.calls.find(
+      ([sql]) => typeof sql === 'string' && sql.includes(':...relOids'),
+    );
+
+  it('order_ids — Order qatori, metadata.order_id/order_ids va kassa source_id', async () => {
+    const { service, qb } = makeService();
+    await service.query({ order_ids: ['7175', '7175', ' 7180 ', 'x;DROP'] });
+    const call = relatedCall(qb);
+    expect(call).toBeDefined();
+    const [sql, params] = call as unknown as [string, Record<string, unknown>];
+    expect(sql).toContain(
+      "a.entity_type = 'Order' AND a.entity_id IN (:...relOids)",
+    );
+    expect(sql).toContain("(a.metadata->>'order_id') IN (:...relOids)");
+    expect(sql).toContain("a.metadata->>'source_id'");
+    expect(sql).toContain("a.metadata->'order_ids'");
+    // Faqat sof raqamli id'lar, takrorsiz.
+    expect(params.relOids).toEqual(['7175', '7180']);
+    expect(params.relSrcTypes).toEqual([
+      'sell',
+      'cancel',
+      'extra_cost',
+      'correction',
+    ]);
+  });
+
+  it("customer_ids — mijozning o'z (User) qatorlari", async () => {
+    const { service, qb } = makeService();
+    await service.query({ order_ids: ['1'], customer_ids: ['55'] });
+    const [sql, params] = relatedCall(qb) as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(sql).toContain(
+      "a.entity_type = 'User' AND a.entity_id IN (:...relCids)",
+    );
+    expect(params.relCids).toEqual(['55']);
+  });
+
+  it("bo'sh/yaroqsiz ro'yxat — hech narsa (1 = 0), butun jurnal emas", async () => {
+    const { service, qb } = makeService();
+    await service.query({ order_ids: ['abc'] });
+    expect(qb.andWhere).toHaveBeenCalledWith('1 = 0', {});
+  });
+
+  it("order_ids berilmasa — filtr qo'shilmaydi", async () => {
+    const { service, qb } = makeService();
+    await service.query({ search: 'x' });
+    expect(relatedCall(qb)).toBeUndefined();
+    expect(qb.andWhere).not.toHaveBeenCalledWith('1 = 0', expect.anything());
+  });
+});

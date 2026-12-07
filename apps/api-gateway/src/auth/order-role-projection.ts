@@ -1,5 +1,6 @@
 import { Roles as RoleEnum } from '@app/common';
 import { projectOrderContactsForRoles } from './order-contact-projection';
+import { maskMarketPaymentStatus } from './order-market-status-mask';
 
 /**
  * kH2zZsz3 — BUYURTMA JAVOBINING ROL BO'YICHA MOLIYAVIY PROYEKSIYASI.
@@ -45,16 +46,10 @@ import { projectOrderContactsForRoles } from './order-contact-projection';
  *     vf4513Zn): identity foydalanuvchi yozuvining xodim/pul maydonlari
  *     (`salary`, `tariff_*`, `commission_*`, `username`, `settings`...) yo'q.
  *
- * ⚠️ OCHIQ QAROR — `to_be_paid` / `paid_amount` (marketga to'lanadigan /
- * market qarzining to'langan qismi) kuryerdan HOZIRCHA olib tashlanmaydi:
- * Elchi-Frontend buyurtma detali (new_orderUpdate.tsx getPaymentRows,
- * 323-324 qatorlar) ularni BARCHA rolga, jumladan kuryerga ko'rsatadi —
- * maydon yo'qolsa ekranda "NaN so'm" chiqadi. Ta'rif bo'yicha
- * `to_be_paid = total_price − market_tariff` (order-lifecycle.service.ts),
- * ya'ni shu ikki maydon qolguncha kuryer market tarifini HISOBLAB oladi —
- * kuryerda `market_tariff` ni yashirish to'liq emas. Frontend kuryer uchun
- * bu qatorlarni yashirgach, ularni `COURIER_HIDDEN_ORDER_FIELDS` ga qo'shish
- * kifoya.
+ * YOPILDI (ega 2026-12-07) — `to_be_paid` / `paid_amount` /
+ * `sale_market_paid_*` kuryerdan ham olib tashlanadi: FE kuryer kartasi ularni
+ * endi o'qimaydi (Elchi-Frontend «handover-status» PR — BE bilan BIRGA
+ * chiqadi), ya'ni market tarifini ham hisoblab bo'lmaydi.
  *
  * Maydon O'CHIRILADI (null qilinmaydi). Elchi-Frontend bilan moslik
  * (src/widgets/order-meta/model/orderMeta.ts): `readOrderMeta`
@@ -80,6 +75,14 @@ export const COURIER_HIDDEN_ORDER_FIELDS: readonly string[] = [
   'quoted_market_tariff',
   'branch_share',
   'branch_cashbox_amount',
+  // Ega 2026-12-07: market to'lovi kuryerning ishi emas (status ham `sold`
+  // bo'lib ko'rinadi). FE kuryer kartasi ularni o'qimaydi (Elchi-Frontend
+  // «handover-status» PR) — `to_be_paid = total_price − market_tariff`
+  // orqali market tarifi ham endi hisoblanmaydi.
+  'to_be_paid',
+  'paid_amount',
+  'sale_market_paid_amount',
+  'sale_market_paid_max',
 ];
 
 /**
@@ -478,5 +481,10 @@ export function projectOrderPayloadForRoles<T>(
   const projected = projection
     ? (projectValue(payload, projection, 0) as T)
     : payload;
-  return projectOrderContactsForRoles(roles, projected);
+  // Ega 2026-12-07: kuryer / filial xodimiga `paid` / `partly_paid` — `sold`
+  // (market to'lovi ularga ko'rinmaydi; `order-market-status-mask.ts`).
+  return maskMarketPaymentStatus(
+    roles,
+    projectOrderContactsForRoles(roles, projected),
+  );
 }

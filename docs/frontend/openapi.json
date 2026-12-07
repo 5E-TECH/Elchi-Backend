@@ -10194,6 +10194,75 @@
         ]
       }
     },
+    "/finance/cashbox/courier/breakdown": {
+      "get": {
+        "operationId": "FinanceGatewayController_courierCashboxBreakdown",
+        "parameters": [
+          {
+            "name": "courier_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Kuryer kassasi tarkibi (topshirilmagan buyurtmalar, FIFO)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "courier",
+          "manager",
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/finance/cashbox/manager/breakdown": {
+      "get": {
+        "operationId": "FinanceGatewayController_managerCashboxBreakdown",
+        "parameters": [
+          {
+            "name": "branch_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Filial kassasi tarkibi: kuryerlardan olinishi va HQ'ga berilishi kerak (buyurtmalar bo'yicha)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "manager",
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
     "/finance/cashbox/financial-balanse": {
       "get": {
         "operationId": "FinanceGatewayController_financialBalance",
@@ -10728,7 +10797,7 @@
     },
     "/finance/pnl": {
       "get": {
-        "description": "P&L daftari (`financial_balance_history`) bo'yicha har oy (yoki kun). `gross` — daromad: sotuv foydasi (`sell_profit`), uning qaytarilishi (`correction`, `rollback-extra:*` va `extra-cost-neutralize:*` dan tashqari), pickup haqi (`pickup_fee`). `opex` — xarajat (musbat son): qo'lda chiqim, ish haqi, hisoblar. Buyurtma qo'shimcha xarajati (va uning tuzatishlari) KIRMAYDI — marketdan ayriladi, kompaniyaga ta'siri nol; 2026-12-06 dan daftarga umuman yozilmaydi, eskilari bitta tuzatish bilan neytrallangan. `net` = `gross` − `opex`. `other_income` — qo'lda kirim (`manual_income`), alohida, sof foydaga KIRMAYDI. Investorga foyda to'lovi (`investor-profit:*`) umuman kirmaydi. Kalit — Toshkent ish kuni. `items` — `from_day`..`to_day` dagi HAR oy (kun), qatori yo'g'i 0 bilan; chetdagi oylar chala bo'lishi mumkin (masalan joriy oy). Sukut: joriy oy bilan 12 oy. Noto'g'ri sana, `from_day` > `to_day`, oraliq > 3700 kun — 400.",
+        "description": "P&L daftari (`financial_balance_history`) bo'yicha har oy (yoki kun). `gross` — daromad: sotuv foydasi (`sell_profit`), uning qaytarilishi (`correction`, `rollback-extra:*` va `extra-cost-neutralize:*` dan tashqari), pickup haqi (`pickup_fee`). `opex` — xarajat (musbat son): ish haqi, hisoblar va TOIFALI qo'lda chiqim («Boshqa» emas). `other_expense` — «Boshqa» toifali yoki toifasiz qo'lda chiqim (o'tkazmalar, qurilish, kamomad …), alohida, sof foydadan AYRILMAYDI (ega 2026-12-07). Buyurtma qo'shimcha xarajati (va uning tuzatishlari) KIRMAYDI — marketdan ayriladi, kompaniyaga ta'siri nol; 2026-12-06 dan daftarga umuman yozilmaydi, eskilari bitta tuzatish bilan neytrallangan. `net` = `gross` − `opex`. `other_income` — qo'lda kirim (`manual_income`), alohida, sof foydaga KIRMAYDI. Investorga foyda to'lovi (`investor-profit:*`) umuman kirmaydi. Kalit — Toshkent ish kuni. `items` — `from_day`..`to_day` dagi HAR oy (kun), qatori yo'g'i 0 bilan; chetdagi oylar chala bo'lishi mumkin (masalan joriy oy). Sukut: joriy oy bilan 12 oy. Noto'g'ri sana, `from_day` > `to_day`, oraliq > 3700 kun — 400.",
         "operationId": "FinanceGatewayController_pnlSeries",
         "parameters": [
           {
@@ -10785,28 +10854,32 @@
                           "gross": 41250000,
                           "opex": 18400000,
                           "net": 22850000,
-                          "other_income": 5000000
+                          "other_income": 5000000,
+                          "other_expense": 12000000
                         },
                         {
                           "period": "2026-10",
                           "gross": 0,
                           "opex": 0,
                           "net": 0,
-                          "other_income": 0
+                          "other_income": 0,
+                          "other_expense": 0
                         },
                         {
                           "period": "2026-11",
                           "gross": 38900000,
                           "opex": 21300000,
                           "net": 17600000,
-                          "other_income": 0
+                          "other_income": 0,
+                          "other_expense": 0
                         }
                       ],
                       "totals": {
                         "gross": 80150000,
                         "opex": 39700000,
                         "net": 40450000,
-                        "other_income": 5000000
+                        "other_income": 5000000,
+                        "other_expense": 12000000
                       }
                     }
                   }
@@ -13446,6 +13519,56 @@
           }
         ],
         "summary": "(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/finance/cash-assistant/candidates": {
+      "get": {
+        "description": "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar); `search` — 2–60 belgi. Javob `data.items` (≤ 5): `{ type, id, name, balance }` (balance — kassa qoldig'i yoki null). Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
+        "operationId": "CashAssistantGatewayController_candidates",
+        "parameters": [
+          {
+            "name": "type",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "market",
+                "courier",
+                "branch"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "minLength": 2,
+              "maxLength": 60,
+              "example": "Baraka",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "(Bot kassir yordamchisi) Kontragentni nomi bilan qidirish",
         "tags": [
           "Finance"
         ],
@@ -19312,7 +19435,50 @@
             "bearer": []
           }
         ],
-        "summary": "Investor ulush sharti: foiz, foyda asosi (net/gross) va qaysi kundan",
+        "summary": "Investor sharti: tur (net/gross/fixed), ulush yoki oylik to'lov, qaysi kundan, tugash sanasi",
+        "tags": [
+          "Investor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/investors/{id}/payouts": {
+      "post": {
+        "operationId": "InvestorGatewayController_payInvestor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayInvestorDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Investorga to'lov — Asosiy kassadan chiqim, «To'langan»ga qo'shiladi",
         "tags": [
           "Investor"
         ],
@@ -23141,6 +23307,16 @@
             }
           },
           {
+            "name": "order_ref",
+            "required": false,
+            "in": "query",
+            "description": "Buyurtma ID («7175», «EL-107175») yoki telefon («+998 90 123 45 67») — shu buyurtma(lar)ga bog'liq barcha servislar qatorlari (kassa oyoqlari, pochta, sinxron). Telefon — mijozning asosiy/qo'shimcha raqami va buyurtmaning qo'shimcha raqami; eng yangi 200 ta buyurtma. Javobda `meta.related`.",
+            "schema": {
+              "example": "7175",
+              "type": "string"
+            }
+          },
+          {
             "name": "cursor",
             "required": false,
             "in": "query",
@@ -23354,6 +23530,16 @@
             "in": "query",
             "description": "Free-text across type/id/action/actor name/description (e.g. \"bekor\")",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order_ref",
+            "required": false,
+            "in": "query",
+            "description": "Buyurtma ID («7175», «EL-107175») yoki telefon («+998 90 123 45 67») — shu buyurtma(lar)ga bog'liq barcha servislar qatorlari (kassa oyoqlari, pochta, sinxron). Telefon — mijozning asosiy/qo'shimcha raqami va buyurtmaning qo'shimcha raqami; eng yangi 200 ta buyurtma. Javobda `meta.related`.",
+            "schema": {
+              "example": "7175",
               "type": "string"
             }
           },
@@ -32451,7 +32637,8 @@
             "type": "string",
             "enum": [
               "net",
-              "gross"
+              "gross",
+              "fixed"
             ],
             "default": "net",
             "description": "Foyda asosi: 'net' — sof foydadan (daromad − xarajatlar), 'gross' — daromaddan (xarajat ayrilmaydi)"
@@ -32460,6 +32647,24 @@
             "type": "string",
             "example": "2026-11-01",
             "description": "«Investorlik sanasi» — ulush shu kundan hisoblanadi (Toshkent, `YYYY-MM-DD`; bo'sh — bugun). Kelajak sanasi — 400"
+          },
+          "monthly_amount": {
+            "type": "object",
+            "example": 5000000,
+            "nullable": true,
+            "description": "«Belgilangan oylik to'lov» (`profit_basis: fixed`): oyiga summa (so'm). `monthly_percent` bilan aynan bittasi"
+          },
+          "monthly_percent": {
+            "type": "object",
+            "example": 3,
+            "nullable": true,
+            "description": "«Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi (0 < x ≤ 100). `monthly_amount` bilan aynan bittasi"
+          },
+          "share_ends_at": {
+            "type": "object",
+            "example": "2027-11-01",
+            "nullable": true,
+            "description": "Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv; kelajak mumkin). `null` — muddatsiz"
           }
         },
         "required": [
@@ -41410,7 +41615,8 @@
             "type": "string",
             "enum": [
               "net",
-              "gross"
+              "gross",
+              "fixed"
             ],
             "default": "net",
             "description": "Foyda asosi: 'net' — sof foydadan (daromad − xarajatlar), 'gross' — daromaddan (xarajat ayrilmaydi)"
@@ -41419,6 +41625,24 @@
             "type": "string",
             "example": "2026-11-01",
             "description": "«Investorlik sanasi» — ulush shu kundan hisoblanadi (Toshkent, `YYYY-MM-DD`; bo'sh — bugun). Kelajak sanasi — 400"
+          },
+          "monthly_amount": {
+            "type": "object",
+            "example": 5000000,
+            "nullable": true,
+            "description": "«Belgilangan oylik to'lov» (`profit_basis: fixed`): oyiga summa (so'm). `monthly_percent` bilan aynan bittasi"
+          },
+          "monthly_percent": {
+            "type": "object",
+            "example": 3,
+            "nullable": true,
+            "description": "«Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi (0 < x ≤ 100). `monthly_amount` bilan aynan bittasi"
+          },
+          "share_ends_at": {
+            "type": "object",
+            "example": "2027-11-01",
+            "nullable": true,
+            "description": "Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv; kelajak mumkin). `null` — muddatsiz"
           }
         },
         "required": [
@@ -41463,7 +41687,8 @@
             "type": "string",
             "enum": [
               "net",
-              "gross"
+              "gross",
+              "fixed"
             ],
             "description": "Foyda asosi: 'net' — sof foydadan, 'gross' — daromaddan. Yangi shart `share_effective_from` (sukut bugun) dan"
           },
@@ -41476,6 +41701,24 @@
             "type": "string",
             "example": "2026-11-01",
             "description": "«Investorlik sanasi»ni tuzatish — birinchi ulush shartining boshi (`YYYY-MM-DD`)"
+          },
+          "monthly_amount": {
+            "type": "object",
+            "example": 5000000,
+            "nullable": true,
+            "description": "«Belgilangan oylik to'lov» (`profit_basis: fixed`): oyiga summa (so'm). `monthly_percent` bilan aynan bittasi"
+          },
+          "monthly_percent": {
+            "type": "object",
+            "example": 3,
+            "nullable": true,
+            "description": "«Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi (0 < x ≤ 100). `monthly_amount` bilan aynan bittasi"
+          },
+          "share_ends_at": {
+            "type": "object",
+            "example": "2027-11-01",
+            "nullable": true,
+            "description": "Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv; kelajak mumkin). `null` — muddatsiz"
           }
         }
       },
@@ -41486,13 +41729,15 @@
             "type": "number",
             "example": 10,
             "minimum": 0,
-            "maximum": 100
+            "maximum": 100,
+            "description": "Ulush foizi — `net` / `gross` turida majburiy, `fixed` da berilmaydi"
           },
           "profit_basis": {
             "type": "string",
             "enum": [
               "net",
-              "gross"
+              "gross",
+              "fixed"
             ],
             "description": "Foyda asosi: 'net' — sof foydadan, 'gross' — daromaddan. Bo'sh — joriy asos"
           },
@@ -41501,13 +41746,48 @@
             "example": "2026-11-01",
             "description": "Qaysi kundan (`YYYY-MM-DD`, bo'sh — bugun). Joriy shart boshidan keyin — yangi versiya (o'tgan kunlar o'zgarmaydi); teng yoki oldin — joriy shart tuzatiladi"
           },
+          "monthly_amount": {
+            "type": "object",
+            "example": 5000000,
+            "nullable": true,
+            "description": "«Belgilangan oylik to'lov» (`profit_basis: fixed`): oyiga summa (so'm). `monthly_percent` bilan aynan bittasi"
+          },
+          "monthly_percent": {
+            "type": "object",
+            "example": 3,
+            "nullable": true,
+            "description": "«Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi (0 < x ≤ 100). `monthly_amount` bilan aynan bittasi"
+          },
+          "ends_at": {
+            "type": "object",
+            "example": "2027-11-01",
+            "nullable": true,
+            "description": "Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv; kelajak mumkin). `null` — muddatsiz"
+          },
           "note": {
             "type": "string",
             "description": "Izoh (ixtiyoriy)"
           }
+        }
+      },
+      "PayInvestorDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 999999999999.99,
+            "multipleOf": 0.01,
+            "example": 5000000
+          },
+          "comment": {
+            "type": "string",
+            "example": "Dekabr oyi uchun",
+            "maxLength": 500
+          }
         },
         "required": [
-          "share_percent"
+          "amount"
         ]
       },
       "CreateInvestmentDto": {

@@ -174,6 +174,8 @@ describe('investor ulushi — belgilangan sanadan boshlab (dashboard)', () => {
       {
         share_percent: 10,
         profit_basis: 'net',
+        monthly_amount: null,
+        monthly_percent: null,
         effective_from: '2026-11-01',
         effective_to: null,
       },

@@ -215,8 +215,12 @@ describe('2) belgili kartada yuborilmagan buyurtma tuzatiladi', () => {
       '🌐 Kabinetda yaratish',
     ]);
 
-    // ✏️ — belgisiz buyurtma bitta: tanlashsiz darhol uning menyusi.
+    // ✏️ — belgisiz 🟠 buyurtma bitta: usta darhol uning bo'shlig'ini
+    // (tuman) so'raydi; «📋 Boshqa tuzatish» — tanlashsiz uning menyusi.
     await press(ctx, buttons(ctx)['✏️ Tuzatish']);
+    expect(lastShownText(ctx)).toContain('🛠 <b>2-buyurtma</b>');
+    expect(lastShownText(ctx)).toContain('Yetishmayapti: tuman');
+    await press(ctx, buttons(ctx)['📋 Boshqa tuzatish']);
     expect(lastShownText(ctx)).toContain('2-buyurtma</b> — nimani tuzatamiz?');
     expect(Object.keys(buttons(ctx))).toContain('👤 Ism');
     await press(ctx, buttons(ctx)['↩️ Orqaga']);
@@ -256,8 +260,12 @@ describe('#720 review', () => {
     ]);
     expect(keys).toContain('✏️ Tuzatish');
     expect(keys).toContain('🌐 Kabinetda yaratish');
-    // Kartada belgisiz faqat 6-buyurtma — ✏️ darhol uning menyusi.
+    // Kartada belgisiz faqat 6-buyurtma — ✏️ (usta) darhol uning tumani;
+    // kartada yo'q 11/12 ga «⏭ Keyingi buyurtma» yo'q.
     await press(ctx, buttons(ctx)['✏️ Tuzatish']);
+    expect(lastShownText(ctx)).toContain('🛠 <b>6-buyurtma</b>');
+    expect(Object.keys(buttons(ctx))).not.toContain('⏭ Keyingi buyurtma');
+    await press(ctx, buttons(ctx)['📋 Boshqa tuzatish']);
     expect(lastShownText(ctx)).toContain('6-buyurtma</b> — nimani tuzatamiz?');
   });
 

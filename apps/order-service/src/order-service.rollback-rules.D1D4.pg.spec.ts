@@ -23,6 +23,7 @@ import { OrderExtraCostApproval } from './entities/order-extra-cost-approval.ent
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
 import { REMITTED_CREDIT_ROW_MESSAGE } from './lifecycle/rollback-eligibility';
 import { OrderSettlementService } from './settlement/order-settlement.service';
+import { HandoverStatusService } from './settlement/handover-status.service';
 import { FinanceServiceService } from '../../finance-service/src/finance-service.service';
 import { Cashbox } from '../../finance-service/src/entities/cashbox.entity';
 import { CashboxHistory } from '../../finance-service/src/entities/cashbox-history.entity';
@@ -90,6 +91,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
   let financeDb: DataSource;
   let lifecycle: OrderLifecycleService & Row;
   let settlement: OrderSettlementService;
+  let handover: HandoverStatusService;
   let finance: FinanceServiceService;
   const financeAdvances: Row[] = [];
   const courierBranch = new Map<string, string>();
@@ -219,6 +221,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       {} as never,
       lookup as never,
     );
+    handover = new HandoverStatusService(orderDb, lookup as never);
 
     finance = new FinanceServiceService(
       financeDb.getRepository(Cashbox),
@@ -553,6 +556,29 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
         branchMarketPrepaid,
       2,
     );
+    // Ega 2026-12-07 — «Kassa tarkibi» HAR QADAMDA haqiqiy raqamlarga teng:
+    // kuryer kassasi va menejer panelining «olinishi / berilishi kerak».
+    const courierBd = (
+      (await handover.courierBreakdown({ courier_id: COURIER_ID })) as Row
+    ).data as Row;
+    expect(courierBd.total).toBeCloseTo(s.courier, 2);
+    const branchBd = (
+      (await handover.branchBreakdown({
+        branch_id: BRANCH,
+        courier_ids: [COURIER_ID],
+      })) as Row
+    ).data as Row;
+    const summary = (
+      (await settlement.getBranchSettlementSummary({
+        branch_id: BRANCH,
+        courier_ids: [COURIER_ID],
+      })) as Row
+    ).data as Row;
+    expect(branchBd.from_couriers.total).toBeCloseTo(
+      summary.courier_receivable,
+      2,
+    );
+    expect(branchBd.to_hq.total).toBeCloseTo(summary.branch_payable, 2);
     return s;
   };
 
@@ -909,6 +935,161 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
     );
     expect(saError.message).toBe(REMITTED_CREDIT_ROW_MESSAGE);
   }, 60_000);
+
+  /**
+   * Ega 2026-12-07 — «Topshirish» holati: kuryer / menejer / superadmin
+   * ko'rinishi, qisman topshirish (FIFO) va bo'g'inlar bo'yicha bosqichlar.
+   */
+  describe('«Topshirish» holati (order.handover.status)', () => {
+    const statusFor = async (actor: Row, ids: string[]) =>
+      (
+        (
+          (await handover.statusForOrders({
+            order_ids: ids,
+            requester: actor,
+          })) as Row
+        ).data as Row
+      ).items as Row[];
+    const byId = (items: Row[]) =>
+      Object.fromEntries(items.map((item) => [item.order_id, item.handover]));
+
+    it('⭐ uch sotuv, kuryer 300 000 topshirdi: 1-si topshirilgan, 2-si qisman 80 000, 3-si ochiq; filial 100 000 HQ`ga — 1-si filialda qisman', async () => {
+      for (const id of ['7001', '7002', '7003']) {
+        await addOrder(id);
+        await sell(COURIER, id);
+      }
+      await courierPays(300000, 'cp-hs');
+      let items = byId(await statusFor(COURIER, ['7001', '7002', '7003']));
+      expect(items['7001']).toEqual({
+        courier: {
+          to: 'branch',
+          stage: 'handed',
+          amount: COURIER_SHARE,
+          handed: COURIER_SHARE,
+          open: 0,
+        },
+        branch: null,
+      });
+      expect(items['7002']).toEqual({
+        courier: {
+          to: 'branch',
+          stage: 'partial',
+          amount: COURIER_SHARE,
+          handed: 300000 - COURIER_SHARE,
+          open: 2 * COURIER_SHARE - 300000,
+        },
+        branch: null,
+      });
+      expect(items['7003'].courier).toMatchObject({
+        stage: 'open',
+        handed: 0,
+        open: COURIER_SHARE,
+      });
+
+      // Menejer: kuryer bo'g'ini + filial bo'g'ini.
+      items = byId(await statusFor(MANAGER, ['7001', '7002', '7003']));
+      expect(items['7001'].branch).toEqual({
+        stage: 'open',
+        amount: COURIER_SHARE,
+        handed: 0,
+        open: COURIER_SHARE,
+        paid_to_market_by_branch: 0,
+      });
+      expect(items['7002'].branch).toMatchObject({ stage: 'at_courier' });
+      expect(items['7002'].courier).toMatchObject({ stage: 'partial' });
+
+      await branchPaysHq(100000, 'bp-hs');
+      items = byId(await statusFor(MANAGER, ['7001']));
+      expect(items['7001'].branch).toEqual({
+        stage: 'partial',
+        amount: COURIER_SHARE,
+        handed: 100000,
+        open: COURIER_SHARE - 100000,
+        paid_to_market_by_branch: 0,
+      });
+      await branchPaysHq(COURIER_SHARE - 100000, 'bp-hs-2');
+      items = byId(await statusFor(SUPERADMIN, ['7001', '7003']));
+      expect(items['7001']).toMatchObject({
+        courier: { stage: 'handed' },
+        branch: { stage: 'handed', handed: COURIER_SHARE, open: 0 },
+      });
+      expect(items['7003']).toMatchObject({
+        courier: { stage: 'open' },
+        branch: { stage: 'at_courier' },
+      });
+
+      // Begona kuryer, boshqa filial menejeri, registrator — hech narsa.
+      const stranger = { id: '399', roles: ['courier'], branch_id: BRANCH };
+      for (const actor of [
+        stranger,
+        OTHER_MANAGER,
+        { id: '605', roles: ['registrator'], branch_id: BRANCH },
+      ]) {
+        expect(
+          (await statusFor(actor, ['7001', '7002'])).map((i) => i.handover),
+        ).toEqual([null, null]);
+      }
+      // Sotilmagan buyurtma — null.
+      await addOrder('7009');
+      expect((await statusFor(SUPERADMIN, ['7009']))[0].handover).toBeNull();
+    }, 60_000);
+
+    it('rollback krediti qayta sotuvni qoplaydi — «covered» (keyingi topshirishda yopiladi), kassa tarkibi 0', async () => {
+      await addOrder('7001');
+      await sell(COURIER, '7001');
+      await courierPays(COURIER_SHARE, 'cp-hs-cov');
+      await allowedRollback(MANAGER, '7001', 'rb-hs-cov');
+      await sell(COURIER, '7001', {}, 'resell-hs-cov');
+      const [item] = await statusFor(COURIER, ['7001']);
+      expect(item.handover.courier).toEqual({
+        to: 'branch',
+        stage: 'covered',
+        amount: COURIER_SHARE,
+        handed: COURIER_SHARE,
+        open: 0,
+      });
+      const bd = (
+        (await handover.courierBreakdown({ courier_id: COURIER_ID })) as Row
+      ).data as Row;
+      expect(bd).toMatchObject({
+        total: 0,
+        carry: COURIER_SHARE,
+        leftover: 0,
+        debt: 0,
+      });
+      expect(bd.rows).toEqual([
+        expect.objectContaining({
+          order_id: '7001',
+          order_number: 'EL-107001',
+          stage: 'covered',
+          amount: COURIER_SHARE,
+          open: 0,
+        }),
+      ]);
+    }, 60_000);
+
+    it('HQ kuryeri: `to: hq`, topshirgach — handed; menejer ko`rmaydi', async () => {
+      courierBranch.set(COURIER_ID, HQ);
+      await addOrder('7001', {
+        holder_branch_id: HQ,
+        branch_id: HQ,
+        home_branch_id: HQ,
+      });
+      const HQ_COURIER = { id: COURIER_ID, roles: ['courier'], branch_id: HQ };
+      await sell(HQ_COURIER, '7001');
+      expect((await statusFor(HQ_COURIER, ['7001']))[0].handover).toEqual({
+        courier: {
+          to: 'hq',
+          stage: 'open',
+          amount: COURIER_SHARE,
+          handed: 0,
+          open: COURIER_SHARE,
+        },
+        branch: null,
+      });
+      expect((await statusFor(MANAGER, ['7001']))[0].handover).toBeNull();
+    }, 60_000);
+  });
 
   describe('D2 — superadmin: HQ`ga o`tgan, market to`langan, filial marketga to`lagan', () => {
     it('⭐ MARKET_SETTLED (HQ marketga to`lagan): kuryer + filial kredit, market oldindan olgan (hq_to_market +=); HQ neti 0; menejer to`lovi chegarasi 0', async () => {

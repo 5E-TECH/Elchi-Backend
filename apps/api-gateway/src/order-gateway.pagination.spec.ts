@@ -7,14 +7,19 @@ import { OrderGatewayController } from './order-gateway.controller';
  * bitta `order.rollback_eligibility` so'rovi qo'shildi — bu spec ro'yxat
  * so'rovining o'zini tekshiradi.
  */
+// `rollback` (D1–D4) va `handover` (ega 2026-12-07) — ro'yxatga qo'shiladigan
+// alohida so'rovlar / maydonlar; bu spec ro'yxatning o'zini tekshiradi.
 const listCalls = (client: { send: jest.Mock }) =>
   client.send.mock.calls.filter(
-    (call: any[]) => call[0]?.cmd !== 'order.rollback_eligibility',
+    (call: any[]) =>
+      call[0]?.cmd !== 'order.rollback_eligibility' &&
+      call[0]?.cmd !== 'order.handover.status',
   );
 const stripRollback = (rows: any[]) =>
   rows.map((row) => {
     const rest = { ...(row ?? {}) };
     delete rest.rollback;
+    delete rest.handover;
     return rest;
   });
 

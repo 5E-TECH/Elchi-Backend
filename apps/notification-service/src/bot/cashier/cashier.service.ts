@@ -1,0 +1,1673 @@
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { ModuleRef } from '@nestjs/core';
+import { Interval } from '@nestjs/schedule';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { IDEMPOTENCY_ERROR_CODES, deterministicUuid } from '@app/common';
+import {
+  TelegramCashierDraft,
+  TelegramCashierDraftInput,
+  TelegramCashierDraftStatus,
+} from '../../entities/telegram-cashier-draft.entity';
+import { NotificationInboxService } from '../../notification-inbox.service';
+import { BotActionsService } from '../bot-actions.service';
+import {
+  BOT_PASSWORD_CHANGE_TEXT,
+  BotGatewayClient,
+  BotPasswordChangeRequiredError,
+} from '../bot-gateway.client';
+import { BotOutboxService } from '../bot-outbox.service';
+import { BotSessionService } from '../bot-session.service';
+import { BotTransportService } from '../bot-transport.service';
+import type { BotContext } from '../handlers/bot-context';
+import type { InlineKeyboardButton } from '../telegram.types';
+import {
+  BOT_CASHIER_ALERT_AMOUNT_DEFAULT,
+  CONVERT_LABELS,
+  COUNTERPARTY_LABELS,
+  COUNTERPARTY_TYPE,
+  METHOD_LABELS,
+  OPERATION_LABELS,
+  type CashierCandidate,
+  type CashierCounterpartyType,
+  type CashierMethod,
+  type CashierOperation,
+  type CashierParse,
+  type CashierProposal,
+  autoPick,
+  buildComment,
+  buildOperationRequest,
+  candidatesOf,
+  effectiveAmount,
+  formatSum,
+  methodsFor,
+  missingFields,
+  needsAmountChoice,
+  parseFromResponse,
+  parseUzAmount,
+  proposalFromParse,
+  receiptKindFor,
+  receiptRequired,
+  refOf,
+  renderDone,
+  renderPreview,
+  serverMessage,
+  suspicionReasons,
+  withOperation,
+} from './cashier-text';
+
+/** Tugma amallari (`callback_data` — `a:<id>`, holat DB'da). */
+export const CASHIER_ACTIONS = {
+  confirm: 'cs.ok',
+  cancel: 'cs.no',
+  /** Tuzatish menyusi / ro'yxatlar: payload `f` (op | method | card | from | to | dir | cat), `v` (sahifa). */
+  edit: 'cs.ed',
+  /** Ro'yxatdan qiymat: `f` (op | m | card | from | to | dir | cat | ac), `v`. */
+  set: 'cs.set',
+  /** Nomzod tanlash: `f` (who | mk), `v` — id. */
+  pick: 'cs.pick',
+  /** Yozib kiritish: `f` (amount | comment | firm | who | mk). */
+  input: 'cs.in',
+  back: 'cs.back',
+  retry: 'cs.retry',
+} as const;
+
+export const CASHIER_WORKING_TEXT =
+  '⏳ AI kassa amalini o‘qiyapti… (1 daqiqagacha)';
+export const CASHIER_EXPIRED_TEXT =
+  '⌛ Bu qoralama eskirgan — xabarni qayta yuboring.';
+export const CASHIER_NETWORK_TEXT =
+  '⚠️ AI javob bermadi (aloqa xatosi) — «🔁 Qayta urinish» ni bosing.';
+export const CASHIER_STALE_TEXT =
+  '⚠️ Tahlil juda uzoq cho‘zildi — «🔁 Qayta urinish» ni bosing.';
+export const CASHIER_CANCELLED_TEXT =
+  '❌ Bekor qilindi — kassaga hech narsa yozilmadi.';
+export const CASHIER_CLOSED_UNKNOWN_TEXT =
+  '❌ Yopildi. Oldingi yuborish natijasi noma’lum edi — kassa tarixini tekshiring.';
+export const CASHIER_CONFIRMING_TEXT = '⏳ Kassaga yozilmoqda…';
+export const CASHIER_ALREADY_DONE_TEXT =
+  '✔️ Bu amal allaqachon kassaga yozilgan.';
+export const CASHIER_CLOSED_TEXT = 'ℹ️ Bu qoralama yopilgan.';
+export const CASHIER_UNKNOWN_TEXT =
+  '⚠️ Server javobi kelmadi — amal yozilgan bo‘lishi mumkin. Kassa tarixini tekshiring yoki «🔁 Qayta yuborish» ni bosing (ikki marta yozilmaydi).';
+export const CASHIER_NOT_ENABLED_TEXT =
+  '🔒 Bot kassir yordamchisi siz uchun yoqilmagan — superadmin bilan bog‘laning.';
+export const CASHIER_AI_DISABLED_TEXT =
+  '❌ AI hozir o‘chiq — amalni panelda kiriting.';
+export const CASHIER_EMPTY_TEXT =
+  '🤔 Xabardan kassa amalini tushunmadim. Masalan: «Baraka MChJ ga ijara 2 mln naqd» yoki chek rasmini «kimdan kimga» izohi bilan yuboring.';
+export const CASHIER_MISSING_TEXT =
+  '❗ Avval yetishmayotgan maydonlarni to‘ldiring.';
+export const CASHIER_INPUT_CANCELLED_TEXT = '↩️ Kiritish bekor qilindi.';
+export const CASHIER_BAD_AMOUNT_TEXT =
+  '🤔 Summani tushunmadim — masalan «2 mln», «500 ming» yoki «1 500 000» deb yozing (bekor qilish: «bekor»).';
+export const CASHIER_NOT_FOUND_TEXT =
+  '🔎 Topilmadi — boshqa nom yozing (bekor qilish: «bekor»).';
+export const CASHIER_SEARCH_FAILED_TEXT =
+  "⚠️ Qidirib bo'lmadi — birozdan so'ng qayta yozing.";
+/** /start dagi qisqa ko'rsatma (faqat yoqilgan adminga). */
+export const CASHIER_HINT_TEXT =
+  '💼 <b>Kassir yordamchisi:</b> kimga qancha naqd berganingizni yozing (masalan «Baraka MChJ ga ijara 2 mln naqd») yoki karta o‘tkazmasi chekini rasm qilib «kimdan kimga» izohi bilan yuboring — bot tushunib, tasdiqlashga ko‘rsatadi. Kassaga faqat ✅ Tasdiqlash dan keyin yoziladi.';
+
+/** Tahrir kiritishi (summa / izoh / nom) shuncha kutiladi. */
+export const CASHIER_INPUT_TTL_MS = 15 * 60_000;
+/** Shundan eski `parsing` / `confirming` — qotgan (ishchi yiqilgan). */
+export const CASHIER_STALE_AFTER_MS = 3 * 60_000;
+/** Bot yuklab, gateway'ga beradigan rasm chegarasi (gateway ham 5 MB). */
+export const CASHIER_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const TICK_MIN_AGE_MS = 5_000;
+const WORKER_PARALLEL = 3;
+const PARSE_TIMEOUT_MS = 75_000;
+const RECEIPT_TIMEOUT_MS = 30_000;
+const OPERATION_TIMEOUT_MS = 30_000;
+const SEARCH_TIMEOUT_MS = 10_000;
+const CATEGORY_PAGE = 8;
+const BUTTON_MAX = 40;
+
+type InputField = 'amount' | 'comment' | 'firm' | 'who' | 'mk';
+const INPUT_FIELDS: readonly InputField[] = [
+  'amount',
+  'comment',
+  'firm',
+  'who',
+  'mk',
+];
+
+interface CashierInputState {
+  draft_id: string;
+  f: InputField;
+  at: number;
+}
+
+/** `result` ustuni: urinish raqami (Idempotency-Key), noma'lum natija, chek turi. */
+interface CashierResult {
+  attempt?: number;
+  unknown?: boolean;
+  receipt_kind?: string | null;
+  done_at?: string;
+  amount?: number;
+  idempotent?: boolean;
+}
+
+const str = (value: unknown): string =>
+  typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+
+const isUniqueViolation = (error: unknown): boolean => {
+  const e = error as { code?: string; driverError?: { code?: string } };
+  return e?.code === '23505' || e?.driverError?.code === '23505';
+};
+
+const rowsOf = <T>(result: unknown): T[] => {
+  if (!Array.isArray(result)) return [];
+  return (Array.isArray(result[0]) ? result[0] : result) as T[];
+};
+
+const clipLabel = (text: string) =>
+  text.length > BUTTON_MAX ? `${text.slice(0, BUTTON_MAX - 1)}…` : text;
+
+const inputStateOf = (value: unknown): CashierInputState | null => {
+  const v = value as Partial<CashierInputState> | null;
+  if (!v || typeof v !== 'object') return null;
+  if (typeof v.draft_id !== 'string' || typeof v.at !== 'number') return null;
+  if (!INPUT_FIELDS.includes(v.f as InputField)) return null;
+  return v as CashierInputState;
+};
+
+const endsInput = (text: string) =>
+  /^(bekor|отмена|cancel|stop)$/i.test(text.trim());
+
+/** Kassa amaliga o'xshaydi: raqam yoki summa so'zi (salom-xabarga AI chaqirilmaydi). */
+export const looksLikeCash = (text: string): boolean =>
+  /\d/.test(text) ||
+  /(mln|million|mlrd|ming\b|yarim|миллион|млн|тыс)/i.test(text);
+
+const COUNTERPARTY_PATH: Record<CashierCounterpartyType, string> = {
+  market: 'market',
+  courier: 'courier',
+  branch: 'branch',
+};
+
+const ALL_OPERATIONS: CashierOperation[] = [
+  'expense',
+  'market_payment',
+  'courier_receive',
+  'branch_receive',
+  'card_transfer',
+  'card_convert',
+];
+
+const pairs = <T>(items: T[]): T[][] => {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += 2) out.push(items.slice(i, i + 2));
+  return out;
+};
+
+/**
+ * Bot kassir yordamchisi (ega 2026-12-07). Admin matni / chek rasmi →
+ * «⏳» → FONDA `POST /finance/cash-assistant/parse` → tasdiq kartasi.
+ * Bot o'zi pul YOZMAYDI: ✅ dan keyin MAVJUD endpoint adminning o'z tokeni
+ * va `Idempotency-Key` (`tgc:<qoralama>:<urinish>`) bilan chaqiriladi.
+ * Natija noma'lum (timeout / 5xx) — kalit o'zgarmaydi, tuzatish yopiladi:
+ * «🔁 Qayta yuborish» server tomonda takror yozmaydi.
+ */
+@Injectable()
+export class CashierService implements OnModuleDestroy {
+  private readonly logger = new Logger(CashierService.name);
+  private readonly inflight = new Set<Promise<void>>();
+  private ticking = false;
+  private stopped = false;
+
+  constructor(
+    @InjectRepository(TelegramCashierDraft)
+    private readonly drafts: Repository<TelegramCashierDraft>,
+    private readonly gateway: BotGatewayClient,
+    private readonly actions: BotActionsService,
+    private readonly transport: BotTransportService,
+    private readonly outbox: BotOutboxService,
+    private readonly sessions: BotSessionService,
+    private readonly config: ConfigService,
+    @Optional() private readonly moduleRef?: ModuleRef,
+  ) {}
+
+  onModuleDestroy() {
+    this.stopped = true;
+  }
+
+  /** Fondagi ishlar tugashini kutadi (testlar va shutdown uchun). */
+  async idle(): Promise<void> {
+    while (this.inflight.size) await Promise.allSettled([...this.inflight]);
+  }
+
+  /** `BOT_CASHIER_ALERT_AMOUNT` (sukut 10 000 000) — superadminga xabar chegarasi. */
+  get alertAmount(): number {
+    const raw = Number(this.config.get('BOT_CASHIER_ALERT_AMOUNT'));
+    return Number.isFinite(raw) && raw > 0
+      ? raw
+      : BOT_CASHIER_ALERT_AMOUNT_DEFAULT;
+  }
+
+  // ───────────────────────── yangi qoralama ─────────────────────────
+
+  /**
+   * Yangi qoralama: «⏳», keyin FONDA tahlil. Id update'dan deterministik —
+   * router update'ni qayta ishlasa ham ikkinchi AI chaqiruvi bo'lmaydi.
+   */
+  async start(
+    ctx: BotContext,
+    actorUserId: string,
+    input: TelegramCashierDraftInput,
+  ): Promise<void> {
+    const id = deterministicUuid(
+      `telegram-cashier-draft:${ctx.chatId}:${str(ctx.update?.update_id)}`,
+    );
+    try {
+      await this.drafts.insert({
+        id,
+        chat_id: ctx.chatId,
+        actor_user_id: actorUserId,
+        status: 'parsing',
+        input,
+      } as never);
+    } catch (error) {
+      if (isUniqueViolation(error)) return;
+      throw error;
+    }
+    // Yangi xabar — oldingi qoralamaning kutilgan kiritishi bekor.
+    await this.clearInput(ctx);
+    const working = await ctx.reply(CASHIER_WORKING_TEXT);
+    const messageId = working.result?.message_id;
+    if (messageId) {
+      await this.drafts.update({ id }, { message_id: String(messageId) });
+    }
+    this.schedule(id);
+  }
+
+  async retry(ctx: BotContext, draftId: string): Promise<void> {
+    const draft = await this.claim(draftId, ['failed'], 'parsing');
+    if (!draft) {
+      await this.explainState(ctx, draftId);
+      return;
+    }
+    await this.show(ctx, draft, CASHIER_WORKING_TEXT, []);
+    this.schedule(draft.id);
+  }
+
+  private schedule(draftId: string): void {
+    if (this.stopped || this.inflight.size >= WORKER_PARALLEL) return;
+    const job: Promise<void> = this.claimAndWork(draftId)
+      .catch((error: unknown) =>
+        this.logger.error(
+          `cashier draft ${draftId}: fondagi ish — ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+      .finally(() => {
+        this.inflight.delete(job);
+      });
+    this.inflight.add(job);
+  }
+
+  private async claimAndWork(draftId: string): Promise<void> {
+    const rows = rowsOf<TelegramCashierDraft>(
+      await this.drafts.query(
+        `UPDATE "notification_schema"."telegram_cashier_drafts"
+            SET "worker_at" = now(), "worker_token" = gen_random_uuid(),
+                "updated_at" = now()
+          WHERE "id" = $1 AND "status" = 'parsing' AND "worker_at" IS NULL
+            AND "expires_at" > now()
+        RETURNING *`,
+        [draftId],
+      ),
+    );
+    if (rows[0]) await this.work(rows[0]);
+  }
+
+  private async work(draft: TelegramCashierDraft): Promise<void> {
+    const ctx = this.workerContext(draft);
+    try {
+      await this.runParse(ctx, draft);
+    } catch (error) {
+      this.logger.warn(
+        `cashier draft ${draft.id}: tahlil — ${this.transport.describe(error)}`,
+      );
+      if (draft.status === 'parsing') {
+        await this.fail(ctx, draft, CASHIER_NETWORK_TEXT, true).catch(
+          () => undefined,
+        );
+      }
+    }
+  }
+
+  /** Fondagi ishchi konteksti: faqat shaxsiy chat (chat id = Telegram aktori). */
+  private workerContext(draft: TelegramCashierDraft): BotContext {
+    const chatId = String(draft.chat_id);
+    return {
+      chatId,
+      fromId: chatId,
+      isPrivate: true,
+      reply: (text, extra) =>
+        this.outbox.send({
+          chatId,
+          text,
+          parse_mode: extra?.parse_mode,
+          reply_markup: extra?.reply_markup,
+          source: 'bot.cashier',
+        }),
+    } as BotContext;
+  }
+
+  /** Zaxira: olinmay qolgan va qotgan qoralamalar (restart / boshqa replika). */
+  @Interval('telegram-cashier-worker', 5_000)
+  async tick(): Promise<number> {
+    if (this.ticking || this.stopped) return 0;
+    this.ticking = true;
+    try {
+      await this.recoverStale();
+      const capacity = WORKER_PARALLEL - this.inflight.size;
+      if (capacity <= 0) return 0;
+      const rows = rowsOf<TelegramCashierDraft>(
+        await this.drafts.query(
+          `UPDATE "notification_schema"."telegram_cashier_drafts" d
+              SET "worker_at" = now(), "worker_token" = gen_random_uuid(),
+                  "updated_at" = now()
+            WHERE d."id" IN (
+                  SELECT "id" FROM "notification_schema"."telegram_cashier_drafts"
+                   WHERE "status" = 'parsing' AND "worker_at" IS NULL
+                     AND "expires_at" > now()
+                     AND "updated_at" < now() - ($2::int * interval '1 millisecond')
+                   ORDER BY "updated_at"
+                   LIMIT $1
+                   FOR UPDATE SKIP LOCKED)
+          RETURNING d.*`,
+          [capacity, TICK_MIN_AGE_MS],
+        ),
+      );
+      for (const row of rows) {
+        const job: Promise<void> = this.work(row).finally(() => {
+          this.inflight.delete(job);
+        });
+        this.inflight.add(job);
+      }
+      return rows.length;
+    } catch (error) {
+      this.logger.error(
+        `Kassir ishchisi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 0;
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  /**
+   * Qotgan `parsing` → «🔁 Qayta urinish»; qotgan `confirming` (tasdiq
+   * yiqilgan) → preview, natija NOMA'LUM: tuzatish yopiq, «🔁 Qayta yuborish»
+   * ayni kalit bilan (server takror yozmaydi).
+   */
+  private async recoverStale(): Promise<void> {
+    const rows = rowsOf<TelegramCashierDraft & { old_status: string }>(
+      await this.drafts.query(
+        `WITH stale AS (
+           SELECT "id", "status" AS "old_status"
+             FROM "notification_schema"."telegram_cashier_drafts"
+            WHERE (("status" = 'parsing' AND "worker_at" IS NOT NULL
+                    AND "worker_at" < now() - ($1::int * interval '1 millisecond'))
+                OR ("status" = 'confirming'
+                    AND "updated_at" < now() - ($1::int * interval '1 millisecond')))
+              AND "expires_at" > now()
+            FOR UPDATE SKIP LOCKED)
+         UPDATE "notification_schema"."telegram_cashier_drafts" d
+            SET "status" = CASE WHEN s."old_status" = 'parsing' THEN 'failed' ELSE 'preview' END,
+                "result" = CASE WHEN s."old_status" = 'confirming'
+                  THEN COALESCE(d."result", '{}'::jsonb) || '{"unknown": true}'::jsonb
+                  ELSE d."result" END,
+                "worker_at" = NULL, "worker_token" = NULL, "updated_at" = now()
+           FROM stale s
+          WHERE d."id" = s."id"
+        RETURNING d.*, s."old_status"`,
+        [CASHIER_STALE_AFTER_MS],
+      ),
+    );
+    for (const row of rows) {
+      const ctx = this.workerContext(row);
+      try {
+        if (row.old_status === 'confirming') {
+          await this.showPreview(ctx, row, CASHIER_UNKNOWN_TEXT);
+        } else {
+          await this.show(ctx, row, CASHIER_STALE_TEXT, [
+            [
+              await this.button(ctx, row, '🔁 Qayta urinish', 'retry'),
+              await this.button(ctx, row, '❌ Bekor', 'cancel'),
+            ],
+          ]);
+        }
+      } catch (error) {
+        this.logger.warn(
+          `cashier draft ${row.id}: qotgan holat tiklanmadi — ${this.transport.describe(error)}`,
+        );
+      }
+    }
+  }
+
+  // ───────────────────────── tahlil ─────────────────────────
+
+  async runParse(ctx: BotContext, draft: TelegramCashierDraft): Promise<void> {
+    const telegramId = ctx.fromId ?? ctx.chatId;
+    const form = new FormData();
+    const text = str(draft.input?.text).trim();
+    if (text) form.append('text', text);
+    const file = draft.input?.file;
+    if (file?.file_id) {
+      try {
+        const downloaded = await this.transport.downloadFile(
+          file.file_id,
+          CASHIER_IMAGE_MAX_BYTES,
+        );
+        const mime = this.mimeOf(file.mime, downloaded.file_path);
+        form.append(
+          'photo',
+          new Blob([new Uint8Array(downloaded.buffer)], { type: mime }),
+          `receipt.${mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'}`,
+        );
+      } catch (error) {
+        this.logger.warn(
+          `cashier draft ${draft.id}: rasm yuklanmadi — ${this.transport.describe(error)}`,
+        );
+        await this.fail(
+          ctx,
+          draft,
+          "❌ Rasmni yuklab bo'lmadi — «🔁 Qayta urinish» ni bosing.",
+          true,
+        );
+        return;
+      }
+    }
+    let res: { status: number; body: unknown };
+    try {
+      res = await this.gateway.request(
+        telegramId,
+        'POST',
+        '/finance/cash-assistant/parse',
+        form,
+        { timeoutMs: PARSE_TIMEOUT_MS },
+      );
+    } catch (error) {
+      if (error instanceof BotPasswordChangeRequiredError) {
+        await this.fail(ctx, draft, BOT_PASSWORD_CHANGE_TEXT, true);
+        return;
+      }
+      this.logger.warn(
+        `cashier draft ${draft.id}: parse — ${error instanceof Error ? error.message : 'error'}`,
+      );
+      await this.fail(ctx, draft, CASHIER_NETWORK_TEXT, true);
+      return;
+    }
+    const body = res.body as {
+      data?: Record<string, unknown>;
+      message?: unknown;
+    } | null;
+    if (res.status === 403) {
+      await this.fail(ctx, draft, CASHIER_NOT_ENABLED_TEXT, false);
+      return;
+    }
+    if (res.status >= 400) {
+      await this.fail(
+        ctx,
+        draft,
+        res.status === 429
+          ? '⏳ Juda ko‘p so‘rov — birozdan so‘ng «🔁 Qayta urinish» ni bosing.'
+          : `❌ ${serverMessage(body) || 'So‘rov qabul qilinmadi'}`,
+        res.status === 429 || res.status >= 500,
+      );
+      return;
+    }
+    const data = body?.data ?? {};
+    const parse = parseFromResponse(data);
+    if (!data.proposal) {
+      const disabled = parse.ai_error === 'disabled';
+      await this.fail(
+        ctx,
+        draft,
+        disabled ? CASHIER_AI_DISABLED_TEXT : CASHIER_NETWORK_TEXT,
+        !disabled,
+      );
+      return;
+    }
+    const proposal = proposalFromParse(data, parse);
+    // Hech narsa tushunilmadi (amal ham, summa ham, chek ham yo'q) — karta emas, ko'rsatma.
+    if (
+      proposal.operation === 'unknown' &&
+      proposal.typed_amount === null &&
+      !parse.receipt
+    ) {
+      if (!(await this.finish(draft, { status: 'cancelled' }))) return;
+      await this.show(ctx, draft, CASHIER_EMPTY_TEXT, []);
+      return;
+    }
+    const patch = {
+      status: 'preview' as const,
+      parse: parse as unknown as Record<string, unknown>,
+      proposal: proposal as unknown as Record<string, unknown>,
+      result: { attempt: 0 },
+      error: null,
+    };
+    if (!(await this.finish(draft, patch))) return;
+    Object.assign(draft, patch);
+    await this.showPreview(ctx, draft);
+  }
+
+  private mimeOf(declared: string | undefined, filePath: string): string {
+    if (declared === 'image/png' || /\.png$/i.test(filePath))
+      return 'image/png';
+    if (declared === 'image/webp' || /\.webp$/i.test(filePath)) {
+      return 'image/webp';
+    }
+    return 'image/jpeg';
+  }
+
+  // ───────────────────────── karta ─────────────────────────
+
+  private proposalOf(draft: TelegramCashierDraft): CashierProposal {
+    return draft.proposal as unknown as CashierProposal;
+  }
+
+  private parseOf(draft: TelegramCashierDraft): CashierParse {
+    return draft.parse as unknown as CashierParse;
+  }
+
+  private resultOf(draft: TelegramCashierDraft): CashierResult {
+    return draft.result ?? {};
+  }
+
+  private locked(draft: TelegramCashierDraft): boolean {
+    return this.resultOf(draft).unknown === true;
+  }
+
+  private async showPreview(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    notice?: string | null,
+  ): Promise<void> {
+    const proposal = this.proposalOf(draft);
+    const parse = this.parseOf(draft);
+    const hasPhoto = Boolean(draft.input?.file?.file_id);
+    const locked = this.locked(draft);
+    const text = renderPreview({
+      proposal,
+      parse,
+      hasPhoto,
+      notice: notice ?? (locked ? CASHIER_UNKNOWN_TEXT : null),
+    });
+    const rows = await this.previewRows(ctx, draft, proposal, parse, hasPhoto);
+    await this.show(ctx, draft, text, rows, 'HTML');
+  }
+
+  private async previewRows(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    p: CashierProposal,
+    parse: CashierParse,
+    hasPhoto: boolean,
+  ): Promise<InlineKeyboardButton[][]> {
+    const b = (
+      text: string,
+      action: keyof typeof CASHIER_ACTIONS,
+      extra: Record<string, unknown> = {},
+    ) => this.button(ctx, draft, text, action, extra);
+    if (this.locked(draft)) {
+      return [
+        [
+          await b('🔁 Qayta yuborish', 'confirm'),
+          await b('❌ Yopish', 'cancel'),
+        ],
+      ];
+    }
+    const rows: InlineKeyboardButton[][] = [];
+    const missing = missingFields(p, {
+      hasPhoto,
+      settings: parse.receipt_settings,
+    });
+    if (needsAmountChoice(p)) {
+      rows.push([
+        await b(`🧾 Chekdagi: ${formatSum(p.receipt_amount)}`, 'set', {
+          f: 'ac',
+          v: 'receipt',
+        }),
+        await b(`✍️ Men yozgan: ${formatSum(p.typed_amount)}`, 'set', {
+          f: 'ac',
+          v: 'typed',
+        }),
+      ]);
+    }
+    if (missing.includes('operation')) {
+      for (const pair of pairs(ALL_OPERATIONS)) {
+        rows.push(
+          await Promise.all(
+            pair.map((op) =>
+              b(OPERATION_LABELS[op], 'set', { f: 'op', v: op }),
+            ),
+          ),
+        );
+      }
+    }
+    const type = COUNTERPARTY_TYPE[p.operation];
+    if (type && !p.counterparty) {
+      for (const c of parse.candidates.filter((x) => x.type === type)) {
+        rows.push([
+          await b(this.candidateLabel(c), 'pick', { f: 'who', v: c.id }),
+        ]);
+      }
+      rows.push([
+        await b(`🔎 ${COUNTERPARTY_LABELS[type]} nomini yozish`, 'input', {
+          f: 'who',
+        }),
+      ]);
+    }
+    if (missing.includes('method')) {
+      rows.push(
+        await Promise.all(
+          methodsFor(p.operation).map((m) =>
+            b(METHOD_LABELS[m], 'set', { f: 'm', v: m }),
+          ),
+        ),
+      );
+    }
+    if (missing.includes('market')) {
+      for (const c of parse.market_candidates ?? []) {
+        rows.push([
+          await b(this.candidateLabel(c), 'pick', { f: 'mk', v: c.id }),
+        ]);
+      }
+      rows.push([await b('🔎 Marketni yozish', 'input', { f: 'mk' })]);
+    }
+    if (missing.includes('category')) {
+      rows.push([
+        await b('🗂 Kategoriyani tanlash', 'edit', { f: 'cat', v: 0 }),
+      ]);
+    }
+    if (missing.includes('amount')) {
+      rows.push([await b('✍️ Summani yozish', 'input', { f: 'amount' })]);
+    }
+    if (missing.includes('convert_direction')) {
+      rows.push([
+        await b(CONVERT_LABELS.card_to_cash, 'set', {
+          f: 'dir',
+          v: 'card_to_cash',
+        }),
+        await b(CONVERT_LABELS.cash_to_card, 'set', {
+          f: 'dir',
+          v: 'cash_to_card',
+        }),
+      ]);
+    }
+    const cardFields = [
+      ['from_card', 'from', '📤 Qaysi kartadan'],
+      ['to_card', 'to', '📥 Qaysi kartaga'],
+      ['card', 'card', '💳 Kartani tanlash'],
+    ] as const;
+    for (const [field, f, label] of cardFields) {
+      if (missing.includes(field)) rows.push([await b(label, 'edit', { f })]);
+    }
+    const last: InlineKeyboardButton[] = [];
+    if (!missing.length) last.push(await b('✅ Tasdiqlash', 'confirm'));
+    last.push(await b('✏️ Tuzatish', 'edit'), await b('❌ Bekor', 'cancel'));
+    rows.push(last);
+    return rows;
+  }
+
+  private candidateLabel(c: CashierCandidate): string {
+    const balance =
+      typeof c.balance === 'number' ? ` · ${formatSum(c.balance)}` : '';
+    return clipLabel(`${c.name}${balance}`);
+  }
+
+  // ───────────────────────── tuzatish ─────────────────────────
+
+  /** Tahrirlash mumkin bo'lgan qoralama (preview, muddati o'tmagan, qulfsiz). */
+  private async editable(
+    ctx: BotContext,
+    draftId: string,
+    allowLocked = false,
+  ): Promise<TelegramCashierDraft | null> {
+    const draft = /^[0-9a-f-]{36}$/i.test(draftId)
+      ? await this.drafts.findOne({ where: { id: draftId } })
+      : null;
+    if (
+      !draft ||
+      draft.status !== 'preview' ||
+      new Date(draft.expires_at).getTime() <= Date.now()
+    ) {
+      await this.explainState(ctx, draftId, draft);
+      return null;
+    }
+    if (!allowLocked && this.locked(draft)) {
+      await this.showPreview(ctx, draft);
+      return null;
+    }
+    return draft;
+  }
+
+  /** «✏️ Tuzatish» menyusi va ro'yxatlar (amal, usul, karta, yo'nalish, kategoriya). */
+  async editMenu(
+    ctx: BotContext,
+    draftId: string,
+    field?: unknown,
+    value?: unknown,
+  ): Promise<void> {
+    const draft = await this.editable(ctx, draftId);
+    if (!draft) return;
+    const p = this.proposalOf(draft);
+    const parse = this.parseOf(draft);
+    const b = (
+      text: string,
+      action: keyof typeof CASHIER_ACTIONS,
+      extra: Record<string, unknown> = {},
+    ) => this.button(ctx, draft, text, action, extra);
+    const back = [await b('↩️ Orqaga', 'back')];
+    const f = str(field);
+    if (f === 'op') {
+      const rows: InlineKeyboardButton[][] = [];
+      for (const pair of pairs(ALL_OPERATIONS)) {
+        rows.push(
+          await Promise.all(
+            pair.map((op) =>
+              b(OPERATION_LABELS[op], 'set', { f: 'op', v: op }),
+            ),
+          ),
+        );
+      }
+      await this.show(ctx, draft, '🔀 Amal turini tanlang:', [...rows, back]);
+      return;
+    }
+    if (f === 'method') {
+      const methods = methodsFor(p.operation);
+      const rows = [
+        await Promise.all(
+          methods.map((m) => b(METHOD_LABELS[m], 'set', { f: 'm', v: m })),
+        ),
+      ];
+      await this.show(ctx, draft, "💳 To'lov usulini tanlang:", [
+        ...rows,
+        back,
+      ]);
+      return;
+    }
+    if (f === 'dir') {
+      await this.show(ctx, draft, "💱 Yo'nalishni tanlang:", [
+        [
+          await b(CONVERT_LABELS.card_to_cash, 'set', {
+            f: 'dir',
+            v: 'card_to_cash',
+          }),
+          await b(CONVERT_LABELS.cash_to_card, 'set', {
+            f: 'dir',
+            v: 'cash_to_card',
+          }),
+        ],
+        back,
+      ]);
+      return;
+    }
+    if (f === 'card' || f === 'from' || f === 'to') {
+      if (!parse.cards.length) {
+        await this.showPreview(
+          ctx,
+          draft,
+          '⚠️ HQ kartalari ro‘yxati olinmadi.',
+        );
+        return;
+      }
+      const rows: InlineKeyboardButton[][] = [];
+      for (const card of parse.cards) {
+        const label = `${card.name}${card.last4 ? ` *${card.last4}` : ''}${card.is_default ? ' ⭐' : ''}`;
+        rows.push([await b(clipLabel(label), 'set', { f, v: card.id })]);
+      }
+      const title =
+        f === 'from'
+          ? '📤 Qaysi kartadan?'
+          : f === 'to'
+            ? '📥 Qaysi kartaga?'
+            : '💳 Kartani tanlang:';
+      await this.show(ctx, draft, title, [...rows, back]);
+      return;
+    }
+    if (f === 'cat') {
+      const total = parse.categories.length;
+      if (!total) {
+        await this.showPreview(
+          ctx,
+          draft,
+          '⚠️ Xarajat kategoriyalari olinmadi — panelda kiriting.',
+        );
+        return;
+      }
+      const pages = Math.ceil(total / CATEGORY_PAGE);
+      const page = Math.min(
+        Math.max(Math.trunc(Number(value) || 0), 0),
+        pages - 1,
+      );
+      const rows: InlineKeyboardButton[][] = [];
+      for (const cat of parse.categories.slice(
+        page * CATEGORY_PAGE,
+        (page + 1) * CATEGORY_PAGE,
+      )) {
+        rows.push([
+          await b(clipLabel(cat.name), 'set', { f: 'cat', v: cat.id }),
+        ]);
+      }
+      const nav: InlineKeyboardButton[] = [];
+      if (page > 0) nav.push(await b('⬅️', 'edit', { f: 'cat', v: page - 1 }));
+      if (page < pages - 1) {
+        nav.push(await b('➡️', 'edit', { f: 'cat', v: page + 1 }));
+      }
+      if (nav.length) rows.push(nav);
+      await this.show(
+        ctx,
+        draft,
+        `🗂 Xarajat kategoriyasini tanlang (${page + 1}/${pages}):`,
+        [...rows, back],
+      );
+      return;
+    }
+    // Asosiy tuzatish menyusi.
+    const items: InlineKeyboardButton[] = [
+      await b('🔀 Amal turi', 'edit', { f: 'op' }),
+      await b('💰 Summa', 'input', { f: 'amount' }),
+    ];
+    if (methodsFor(p.operation).length) {
+      items.push(await b('💳 Usul', 'edit', { f: 'method' }));
+    }
+    if (p.method === 'card' || p.operation === 'card_convert') {
+      items.push(await b('💳 Karta', 'edit', { f: 'card' }));
+    }
+    if (p.operation === 'card_convert') {
+      items.push(await b("💱 Yo'nalish", 'edit', { f: 'dir' }));
+    }
+    if (p.operation === 'card_transfer') {
+      items.push(await b('📤 Kartadan', 'edit', { f: 'from' }));
+      items.push(await b('📥 Kartaga', 'edit', { f: 'to' }));
+    }
+    if (p.operation === 'expense') {
+      items.push(await b('🗂 Kategoriya', 'edit', { f: 'cat', v: 0 }));
+      items.push(await b('🏷 Kimga (firma)', 'input', { f: 'firm' }));
+    }
+    const type = COUNTERPARTY_TYPE[p.operation];
+    if (type) {
+      items.push(
+        await b(`👤 ${COUNTERPARTY_LABELS[type]}`, 'input', { f: 'who' }),
+      );
+    }
+    if (p.method === 'card_to_market') {
+      items.push(await b('🏪 Pul tushgan market', 'input', { f: 'mk' }));
+    }
+    items.push(await b('📝 Izoh', 'input', { f: 'comment' }));
+    await this.show(
+      ctx,
+      draft,
+      `${renderPreview({ proposal: p, parse, hasPhoto: Boolean(draft.input?.file?.file_id) })}\n\n✏️ <b>Nimani tuzatamiz?</b>`,
+      [...pairs(items), back],
+      'HTML',
+    );
+  }
+
+  /** Ro'yxatdan tanlangan qiymat → taklif → karta. */
+  async setField(
+    ctx: BotContext,
+    draftId: string,
+    field: unknown,
+    value: unknown,
+  ): Promise<void> {
+    const draft = await this.editable(ctx, draftId);
+    if (!draft) return;
+    const p = { ...this.proposalOf(draft) };
+    const parse = this.parseOf(draft);
+    const v = str(value);
+    const hasCard = (id: string) => parse.cards.some((c) => c.id === id);
+    let next: CashierProposal | null = null;
+    switch (str(field)) {
+      case 'op':
+        if (ALL_OPERATIONS.includes(v as CashierOperation)) {
+          next = withOperation(p, v as CashierOperation, parse.candidates);
+        }
+        break;
+      case 'm':
+        if (methodsFor(p.operation).includes(v as CashierMethod)) {
+          next = {
+            ...p,
+            method: v as CashierMethod,
+            market: v === 'card_to_market' ? p.market : null,
+          };
+        }
+        break;
+      case 'card':
+        if (hasCard(v)) next = { ...p, card_id: v };
+        break;
+      case 'from':
+        if (hasCard(v)) next = { ...p, from_card_id: v };
+        break;
+      case 'to':
+        if (hasCard(v)) next = { ...p, to_card_id: v };
+        break;
+      case 'dir':
+        if (v === 'card_to_cash' || v === 'cash_to_card') {
+          next = { ...p, convert_direction: v };
+        }
+        break;
+      case 'cat':
+        if (parse.categories.some((c) => c.id === v)) {
+          next = { ...p, category_id: v };
+        }
+        break;
+      case 'ac':
+        if (v === 'typed' || v === 'receipt') {
+          next = { ...p, amount_choice: v, manual_amount: null };
+        }
+        break;
+    }
+    await this.saveAndShow(ctx, draft, next ?? p);
+  }
+
+  /** Nomzod (kontragent yoki «Marketga o'tkazma» marketi) tanlandi. */
+  async pick(
+    ctx: BotContext,
+    draftId: string,
+    field: unknown,
+    value: unknown,
+  ): Promise<void> {
+    const draft = await this.editable(ctx, draftId);
+    if (!draft) return;
+    const p = { ...this.proposalOf(draft) };
+    const parse = this.parseOf(draft);
+    const id = str(value);
+    if (str(field) === 'mk') {
+      const c = (parse.market_candidates ?? []).find((x) => x.id === id);
+      await this.saveAndShow(ctx, draft, c ? { ...p, market: refOf(c) } : p);
+      return;
+    }
+    const type = COUNTERPARTY_TYPE[p.operation];
+    const c = parse.candidates.find((x) => x.type === type && x.id === id);
+    await this.saveAndShow(
+      ctx,
+      draft,
+      c ? { ...p, counterparty: refOf(c) } : p,
+    );
+  }
+
+  async back(ctx: BotContext, draftId: string): Promise<void> {
+    const draft = await this.editable(ctx, draftId, true);
+    if (draft) await this.showPreview(ctx, draft);
+  }
+
+  /** Yozib kiritishni boshlaydi (sessiyada `cashier_input`). */
+  async startInput(
+    ctx: BotContext,
+    draftId: string,
+    field: unknown,
+  ): Promise<void> {
+    const draft = await this.editable(ctx, draftId);
+    if (!draft) return;
+    const f = str(field) as InputField;
+    if (!INPUT_FIELDS.includes(f)) return;
+    const p = this.proposalOf(draft);
+    const type = COUNTERPARTY_TYPE[p.operation] ?? 'market';
+    const prompts: Record<InputField, string> = {
+      amount:
+        '✍️ Summani yozing: masalan «2 mln», «500 ming» yoki «1 500 000».',
+      comment: '✍️ Izohni yozing (200 belgigacha).',
+      firm: '✍️ Kimga to‘langanini yozing (firma / xizmat nomi).',
+      who: `🔎 ${COUNTERPARTY_LABELS[type]} nomini yozing (kamida 2 harf).`,
+      mk: '🔎 Pul tushgan market nomini yozing (kamida 2 harf).',
+    };
+    await this.sessions.update(ctx.chatId, ctx.slug, (s) => ({
+      state: {
+        ...s.state,
+        cashier_input: { draft_id: draft.id, f, at: Date.now() },
+      },
+    }));
+    await ctx.reply(`${prompts[f]}\n<i>Bekor qilish: «bekor»</i>`, {
+      parse_mode: 'HTML',
+    });
+  }
+
+  /**
+   * Kutilgan kiritish (summa / izoh / nom). `false` — kutish yo'q, matn
+   * odatdagidek (yangi qoralama) ishlanadi.
+   */
+  async handleInput(
+    ctx: BotContext,
+    actorUserId: string,
+    text: string,
+  ): Promise<boolean> {
+    const session = await this.sessions.load(ctx.chatId, ctx.slug);
+    const input = inputStateOf(session.state?.cashier_input);
+    if (!input) return false;
+    if (Date.now() - input.at > CASHIER_INPUT_TTL_MS || text.startsWith('/')) {
+      await this.clearInput(ctx);
+      return false;
+    }
+    if (endsInput(text)) {
+      await this.clearInput(ctx);
+      await ctx.reply(CASHIER_INPUT_CANCELLED_TEXT);
+      return true;
+    }
+    const draft = await this.drafts.findOne({ where: { id: input.draft_id } });
+    if (
+      !draft ||
+      String(draft.actor_user_id) !== String(actorUserId) ||
+      String(draft.chat_id) !== String(ctx.chatId) ||
+      draft.status !== 'preview' ||
+      this.locked(draft) ||
+      new Date(draft.expires_at).getTime() <= Date.now()
+    ) {
+      await this.clearInput(ctx);
+      return false;
+    }
+    const p = { ...this.proposalOf(draft) };
+    const value = text.replace(/\s+/g, ' ').trim();
+    let next: CashierProposal;
+    switch (input.f) {
+      case 'amount': {
+        const amount = parseUzAmount(value);
+        if (amount === null) {
+          await ctx.reply(CASHIER_BAD_AMOUNT_TEXT);
+          return true;
+        }
+        next = { ...p, manual_amount: amount };
+        break;
+      }
+      case 'comment':
+        next = { ...p, comment: value.slice(0, 200) || null };
+        break;
+      case 'firm':
+        next = { ...p, counterparty_query: value.slice(0, 80) || null };
+        break;
+      default: {
+        const handled = await this.searchInput(ctx, draft, p, input.f, value);
+        if (!handled) return true;
+        next = handled;
+      }
+    }
+    await this.clearInput(ctx);
+    // Karta yozilgan matndan PASTDA qayta chiqadi (yuqoridagi eski karta tugmasiz).
+    await this.dropCard(ctx, draft);
+    await this.saveAndShow(ctx, draft, next);
+    return true;
+  }
+
+  /** Nom bo'yicha qidiruv → nomzodlar (bitta bo'lsa — darhol tanlanadi). */
+  private async searchInput(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    p: CashierProposal,
+    field: 'who' | 'mk',
+    value: string,
+  ): Promise<CashierProposal | null> {
+    const type: CashierCounterpartyType | undefined =
+      field === 'mk' ? 'market' : COUNTERPARTY_TYPE[p.operation];
+    if (!type) return p;
+    const search = value.slice(0, 60);
+    if (search.length < 2) {
+      await ctx.reply(CASHIER_NOT_FOUND_TEXT);
+      return null;
+    }
+    let found: CashierCandidate[];
+    try {
+      const res = await this.gateway.request(
+        ctx.fromId ?? ctx.chatId,
+        'GET',
+        `/finance/cash-assistant/candidates?type=${COUNTERPARTY_PATH[type]}&search=${encodeURIComponent(search)}`,
+        undefined,
+        { timeoutMs: SEARCH_TIMEOUT_MS },
+      );
+      if (res.status >= 400) throw new Error(`status ${res.status}`);
+      found = candidatesOf(
+        (res.body as { data?: { items?: unknown } } | null)?.data?.items,
+      );
+    } catch (error) {
+      if (error instanceof BotPasswordChangeRequiredError) {
+        await ctx.reply(BOT_PASSWORD_CHANGE_TEXT);
+        return null;
+      }
+      this.logger.warn(
+        `cashier draft ${draft.id}: qidiruv — ${error instanceof Error ? error.message : 'error'}`,
+      );
+      await ctx.reply(CASHIER_SEARCH_FAILED_TEXT);
+      return null;
+    }
+    if (!found.length) {
+      await ctx.reply(CASHIER_NOT_FOUND_TEXT);
+      return null;
+    }
+    const parse = { ...this.parseOf(draft) };
+    if (field === 'mk') parse.market_candidates = found;
+    else parse.candidates = found;
+    await this.drafts.update(
+      { id: draft.id, status: 'preview' },
+      { parse: parse as never, updated_at: new Date() },
+    );
+    draft.parse = parse;
+    const picked = autoPick(found, search);
+    if (field === 'mk') return { ...p, market: picked ? refOf(picked) : null };
+    return {
+      ...p,
+      counterparty: picked ? refOf(picked) : null,
+      counterparty_query: search,
+    };
+  }
+
+  private async saveAndShow(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    proposal: CashierProposal,
+  ): Promise<void> {
+    const res = await this.drafts.update(
+      { id: draft.id, status: 'preview' },
+      { proposal: proposal as never, updated_at: new Date() },
+    );
+    if (!res?.affected) {
+      await this.explainState(ctx, draft.id);
+      return;
+    }
+    draft.proposal = proposal as unknown as Record<string, unknown>;
+    await this.showPreview(ctx, draft);
+  }
+
+  // ───────────────────────── tasdiq ─────────────────────────
+
+  /**
+   * ✅ Tasdiqlash / 🔁 Qayta yuborish: preview → confirming (ikki marta
+   * bosish — bitta yozuv), kerak bo'lsa chek yuklanadi, keyin MAVJUD endpoint.
+   */
+  async confirm(ctx: BotContext, draftId: string): Promise<void> {
+    const draft = await this.editable(ctx, draftId, true);
+    if (!draft) return;
+    const p = this.proposalOf(draft);
+    const parse = this.parseOf(draft);
+    const missing = missingFields(p, {
+      hasPhoto: Boolean(draft.input?.file?.file_id),
+      settings: parse.receipt_settings,
+    });
+    if (missing.length) {
+      await this.showPreview(ctx, draft, CASHIER_MISSING_TEXT);
+      return;
+    }
+    const claimed = await this.claim(draftId, ['preview'], 'confirming');
+    if (!claimed) {
+      await this.explainState(ctx, draftId);
+      return;
+    }
+    await this.clearInput(ctx);
+    await this.show(ctx, claimed, CASHIER_CONFIRMING_TEXT, []);
+    try {
+      await this.runConfirm(ctx, claimed);
+    } catch (error) {
+      this.logger.warn(
+        `cashier draft ${claimed.id}: tasdiq — ${this.transport.describe(error)}`,
+      );
+      await this.backToPreview(ctx, claimed, CASHIER_UNKNOWN_TEXT, {
+        unknown: true,
+      }).catch(() => undefined);
+    }
+  }
+
+  private async runConfirm(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+  ): Promise<void> {
+    const telegramId = ctx.fromId ?? ctx.chatId;
+    const p = this.proposalOf(draft);
+    const parse = this.parseOf(draft);
+    const result = { ...this.resultOf(draft) };
+    let receiptId: string | null = null;
+    const kind = receiptKindFor(p);
+    if (
+      kind &&
+      receiptRequired(p, parse.receipt_settings) &&
+      draft.input?.file?.file_id
+    ) {
+      if (draft.receipt_id && result.receipt_kind === kind) {
+        receiptId = String(draft.receipt_id);
+      } else {
+        const uploaded = await this.uploadReceipt(telegramId, draft, kind);
+        if ('error' in uploaded) {
+          await this.backToPreview(ctx, draft, uploaded.error, {});
+          return;
+        }
+        receiptId = uploaded.receiptId;
+        result.receipt_kind = kind;
+        await this.drafts.update(
+          { id: draft.id },
+          { receipt_id: receiptId, result: result as never },
+        );
+        draft.receipt_id = receiptId;
+        draft.result = result;
+      }
+    }
+    const request = buildOperationRequest(p, receiptId);
+    const amount = effectiveAmount(p);
+    if (!request || amount === null) {
+      await this.backToPreview(ctx, draft, CASHIER_MISSING_TEXT, {});
+      return;
+    }
+    const attempt = Math.max(0, Math.trunc(Number(result.attempt) || 0));
+    let res: { status: number; body: unknown };
+    try {
+      res = await this.gateway.request(
+        telegramId,
+        request.method,
+        request.path,
+        request.body,
+        {
+          timeoutMs: OPERATION_TIMEOUT_MS,
+          idempotencyKey: `tgc:${draft.id}:${attempt}`,
+        },
+      );
+    } catch (error) {
+      // Parol talabi — guard so'rovni ishlovchidan OLDIN to'xtatdi: yozilmagan.
+      if (error instanceof BotPasswordChangeRequiredError) {
+        await this.backToPreview(ctx, draft, BOT_PASSWORD_CHANGE_TEXT, {});
+        return;
+      }
+      this.logger.warn(
+        `cashier draft ${draft.id}: ${request.path} — ${error instanceof Error ? error.message : 'error'}`,
+      );
+      await this.backToPreview(ctx, draft, CASHIER_UNKNOWN_TEXT, {
+        unknown: true,
+      });
+      return;
+    }
+    const body = res.body as {
+      code?: unknown;
+      data?: Record<string, unknown>;
+    } | null;
+    if (res.status >= 200 && res.status < 300) {
+      const done: CashierResult = {
+        ...result,
+        unknown: false,
+        done_at: new Date().toISOString(),
+        amount,
+        idempotent: body?.data?.idempotent === true,
+      };
+      const finished = await this.drafts.update(
+        { id: draft.id, status: 'confirming' },
+        {
+          status: 'done',
+          result: done as never,
+          error: null,
+          updated_at: new Date(),
+        },
+      );
+      if (!finished?.affected) {
+        this.logger.warn(
+          `cashier draft ${draft.id}: done yozilmadi (qoralama confirming emas)`,
+        );
+      }
+      draft.status = 'done';
+      await this.show(
+        ctx,
+        draft,
+        renderDone({ proposal: p, parse, amount }),
+        [],
+        'HTML',
+      );
+      await this.alertIfSuspicious(draft, p, parse, amount);
+      return;
+    }
+    const code = str(body?.code);
+    const unknown =
+      res.status >= 500 ||
+      res.status === 408 ||
+      (res.status === 409 && code === IDEMPOTENCY_ERROR_CODES.IN_PROGRESS) ||
+      (res.status === 422 && code === IDEMPOTENCY_ERROR_CODES.KEY_MISMATCH);
+    if (unknown) {
+      await this.backToPreview(ctx, draft, CASHIER_UNKNOWN_TEXT, {
+        unknown: true,
+      });
+      return;
+    }
+    // Aniq rad (smena yopiq, mablag' yetmaydi, chek majburiy…) — hech narsa
+    // yozilmagan: keyingi urinish YANGI kalit bilan (tuzatilgan qiymatlar).
+    await this.backToPreview(
+      ctx,
+      draft,
+      `❌ ${serverMessage(body) || 'Server qabul qilmadi'} — tuzatib qayta tasdiqlang.`,
+      { attempt: attempt + 1, unknown: false },
+    );
+  }
+
+  private async uploadReceipt(
+    telegramId: string,
+    draft: TelegramCashierDraft,
+    kind: string,
+  ): Promise<{ receiptId: string } | { error: string }> {
+    const file = draft.input?.file;
+    try {
+      const downloaded = await this.transport.downloadFile(
+        String(file?.file_id),
+        CASHIER_IMAGE_MAX_BYTES,
+      );
+      const mime = this.mimeOf(file?.mime, downloaded.file_path);
+      const form = new FormData();
+      form.append('kind', kind);
+      form.append(
+        'photo',
+        new Blob([new Uint8Array(downloaded.buffer)], { type: mime }),
+        `receipt.${mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'}`,
+      );
+      const res = await this.gateway.request(
+        telegramId,
+        'POST',
+        '/finance/receipts',
+        form,
+        { timeoutMs: RECEIPT_TIMEOUT_MS },
+      );
+      const id = str(
+        (res.body as { data?: { receipt_id?: unknown } } | null)?.data
+          ?.receipt_id,
+      );
+      if (res.status >= 400 || !id) {
+        return {
+          error: `❌ Chek yuklanmadi: ${serverMessage(res.body) || `server ${res.status}`} — kassaga hech narsa yozilmadi.`,
+        };
+      }
+      return { receiptId: id };
+    } catch (error) {
+      if (error instanceof BotPasswordChangeRequiredError) {
+        return { error: BOT_PASSWORD_CHANGE_TEXT };
+      }
+      this.logger.warn(
+        `cashier draft ${draft.id}: chek — ${this.transport.describe(error)}`,
+      );
+      return {
+        error:
+          "⚠️ Chekni yuklab bo'lmadi — kassaga hech narsa yozilmadi, qayta tasdiqlang.",
+      };
+    }
+  }
+
+  /** confirming → preview (natija bilan); `unknown` — tuzatish yopiladi. */
+  private async backToPreview(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    notice: string,
+    patch: CashierResult,
+  ): Promise<void> {
+    const result = { ...this.resultOf(draft), ...patch };
+    const res = await this.drafts.update(
+      { id: draft.id, status: 'confirming' },
+      {
+        status: 'preview',
+        result: result as never,
+        error: notice.slice(0, 300),
+        updated_at: new Date(),
+      },
+    );
+    if (!res?.affected) return;
+    draft.status = 'preview';
+    draft.result = result;
+    await this.showPreview(ctx, draft, notice);
+  }
+
+  /** Shubhali holat (ega qarori 3) — superadminlarga ilova + Telegram xabari. */
+  private async alertIfSuspicious(
+    draft: TelegramCashierDraft,
+    p: CashierProposal,
+    parse: CashierParse,
+    amount: number,
+  ): Promise<void> {
+    const reasons = suspicionReasons({
+      proposal: p,
+      parse,
+      amount,
+      alertAmount: this.alertAmount,
+      now: new Date(),
+    });
+    if (!reasons.length || !this.moduleRef) return;
+    try {
+      const inbox = this.moduleRef.get(NotificationInboxService, {
+        strict: false,
+      });
+      const type = COUNTERPARTY_TYPE[p.operation];
+      const who =
+        type && p.counterparty
+          ? ` · ${COUNTERPARTY_LABELS[type]}: ${p.counterparty.title}`
+          : '';
+      await inbox.dispatch({
+        type: 'finance.bot_cashier_alert',
+        title: 'Bot kassir: shubhali amal',
+        body: `Admin #${draft.actor_user_id} Telegram bot orqali: ${OPERATION_LABELS[p.operation].replace(/^\S+\s/, '')} — ${formatSum(amount)} so'm${who}. Izoh: ${buildComment(p)}. Sabab: ${reasons.join('; ')}.`,
+        roles: ['superadmin'],
+        group_key: `bot_cashier:${draft.id}`,
+        data: {
+          draft_id: draft.id,
+          actor_user_id: String(draft.actor_user_id),
+          operation: p.operation,
+          amount,
+          receipt_id: draft.receipt_id ? String(draft.receipt_id) : null,
+          reasons,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `cashier draft ${draft.id}: superadmin xabari yuborilmadi — ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  // ───────────────────────── bekor / holat ─────────────────────────
+
+  async cancel(ctx: BotContext, draftId: string): Promise<void> {
+    const before = /^[0-9a-f-]{36}$/i.test(draftId)
+      ? await this.drafts.findOne({ where: { id: draftId } })
+      : null;
+    const draft = await this.claim(draftId, ['preview', 'failed'], 'cancelled');
+    if (!draft) {
+      await this.explainState(ctx, draftId);
+      return;
+    }
+    await this.clearInput(ctx);
+    const wasUnknown = before ? this.locked(before) : false;
+    await this.show(
+      ctx,
+      draft,
+      wasUnknown ? CASHIER_CLOSED_UNKNOWN_TEXT : CASHIER_CANCELLED_TEXT,
+      [],
+    );
+  }
+
+  private async explainState(
+    ctx: BotContext,
+    draftId: string,
+    known?: TelegramCashierDraft | null,
+  ): Promise<void> {
+    const draft =
+      known !== undefined
+        ? known
+        : /^[0-9a-f-]{36}$/i.test(draftId)
+          ? await this.drafts.findOne({ where: { id: draftId } })
+          : null;
+    if (!draft || new Date(draft.expires_at).getTime() <= Date.now()) {
+      await ctx.reply(CASHIER_EXPIRED_TEXT);
+      return;
+    }
+    const text: Partial<Record<TelegramCashierDraftStatus, string>> = {
+      parsing: CASHIER_WORKING_TEXT,
+      confirming: CASHIER_CONFIRMING_TEXT,
+      done: CASHIER_ALREADY_DONE_TEXT,
+      cancelled: CASHIER_CLOSED_TEXT,
+    };
+    await ctx.reply(text[draft.status] ?? CASHIER_EXPIRED_TEXT);
+  }
+
+  // ───────────────────────── yordamchilar ─────────────────────────
+
+  private async claim(
+    draftId: string,
+    from: TelegramCashierDraftStatus[],
+    to: TelegramCashierDraftStatus,
+  ): Promise<TelegramCashierDraft | null> {
+    if (!/^[0-9a-f-]{36}$/i.test(draftId)) return null;
+    const rows = rowsOf<TelegramCashierDraft>(
+      await this.drafts.query(
+        `UPDATE "notification_schema"."telegram_cashier_drafts"
+            SET "status" = $3, "worker_at" = NULL, "worker_token" = NULL,
+                "updated_at" = now()
+          WHERE "id" = $1 AND "status" = ANY($2::varchar[]) AND "expires_at" > now()
+        RETURNING *`,
+        [draftId, from, to],
+      ),
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Ishchi natijasi — faqat da'vo tokeni hali SHU ish bo'lsa (qotgan deb
+   * tiklangan / qayta urinilgan qoralamaning kech natijasi tashlanadi).
+   */
+  private async finish(
+    draft: TelegramCashierDraft,
+    patch: Partial<
+      Pick<
+        TelegramCashierDraft,
+        'status' | 'parse' | 'proposal' | 'result' | 'error'
+      >
+    >,
+  ): Promise<boolean> {
+    const res = await this.drafts.update(
+      {
+        id: draft.id,
+        status: 'parsing',
+        ...(draft.worker_token ? { worker_token: draft.worker_token } : {}),
+      },
+      {
+        ...patch,
+        worker_at: null,
+        worker_token: null,
+        updated_at: new Date(),
+      } as never,
+    );
+    if (!res?.affected) {
+      this.logger.warn(
+        `cashier draft ${draft.id}: natija kech keldi — tashlandi`,
+      );
+      return false;
+    }
+    draft.worker_token = null;
+    if (patch.status) draft.status = patch.status;
+    return true;
+  }
+
+  private async fail(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    text: string,
+    retryable: boolean,
+  ): Promise<void> {
+    if (
+      !(await this.finish(draft, {
+        status: retryable ? 'failed' : 'cancelled',
+        error: text.slice(0, 300),
+      }))
+    ) {
+      return;
+    }
+    const rows: InlineKeyboardButton[][] = retryable
+      ? [
+          [
+            await this.button(ctx, draft, '🔁 Qayta urinish', 'retry'),
+            await this.button(ctx, draft, '❌ Bekor', 'cancel'),
+          ],
+        ]
+      : [];
+    await this.show(ctx, draft, text, rows);
+  }
+
+  private async clearInput(ctx: BotContext): Promise<void> {
+    if (!ctx.slug) return;
+    const session = await this.sessions.load(ctx.chatId, ctx.slug);
+    if (!session.state?.cashier_input) return;
+    await this.sessions.update(ctx.chatId, ctx.slug, (s) => {
+      const state = { ...s.state };
+      delete state.cashier_input;
+      return { state };
+    });
+  }
+
+  /** Eski kartaning tugmalari olinadi (yangi karta pastda chiqadi). */
+  private async dropCard(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+  ): Promise<void> {
+    if (!draft.message_id) return;
+    await this.transport
+      .editMessage(ctx.chatId, String(draft.message_id), {
+        reply_markup: { inline_keyboard: [] },
+      })
+      .catch(() => false);
+    draft.message_id = null;
+  }
+
+  private async button(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    text: string,
+    action: keyof typeof CASHIER_ACTIONS,
+    extra: Record<string, unknown> = {},
+  ): Promise<InlineKeyboardButton> {
+    return {
+      text,
+      callback_data: await this.actions.create({
+        chatId: ctx.chatId,
+        action: CASHIER_ACTIONS[action],
+        actorUserId: String(draft.actor_user_id),
+        payload: { ...extra, draft_id: draft.id },
+        oneShot: false,
+      }),
+    };
+  }
+
+  /** Qoralama xabarini tahrirlaydi (bo'lmasa — yangi xabar), tugmalarni bog'laydi. */
+  private async show(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    text: string,
+    rows: InlineKeyboardButton[][],
+    parseMode?: 'HTML',
+  ): Promise<void> {
+    const markup = { inline_keyboard: rows };
+    let messageId = draft.message_id ? String(draft.message_id) : '';
+    const edited = messageId
+      ? await this.transport
+          .editMessage(ctx.chatId, messageId, {
+            text,
+            reply_markup: markup,
+            ...(parseMode ? { parse_mode: parseMode } : {}),
+          })
+          .catch(() => false)
+      : false;
+    if (!edited) {
+      const sent = await ctx.reply(text, {
+        ...(parseMode ? { parse_mode: parseMode } : {}),
+        ...(rows.length ? { reply_markup: markup } : {}),
+      });
+      messageId = sent.result?.message_id ? String(sent.result.message_id) : '';
+      if (messageId) {
+        draft.message_id = messageId;
+        await this.drafts
+          .update({ id: draft.id }, { message_id: messageId })
+          .catch((error: unknown) =>
+            this.logger.warn(
+              `cashier draft ${draft.id}: message_id saqlanmadi — ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          );
+      }
+    }
+    const callbacks = rows
+      .flat()
+      .map((button) => button.callback_data)
+      .filter((data): data is string => Boolean(data));
+    if (callbacks.length && messageId) {
+      await this.actions.attachMessage(callbacks, messageId);
+    }
+  }
+}

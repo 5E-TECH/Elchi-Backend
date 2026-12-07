@@ -13,6 +13,7 @@ import {
   AI_HINT_TEXT,
   AI_ORDER_ACTIONS,
   AiOrderService,
+  fixModeOf,
   looksLikeOrder,
 } from './ai-order.service';
 
@@ -221,6 +222,18 @@ export class AiOrderActions {
         expiredText: AI_EXPIRED_TEXT,
         handle: privateOnly((ctx, id) => this.ai.editMenu(ctx, id)),
       },
+      // «🛠» usta: keyingi buyurtmaga o'tish / ustadan chiqib tanlash.
+      // Usta davomidagi tugmalar payload'ida `w: 1` (`fixModeOf`).
+      {
+        action: AI_ORDER_ACTIONS.fixNext,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.skipFix(ctx, id, p.o)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.fixAll,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: privateOnly((ctx, id) => this.ai.editChooser(ctx, id)),
+      },
       {
         action: AI_ORDER_ACTIONS.cancel,
         expiredText: AI_EXPIRED_TEXT,
@@ -246,6 +259,12 @@ export class AiOrderActions {
         action: AI_ORDER_ACTIONS.districtPick,
         expiredText: AI_EXPIRED_TEXT,
         handle: withPayload((ctx, id, p) => this.ai.pickDistrict(ctx, id, p)),
+      },
+      // Yozilgan tuman nomi bo'yicha nomzodlar: payload — `{o, k, did, w?}`.
+      {
+        action: AI_ORDER_ACTIONS.placePick,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.pickPlace(ctx, id, p)),
       },
       // «🎧 Operator» (faqat market): payload — `{k, oid}` / `{k: -1}`.
       {
@@ -280,7 +299,7 @@ export class AiOrderActions {
         action: AI_ORDER_ACTIONS.find,
         expiredText: AI_EXPIRED_TEXT,
         handle: withPayload((ctx, id, p) =>
-          this.ai.startSearch(ctx, id, p.o, p.i),
+          this.ai.startSearch(ctx, id, p.o, p.i, fixModeOf(p)),
         ),
       },
       {
@@ -302,7 +321,9 @@ export class AiOrderActions {
       {
         action: AI_ORDER_ACTIONS.region,
         expiredText: AI_EXPIRED_TEXT,
-        handle: withPayload((ctx, id, p) => this.ai.openRegions(ctx, id, p.o)),
+        handle: withPayload((ctx, id, p) =>
+          this.ai.openRegions(ctx, id, p.o, fixModeOf(p)),
+        ),
       },
       {
         action: AI_ORDER_ACTIONS.regionPick,
@@ -338,7 +359,7 @@ export class AiOrderActions {
         action: AI_ORDER_ACTIONS.catalog,
         expiredText: AI_EXPIRED_TEXT,
         handle: withPayload((ctx, id, p) =>
-          this.ai.browseCatalog(ctx, id, p.o, p.i),
+          this.ai.browseCatalog(ctx, id, p.o, p.i, fixModeOf(p)),
         ),
       },
     ];

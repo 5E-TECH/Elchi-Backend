@@ -107,7 +107,7 @@ function createService() {
       getDefaultDistrictId: jest.fn().mockResolvedValue(null),
       resolveDistrictId: jest.fn().mockResolvedValue(null),
     } as any, // lookup (OrderLookupService)
-    custody as any, // OrderCustodyService
+    custody, // OrderCustodyService
   );
 
   const lifecycle = new OrderLifecycleService(
@@ -160,7 +160,7 @@ function createService() {
       resolveDistrictId: jest.fn().mockResolvedValue(null),
     } as any,
     // lookup (OrderLookupService),
-    custody as any, // OrderCustodyService
+    custody, // OrderCustodyService
   );
 
   jest
@@ -356,7 +356,7 @@ describe('Order tracking lifecycle', () => {
     await lifecycle.updateFull('snap-1', {
       sale_collectible_amount: 375_000,
       extra_cost: 5_000,
-    } as any);
+    });
 
     expect(orderRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -384,7 +384,7 @@ describe('Order tracking lifecycle', () => {
     await lifecycle.updateFull('snap-2', {
       sale_collectible_amount: null,
       extra_cost: 0,
-    } as any);
+    });
 
     expect(orderRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -763,5 +763,130 @@ describe('markByProvider (status-only provider transition)', () => {
     });
     expect(orderRepo.save).not.toHaveBeenCalled();
     expect(queryRunner.startTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("Buyurtma tarixi — jurnal bilan to'liq iz (ega 2026-12-07, #7175)", () => {
+  const ua =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+  const setup = () => {
+    const ctx = createService();
+    jest.spyOn(ctx.service, 'findById').mockResolvedValue({
+      id: '7175',
+      status: Order_status.SOLD,
+    } as any);
+    jest
+      .spyOn<any, any>(ctx.service as any, 'resolveTrackingActors')
+      .mockResolvedValue(new Map());
+    ctx.trackingRepo.find.mockResolvedValue([
+      {
+        id: 'ps',
+        order_id: '7175',
+        from_status: Order_status.WAITING,
+        to_status: Order_status.SOLD,
+        changed_by: '2907',
+        changed_by_role: 'manager',
+        note: 'Order partly sold',
+        created_at: new Date('2026-12-03T14:52:38.000Z'),
+      },
+    ]);
+    const findByEntity = jest.fn().mockResolvedValue([
+      {
+        id: '91',
+        entity_type: 'Order',
+        entity_id: '7175',
+        action: 'order.partly_sell',
+        old_value: { status: 'waiting', total_price: 820000 },
+        new_value: { status: 'sold', total_price: 420000 },
+        metadata: { ip: '2a05:45c2::1', user_agent: ua },
+        description: "Buyurtma #7175 qisman sotildi — 420 000 so'm",
+        user_id: '2907',
+        user_name: 'Ilhomjon',
+        user_role: 'manager',
+        trace_id: 't1',
+        created_at: new Date('2026-12-03T14:52:38.400Z'),
+      },
+      {
+        id: '90',
+        entity_type: 'Order',
+        entity_id: '7175',
+        action: 'updated',
+        old_value: { address: 'eski' },
+        new_value: { address: 'jahon bozori' },
+        metadata: { ip: '2a05:45c2::9', user_agent: ua },
+        description: 'Buyurtma #7175 tahrirlandi',
+        user_id: '32',
+        user_name: 'Nozim',
+        user_role: 'registrator',
+        trace_id: 't0',
+        created_at: new Date('2026-11-30T18:17:11.000Z'),
+      },
+    ]);
+    (ctx.service as any).activityLog = { findByEntity };
+    return { ...ctx, findByEntity };
+  };
+
+  it('admin (full): narx 820 000 → 420 000, IP/qurilma; tahrir alohida hodisa', async () => {
+    const { service, findByEntity } = setup();
+    const result: any = await service.getTrackingByOrderId(
+      '7175',
+      1,
+      20,
+      'full',
+    );
+    expect(findByEntity).toHaveBeenCalledWith('Order', '7175', 500);
+    expect(result.total).toBe(2);
+    const sale = result.data.find((e: any) => e.id === 'ps');
+    expect(sale.audit.changes).toEqual([
+      { field: 'total_price', old: 820000, new: 420000 },
+    ]);
+    expect(sale.audit.client).toEqual(
+      expect.objectContaining({ ip: '2a05:45c2::1', user_agent: ua }),
+    );
+    const edit = result.data.find((e: any) => e.id === 'audit:90');
+    expect(edit).toEqual(
+      expect.objectContaining({
+        event_type: 'audit',
+        action: 'updated',
+        description: 'Buyurtma #7175 tahrirlandi',
+      }),
+    );
+    expect(edit.audit.changes).toEqual([
+      { field: 'address', old: 'eski', new: 'jahon bozori' },
+    ]);
+  });
+
+  it("xodim (staff): audit bor, IP/qurilma yo'q", async () => {
+    const { service } = setup();
+    const result: any = await service.getTrackingByOrderId(
+      '7175',
+      1,
+      20,
+      'staff',
+    );
+    const sale = result.data.find((e: any) => e.id === 'ps');
+    expect(sale.audit.changes).toHaveLength(1);
+    expect(sale.audit).not.toHaveProperty('client');
+  });
+
+  it("market/logist yoki eski gateway (audience yo'q) — jurnal o'qilmaydi, javob avvalgidek", async () => {
+    const { service, findByEntity } = setup();
+    const result: any = await service.getTrackingByOrderId('7175', 1, 20);
+    expect(findByEntity).not.toHaveBeenCalled();
+    expect(result.total).toBe(1);
+    expect(result.data[0]).not.toHaveProperty('audit');
+  });
+
+  it("jurnal o'qilmasa ham tarix chiqadi", async () => {
+    const { service, findByEntity } = setup();
+    findByEntity.mockRejectedValue(new Error('db down'));
+    const result: any = await service.getTrackingByOrderId(
+      '7175',
+      1,
+      20,
+      'full',
+    );
+    expect(result.total).toBe(1);
+    expect(result.data[0].audit).toBeNull();
   });
 });

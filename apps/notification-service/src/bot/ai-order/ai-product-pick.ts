@@ -27,6 +27,9 @@ export const AI_SEARCH_MAX_CHARS = 100;
 
 export const AI_SEARCH_PROMPT_TEXT =
   '🔎 Mahsulot nomini yozib yuboring (masalan: «Atir 50ml»). Bekor qilish — «↩️ Orqaga».';
+/** Tanlash oynasi ostidagi izoh (oyna ochiq — yozilgan matn qidiriladi). */
+export const AI_PICK_TYPE_HINT =
+  '✍️ Yoki mahsulot nomini yozib yuboring — qidiraman.';
 export const AI_SEARCH_BAD_QUERY_TEXT = `✏️ Mahsulot nomini ${AI_SEARCH_MIN_CHARS}–${AI_SEARCH_MAX_CHARS} belgida yozing.`;
 export const AI_SEARCH_FAILED_TEXT =
   '❌ Qidirib bo‘lmadi — birozdan so‘ng qayta yozib ko‘ring.';
@@ -144,19 +147,24 @@ export function pickerText(
       '',
       options.length
         ? q
-          ? `🔎 «${escapeTelegramHtml(q)}» bo‘yicha topildi${range} — mosini tanlang:`
+          ? `🔎 «${escapeTelegramHtml(q)}» bo‘yicha topildi${range} — mosini tanlang yoki boshqa nom yozing:`
           : `📚 Katalog${range} — mosini tanlang yoki nomini yozib qidiring:`
         : q
           ? `🤷 «${escapeTelegramHtml(q)}» bo‘yicha mahsulot topilmadi — boshqa nom yozib yuboring${item.product_id || item.pending_add ? '' : ' yoki nomi bilan qoldiring'}.`
           : '🤷 Katalogda mahsulot yo‘q.',
     ].join('\n');
   }
+  const keep =
+    item.product_id || item.pending_add
+      ? ''
+      : ' yoki «📝 Nomi bilan qoldirish»';
   return [
     head,
     '',
     options.length
-      ? 'Katalogdan mosini tanlang, «🔎 Qidirish» yoki «📝 Nomi bilan qoldirish».'
-      : 'Katalogda o‘xshash mahsulot yo‘q — «🔎 Qidirish» yoki «📝 Nomi bilan qoldirish».',
+      ? `Ro‘yxatdan mosini tanlang${keep}.`
+      : `Katalogda o‘xshash mahsulot yo‘q${keep ? ` — «📝 Nomi bilan qoldirish» mumkin` : ''}.`,
+    AI_PICK_TYPE_HINT,
   ].join('\n');
 }
 
@@ -183,13 +191,24 @@ export function findItem(
   return order && item ? { order, item } : null;
 }
 
-/** Itemlarning hammasi hal bo'lsa `item_unresolved` kamchiligi olib tashlanadi. */
+/**
+ * Itemlarning hammasi hal bo'lsa `item_unresolved` kamchiligi olib
+ * tashlanadi; katalogdan tanlangan qator paydo bo'lsa — `items_missing` ham
+ * (AI mahsulotsiz o'qigan buyurtmaga «➕» bilan qo'shilgan).
+ */
 function syncUnresolvedIssue(order: AiPreviewOrder): AiPreviewOrder {
-  const pending = (order.items ?? []).some((item) => !item.product_id);
-  if (pending || !Array.isArray(order.issues)) return order;
+  if (!Array.isArray(order.issues)) return order;
+  const items = order.items ?? [];
+  const pending = items.some((item) => !item.product_id);
+  const hasItem = items.some((item) => item.pending_add !== true);
+  const drop = [
+    ...(pending ? [] : ['item_unresolved']),
+    ...(hasItem ? ['items_missing'] : []),
+  ];
+  if (!drop.some((issue) => order.issues!.includes(issue))) return order;
   return {
     ...order,
-    issues: order.issues.filter((issue) => issue !== 'item_unresolved'),
+    issues: order.issues.filter((issue) => !drop.includes(issue)),
   };
 }
 

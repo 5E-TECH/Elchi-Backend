@@ -3174,6 +3174,210 @@ export class FinanceGatewayController {
   }
 
   /**
+   * Ega 2026-12-07 — filialning kuryerlari (`branch_users`, COURIER).
+   * Xato — 503: kassa tarkibi to'liq bo'lmasa ko'rsatilmaydi.
+   */
+  private async branchCourierIds(
+    branchId: string,
+    user: JwtUser,
+  ): Promise<string[]> {
+    const response = await this.sendBranch<{ data?: any[] }>(
+      { cmd: 'branch.user.find_by_branch' },
+      { branch_id: branchId, requester: this.toRequester(user) },
+    ).catch(() => {
+      throw new ServiceUnavailableException(
+        "Filial kuryerlarini o'qib bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+      );
+    });
+    const rows = Array.isArray(response?.data) ? response.data : [];
+    return [
+      ...new Set(
+        rows
+          .filter(
+            (item: any) =>
+              String(item?.role ?? '').toUpperCase() === 'COURIER' &&
+              toText(item?.user_id),
+          )
+          .map((item: any) => toText(item.user_id)),
+      ),
+    ];
+  }
+
+  /** Kassa balansi (yo'q — `null`; boshqa xato — 503). */
+  private async cashboxBalanceOf(
+    userId: string,
+    cashboxType: Cashbox_type,
+  ): Promise<number | null> {
+    try {
+      const response = await this.send<{
+        data?: { balance?: unknown } | null;
+      }>(
+        { cmd: 'finance.cashbox.find_by_user' },
+        { user_id: userId, cashbox_type: cashboxType },
+      );
+      if (!response?.data) return null;
+      const balance = Number(response.data.balance ?? 0);
+      return Number.isFinite(balance) ? balance : null;
+    } catch (error) {
+      if (rpcErrorStatus(error) === 404) return null;
+      throw new ServiceUnavailableException(
+        "Kassa balansini o'qib bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+      );
+    }
+  }
+
+  /**
+   * Ega 2026-12-07 — «Kassa tarkibi» (KURYER): kassadagi summa qaysi
+   * buyurtmalardan iborat. Qatorlar — topshirilmagan (PENDING) daftar
+   * qatorlari FIFO tartibida, har birida qoldiq qoplashi (`stage`: open /
+   * partial / covered / credit / nothing_due). `total` = Σ summa − qoldiq —
+   * kuryer kassasi invarianti; `difference` = kassa − `total` (0 bo'lishi
+   * kerak; 0 emas — eski / qo'lda tuzatilgan yozuv, buyurtmaga bog'lanmagan).
+   * Kuryer — faqat o'zi; menejer — o'z filiali kuryeri; superadmin/admin —
+   * istalgan kuryer (`courier_id`). Faqat o'qish.
+   */
+  @Get('cashbox/courier/breakdown')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    RoleEnum.COURIER,
+    RoleEnum.MANAGER,
+    RoleEnum.SUPERADMIN,
+    RoleEnum.ADMIN,
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Kuryer kassasi tarkibi (topshirilmagan buyurtmalar, FIFO)',
+  })
+  @ApiQuery({ name: 'courier_id', required: false })
+  async courierCashboxBreakdown(
+    @Req() req: { user: JwtUser },
+    @Query('courier_id') courierIdParam?: string,
+  ) {
+    const user = req.user;
+    const ownId = toText(user?.sub);
+    const requested = toText(courierIdParam);
+    const courierId = requested || ownId;
+    if (!/^\d{1,18}$/.test(courierId)) {
+      throw new BadRequestException(
+        "courier_id raqam ko'rinishida bo'lishi kerak",
+      );
+    }
+    if (courierId !== ownId && !this.isPrivileged(user)) {
+      if (!this.isManager(user)) {
+        throw new ForbiddenException(
+          "Boshqa kuryer kassasini ko'rib bo'lmaydi",
+        );
+      }
+      let branchId = this.extractBranchId(user);
+      if (!branchId) {
+        branchId = await this.resolveBranchIdByUserId(String(user.sub), user);
+      }
+      if (
+        !branchId ||
+        !(await this.branchCourierIds(branchId, user)).includes(courierId)
+      ) {
+        throw new ForbiddenException('Kuryer sizning filialingizda emas');
+      }
+    }
+    const [breakdown, balance] = await Promise.all([
+      this.sendOrder<{ data?: Record<string, any> }>(
+        { cmd: 'order.handover.courier_breakdown' },
+        { courier_id: courierId },
+      ),
+      this.cashboxBalanceOf(courierId, Cashbox_type.FOR_COURIER),
+    ]);
+    const data = breakdown?.data ?? {};
+    const total = Number(data.total ?? 0);
+    return {
+      statusCode: 200,
+      message: 'Kuryer kassasi tarkibi',
+      data: {
+        ...data,
+        cashbox_balance: balance,
+        difference:
+          balance === null ? null : Math.round((balance - total) * 100) / 100,
+      },
+    };
+  }
+
+  /**
+   * Ega 2026-12-07 — «Kassa tarkibi» (MENEJER): panel raqamlarining
+   * tarkibi, `order.settlement.branch_summary` bilan AYNI formulalar:
+   * `from_couriers.total` → «kuryerlardan olinishi kerak», `to_hq.total` →
+   * «HQ'ga berilishi kerak» (manfiy — HQ qarzi). Menejer — o'z filiali;
+   * superadmin/admin — `branch_id`. Faqat o'qish.
+   */
+  @Get('cashbox/manager/breakdown')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.MANAGER, RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      "Filial kassasi tarkibi: kuryerlardan olinishi va HQ'ga berilishi kerak (buyurtmalar bo'yicha)",
+  })
+  @ApiQuery({ name: 'branch_id', required: false })
+  async managerCashboxBreakdown(
+    @Req() req: { user: JwtUser },
+    @Query('branch_id') branchIdParam?: string,
+  ) {
+    const user = req.user;
+    let branchId: string;
+    if (this.isPrivileged(user)) {
+      branchId = toText(branchIdParam);
+    } else {
+      branchId = this.extractBranchId(user);
+      if (!branchId) {
+        branchId = await this.resolveBranchIdByUserId(String(user.sub), user);
+      }
+    }
+    if (!/^\d{1,18}$/.test(String(branchId ?? ''))) {
+      throw new BadRequestException('branch_id aniqlanmadi');
+    }
+    const courierIds = await this.branchCourierIds(branchId, user);
+    const [breakdown, kassa, couriers] = await Promise.all([
+      this.sendOrder<{ data?: Record<string, any> }>(
+        { cmd: 'order.handover.branch_breakdown' },
+        { branch_id: branchId, courier_ids: courierIds },
+      ),
+      this.cashboxBalanceOf(branchId, Cashbox_type.BRANCH),
+      courierIds.length
+        ? this.sendIdentity<{ data?: any[] }>(
+            { cmd: 'identity.courier.find_by_ids' },
+            { ids: courierIds },
+          )
+            .then((res) => (Array.isArray(res?.data) ? res.data : []))
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    const data = breakdown?.data ?? {};
+    const names = new Map<string, string>(
+      (couriers as any[]).map((item) => [toText(item?.id), toText(item?.name)]),
+    );
+    const fromCouriers = data.from_couriers ?? { couriers: [], total: 0 };
+    const toHqTotal = Number(data.to_hq?.total ?? 0);
+    const fromTotal = Number(fromCouriers.total ?? 0);
+    return {
+      statusCode: 200,
+      message: 'Filial kassasi tarkibi',
+      data: {
+        ...data,
+        from_couriers: {
+          ...fromCouriers,
+          couriers: (fromCouriers.couriers ?? []).map((item: any) => ({
+            ...item,
+            courier_name: names.get(toText(item?.courier_id)) || null,
+          })),
+        },
+        kassa,
+        // `cashbox/manager/settlement` bilan AYNI qoidalar.
+        olinishi_kerak: Math.max(fromTotal, 0),
+        berilishi_kerak: Math.max(toHqTotal, 0),
+        hq_qarzi: Math.max(-toHqTotal, 0),
+      },
+    };
+  }
+
+  /**
    * ⚠️ KOMPANIYA HOLATI FAQAT finance-service'da hisoblanadi (AUDIT M1/M5).
    *
    * Ilgari (2026-06-12) bu yerda gateway'ning o'z formulasi bor edi:
@@ -3566,7 +3770,9 @@ export class FinanceGatewayController {
     description:
       "P&L daftari (`financial_balance_history`) bo'yicha har oy (yoki kun). `gross` — daromad: sotuv foydasi " +
       '(`sell_profit`), uning qaytarilishi (`correction`, `rollback-extra:*` va `extra-cost-neutralize:*` dan tashqari), ' +
-      "pickup haqi (`pickup_fee`). `opex` — xarajat (musbat son): qo'lda chiqim, ish haqi, hisoblar. Buyurtma qo'shimcha " +
+      "pickup haqi (`pickup_fee`). `opex` — xarajat (musbat son): ish haqi, hisoblar va TOIFALI qo'lda chiqim («Boshqa» emas). " +
+      "`other_expense` — «Boshqa» toifali yoki toifasiz qo'lda chiqim (o'tkazmalar, qurilish, kamomad …), alohida, sof " +
+      "foydadan AYRILMAYDI (ega 2026-12-07). Buyurtma qo'shimcha " +
       "xarajati (va uning tuzatishlari) KIRMAYDI — marketdan ayriladi, kompaniyaga ta'siri nol; 2026-12-06 dan daftarga " +
       'umuman yozilmaydi, eskilari bitta tuzatish bilan neytrallangan. `net` = `gross` − `opex`. ' +
       "`other_income` — qo'lda kirim (`manual_income`), alohida, sof foydaga KIRMAYDI. Investorga foyda to'lovi " +
@@ -3590,14 +3796,23 @@ export class FinanceGatewayController {
               opex: 18400000,
               net: 22850000,
               other_income: 5000000,
+              other_expense: 12000000,
             },
-            { period: '2026-10', gross: 0, opex: 0, net: 0, other_income: 0 },
+            {
+              period: '2026-10',
+              gross: 0,
+              opex: 0,
+              net: 0,
+              other_income: 0,
+              other_expense: 0,
+            },
             {
               period: '2026-11',
               gross: 38900000,
               opex: 21300000,
               net: 17600000,
               other_income: 0,
+              other_expense: 0,
             },
           ],
           totals: {
@@ -3605,6 +3820,7 @@ export class FinanceGatewayController {
             opex: 39700000,
             net: 40450000,
             other_income: 5000000,
+            other_expense: 12000000,
           },
         },
       },

@@ -38,6 +38,7 @@ import {
   STAFF_AI_ORDER_TEXT,
   looksLikeOrder,
 } from './ai-order/ai-order.handler';
+import { CashierHandler } from './cashier/cashier.handler';
 import { CourierHandler } from './courier/courier.handler';
 import { GroupHandler } from './handlers/group.handler';
 import {
@@ -132,6 +133,9 @@ export class BotRouterService implements OnModuleDestroy {
     // (e7KhaeOO) market/operator matni yoki rasmi → AI preview. Ixtiyoriy:
     // eski spec'lar routerni usiz quradi.
     @Optional() private readonly aiOrder?: AiOrderHandler,
+    // Bot kassir yordamchisi (yoqilgan admin): matn / chek → kassa amali.
+    // AI-buyurtmadan OLDIN — aks holda adminning rasmi «faqat market» ga tushardi.
+    @Optional() private readonly cashier?: CashierHandler,
   ) {
     this.slug = resolveBotConfig((key) => config.get(key)).slug;
     this.sequencer = new ChatSequencer(dataSource ?? null);
@@ -143,6 +147,7 @@ export class BotRouterService implements OnModuleDestroy {
       gate,
       market,
       courier,
+      ...(cashier ? [cashier] : []),
       ...(aiOrder ? [aiOrder] : []),
     ];
     for (const handler of actionHandlers ?? []) {
@@ -283,6 +288,8 @@ export class BotRouterService implements OnModuleDestroy {
     // (z2FRwu2c) isbot rejimida — kuryer isboti sifatida qabul qilinadi.
     if (message.photo || message.document || message.video) {
       if (await this.courier.handleMedia(ctx)) return;
+      // Yoqilgan admin cheki → kassir yordamchisi (5 MB, JPG/PNG/WebP).
+      if (this.cashier && (await this.cashier.handleMedia(ctx))) return;
       // (e7KhaeOO) market/operator rasmi → AI (2MB, JPG/PNG/WebP; boshqasi — yo'naltiruv).
       if (this.aiOrder && (await this.aiOrder.handleMedia(ctx))) return;
       const media = checkIncomingMedia(message);

@@ -23,6 +23,35 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-07 — «Pul holati» (topshirish) va kassa tarkibi; kuryer / filial xodimiga market to'lovi ko'rinmaydi
+
+Deploy: **order-service**, **api-gateway**, **logistics-service** (matn), **notification-service** (bot tugmasi).
+Migratsiya / env / backfill yo'q. ⚠️ **Elchi-Frontend «handover-status» PR bilan BIRGA chiqadi** (kuryer kartasi
+`to_be_paid` / `paid_amount` ni o'qimasligi kerak — aks holda eski FE kuryerga «0 so'm» ko'rsatadi).
+
+- ⚠️ [gateway] KURYER, MENEJER, FILIAL, REGISTRATOR (superadmin/admin va market tomonisiz): buyurtma holati `paid` /
+  `partly_paid` → `sold` hamma buyurtma javobida (ro'yxat, tafsilot, QR, skan, pochta, paket, sotish javobi, kassa
+  tarixi, almashtirish, qo'shimcha xarajatlar `order_status`), tarixda (sold ↔ paid hodisalari olib tashlanadi,
+  qolganida `sold`), eksportlarda. Status filtri: `sold` / `paid` / `partly_paid` dan biri — uchalasi;
+  `GET /orders/status-counts` — `sold` ga qo'shiladi, `paid` = 0. `GET /orders/:id/settlement` — `market_settled`
+  → `branch_settled`, `hq_to_market_at/_by` yo'q. → FE: bu rollarda «To'langan» tabi va filtr variantini yashiring.
+- ⚠️ [gateway] KURYER javobida `to_be_paid`, `paid_amount`, `sale_market_paid_amount`, `sale_market_paid_max` YO'Q.
+- 🆕 [gateway] Buyurtma ro'yxati / tafsilotida `handover` (kuryer, menejer, filial, superadmin, admin; boshqalarga
+  maydon yo'q; xato / timeout — `null`): `{ courier: { to: 'branch'|'hq', stage, amount, handed, open } | null,
+  branch: { stage | 'at_courier', amount, handed, open, paid_to_market_by_branch } | null }`. `stage`: `open` (hali
+  topshirilmagan), `partial` (oldindan topshirilgan pul qisman qoplaydi — FIFO navbatidagi), `covered` (to'liq
+  qoplaydi, keyingi topshirishda yopiladi), `handed` (topshirilgan), `nothing_due` (topshiriladigan pul yo'q).
+  Kuryer — faqat o'z bo'g'ini; menejer — o'z filiali; superadmin — hammasi.
+- 🆕 [gateway] `GET /finance/cashbox/courier/breakdown?courier_id=` (kuryer — o'zi; menejer — o'z filiali kuryeri;
+  superadmin/admin) — kassa tarkibi: `rows[]` (`order_id`, `order_number`, `kind`, `created_at`, `amount`, `handed`,
+  `open`, `stage` | `credit`) FIFO tartibida, `carry`, `leftover`, `debt`, `total` (= Σ summa − qoldiq),
+  `cashbox_balance`, `difference` (kassa − total; 0 bo'lmasa — buyurtmaga bog'lanmagan yozuv), `truncated`.
+- 🆕 [gateway] `GET /finance/cashbox/manager/breakdown` (menejer — o'z filiali; superadmin/admin `?branch_id=`):
+  `from_couriers.couriers[]` (kuryer bo'yicha bo'limlar + `courier_name`), `to_hq.at_courier`, `to_hq.at_branch`,
+  `to_hq.branch_market_prepaid`, `kassa`, `olinishi_kerak`, `berilishi_kerak`, `hq_qarzi` — `cashbox/manager/settlement`
+  raqamlari bilan AYNI.
+- 🟢 [bot] Kuryer kartasidagi «Qayta tiklash» tugmasi `rollback.allowed === false` da chiqmaydi.
+
 ### 2026-12-06 — Qo'shimcha xarajat «Daftar»ga yozilmaydi, eski izlar bitta tuzatish bilan qaytarildi (ega qarori)
 
 Deploy: **order-service**, **finance-service**, **api-gateway** (faqat hujjat) (+ `@app/common`). Migratsiya

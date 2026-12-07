@@ -121,6 +121,13 @@ export interface CourierOrderView {
   replacement_of_order_id: string | null;
   /** (lQjt6sKP) `awaiting_old_pickup` | `old_collected` | `old_returned`. */
   replacement_state: string | null;
+  /**
+   * Ega 2026-12-07: serverning rollback qarori (`rollback.allowed`) — `false`
+   * bo'lsa «Qayta tiklash» tugmasi chiqmaydi (masalan market to'langan
+   * buyurtma kuryerga «Sotilgan» ko'rinadi, lekin uni faqat superadmin
+   * qaytaradi). `null` — noma'lum (eski javob): holat qoidasi.
+   */
+  rollback_allowed: boolean | null;
 }
 
 const text = (value: unknown): string =>
@@ -169,7 +176,25 @@ export function toCourierOrderView(row: unknown): CourierOrderView | null {
     proof_conditions: conditions,
     replacement_of_order_id: text(order.replacement_of_order_id) || null,
     replacement_state: text(order.replacement_state) || null,
+    rollback_allowed: rollbackAllowedOf(order.rollback),
   };
+}
+
+/** `rollback: { allowed }` — boolean bo'lsa o'zi, aks holda `null`. */
+function rollbackAllowedOf(value: unknown): boolean | null {
+  if (!value || typeof value !== 'object') return null;
+  const allowed = (value as { allowed?: unknown }).allowed;
+  return typeof allowed === 'boolean' ? allowed : null;
+}
+
+/**
+ * Karta tugmalari uchun amallar: holat qoidasi (`opsForStatus`) + server
+ * rollback qarori (`rollback_allowed === false` — «Qayta tiklash» yo'q).
+ */
+export function opsForOrder(order: CourierOrderView): CourierOp[] {
+  return opsForStatus(order.status).filter(
+    (op) => op !== 'rollback' || order.rollback_allowed !== false,
+  );
 }
 
 /**

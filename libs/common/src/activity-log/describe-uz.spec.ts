@@ -239,6 +239,12 @@ describe('ActivityDescribeUz — gaplar (2WRzdWpZ)', () => {
       orderCancelled: ActivityDescribeUz.orderCancelled('100439'),
       orderSold: ActivityDescribeUz.orderSold('100439', 150000),
       orderPartlySold: ActivityDescribeUz.orderPartlySold('100439', 90000),
+      orderRolledBack: ActivityDescribeUz.orderRolledBack(
+        '100439',
+        'sold',
+        'waiting',
+        820000,
+      ),
       orderUpdated: ActivityDescribeUz.orderUpdated('100439'),
       cashboxIncome: ActivityDescribeUz.cashboxIncome(150000, 'main', 'cash'),
       cashboxExpense: ActivityDescribeUz.cashboxExpense(150000, 'main', 'cash'),
@@ -355,5 +361,27 @@ describe('TC9 yordamchilar bitta joyda (servislarda takrorlanmagan)', () => {
       ),
     );
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('ActivityDescribeUz — qaytarish va qisman sotuv (ega 2026-12-07, #7175)', () => {
+  it('qaytarish: holat va bekor qilingan sotuv summasi', () => {
+    expect(
+      ActivityDescribeUz.orderRolledBack('7175', 'sold', 'waiting', 820000),
+    ).toBe(
+      "Buyurtma #7175 qaytarildi: Sotildi → Kutilmoqda (820 000 so'mlik sotuv bekor qilindi)",
+    );
+    expect(ActivityDescribeUz.orderRolledBack('7175', 'sold', 'waiting')).toBe(
+      'Buyurtma #7175 qaytarildi: Sotildi → Kutilmoqda',
+    );
+  });
+
+  it('qisman sotuv: eski narx berilsa «eski → yangi»', () => {
+    expect(ActivityDescribeUz.orderPartlySold('7175', 420000, 820000)).toBe(
+      "Buyurtma #7175 qisman sotildi — 820 000 so'm → 420 000 so'm",
+    );
+    expect(ActivityDescribeUz.orderPartlySold('7175', 420000, 420000)).toBe(
+      "Buyurtma #7175 qisman sotildi — 420 000 so'm",
+    );
   });
 });
