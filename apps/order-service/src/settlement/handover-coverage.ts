@@ -198,7 +198,10 @@ export function simulateCarryCoverage(
  * (`open` — musbat qatorlarning qoplanmagan qismi va sarflanmagan kreditlar).
  */
 export function coverageIdentityHolds(coverage: HandoverCoverage): boolean {
-  const openTiyin = coverage.rows.reduce((sum, row) => sum + tiyin(row.open), 0);
+  const openTiyin = coverage.rows.reduce(
+    (sum, row) => sum + tiyin(row.open),
+    0,
+  );
   return (
     tiyin(coverage.total) ===
     openTiyin + tiyin(coverage.debt) - tiyin(coverage.leftover)

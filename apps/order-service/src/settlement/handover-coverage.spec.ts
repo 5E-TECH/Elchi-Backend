@@ -8,11 +8,7 @@ import {
  * «Topshirish» holati — FIFO qoplash simulyatsiyasi (sof). Haqiqiy FIFO bilan
  * moslik: `order-service.handover-coverage.pg.spec.ts`.
  */
-const row = (
-  id: number,
-  leg: number,
-  minute = id,
-): HandoverLedgerRow => ({
+const row = (id: number, leg: number, minute = id): HandoverLedgerRow => ({
   id: String(id),
   order_id: String(7000 + id),
   createdAt: new Date(Date.UTC(2026, 11, 7, 10, minute)),

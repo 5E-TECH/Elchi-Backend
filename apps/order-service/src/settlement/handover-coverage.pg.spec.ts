@@ -220,7 +220,9 @@ describePg('handover coverage ≡ haqiqiy FIFO (pg)', () => {
       for (let i = 0; i < count; i += 1) {
         const amount = randomLeg();
         const paidByBranch =
-          amount > 0 && rand() < 0.3 ? Math.round(amount * rand() * 50) / 100 : 0;
+          amount > 0 && rand() < 0.3
+            ? Math.round(amount * rand() * 50) / 100
+            : 0;
         const row = {
           order_id: String(9500 + n * 10 + i),
           courier_id: COURIER,
