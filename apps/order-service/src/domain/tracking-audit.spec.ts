@@ -1,0 +1,226 @@
+import {
+  buildTrackingAuditView,
+  normalizeTrackingAudience,
+  pairTrackingWithAudit,
+  snapshotEditedFields,
+  type TrackingAuditAnchor,
+  type TrackingAuditLog,
+} from './tracking-audit';
+
+/** Prod #7175 (2026-12-01…03) — qisqartirilgan jurnal va tracking. */
+const at = (iso: string) => new Date(`${iso}+05:00`);
+const log = (
+  over: Partial<TrackingAuditLog> & Pick<TrackingAuditLog, 'id' | 'action'>,
+): TrackingAuditLog => ({
+  entity_id: '7175',
+  old_value: null,
+  new_value: null,
+  metadata: null,
+  description: null,
+  user_id: '2907',
+  user_name: 'Ilhomjon',
+  user_role: 'manager',
+  trace_id: null,
+  created_at: at('2026-12-01T21:17:43'),
+  ...over,
+});
+const anchor = (
+  key: string,
+  action: string,
+  to_status: string,
+  iso: string,
+): TrackingAuditAnchor => ({
+  key,
+  order_id: '7175',
+  action,
+  to_status,
+  created_at_ms: at(iso).getTime(),
+});
+
+const ua =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+
+const logs7175: TrackingAuditLog[] = [
+  log({
+    id: '1',
+    action: 'order.sell',
+    created_at: at('2026-12-01T21:17:43'),
+    old_value: { status: 'waiting' },
+    new_value: { status: 'sold', to_be_paid: 765000, paid_amount: 0 },
+    metadata: { ip: '188.113.215.57', user_agent: ua, total_price: 820000 },
+    description: "Buyurtma #7175 sotildi — 820 000 so'm",
+    trace_id: 't-sell',
+  }),
+  log({
+    id: '2',
+    action: 'order.rollback',
+    created_at: at('2026-12-03T19:52:06'),
+    old_value: { status: 'sold' },
+    new_value: { status: 'waiting' },
+    metadata: {
+      ip: '2a05:45c2:2148:8b01:dd7d:3a55:dcd:9ee1',
+      user_agent: ua,
+      device_name: 'Kompyuter',
+    },
+    trace_id: 't-rb',
+  }),
+  log({
+    id: '3',
+    action: 'order.partly_sell',
+    created_at: at('2026-12-03T19:52:38'),
+    old_value: { status: 'waiting', total_price: 820000 },
+    new_value: { status: 'sold', total_price: 420000 },
+    metadata: { ip: '2a05:45c2:2148:8b01:dd7d:3a55:dcd:9ee1', user_agent: ua },
+    description: "Buyurtma #7175 qisman sotildi — 420 000 so'm",
+    trace_id: 't-ps',
+  }),
+  // Tracking'da yo'q: manzil tahriri.
+  log({
+    id: '4',
+    action: 'updated',
+    created_at: at('2026-11-30T23:17:11'),
+    old_value: { address: 'eski' },
+    new_value: { address: 'jahon bozori' },
+    user_id: '32',
+    user_name: 'Nozim',
+    user_role: 'registrator',
+  }),
+];
+
+const anchors7175 = [
+  anchor('s', 'sold', 'sold', '2026-12-01T21:17:43'),
+  anchor('r', 'rollback', 'waiting', '2026-12-03T19:52:05'),
+  anchor('p', 'partly_sold', 'sold', '2026-12-03T19:52:38'),
+];
+
+describe('tracking-audit (ega 2026-12-07, #7175)', () => {
+  it("har tracking hodisasiga o'z jurnal qatorini bog'laydi; tahrir — alohida", () => {
+    const { paired, unpaired } = pairTrackingWithAudit(anchors7175, logs7175);
+    expect(paired.get('s')?.map((l) => l.id)).toEqual(['1']);
+    expect(paired.get('r')?.map((l) => l.id)).toEqual(['2']);
+    expect(paired.get('p')?.map((l) => l.id)).toEqual(['3']);
+    expect(unpaired.map((l) => l.id)).toEqual(['4']);
+  });
+
+  it("qisman sotuv: narx 820 000 → 420 000; admin IP va qurilmani ko'radi", () => {
+    const { paired } = pairTrackingWithAudit(anchors7175, logs7175);
+    const view = buildTrackingAuditView(paired.get('p')!, 'full');
+    expect(view?.changes).toEqual([
+      { field: 'total_price', old: 820000, new: 420000 },
+    ]);
+    expect(view?.user_name).toBe('Ilhomjon');
+    expect(view?.client?.ip).toBe('2a05:45c2:2148:8b01:dd7d:3a55:dcd:9ee1');
+    expect(view?.client?.user_agent).toBe(ua);
+  });
+
+  it("sotuv: to'lanishi kerak va metadata'dagi umumiy narx ko'rinadi", () => {
+    const { paired } = pairTrackingWithAudit(anchors7175, logs7175);
+    const view = buildTrackingAuditView(paired.get('s')!, 'staff');
+    expect(view?.changes).toEqual(
+      expect.arrayContaining([
+        { field: 'to_be_paid', old: null, new: 765000 },
+        { field: 'total_price', old: null, new: 820000 },
+      ]),
+    );
+    // Xodim (menejer/kuryer) — IP/qurilmasiz.
+    expect(view && 'client' in view).toBe(false);
+  });
+
+  it("market/logist (external) — audit yo'q", () => {
+    expect(buildTrackingAuditView(logs7175, 'external')).toBeNull();
+    expect(normalizeTrackingAudience(undefined)).toBe('external');
+    expect(normalizeTrackingAudience('full')).toBe('full');
+    expect(normalizeTrackingAudience('admin')).toBe('external');
+  });
+
+  it("bir xil holat ikki marta (sotildi → qaytarildi → sotildi) — har biri o'z vaqtidagisini oladi", () => {
+    const { paired } = pairTrackingWithAudit(
+      [
+        anchor('p', 'sold', 'sold', '2026-12-03T19:52:38'),
+        anchor('s', 'sold', 'sold', '2026-12-01T21:17:43'),
+      ],
+      [
+        log({
+          id: 'a',
+          action: 'status_change',
+          new_value: { status: 'sold' },
+          created_at: at('2026-12-01T21:17:44'),
+        }),
+        log({
+          id: 'b',
+          action: 'status_change',
+          new_value: { status: 'sold' },
+          created_at: at('2026-12-03T19:52:39'),
+        }),
+      ],
+    );
+    expect(paired.get('s')?.map((l) => l.id)).toEqual(['a']);
+    expect(paired.get('p')?.map((l) => l.id)).toEqual(['b']);
+  });
+
+  it("vaqt oynasidan tashqaridagi va boshqa buyurtmaning qatori bog'lanmaydi", () => {
+    const { paired, unpaired } = pairTrackingWithAudit(
+      [anchor('s', 'sold', 'sold', '2026-12-01T21:17:43')],
+      [
+        log({
+          id: 'far',
+          action: 'order.sell',
+          created_at: at('2026-12-01T21:20:00'),
+        }),
+        log({ id: 'other', action: 'order.sell', entity_id: '7176' }),
+      ],
+    );
+    expect(paired.size).toBe(0);
+    expect(unpaired.map((l) => l.id)).toEqual(['far', 'other']);
+  });
+
+  it("bir trace'dagi qo'shimcha qatorlar (kuryer biriktirish) shu hodisaga qo'shiladi", () => {
+    const { paired, unpaired } = pairTrackingWithAudit(
+      [anchor('w', 'waiting', 'waiting', '2026-12-01T21:06:09')],
+      [
+        log({
+          id: 'st',
+          action: 'status_change',
+          new_value: { status: 'waiting' },
+          created_at: at('2026-12-01T21:06:09'),
+          trace_id: 'T',
+        }),
+        log({
+          id: 'up',
+          action: 'updated',
+          old_value: { courier_id: null },
+          new_value: { courier_id: '55', assigned_at: 'x' },
+          created_at: at('2026-12-01T21:06:10'),
+          trace_id: 'T',
+        }),
+      ],
+    );
+    expect(unpaired).toEqual([]);
+    const view = buildTrackingAuditView(paired.get('w')!, 'staff');
+    expect(view?.changes).toEqual([
+      { field: 'courier_id', old: null, new: '55' },
+    ]);
+  });
+});
+
+describe('snapshotEditedFields', () => {
+  it("faqat haqiqatan o'zgarayotgan maydonlarning eski qiymati", () => {
+    const order = {
+      total_price: '820000.00',
+      address: 'eski',
+      comment: null,
+      district_id: '12',
+      items: [{ id: 1 }],
+    };
+    expect(
+      snapshotEditedFields(order, {
+        total_price: 820000, // o'zgarmagan (satr va son)
+        address: 'yangi',
+        comment: undefined,
+        district_id: '14',
+        items: [],
+        unknown_field: 1,
+      }),
+    ).toEqual({ address: 'eski', district_id: 12 });
+  });
+});

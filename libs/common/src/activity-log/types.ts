@@ -86,6 +86,16 @@ export interface ActivityLogQuery {
    * description (2WRzdWpZ — "bekor" deb qidirilsa bekor qilish qatorlari).
    */
   search?: string;
+  /**
+   * Faoliyat jurnali «Buyurtma ID yoki telefon» (ega 2026-12-07): shu
+   * buyurtmalarga BOG'LIQ hamma qatorlar — `Order` qatorining o'zi, `metadata`
+   * dagi `order_id` / `order_ids` (pochta, partiya, sinxron), kassa
+   * `finance.balance_update` ning `metadata.source_id` si. Gateway buyurtma
+   * id'larini order-service'dan oladi (`order.activity_refs.resolve`).
+   */
+  order_ids?: string[];
+  /** Shu mijozlarning o'z qatorlari (`User` entity) — telefon bo'yicha qidiruv. */
+  customer_ids?: string[];
   page?: number;
   limit?: number;
   /**

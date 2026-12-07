@@ -1,5 +1,7 @@
 import { Roles as RoleEnum } from '@app/common';
 import {
+  HIDDEN_MARKET_CONTACT_FIELDS,
+  HIDDEN_OPERATOR_PHONE_FIELDS,
   projectOrderContactsForRoles,
   shouldHideMarketContacts,
 } from './order-contact-projection';
@@ -55,6 +57,32 @@ const projectActor = (actor: unknown): unknown => {
 };
 
 /**
+ * Ega 2026-12-07: buyurtma tarixida jurnal bloki (`audit`: kim, eski→yangi,
+ * IP/qurilma) kimga. `full` — admin/superadmin (IP va qurilma bilan);
+ * `staff` — menejer, filial, registrator, kuryer (IP'siz); `external` —
+ * market/logist yoki rol noma'lum (jurnal yo'q, avvalgi javob).
+ */
+export function trackingAudienceForRoles(
+  roles: string[] | undefined,
+): 'full' | 'staff' | 'external' {
+  const normalized = (roles ?? []).map((role) =>
+    String(role).trim().toLowerCase(),
+  );
+  if (
+    normalized.includes(RoleEnum.SUPERADMIN) ||
+    normalized.includes(RoleEnum.ADMIN)
+  ) {
+    return 'full';
+  }
+  if (isMarketOnly(roles) || normalized.includes(RoleEnum.LOGIST)) {
+    return 'external';
+  }
+  return normalized.some((role) => STAFF_ROLES.includes(role))
+    ? 'staff'
+    : 'external';
+}
+
+/**
  * `order.tracking` javobi (`{ data: event[], meta }` yoki xom massiv) — market
  * rolida har hodisaning `actor` i qisqartiriladi. Boshqa rollarda va tanilmagan
  * shaklda javob o'zgarmaydi (asl obyekt mutatsiya qilinmaydi).
@@ -66,8 +94,8 @@ export function projectOrderTrackingForRoles(
   // T7 (QPq2C1co, B3): kuryer / menejer / filial — market va operator
   // aktyorlari `{id, name, role}`, hodisalarda operator telefonlari yo'q.
   if (shouldHideMarketContacts(roles)) {
-    return projectMarketSideActors(
-      projectOrderContactsForRoles(roles, response),
+    return stripHiddenAuditChanges(
+      projectMarketSideActors(projectOrderContactsForRoles(roles, response)),
     );
   }
   if (!isMarketOnly(roles)) return response;
@@ -96,6 +124,39 @@ function mapTrackingEvents(
   if (Array.isArray(response)) return projectEvents(response);
   if (isRecord(response) && Array.isArray(response.data)) {
     return { ...response, data: projectEvents(response.data) };
+  }
+  return response;
+}
+
+const HIDDEN_AUDIT_FIELDS: ReadonlySet<string> = new Set([
+  ...HIDDEN_OPERATOR_PHONE_FIELDS,
+  ...HIDDEN_MARKET_CONTACT_FIELDS,
+]);
+
+/**
+ * Tarixdagi `audit.changes` — `{ field, old, new }` qatorlari. Kontakt
+ * proyeksiyasi KALIT nomi bo'yicha o'chiradi, bu yerda esa maydon nomi
+ * qiymatda — operator/market telefoni o'zgarishi alohida olib tashlanadi.
+ */
+function stripHiddenAuditChanges(response: unknown): unknown {
+  const strip = (events: unknown[]) =>
+    events.map((event) => {
+      if (!isRecord(event) || !isRecord(event.audit)) return event;
+      const changes = event.audit.changes;
+      if (!Array.isArray(changes)) return event;
+      return {
+        ...event,
+        audit: {
+          ...event.audit,
+          changes: changes.filter(
+            (c) => !(isRecord(c) && HIDDEN_AUDIT_FIELDS.has(String(c.field))),
+          ),
+        },
+      };
+    });
+  if (Array.isArray(response)) return strip(response);
+  if (isRecord(response) && Array.isArray(response.data)) {
+    return { ...response, data: strip(response.data) };
   }
   return response;
 }

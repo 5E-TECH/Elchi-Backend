@@ -179,6 +179,38 @@ export class AuditGatewayController {
     const limit =
       q.limit && q.limit > 0 ? Math.min(Math.floor(q.limit), 100) : 20;
 
+    // Ega 2026-12-07: «Buyurtma ID yoki telefon» — shu buyurtma(lar)ga bog'liq
+    // HAMMA servis qatorlari (kassa oyoqlari, pochta, sinxron…).
+    const related = q.order_ref?.trim()
+      ? await this.resolveOrderRef(q.order_ref.trim())
+      : null;
+    const relatedMeta = related
+      ? {
+          related: {
+            kind: related.kind,
+            order_ids: related.order_ids.slice(0, 50),
+            order_count: related.order_ids.length,
+            truncated: related.truncated,
+          },
+        }
+      : {};
+    if (related && !related.order_ids.length && !related.customer_ids.length) {
+      return {
+        data: {
+          items: [],
+          meta: {
+            page,
+            limit,
+            total: 0,
+            totalPages: 1,
+            next_cursor: null,
+            ...relatedMeta,
+            ...(related.failed ? { failed_services: ['order'] } : {}),
+          },
+        },
+      };
+    }
+
     const filters = {
       entity_type: q.entity_type,
       entity_id: q.entity_id,
@@ -189,6 +221,12 @@ export class AuditGatewayController {
       from: q.from,
       to: q.to,
       search: q.search,
+      ...(related
+        ? {
+            order_ids: related.order_ids,
+            customer_ids: related.customer_ids,
+          }
+        : {}),
       // i6Nyedea — arxiv (cold jadval) o'qish; faqat so'ralganda uzatiladi
       // (eski servis versiyasi uni bilmasa — hot jadval, avvalgidek).
       ...(q.archive === true ? { archive: true } : {}),
@@ -246,6 +284,7 @@ export class AuditGatewayController {
             : {}),
           ...(result.failed.length ? { failed_services: result.failed } : {}),
           ...(q.archive === true ? { archive: true } : {}),
+          ...relatedMeta,
         },
       },
     };
@@ -463,6 +502,48 @@ export class AuditGatewayController {
     const superadmin = isSuperadmin(req);
     return (leg: ServiceLeg) =>
       superadmin || !SUPERADMIN_ONLY_LEGS.has(leg.name);
+  }
+
+  /**
+   * «Buyurtma ID yoki telefon» → order-service bog'liq buyurtma id'lari.
+   * Order-service javob bermasa — bo'sh (butun jurnal chiqib ketmasin).
+   */
+  private async resolveOrderRef(ref: string): Promise<{
+    kind: 'order' | 'phone' | 'none';
+    order_ids: string[];
+    customer_ids: string[];
+    truncated: boolean;
+    failed?: boolean;
+  }> {
+    const order = this.services.find((s) => s.name === 'order');
+    const empty = {
+      kind: 'none' as const,
+      order_ids: [] as string[],
+      customer_ids: [] as string[],
+      truncated: false,
+    };
+    if (!order) return { ...empty, failed: true };
+    try {
+      const r: any = await this.send(
+        order.client,
+        'order.activity_refs.resolve',
+        { query: ref },
+      );
+      const body = r?.data && !Array.isArray(r.data) ? r.data : r;
+      const ids = (v: unknown): string[] =>
+        Array.isArray(v)
+          ? v.map((x) => String(x)).filter((x) => /^\d{1,19}$/.test(x))
+          : [];
+      return {
+        kind:
+          body?.kind === 'order' || body?.kind === 'phone' ? body.kind : 'none',
+        order_ids: ids(body?.order_ids),
+        customer_ids: ids(body?.customer_ids),
+        truncated: body?.truncated === true,
+      };
+    } catch {
+      return { ...empty, failed: true };
+    }
   }
 
   private sendLeg(leg: ServiceLeg, cmd: string, payload: unknown) {

@@ -184,11 +184,31 @@ export const ActivityDescribeUz = {
       : `${order(id)} sotildi`;
   },
 
-  /** "Buyurtma #100439 qisman sotildi — 90 000 so'm" */
-  orderPartlySold(id: Id, amount?: unknown): string {
+  /**
+   * "Buyurtma #100439 qisman sotildi — 90 000 so'm"; eski narx berilsa va
+   * farq qilsa — "… qisman sotildi — 820 000 so'm → 420 000 so'm".
+   */
+  orderPartlySold(id: Id, amount?: unknown, previous?: unknown): string {
+    if (!hasAmount(amount)) return `${order(id)} qisman sotildi`;
+    return hasAmount(previous) && Number(previous) !== Number(amount)
+      ? `${order(id)} qisman sotildi — ${moneyUz(previous)} → ${moneyUz(amount)}`
+      : `${order(id)} qisman sotildi — ${moneyUz(amount)}`;
+  },
+
+  /**
+   * "Buyurtma #7175 qaytarildi: Sotilgan → Kutilmoqda (820 000 so'mlik sotuv
+   * bekor qilindi)" — qaytarish paytidagi narx (keyin qayta sotilsa boshqa).
+   */
+  orderRolledBack(
+    id: Id,
+    from?: string | null,
+    to?: string | null,
+    amount?: unknown,
+  ): string {
+    const base = `${order(id)} qaytarildi: ${orderStatusUz(from)} → ${orderStatusUz(to)}`;
     return hasAmount(amount)
-      ? `${order(id)} qisman sotildi — ${moneyUz(amount)}`
-      : `${order(id)} qisman sotildi`;
+      ? `${base} (${moneyUz(amount)}lik sotuv bekor qilindi)`
+      : base;
   },
 
   /** "Buyurtma #100439 tahrirlandi" (status o'zgarmagan tahrir). */

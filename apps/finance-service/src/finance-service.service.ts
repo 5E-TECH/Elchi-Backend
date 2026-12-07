@@ -105,6 +105,10 @@ import {
   toPublicUserSummary,
   type PublicUserSummary,
 } from '@app/common';
+import {
+  matchRollbackReversals,
+  rollbackKindOf,
+} from './cashbox-history-rollback-link';
 // PR-D: alohida yo'l — `jest.mock('@app/common')` qiladigan spec'lar ham ko'rsin.
 import {
   MONEY_MAX,
@@ -303,6 +307,17 @@ export const BRANCH_MANUAL_EXPENSE_MESSAGE =
   "Filial kassasidan xarajat qilinmaydi — filial puli HQ'ga topshiriladi";
 export const BRANCH_MANUAL_INCOME_MESSAGE =
   "Filial kassasini qo'lda to'ldirib bo'lmaydi";
+
+/** Kassa tarixi tafsilotidagi bog'langan qator (rollback ↔ sotuv). */
+interface RollbackLinkView {
+  id: string;
+  source_type: string;
+  operation_type: string;
+  amount: number;
+  balance_after: number;
+  comment: string | null;
+  created_at: Date;
+}
 
 @Injectable()
 export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
@@ -2800,6 +2815,9 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           user_id: dto.created_by ? String(dto.created_by) : null,
           metadata: {
             user_id: dto.user_id ?? null,
+            // Faoliyat jurnali buyurtma bo'yicha qidiruvi (2026-12-07):
+            // `source_id` buyurtma id'simi — shu manbaga qarab aniqlanadi.
+            source_type: dto.source_type ?? null,
             source_id: dto.source_id ?? null,
             source_user_id: dto.source_user_id ?? null,
             amount: Number(dto.amount),
@@ -3457,6 +3475,9 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           // J2LZT8tG — kechikkan tuzatishdan keyingi qayta hisoblangan qoldiq.
           this.restatedOf([history]),
         ]);
+      // Ega 2026-12-07 (#7175): qaytarish qatori qaysi sotuvni bekor qilgani
+      // (va sotuv qatori qachon qaytarilgani) — o'qishda hisoblanadi.
+      const rollbackLink = await this.rollbackLinkOf(history).catch(() => ({}));
 
       return this.successRes(
         {
@@ -3466,6 +3487,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           )[0],
           ...parties,
           order,
+          ...rollbackLink,
           ...(options.include_correctable ? { correctable } : {}),
         },
         200,
@@ -3474,6 +3496,64 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.toRpcError(error);
     }
+  }
+
+  /**
+   * Ega 2026-12-07 (#7175): rollback ↔ sotuv bog'lanishi (`matchRollbackReversals`).
+   *  - qaytarish qatori → `rollback_of` (bekor qilingan asl qator);
+   *  - sotuv/bekor/qo'shimcha xarajat qatori → `reversed_by` (uni qaytargan qator).
+   * Faqat shu kassa + shu buyurtma qatorlari (`source_id`).
+   */
+  private async rollbackLinkOf(history: CashboxHistory): Promise<{
+    rollback_of?: RollbackLinkView;
+    reversed_by?: RollbackLinkView;
+  }> {
+    const linkable =
+      rollbackKindOf(history) !== null ||
+      [Source_type.SELL, Source_type.CANCEL, Source_type.EXTRA_COST].includes(
+        history.source_type,
+      );
+    if (!linkable || !history.source_id) return {};
+    const rows = await this.historyRepo.find({
+      where: {
+        cashbox_id: history.cashbox_id,
+        source_id: history.source_id,
+        isDeleted: false,
+      },
+      order: { createdAt: 'ASC', id: 'ASC' },
+      take: 300,
+    });
+    const linkRows = rows.map((r) => ({
+      id: String(r.id),
+      source_type: String(r.source_type),
+      operation_type: String(r.operation_type),
+      amount: Number(r.amount),
+      comment: r.comment ?? null,
+      created_at: new Date(r.createdAt),
+    }));
+    const links = matchRollbackReversals(linkRows);
+    const view = (id: string | undefined): RollbackLinkView | undefined => {
+      const r = id ? rows.find((x) => String(x.id) === id) : undefined;
+      return r
+        ? {
+            id: String(r.id),
+            source_type: r.source_type,
+            operation_type: r.operation_type,
+            amount: Number(r.amount),
+            balance_after: Number(r.balance_after),
+            comment: r.comment ?? null,
+            created_at: r.createdAt,
+          }
+        : undefined;
+    };
+    const selfId = String(history.id);
+    if (rollbackKindOf(history) !== null) {
+      const of = view(links.get(selfId));
+      return of ? { rollback_of: of } : {};
+    }
+    const reverser = [...links.entries()].find(([, orig]) => orig === selfId);
+    const by = view(reverser?.[0]);
+    return by ? { reversed_by: by } : {};
   }
 
   /**

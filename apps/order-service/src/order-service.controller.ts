@@ -744,11 +744,17 @@ export class OrderServiceController {
 
   @MessagePattern({ cmd: 'order.tracking' })
   tracking(
-    @Payload() data: { id: string; page?: number; limit?: number },
+    @Payload()
+    data: { id: string; page?: number; limit?: number; audience?: string },
     @Ctx() context: RmqContext,
   ) {
     return this.executeAndAck(context, () =>
-      this.orderService.getTrackingByOrderId(data.id, data.page, data.limit),
+      this.orderService.getTrackingByOrderId(
+        data.id,
+        data.page,
+        data.limit,
+        data.audience,
+      ),
     );
   }
 
@@ -3039,6 +3045,17 @@ export class OrderServiceController {
   ) {
     return this.executeAndAck(context, () =>
       this.orderService.findOrdersForPrint(data?.order_ids ?? []),
+    );
+  }
+
+  /** Faoliyat jurnali «Buyurtma ID yoki telefon» → bog'liq buyurtma id'lari. */
+  @MessagePattern({ cmd: 'order.activity_refs.resolve' })
+  activityRefsResolve(
+    @Payload() data: { query?: string },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderService.resolveActivityOrderRefs(data ?? {}),
     );
   }
 
