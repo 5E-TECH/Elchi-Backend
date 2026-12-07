@@ -19,11 +19,21 @@ export const BOT_CASHIER_ROUTE_KEY = 'botCashierRoute';
 export const BotCashierWhenTelegram = () =>
   SetMetadata(BOT_CASHIER_ROUTE_KEY, 'when_telegram');
 
+/**
+ * (Bot kassir yordamchisi) Faqat bot uchun endpoint (`/finance/cash-assistant/*`):
+ * HAR QANDAY tokendan `auth: 'telegram'` + admin/superadmin + `bot_cashier`
+ * claim talab qilinadi — kabinet (veb) tokeni ham 403 (AI xarajati faqat
+ * superadmin yoqqan botdan).
+ */
+export const BotCashierRequired = () =>
+  SetMetadata(BOT_CASHIER_ROUTE_KEY, 'required');
+
 const PRIVILEGED_ROLES = new Set(['superadmin', 'admin']);
 
 /**
  * Global APP_GUARD — `JwtAuthGuard` dan KEYIN (`req.user` tayyor). Belgisiz
- * route va Telegram bo'lmagan token — tegilmaydi.
+ * route — tegilmaydi; `when_telegram` — Telegram bo'lmagan token tegilmaydi;
+ * `required` — faqat yoqilgan bot tokeni.
  */
 @Injectable()
 export class BotCashierGuard implements CanActivate {
@@ -39,8 +49,8 @@ export class BotCashierGuard implements CanActivate {
     const user = context.switchToHttp().getRequest<{
       user?: Record<string, unknown> | null;
     }>()?.user;
-    if (user?.auth !== 'telegram') return true;
-    if (isBotCashierToken(user)) return true;
+    if (mode !== 'required' && user?.auth !== 'telegram') return true;
+    if (user?.auth === 'telegram' && isBotCashierToken(user)) return true;
     throw new ForbiddenException({
       statusCode: 403,
       message: BOT_CASHIER_DISABLED_MESSAGE,

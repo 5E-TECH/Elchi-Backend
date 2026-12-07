@@ -25,6 +25,8 @@ import {
   type AiBalanceScreenshotResponse,
   type AiReceiptExtractRequest,
   type AiReceiptExtractResponse,
+  type AiCashIntentRequest,
+  type AiCashIntentResponse,
   type AiDistrictPickRequest,
   type AiDistrictPickResponse,
   type AiDraftAttachPreviewRequest,
@@ -47,6 +49,7 @@ import { AiDraftService } from './draft/ai-draft.service';
 import { DistrictPickService } from './district-pick/district-pick.service';
 import { BalanceScreenshotService } from './balance-screenshot/balance-screenshot.service';
 import { ReceiptExtractService } from './receipt-extract/receipt-extract.service';
+import { CashIntentService } from './cash-intent/cash-intent.service';
 import { AssistantService } from './assistant/assistant.service';
 import {
   evaluateModelPolicy,
@@ -99,6 +102,8 @@ export class AiServiceController implements OnApplicationBootstrap {
     private readonly receiptExtract?: ReceiptExtractService,
     // «AI kalit va modellar» — kalit manbai/holati (ixtiyoriy: eski spec'lar).
     @Optional() private readonly runtime?: AiRuntimeProvider,
+    // Bot kassir yordamchisi (ega 2026-12-07) — ixtiyoriy: eski spec'lar usiz quradi.
+    @Optional() private readonly cashIntent?: CashIntentService,
   ) {}
 
   /**
@@ -221,6 +226,29 @@ export class AiServiceController implements OnApplicationBootstrap {
             : Promise.resolve({ ok: false, reason: 'disabled' }),
         this.logger,
         'ai.finance.receipt_extract',
+      ),
+    );
+  }
+
+  /**
+   * Bot kassir yordamchisi (ega 2026-12-07): admin matni (+ ixtiyoriy chek
+   * rasmi) → kassa amali TAKLIFI. Hech narsa yozmaydi; AI xatosi throw
+   * bo'lmaydi, eskirgan xabar Anthropic'ga bormaydi (`runAiHandler`).
+   */
+  @MessagePattern({ cmd: 'ai.finance.cash_intent' })
+  extractCashIntent(
+    @Payload() data: AiCashIntentRequest,
+    @Ctx() ctx: RmqContext,
+  ): Promise<AiCashIntentResponse> {
+    return executeAndAck(this.rmqService, ctx, () =>
+      runAiHandler(
+        data,
+        (dl): Promise<AiCashIntentResponse> =>
+          this.cashIntent
+            ? this.cashIntent.extract(data, dl)
+            : Promise.resolve({ ok: false, reason: 'disabled' }),
+        this.logger,
+        'ai.finance.cash_intent',
       ),
     );
   }
