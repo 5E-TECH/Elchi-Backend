@@ -2,11 +2,13 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Get,
   HttpCode,
   Inject,
   Logger,
   Optional,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseGuards,
@@ -47,6 +49,7 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { prepareReceiptAiImage } from '../finance-gateway.controller';
 import {
+  CashAssistantCandidatesQueryDto,
   CashAssistantParseRequestDto,
   CashAssistantParseSwaggerDto,
 } from './cash-assistant.dto';
@@ -502,14 +505,49 @@ export class CashAssistantGatewayController {
       }));
   }
 
+  /**
+   * Bot tahrirlashda kontragentni NOMI bilan qayta qidiradi (AI emas):
+   * market / kuryer / filial, ≤ 5 ta, kassa qoldig'i bilan. Hech narsa
+   * yozmaydi; himoya `parse` bilan bir xil (faqat yoqilgan bot tokeni).
+   */
+  @Get('candidates')
+  @BotCashierRequired()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: '(Bot kassir yordamchisi) Kontragentni nomi bilan qidirish',
+    description:
+      "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar); `search` — 2–60 belgi. Javob `data.items` (≤ 5): `{ type, id, name, balance }` (balance — kassa qoldig'i yoki null). Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
+  })
+  async candidates(
+    @Req() req: { user: JwtUser },
+    @Query() query: CashAssistantCandidatesQueryDto,
+  ) {
+    const items = await this.candidatesFor(query.type, query.search, req.user);
+    return {
+      statusCode: 200,
+      message: 'Cash assistant candidates',
+      data: { items },
+    };
+  }
+
   /** Kontragent nomidan ≤ 5 nomzod (xato — bo'sh ro'yxat; bot qayta qidiradi). */
-  private async findCandidates(
+  private findCandidates(
     operation: CashIntentOperation,
     name: string | null,
     user: JwtUser,
   ): Promise<CashAssistantCandidate[]> {
     const type = CANDIDATE_TYPE_BY_OPERATION[operation];
-    if (!type) return [];
+    if (!type) return Promise.resolve([]);
+    return this.candidatesFor(type, name, user);
+  }
+
+  private async candidatesFor(
+    type: CashAssistantCandidateType,
+    name: string | null,
+    user: JwtUser,
+  ): Promise<CashAssistantCandidate[]> {
     try {
       let rows: Array<{ id: string; name: string }> = [];
       for (const term of counterpartySearchTerms(name)) {

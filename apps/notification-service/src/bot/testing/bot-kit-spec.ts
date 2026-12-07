@@ -16,6 +16,8 @@ import { ExtraCostActions } from '../extra-cost/extra-cost.actions';
 import { PaymentAckActions } from '../finance/payment-ack.actions';
 import { AiOrderService } from '../ai-order/ai-order.service';
 import { AiOrderActions, AiOrderHandler } from '../ai-order/ai-order.handler';
+import { CashierService } from '../cashier/cashier.service';
+import { CashierActions, CashierHandler } from '../cashier/cashier.handler';
 import { GroupHandler } from '../handlers/group.handler';
 import { MarketHandler } from '../handlers/market.handler';
 import { StartHandler } from '../handlers/start.handler';
@@ -220,6 +222,19 @@ export function makeCtx(
   return { ctx, replies, reply, actor };
 }
 
+/** Bot kassir yordamchisi: admin (sukut — superadmin yoqqan). */
+export const adminActor = (
+  userId = '7',
+  options: { enabled?: boolean; role?: string } = {},
+) => ({
+  user_id: userId,
+  role: options.role ?? 'admin',
+  status: 'active',
+  market_id: null,
+  region_id: null,
+  bot_cashier_enabled: options.enabled ?? true,
+});
+
 export const marketActor = (marketId = '5') => ({
   user_id: marketId,
   role: 'market',
@@ -354,6 +369,8 @@ export function makeRouter(
     inbox?: { dispatch: jest.Mock };
     /** (e7KhaeOO) AI buyurtma handleri — xotiradagi `telegram_ai_drafts` bilan. */
     aiOrder?: boolean;
+    /** Bot kassir yordamchisi — xotiradagi `telegram_cashier_drafts` bilan. */
+    cashier?: boolean;
   } = {},
 ) {
   const counts = new Map<string, number>();
@@ -502,6 +519,25 @@ export function makeRouter(
     : null;
   const aiHandler = aiService ? new AiOrderHandler(aiService) : undefined;
   const aiActions = aiService ? new AiOrderActions(aiService) : null;
+  const cashierDrafts = makeCashierDraftsStore();
+  const cashierService = options.cashier
+    ? new CashierService(
+        cashierDrafts as never,
+        gateway as never,
+        actions as never,
+        transport as never,
+        outbox as never,
+        sessions as never,
+        config as never,
+        moduleRef as never,
+      )
+    : null;
+  const cashierHandler = cashierService
+    ? new CashierHandler(cashierService)
+    : undefined;
+  const cashierActions = cashierService
+    ? new CashierActions(cashierService)
+    : null;
   const start = new StartHandler(
     limiter as never,
     activityLog as never,
@@ -532,9 +568,11 @@ export function makeRouter(
       ...extraCost.handlers,
       ...paymentAck.handlers,
       ...(aiActions?.handlers ?? []),
+      ...(cashierActions?.handlers ?? []),
       ...(options.actionHandlers ?? []),
     ],
     aiHandler,
+    cashierHandler,
   );
   return {
     router,
@@ -552,6 +590,138 @@ export function makeRouter(
     inbox,
     aiDrafts,
     aiService,
+    cashierDrafts,
+    cashierService,
+  };
+}
+
+/**
+ * Xotiradagi `telegram_cashier_drafts`: insert / update (shartli `status`,
+ * `worker_token`) / findOne va xom SQL — ishchi da'vosi, holat da'vosi
+ * (`status = ANY($2)`), qotganlarni tiklash.
+ */
+export function makeCashierDraftsStore(now: () => number = Date.now) {
+  const rows = new Map<string, Record<string, any>>();
+  let tokenSeq = 0;
+  const live = (r: Record<string, any>) =>
+    new Date(r.expires_at).getTime() > now();
+  return {
+    rows,
+    insert: jest.fn((row: Record<string, any>) => {
+      if (rows.has(row.id)) {
+        return Promise.reject(
+          Object.assign(new Error('duplicate key'), { code: '23505' }),
+        );
+      }
+      rows.set(row.id, {
+        input: {},
+        parse: null,
+        proposal: null,
+        result: null,
+        receipt_id: null,
+        message_id: null,
+        error: null,
+        worker_at: null,
+        worker_token: null,
+        created_at: new Date(now()),
+        updated_at: new Date(now()),
+        expires_at: new Date(now() + 24 * 3_600_000),
+        ...row,
+      });
+      return Promise.resolve();
+    }),
+    update: jest.fn(
+      (
+        where: { id: string; status?: string; worker_token?: string },
+        patch: Record<string, any>,
+      ) => {
+        const row = rows.get(where.id);
+        if (
+          !row ||
+          (where.status !== undefined && row.status !== where.status) ||
+          (where.worker_token !== undefined &&
+            row.worker_token !== where.worker_token)
+        ) {
+          return Promise.resolve({ affected: 0 });
+        }
+        Object.assign(row, JSON.parse(JSON.stringify(patch)));
+        return Promise.resolve({ affected: 1 });
+      },
+    ),
+    findOne: jest.fn(({ where }: { where: { id: string } }) => {
+      const row = rows.get(where.id);
+      return Promise.resolve(row ? JSON.parse(JSON.stringify(row)) : null);
+    }),
+    query: jest.fn((sql: string, params: unknown[]) => {
+      const copy = (r: Record<string, any>) => JSON.parse(JSON.stringify(r));
+      // Qotganlarni tiklash (`WITH stale`).
+      if (/WITH stale/.test(sql)) {
+        const [staleMs] = params as [number];
+        const out: Array<Record<string, any>> = [];
+        for (const r of rows.values()) {
+          const parsingStale =
+            r.status === 'parsing' &&
+            r.worker_at &&
+            new Date(r.worker_at).getTime() < now() - staleMs;
+          const confirmingStale =
+            r.status === 'confirming' &&
+            new Date(r.updated_at).getTime() < now() - staleMs;
+          if (!live(r) || (!parsingStale && !confirmingStale)) continue;
+          const old = r.status;
+          r.status = old === 'parsing' ? 'failed' : 'preview';
+          if (old === 'confirming')
+            r.result = { ...(r.result ?? {}), unknown: true };
+          r.worker_at = null;
+          r.worker_token = null;
+          r.updated_at = new Date(now());
+          out.push({ ...copy(r), old_status: old });
+        }
+        return Promise.resolve([out, out.length]);
+      }
+      // Zaxira tick: olinmagan `parsing` qatorlar.
+      if (/d\."id" IN \(/.test(sql)) {
+        const [capacity, minAge] = params as [number, number];
+        const out: Array<Record<string, any>> = [];
+        for (const r of rows.values()) {
+          if (out.length >= capacity) break;
+          if (
+            r.status !== 'parsing' ||
+            r.worker_at ||
+            !live(r) ||
+            new Date(r.updated_at).getTime() >= now() - minAge
+          ) {
+            continue;
+          }
+          r.worker_at = new Date(now());
+          r.worker_token = `token-${++tokenSeq}`;
+          out.push(copy(r));
+        }
+        return Promise.resolve([out, out.length]);
+      }
+      // Fondagi ishchi da'vosi (bitta qoralama).
+      if (/"worker_at" = now\(\)/.test(sql)) {
+        const [id] = params as [string];
+        const r = rows.get(id);
+        if (!r || r.status !== 'parsing' || r.worker_at || !live(r)) {
+          return Promise.resolve([[], 0]);
+        }
+        r.worker_at = new Date(now());
+        r.worker_token = `token-${++tokenSeq}`;
+        r.updated_at = new Date(now());
+        return Promise.resolve([[copy(r)], 1]);
+      }
+      // Holat da'vosi: `status = ANY($2)` → `$3`.
+      const [id, from, to] = params as [string, string[], string];
+      const r = rows.get(id);
+      if (!r || !from.includes(r.status) || !live(r)) {
+        return Promise.resolve([[], 0]);
+      }
+      r.status = to;
+      r.worker_at = null;
+      r.worker_token = null;
+      r.updated_at = new Date(now());
+      return Promise.resolve([[copy(r)], 1]);
+    }),
   };
 }
 

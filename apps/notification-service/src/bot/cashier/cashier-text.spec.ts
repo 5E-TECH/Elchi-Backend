@@ -1,0 +1,474 @@
+import {
+  buildComment,
+  buildOperationRequest,
+  effectiveAmount,
+  formatSum,
+  missingFields,
+  needsAmountChoice,
+  parseReceiptDate,
+  parseUzAmount,
+  proposalFromParse,
+  parseFromResponse,
+  receiptKindFor,
+  renderPreview,
+  suspicionReasons,
+  withOperation,
+  type CashierParse,
+  type CashierProposal,
+} from './cashier-text';
+
+const base = (over: Partial<CashierProposal> = {}): CashierProposal => ({
+  operation: 'expense',
+  typed_amount: 2_000_000,
+  receipt_amount: null,
+  amount_choice: null,
+  manual_amount: null,
+  method: 'cash',
+  convert_direction: null,
+  category_id: '3',
+  card_id: null,
+  from_card_id: null,
+  to_card_id: null,
+  counterparty: null,
+  counterparty_query: 'Baraka MChJ',
+  market: null,
+  comment: 'ijara',
+  ...over,
+});
+
+const parse = (over: Partial<CashierParse> = {}): CashierParse => ({
+  ai_error: null,
+  receipt: null,
+  checks: null,
+  candidates: [],
+  categories: [{ id: '3', name: 'Ijara' }],
+  cards: [
+    {
+      id: '11',
+      name: 'Humo',
+      last4: '1234',
+      bank_name: null,
+      is_default: true,
+    },
+    {
+      id: '12',
+      name: 'Uzcard',
+      last4: '5678',
+      bank_name: null,
+      is_default: false,
+    },
+  ],
+  receipt_settings: null,
+  photo_sha256: null,
+  confidence: null,
+  ...over,
+});
+
+describe('parseUzAmount', () => {
+  it.each([
+    ['2 mln', 2_000_000],
+    ['1,5 mln', 1_500_000],
+    ['1.5 mln', 1_500_000],
+    ['500 ming', 500_000],
+    ['500k', 500_000],
+    ['yarim million', 500_000],
+    ['1 500 000', 1_500_000],
+    ['1.500.000', 1_500_000],
+    ["2000000 so'm", 2_000_000],
+    ['2 mlrd', 2_000_000_000],
+    ['150000,50', 150_000.5],
+    ['1 500 ming', 1_500_000],
+  ])('%s → %d', (input, expected) => {
+    expect(parseUzAmount(input)).toBe(expected);
+  });
+
+  it.each(['', 'ko‘proq', '0', '-5', '12 34 5', 'mln'])(
+    '%s → null',
+    (input) => {
+      expect(parseUzAmount(input)).toBeNull();
+    },
+  );
+});
+
+describe('summa tanlovi (ega qarori 4)', () => {
+  it('chekdagi ≠ yozilgan — tanlanmaguncha summa yo‘q', () => {
+    const p = base({ receipt_amount: 1_950_000 });
+    expect(needsAmountChoice(p)).toBe(true);
+    expect(effectiveAmount(p)).toBeNull();
+    expect(missingFields(p, { hasPhoto: true, settings: null })).toContain(
+      'amount_choice',
+    );
+    expect(effectiveAmount({ ...p, amount_choice: 'receipt' })).toBe(1_950_000);
+    expect(effectiveAmount({ ...p, amount_choice: 'typed' })).toBe(2_000_000);
+  });
+
+  it('qo‘lda kiritilgan summa hammasidan ustun va tanlovni yopadi', () => {
+    const p = base({ receipt_amount: 1_950_000, manual_amount: 1_000_000 });
+    expect(needsAmountChoice(p)).toBe(false);
+    expect(effectiveAmount(p)).toBe(1_000_000);
+  });
+
+  it('faqat chek summasi bo‘lsa — u ishlatiladi; 1 so‘mgacha farq — farq emas', () => {
+    expect(
+      effectiveAmount(base({ typed_amount: null, receipt_amount: 700 })),
+    ).toBe(700);
+    expect(needsAmountChoice(base({ receipt_amount: 2_000_000.5 }))).toBe(
+      false,
+    );
+  });
+});
+
+describe('missingFields', () => {
+  it('xarajat: kategoriya va usul shart', () => {
+    expect(
+      missingFields(base({ category_id: null, method: null }), {
+        hasPhoto: false,
+        settings: null,
+      }),
+    ).toEqual(['category', 'method']);
+  });
+
+  it('kuryerdan qabul «Marketga o‘tkazma» — market shart', () => {
+    const p = base({
+      operation: 'courier_receive',
+      method: 'card_to_market',
+      counterparty: { id: '9', title: 'Ali' },
+    });
+    expect(missingFields(p, { hasPhoto: false, settings: null })).toEqual([
+      'market',
+    ]);
+  });
+
+  it('kartadan kartaga: bir xil karta — «qaysi kartaga» yetishmaydi', () => {
+    const p = base({
+      operation: 'card_transfer',
+      from_card_id: '11',
+      to_card_id: '11',
+    });
+    expect(missingFields(p, { hasPhoto: false, settings: null })).toEqual([
+      'to_card',
+    ]);
+  });
+
+  it('chek majburiy (sozlama) va rasm yo‘q — «receipt»; naqdda — talab yo‘q', () => {
+    const settings = { manual_expense: { photo_required: true } };
+    expect(
+      missingFields(base({ method: 'card' }), { hasPhoto: false, settings }),
+    ).toEqual(['receipt']);
+    expect(missingFields(base(), { hasPhoto: false, settings })).toEqual([]);
+  });
+
+  it('amal noma’lum — faqat «operation»', () => {
+    expect(
+      missingFields(base({ operation: 'unknown' }), {
+        hasPhoto: false,
+        settings: null,
+      }),
+    ).toEqual(['operation']);
+  });
+});
+
+describe('buildOperationRequest — 6 ta MAVJUD endpoint', () => {
+  it('xarajat (karta) → PATCH spend, card_id + receipt_id', () => {
+    expect(
+      buildOperationRequest(base({ method: 'card', card_id: '11' }), '501'),
+    ).toEqual({
+      method: 'PATCH',
+      path: '/finance/cashbox/spend',
+      body: {
+        amount: 2_000_000,
+        type: 'click',
+        expense_category_id: '3',
+        comment: 'Baraka MChJ — ijara · Telegram bot',
+        card_id: '11',
+        receipt_id: '501',
+      },
+    });
+  });
+
+  it('naqd xarajatga chek biriktirilmaydi (API 400 RECEIPT_NOT_APPLICABLE)', () => {
+    const req = buildOperationRequest(base(), '501')!;
+    expect(req.body).not.toHaveProperty('receipt_id');
+  });
+
+  it('marketga to‘lov → payment/market (chek yo‘q)', () => {
+    const req = buildOperationRequest(
+      base({
+        operation: 'market_payment',
+        counterparty: { id: '21', title: 'Baraka' },
+        comment: null,
+      }),
+      '501',
+    )!;
+    expect(req.path).toBe('/finance/cashbox/payment/market');
+    expect(req.body).toEqual({
+      market_id: '21',
+      amount: 2_000_000,
+      payment_method: 'cash',
+      comment: "Marketga to'lov · Telegram bot",
+    });
+  });
+
+  it('kuryerdan «Marketga o‘tkazma» → payment/courier, market_id + receipt_id', () => {
+    const req = buildOperationRequest(
+      base({
+        operation: 'courier_receive',
+        method: 'card_to_market',
+        counterparty: { id: '9', title: 'Ali' },
+        market: { id: '21', title: 'Baraka' },
+      }),
+      '501',
+    )!;
+    expect(req.path).toBe('/finance/cashbox/payment/courier');
+    expect(req.body).toMatchObject({
+      courier_id: '9',
+      payment_method: 'click_to_market',
+      market_id: '21',
+      receipt_id: '501',
+    });
+  });
+
+  it('filialdan qabul → payment/branch-to-main', () => {
+    const req = buildOperationRequest(
+      base({
+        operation: 'branch_receive',
+        counterparty: { id: '4', title: 'Chilonzor' },
+      }),
+      null,
+    )!;
+    expect(req.path).toBe('/finance/cashbox/payment/branch-to-main');
+    expect(req.body).toMatchObject({ branch_id: '4', payment_method: 'cash' });
+  });
+
+  it('kartadan kartaga va karta↔naqd (izoh majburiy — har doim bor)', () => {
+    const transfer = buildOperationRequest(
+      base({
+        operation: 'card_transfer',
+        from_card_id: '11',
+        to_card_id: '12',
+      }),
+      null,
+    )!;
+    expect(transfer).toMatchObject({
+      method: 'POST',
+      path: '/finance/cashbox/cards/transfer',
+      body: { from_card_id: '11', to_card_id: '12', amount: 2_000_000 },
+    });
+    expect(String(transfer.body.comment)).toMatch(/Telegram bot$/);
+    const convert = buildOperationRequest(
+      base({
+        operation: 'card_convert',
+        convert_direction: 'card_to_cash',
+        card_id: '12',
+        comment: null,
+        counterparty_query: null,
+      }),
+      null,
+    )!;
+    expect(convert).toEqual({
+      method: 'POST',
+      path: '/finance/cashbox/cards/convert',
+      body: {
+        type: 'card_to_cash',
+        card_id: '12',
+        amount: 2_000_000,
+        comment: 'Karta ↔ naqd · Telegram bot',
+      },
+    });
+  });
+
+  it('yetishmovchilik — null (tasdiq yuborilmaydi)', () => {
+    expect(buildOperationRequest(base({ category_id: null }), null)).toBeNull();
+    expect(
+      buildOperationRequest(base({ receipt_amount: 1, typed_amount: 5 }), null),
+    ).toBeNull();
+  });
+
+  it('chek turi: karta xarajati / kuryer / filial o‘tkazmasi; qolganida yo‘q', () => {
+    expect(receiptKindFor(base({ method: 'card' }))).toBe('manual_expense');
+    expect(
+      receiptKindFor(base({ operation: 'courier_receive', method: 'card' })),
+    ).toBe('courier_to_hq');
+    expect(
+      receiptKindFor(
+        base({ operation: 'branch_receive', method: 'card_to_market' }),
+      ),
+    ).toBe('branch_to_hq');
+    expect(
+      receiptKindFor(base({ operation: 'market_payment', method: 'card' })),
+    ).toBeNull();
+  });
+});
+
+describe('izoh va karta matni', () => {
+  it('izoh 250 belgidan oshmaydi va oxiri « · Telegram bot»', () => {
+    const comment = buildComment(base({ comment: 'x'.repeat(400) }));
+    expect(comment.length).toBeLessThanOrEqual(250);
+    expect(comment.endsWith(' · Telegram bot')).toBe(true);
+  });
+
+  it('karta HTML-escape qilinadi (firma nomidagi <b> matn bo‘lib qoladi)', () => {
+    const text = renderPreview({
+      proposal: base({ counterparty_query: '<b>Firma</b> & Co' }),
+      parse: parse(),
+      hasPhoto: false,
+    });
+    expect(text).toContain('&lt;b&gt;Firma&lt;/b&gt; &amp; Co');
+    expect(text).toContain('Hammasi to');
+  });
+
+  it('server xabari (eslatma) ham escape qilinadi — HTML karta buzilmaydi', () => {
+    const text = renderPreview({
+      proposal: base(),
+      parse: parse(),
+      hasPhoto: false,
+      notice: '❌ amount must be < 1e15',
+    });
+    expect(text.startsWith('❌ amount must be &lt; 1e15')).toBe(true);
+  });
+
+  it('formatSum', () => {
+    expect(formatSum(1_500_000)).toBe('1 500 000');
+    expect(formatSum(1500.5)).toBe('1 500,50');
+    expect(formatSum(null)).toBe('—');
+  });
+});
+
+describe('shubhali holat sabablari (ega qarori 3)', () => {
+  const now = new Date('2026-12-07T10:00:00Z');
+  it('shubha yo‘q — bo‘sh', () => {
+    expect(
+      suspicionReasons({
+        proposal: base(),
+        parse: parse(),
+        amount: 2_000_000,
+        alertAmount: 10_000_000,
+        now,
+      }),
+    ).toEqual([]);
+  });
+
+  it('takroriy chek, karta mos emas, 24 soatda o‘xshash, eski chek, katta summa', () => {
+    const reasons = suspicionReasons({
+      proposal: base(),
+      parse: parse({
+        receipt: {
+          amount: 2_000_000,
+          currency: 'UZS',
+          date: '01.12.2026 18:40',
+          recipient_name: null,
+          recipient_card_last4: null,
+          payer_name: null,
+          payer_card_last4: null,
+          bank: null,
+          reference: null,
+        },
+        checks: {
+          duplicate_photo: true,
+          duplicate_reference: true,
+          similar_recent: [
+            {
+              kind: 'history',
+              id: '1',
+              amount: 2_000_000,
+              created_at: '2026-12-07T08:00:00Z',
+              comment: null,
+            },
+          ],
+          amount_mismatch: false,
+          receipt_card_match: null,
+          card_mismatch: true,
+        },
+      }),
+      amount: 12_000_000,
+      alertAmount: 10_000_000,
+      now,
+    });
+    expect(reasons).toHaveLength(6);
+  });
+
+  it('chek sanasi formatlari', () => {
+    expect(parseReceiptDate('06.12.2026 18:40')?.toISOString()).toBe(
+      '2026-12-06T00:00:00.000Z',
+    );
+    expect(parseReceiptDate('2026-12-06')?.toISOString()).toBe(
+      '2026-12-06T00:00:00.000Z',
+    );
+    expect(parseReceiptDate('06/12/26')?.toISOString()).toBe(
+      '2026-12-06T00:00:00.000Z',
+    );
+    expect(parseReceiptDate('kecha')).toBeNull();
+  });
+});
+
+describe('AI javobidan taklif', () => {
+  it('ro‘yxatda yo‘q id lar tashlanadi; yagona nomzod avtomatik tanlanadi', () => {
+    const data = {
+      proposal: {
+        operation: 'market_payment',
+        amount: 500000,
+        method: 'card_to_market',
+        category_id: '999',
+        card_id: '77',
+        counterparty_name: 'Baraka',
+      },
+      candidates: [
+        { type: 'market', id: '21', name: 'Baraka Market', balance: 0 },
+      ],
+      categories: [{ id: '3', name: 'Ijara' }],
+      cards: [
+        {
+          id: '11',
+          name: 'Humo',
+          last4: '1234',
+          bank_name: null,
+          is_default: true,
+        },
+      ],
+    };
+    const parsed = parseFromResponse(data);
+    const p = proposalFromParse(data, parsed);
+    expect(p.category_id).toBeNull();
+    expect(p.card_id).toBeNull();
+    // Marketga to'lovda «Marketga o'tkazma» yo'q.
+    expect(p.method).toBeNull();
+    expect(p.counterparty).toEqual({
+      id: '21',
+      title: 'Baraka Market',
+      balance: 0,
+    });
+  });
+
+  it('bir nechta nomzod — faqat nomi AYNAN mos yagona bo‘lsa tanlanadi', () => {
+    const data = {
+      proposal: { operation: 'courier_receive', counterparty_name: 'Ali' },
+      candidates: [
+        { type: 'courier', id: '1', name: 'Ali', balance: null },
+        { type: 'courier', id: '2', name: 'Alisher', balance: null },
+      ],
+    };
+    const p = proposalFromParse(data, parseFromResponse(data));
+    expect(p.counterparty?.id).toBe('1');
+    const other = {
+      ...data,
+      proposal: { ...data.proposal, counterparty_name: 'Al' },
+    };
+    expect(
+      proposalFromParse(other, parseFromResponse(other)).counterparty,
+    ).toBeNull();
+  });
+
+  it('amal turi o‘zgarsa — mos kelmaydigan usul va kontragent tozalanadi', () => {
+    const p = base({
+      operation: 'courier_receive',
+      method: 'card_to_market',
+      counterparty: { id: '9', title: 'Ali' },
+      market: { id: '21', title: 'Baraka' },
+    });
+    const next = withOperation(p, 'market_payment', []);
+    expect(next.method).toBeNull();
+    expect(next.counterparty).toBeNull();
+    expect(next.market).toBeNull();
+    expect(next.typed_amount).toBe(2_000_000);
+  });
+});

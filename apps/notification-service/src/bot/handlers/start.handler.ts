@@ -6,6 +6,8 @@ import { BotRateLimiterService } from '../bot-rate-limiter.service';
 import { BotChannelService } from '../bot-channel.service';
 import { Roles } from '@app/common';
 import { MARKET_AI_ORDER_HINT } from '../ai-order/ai-order.handler';
+import { isCashierActor } from '../cashier/cashier.handler';
+import { CASHIER_HINT_TEXT } from '../cashier/cashier.service';
 import type { BotContext, BotMessageHandler } from './bot-context';
 
 /**
@@ -164,6 +166,14 @@ export class StartHandler implements BotMessageHandler {
               },
             }
           : { parse_mode: 'HTML' },
+      );
+      return;
+    }
+    // Bot kassir yordamchisi yoqilgan admin — qisqa ko'rsatma.
+    if (isCashierActor(actor)) {
+      await ctx.reply(
+        `✅ Telegram akkauntingizga ulangan — Elchi bildirishnomalari shu chatga keladi.\n\n${CASHIER_HINT_TEXT}\n\nUzish: /uzish`,
+        { parse_mode: 'HTML' },
       );
       return;
     }

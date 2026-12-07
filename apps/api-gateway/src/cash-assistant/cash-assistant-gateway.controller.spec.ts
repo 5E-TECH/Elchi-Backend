@@ -517,6 +517,58 @@ describe('CashAssistantGatewayController — parse', () => {
   });
 });
 
+describe('CashAssistantGatewayController — candidates (bot tahririda qidiruv)', () => {
+  const candidatesHandler = Object.getOwnPropertyDescriptor(
+    CashAssistantGatewayController.prototype,
+    'candidates',
+  )?.value as () => unknown;
+
+  it('⭐ `required` belgisi — faqat yoqilgan bot tokeni', () => {
+    expect(new Reflector().get(BOT_CASHIER_ROUTE_KEY, candidatesHandler)).toBe(
+      'required',
+    );
+  });
+
+  it('⭐ kuryer qidiruvi qoldiq bilan; xato — bo`sh ro`yxat; hech narsa yozilmaydi', async () => {
+    const { controller, finance } = make({
+      identity: {
+        'identity.courier.find_all': () => ({
+          data: { items: [{ id: '9', name: 'Ali Valiyev' }] },
+        }),
+      },
+      finance: {
+        'finance.cashbox.find_by_users': () => ({
+          data: { items: [{ user_id: '9', balance: 120000 }] },
+        }),
+      },
+    });
+    const res: any = await controller.candidates(
+      { user },
+      { type: 'courier', search: 'Ali' },
+    );
+    expect(res.data.items).toEqual([
+      { type: 'courier', id: '9', name: 'Ali Valiyev', balance: 120000 },
+    ]);
+    const cmds = (finance.send.mock.calls as Array<[Pattern]>).map(
+      ([p]) => p.cmd,
+    );
+    expect(cmds).toEqual(['finance.cashbox.find_by_users']);
+
+    const failing = make({
+      identity: {
+        'identity.market.find_all': () => {
+          throw new Error('identity down');
+        },
+      },
+    });
+    const empty: any = await failing.controller.candidates(
+      { user },
+      { type: 'market', search: 'Baraka' },
+    );
+    expect(empty.data.items).toEqual([]);
+  });
+});
+
 describe('cash-assistant yordamchi funksiyalar', () => {
   it('counterpartySearchTerms', () => {
     expect(counterpartySearchTerms('Jasur kuryer')).toEqual(['Jasur']);
