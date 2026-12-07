@@ -35,6 +35,8 @@ describe('GADgsW5G — investor gateway: barcha investor.* cmd`larida requester.
     'POST investors': { name: 'Vali', phone_number: '+998901234567' },
     'PATCH investors/:id': { name: 'Vali 2' },
     // Ega 2026-11-28: ulush sharti (foiz, asos, sanadan).
+    // Ega 2026-12-07: investorga to'lov (Asosiy kassadan).
+    'POST investors/:id/payouts': { amount: 5000000, comment: 'Noyabr' },
     'PUT investors/:id/share-terms': {
       share_percent: 10,
       profit_basis: 'net',
@@ -151,8 +153,8 @@ describe('GADgsW5G — investor gateway: barcha investor.* cmd`larida requester.
 
   // vpKijXce: 21 + 5 ichki yo'l (ilgari ikki qavat dekorator ostida edi va
   // ro'yxatdan o'tmasdi) = 26.
-  it('metadata`dan barcha 27 handler topildi, har birida @Roles bor', () => {
-    expect(routes).toHaveLength(27);
+  it('metadata`dan barcha 28 handler topildi, har birida @Roles bor', () => {
+    expect(routes).toHaveLength(28);
     for (const r of routes) {
       // RolesGuard @Roles bo'lmagan marshrutni HAMMAGA ochadi.
       expect({ handler: r.handler, roles: r.roles.length > 0 }).toEqual({

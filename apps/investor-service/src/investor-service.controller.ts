@@ -92,7 +92,10 @@ export class InvestorServiceController {
         phone_number?: unknown;
         share_percent?: unknown;
         profit_basis?: unknown;
+        monthly_amount?: unknown;
+        monthly_percent?: unknown;
         share_started_at?: unknown;
+        share_ends_at?: unknown;
         dry_run?: boolean;
       };
       requester?: { id?: string; roles?: string[] };
@@ -149,7 +152,10 @@ export class InvestorServiceController {
       dto?: {
         share_percent?: unknown;
         profit_basis?: unknown;
+        monthly_amount?: unknown;
+        monthly_percent?: unknown;
         effective_from?: unknown;
+        ends_at?: unknown;
         note?: unknown;
       };
       requester?: { id?: string; roles?: string[] };
@@ -158,6 +164,27 @@ export class InvestorServiceController {
   ) {
     return this.executeAndAck(context, () =>
       this.investorService.setShareTerms(
+        String(data?.investor_id ?? data?.id),
+        data?.dto ?? {},
+        data?.requester,
+      ),
+    );
+  }
+
+  /** POST /investors/:id/payouts — investorga to'lov (Asosiy kassadan). */
+  @MessagePattern({ cmd: 'investor.payout.create' })
+  createPayout(
+    @Payload()
+    data: {
+      id?: string;
+      investor_id?: string;
+      dto?: { amount?: unknown; comment?: unknown };
+      requester?: { id?: string; roles?: string[] };
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.investorService.payInvestor(
         String(data?.investor_id ?? data?.id),
         data?.dto ?? {},
         data?.requester,

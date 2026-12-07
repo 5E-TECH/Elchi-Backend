@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
+import type { MigrationInterface } from 'typeorm';
 import { InvestorShareTerms1716000000256 } from '../../../migrations/1716000000256-InvestorShareTerms';
+import { InvestorFixedMonthlyTerms1716000000286 } from '../../../migrations/1716000000286-InvestorFixedMonthlyTerms';
 import { InvestorShareTerm } from './entities/investor-share-term.entity';
 
 /**
@@ -24,12 +26,17 @@ describePg('migratsiya 256 — investor ulush shartlari', () => {
   let db: DataSource;
   const migration = new InvestorShareTerms1716000000256();
 
-  const run = async (direction: 'up' | 'down') => {
+  // Entity hozirgi sxemani (migratsiya 286 ustunlari bilan) kutadi.
+  const m286 = new InvestorFixedMonthlyTerms1716000000286();
+  const run = async (
+    direction: 'up' | 'down',
+    target: MigrationInterface = migration,
+  ) => {
     const runner = db.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
     try {
-      await migration[direction](runner);
+      await target[direction](runner);
       await runner.commitTransaction();
     } catch (error) {
       await runner.rollbackTransaction();
@@ -143,6 +150,7 @@ describePg('migratsiya 256 — investor ulush shartlari', () => {
   });
 
   it('entity ↔ jadval: date satr, bitta ochiq shart qoidasi', async () => {
+    await run('up', m286);
     const repo = db.getRepository(InvestorShareTerm);
     const rows = await repo.find({ where: { investor_id: '1' } });
     expect(rows[0]).toMatchObject({
@@ -183,6 +191,7 @@ describePg('migratsiya 256 — investor ulush shartlari', () => {
   });
 
   it('down() — jadval va ustun o`chiriladi', async () => {
+    await run('down', m286);
     await run('down');
     const [table] = await db.query(
       `SELECT to_regclass('"investor_schema"."investor_share_terms"') AS t`,

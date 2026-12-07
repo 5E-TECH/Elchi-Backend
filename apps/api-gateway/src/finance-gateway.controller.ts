@@ -3558,7 +3558,9 @@ export class FinanceGatewayController {
     description:
       "P&L daftari (`financial_balance_history`) bo'yicha har oy (yoki kun). `gross` — daromad: sotuv foydasi " +
       '(`sell_profit`), uning qaytarilishi (`correction`, `rollback-extra:*` va `extra-cost-neutralize:*` dan tashqari), ' +
-      "pickup haqi (`pickup_fee`). `opex` — xarajat (musbat son): qo'lda chiqim, ish haqi, hisoblar. Buyurtma qo'shimcha " +
+      "pickup haqi (`pickup_fee`). `opex` — xarajat (musbat son): ish haqi, hisoblar va TOIFALI qo'lda chiqim («Boshqa» emas). " +
+      "`other_expense` — «Boshqa» toifali yoki toifasiz qo'lda chiqim (o'tkazmalar, qurilish, kamomad …), alohida, sof " +
+      "foydadan AYRILMAYDI (ega 2026-12-07). Buyurtma qo'shimcha " +
       "xarajati (va uning tuzatishlari) KIRMAYDI — marketdan ayriladi, kompaniyaga ta'siri nol; 2026-12-06 dan daftarga " +
       'umuman yozilmaydi, eskilari bitta tuzatish bilan neytrallangan. `net` = `gross` − `opex`. ' +
       "`other_income` — qo'lda kirim (`manual_income`), alohida, sof foydaga KIRMAYDI. Investorga foyda to'lovi " +
@@ -3582,14 +3584,23 @@ export class FinanceGatewayController {
               opex: 18400000,
               net: 22850000,
               other_income: 5000000,
+              other_expense: 12000000,
             },
-            { period: '2026-10', gross: 0, opex: 0, net: 0, other_income: 0 },
+            {
+              period: '2026-10',
+              gross: 0,
+              opex: 0,
+              net: 0,
+              other_income: 0,
+              other_expense: 0,
+            },
             {
               period: '2026-11',
               gross: 38900000,
               opex: 21300000,
               net: 17600000,
               other_income: 0,
+              other_expense: 0,
             },
           ],
           totals: {
@@ -3597,6 +3608,7 @@ export class FinanceGatewayController {
             opex: 39700000,
             net: 40450000,
             other_income: 5000000,
+            other_expense: 12000000,
           },
         },
       },

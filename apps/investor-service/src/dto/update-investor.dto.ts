@@ -44,8 +44,8 @@ export class UpdateInvestorDto {
 
   /** Foyda asosi: 'net' — sof foydadan, 'gross' — daromaddan. */
   @IsOptional()
-  @IsIn(['net', 'gross'])
-  profit_basis?: 'net' | 'gross';
+  @IsIn(['net', 'gross', 'fixed'])
+  profit_basis?: 'net' | 'gross' | 'fixed';
 
   /** Ulush/asos o'zgarishi qaysi kundan (`YYYY-MM-DD`; bo'sh — bugun). */
   @IsOptional()
@@ -56,4 +56,19 @@ export class UpdateInvestorDto {
   @IsOptional()
   @IsString()
   share_started_at?: string;
+
+  /** «Belgilangan oylik to'lov»: oyiga summa (so'm) — `monthly_percent` bilan bittasi. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  monthly_amount?: number | null;
+
+  /** «Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  monthly_percent?: number | null;
+
+  /** Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv); `null` — muddatsiz. */
+  @IsOptional()
+  @IsString()
+  share_ends_at?: string | null;
 }

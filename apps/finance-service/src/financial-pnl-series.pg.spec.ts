@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { FinancialSource_type, fillPnlSeries } from '@app/common';
+import { ExpenseCategory } from '@app/common/enums';
 import { FinanceServiceService } from './finance-service.service';
 import { Cashbox } from './entities/cashbox.entity';
 import { CashboxHistory } from './entities/cashbox-history.entity';
@@ -67,12 +68,38 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
 
     const repo = db.getRepository(FinancialBalanceHistory);
     const rows: Array<
-      [string, FinancialSource_type, number, string?, boolean?]
+      [
+        string,
+        FinancialSource_type,
+        number,
+        string?,
+        boolean?,
+        ExpenseCategory?,
+      ]
     > = [
       // 1-noyabr (Toshkent)
       ['2026-11-01T06:00:00Z', FinancialSource_type.SELL_PROFIT, 30000],
       ['2026-11-01T07:00:00Z', FinancialSource_type.SELL_PROFIT, 20000],
-      ['2026-11-01T08:00:00Z', FinancialSource_type.MANUAL_EXPENSE, -15000],
+      // Toifali qo'lda chiqim (ijara) — xarajat.
+      [
+        '2026-11-01T08:00:00Z',
+        FinancialSource_type.MANUAL_EXPENSE,
+        -15000,
+        '',
+        false,
+        ExpenseCategory.RENT,
+      ],
+      // «Boshqa» toifali va toifasiz qo'lda chiqim (o'tkazma, qurilish,
+      // kamomad) — sof foydadan ayrilmaydi, `other_expense` (ega 2026-12-07).
+      [
+        '2026-11-01T08:10:00Z',
+        FinancialSource_type.MANUAL_EXPENSE,
+        -100000,
+        '',
+        false,
+        ExpenseCategory.OTHER,
+      ],
+      ['2026-11-01T08:20:00Z', FinancialSource_type.MANUAL_EXPENSE, -7000],
       ['2026-11-01T09:00:00Z', FinancialSource_type.MANUAL_INCOME, 1000000],
       // Investorga foyda to'lovi — P&L ga kirmaydi.
       [
@@ -123,7 +150,7 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
     ];
     let balance = 0;
     let n = 0;
-    for (const [at, source, amount, key, deleted] of rows) {
+    for (const [at, source, amount, key, deleted, category] of rows) {
       n += 1;
       const saved = await repo.save(
         repo.create({
@@ -133,6 +160,7 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
           source_type: source,
           dedup_key: key || `spec:${n}`,
           isDeleted: deleted === true,
+          expense_category: category ?? null,
         }),
       );
       await repo.update({ id: saved.id }, { createdAt: new Date(at) });
@@ -159,6 +187,7 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
         opex: 15000,
         net: 35000,
         other_income: 1000000,
+        other_expense: 107000,
       },
       {
         period: '2026-11-02',
@@ -168,6 +197,7 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
         opex: 40000 + 1000,
         net: 2000 - 41000,
         other_income: 0,
+        other_expense: 0,
       },
     ]);
     expect(res.data.totals).toEqual({
@@ -175,6 +205,7 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
       opex: 56000,
       net: -4000,
       other_income: 1000000,
+      other_expense: 107000,
     });
   });
 
@@ -231,6 +262,7 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
       opex: 0,
       net: 0,
       other_income: 0,
+      other_expense: 0,
     });
     // Qiymatlar qayta hisoblanmaydi — qoidalar faqat `pnlSql` da.
     expect(filled.slice(1)).toEqual(res.data.items);

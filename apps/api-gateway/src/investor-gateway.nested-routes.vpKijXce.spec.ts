@@ -291,6 +291,65 @@ describe('vpKijXce — ichki investor marshrutlari va login bog‘lash', () => {
     },
   );
 
+  it('⭐ PUT share-terms: «Belgilangan oylik to‘lov» (summa / foiz, tugash sanasi) servisga yetadi (ega 2026-12-07)', async () => {
+    const body = {
+      profit_basis: 'fixed',
+      monthly_amount: 5000000,
+      effective_from: '2026-11-01',
+      ends_at: '2027-11-01',
+    };
+    const res = await http()
+      .put('/investors/5/share-terms')
+      .set(as(ADMIN))
+      .send(body);
+    expect(res.status).toBe(200);
+    expect(lastCall()[0]).toEqual({ cmd: 'investor.share_terms.set' });
+    expect(lastCall()[1].dto).toEqual(body);
+
+    const percent = await http()
+      .put('/investors/5/share-terms')
+      .set(as(ADMIN))
+      .send({ profit_basis: 'fixed', monthly_percent: 3, ends_at: null });
+    expect(percent.status).toBe(200);
+  });
+
+  it.each([
+    [{ profit_basis: 'revenue', share_percent: 5 }],
+    [{ profit_basis: 'fixed', monthly_amount: 0 }],
+    [{ profit_basis: 'fixed', monthly_percent: 101 }],
+    [{ profit_basis: 'fixed', monthly_amount: 5, ends_at: '01.11.2027' }],
+  ])('PUT share-terms %p → 400, servisga yetmaydi', async (body) => {
+    const res = await http()
+      .put('/investors/5/share-terms')
+      .set(as(ADMIN))
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(investor.send).not.toHaveBeenCalled();
+  });
+
+  it('⭐ POST payouts: summa va izoh servisga; summa 0 / yo‘q — 400', async () => {
+    const ok = await http()
+      .post('/investors/5/payouts')
+      .set(as(ADMIN))
+      .send({ amount: 5000000, comment: 'Noyabr' });
+    expect(ok.status).toBe(201);
+    expect(lastCall()[0]).toEqual({ cmd: 'investor.payout.create' });
+    expect(lastCall()[1]).toMatchObject({
+      id: '5',
+      dto: { amount: 5000000, comment: 'Noyabr' },
+      requester: { id: '17' },
+    });
+    investor.send.mockClear();
+    for (const body of [{ amount: 0 }, {}, { amount: -10 }]) {
+      const bad = await http()
+        .post('/investors/5/payouts')
+        .set(as(ADMIN))
+        .send(body);
+      expect(bad.status).toBe(400);
+    }
+    expect(investor.send).not.toHaveBeenCalled();
+  });
+
   it('identity ulanmagan bo‘lsa user_id bog‘lash RAD (fail-closed, 503)', async () => {
     const controller = new InvestorGatewayController(investor as any);
 

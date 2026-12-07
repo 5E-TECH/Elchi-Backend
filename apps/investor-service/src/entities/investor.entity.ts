@@ -1,7 +1,7 @@
 import { Column, Entity, Index, OneToMany } from 'typeorm';
 import { BaseEntity, numericTransformer } from '@app/common';
 import { Status } from '@app/common';
-import type { ProfitBasis } from '@app/common';
+import type { TermBasis } from '../investor-accrual';
 import { Investment } from './investment.entity';
 import { ProfitShare } from './profit-share.entity';
 
@@ -47,7 +47,31 @@ export class Investor extends BaseEntity {
    * ustun ochiq shartning nusxasi (ro'yxat va forma uchun).
    */
   @Column({ type: 'varchar', length: 8, default: 'net' })
-  profit_basis!: ProfitBasis;
+  profit_basis!: TermBasis;
+
+  /** Joriy shart nusxasi (`fixed`): oyiga summa (migratsiya 286). */
+  @Column({
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  monthly_amount!: number | null;
+
+  /** Joriy shart nusxasi (`fixed`): oyiga kapital foizi. */
+  @Column({
+    type: 'numeric',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  monthly_percent!: number | null;
+
+  /** Kelishuv tugash kuni (inklyuziv, `YYYY-MM-DD`); NULL — muddatsiz. */
+  @Column({ type: 'date', nullable: true })
+  share_ends_at!: string | null;
 
   @OneToMany(() => Investment, (investment) => investment.investor)
   investments!: Investment[];
