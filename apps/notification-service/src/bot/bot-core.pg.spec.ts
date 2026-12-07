@@ -28,7 +28,11 @@ import { TelegramChat } from '../entities/telegram-chat.entity';
 import { TelegramOrderCard } from '../entities/telegram-order-card.entity';
 import { of } from 'rxjs';
 import { TelegramAiDraft } from '../entities/telegram-ai-draft.entity';
-import { AI_STALE_TEXT, AiOrderService } from './ai-order/ai-order.service';
+import {
+  AI_HINT_TEXT,
+  AI_STALE_TEXT,
+  AiOrderService,
+} from './ai-order/ai-order.service';
 import {
   makeChannels,
   makeFetch,
@@ -298,6 +302,16 @@ const migration = new TelegramBotCore1716000000120();
         expect(decisions.slice(20).every((d) => !d.allowed)).toBe(true);
         // Boshqa chat ta'sirlanmaydi.
         expect((await service.inbound('900021')).allowed).toBe(true);
+      });
+
+      it('⭐ shaxsiy chat: 60 update o‘tadi (forward qilingan buyurtmalar), 61-si rad', async () => {
+        const service = limiter();
+        const decisions: Array<{ allowed: boolean }> = [];
+        for (let i = 0; i < 61; i += 1) {
+          decisions.push(await service.inbound('900022', true));
+        }
+        expect(decisions.filter((d) => d.allowed)).toHaveLength(60);
+        expect(decisions[60].allowed).toBe(false);
       });
 
       it('⭐ bog‘lash kodi: 6-urinish rad + 15 daqiqalik blok YOZILADI', async () => {
@@ -1011,7 +1025,7 @@ const migration = new TelegramBotCore1716000000120();
     });
 
     describe('BOT-3b — AI fondagi ishchi (telegram_ai_drafts)', () => {
-      const makeAi = (parse: jest.Mock) => {
+      const makeAi = (parse: jest.Mock, env: Record<string, string> = {}) => {
         const outboxSend = jest.fn().mockResolvedValue({
           id: '1',
           status: 'sent',
@@ -1028,11 +1042,31 @@ const migration = new TelegramBotCore1716000000120();
             editMessage: jest.fn().mockResolvedValue(false),
             describe: () => 'err',
           } as never,
-          { get: () => undefined } as never,
+          { get: (key: string) => env[key] } as never,
           { send: outboxSend } as never,
         );
         return { ai, outboxSend };
       };
+      /** Shaxsiy chat konteksti (AI handleri kabi) — `ai.start` uchun. */
+      const privateCtx = (
+        outboxSend: jest.Mock,
+        updateId: number,
+        text: string,
+      ) =>
+        ({
+          chatId: '40',
+          fromId: '40',
+          isPrivate: true,
+          update: {
+            update_id: updateId,
+            message: {
+              message_id: updateId,
+              chat: { id: 40, type: 'private' },
+              text,
+            },
+          },
+          reply: (body: string) => outboxSend({ chatId: '40', text: body }),
+        }) as never;
       const insert = (
         id: string,
         status: string,
@@ -1084,6 +1118,71 @@ const migration = new TelegramBotCore1716000000120();
         expect(texts).toContain(AI_STALE_TEXT);
         // Qotgan qoralama uchun AI QAYTA chaqirilmaydi.
         expect(parse).not.toHaveBeenCalled();
+      });
+
+      it('⭐ yig‘ish: 3 ta ketma-ket xabar (2 tasi telefonsiz) — bitta qoralama, bitta AI chaqiruvi, yig‘ish yopiladi', async () => {
+        await db.query(`DELETE FROM notification_schema.telegram_ai_drafts`);
+        const parse = jest.fn().mockResolvedValue({
+          status: 200,
+          body: { data: { ok: true, orders: [] } },
+        });
+        const { ai, outboxSend } = makeAi(parse, { BOT_AI_COLLECT_MS: '150' });
+        const parts: Array<[number, string, boolean]> = [
+          [8101, 'Feruza opa, atir 50ml 2 ta, 300 ming', true],
+          [8102, '+998 90 123 45 67', true],
+          [8103, 'Andijon Asaka, Navoiy ko‘chasi 5', true],
+        ];
+        for (const [updateId, text, strong] of parts) {
+          await ai.start(
+            privateCtx(outboxSend, updateId, text),
+            '40',
+            { text },
+            'market',
+            { strong },
+          );
+        }
+        const [open]: Array<{ worker_at: Date | null; collecting: string }> =
+          await db.query(
+            `SELECT worker_at, input->'meta'->>'collecting' AS collecting
+               FROM notification_schema.telegram_ai_drafts`,
+          );
+        expect(open).toEqual({ worker_at: null, collecting: 'true' });
+        await ai.idle();
+        expect(parse).toHaveBeenCalledTimes(1);
+        const form = parse.mock.calls[0][3] as FormData;
+        expect(form.get('text')).toBe(parts.map(([, t]) => t).join('\n\n'));
+        const rows: Array<{
+          status: string;
+          collecting: string | null;
+          parts: number;
+        }> = await db.query(
+          `SELECT status, input->'meta'->>'collecting' AS collecting,
+                  jsonb_array_length(input->'meta'->'parts')::int AS parts
+             FROM notification_schema.telegram_ai_drafts`,
+        );
+        expect(rows).toEqual([{ status: 'empty', collecting: null, parts: 3 }]);
+      });
+
+      it('⭐ yig‘ish: faqat telefonsiz matn — AI chaqirilmaydi, ko‘rsatma, qoralama empty', async () => {
+        await db.query(`DELETE FROM notification_schema.telegram_ai_drafts`);
+        const parse = jest.fn();
+        const { ai, outboxSend } = makeAi(parse, { BOT_AI_COLLECT_MS: '100' });
+        await ai.start(
+          privateCtx(outboxSend, 8201, 'Assalomu alaykum'),
+          '40',
+          { text: 'Assalomu alaykum' },
+          'market',
+          { strong: false },
+        );
+        await ai.idle();
+        expect(parse).not.toHaveBeenCalled();
+        expect(outboxSend.mock.calls.map(([m]) => String(m.text))).toEqual([
+          AI_HINT_TEXT,
+        ]);
+        const [row]: Array<{ status: string }> = await db.query(
+          `SELECT status FROM notification_schema.telegram_ai_drafts`,
+        );
+        expect(row.status).toBe('empty');
       });
 
       it('⭐ olinmagan qoralamani ishchi BIR marta oladi (ikki replika — bitta AI chaqiruvi)', async () => {

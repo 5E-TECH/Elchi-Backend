@@ -421,6 +421,9 @@ export function makeRouter(
   const env: Record<string, unknown> = {
     TELEGRAM_BOT_SLUG: options.slug ?? 'elchi',
     ELCHI_CABINET_URL: 'https://admin.elchi.test',
+    // Xabarlarni yig'ish oynasi o'chiq (har xabar darhol) — yig'ish
+    // spec'lari (`ai-order.collect.spec.ts`) o'zi yoqadi.
+    BOT_AI_COLLECT_MS: '0',
     ...options.env,
   };
   const config = { get: (key: string) => env[key] };
@@ -575,6 +578,8 @@ export function makeAiDraftsStore(now: () => number = Date.now) {
         message_id: null,
         ai_draft_id: null,
         error: null,
+        created_at: new Date(now()),
+        updated_at: new Date(now()),
         expires_at: new Date(now() + 24 * 3_600_000),
         ...row,
       });
@@ -669,20 +674,68 @@ export function makeAiDraftsStore(now: () => number = Date.now) {
         target.updated_at = new Date(now());
         return Promise.resolve([[{ id }], 1]);
       }
-      // (BOT-3b) fondagi ishchi da'vosi: `worker_at IS NULL` bo'lsa oladi.
+      // Yig'ish: shu chat + aktorning ishchi olmagan, yig'ilayotgan qoralamasi.
+      if (/^\s*SELECT/.test(sql) && /'collecting'\) = 'true'/.test(sql)) {
+        const [chatId, actorId, maxAgeMs] = params as [string, string, number];
+        const open = [...rows.values()]
+          .filter(
+            (r) =>
+              String(r.chat_id) === String(chatId) &&
+              String(r.actor_user_id) === String(actorId) &&
+              r.status === 'parsing' &&
+              !r.worker_at &&
+              new Date(r.expires_at).getTime() > now() &&
+              r.input?.meta?.collecting === true &&
+              new Date(r.created_at).getTime() > now() - maxAgeMs,
+          )
+          .map((r) => ({ ...r }));
+        return Promise.resolve(open.slice(-1));
+      }
+      // Yig'ish: xabar qo'shish (qismlar soni sharti — optimistik).
+      if (/SET "input" = \$2::jsonb/.test(sql)) {
+        const [id, next, partsCount] = params as [string, string, number];
+        const target = rows.get(id);
+        if (
+          !target ||
+          target.status !== 'parsing' ||
+          target.worker_at ||
+          new Date(target.expires_at).getTime() <= now() ||
+          target.input?.meta?.collecting !== true ||
+          (target.input?.meta?.parts ?? []).length !== partsCount
+        ) {
+          return Promise.resolve([[], 0]);
+        }
+        target.input = JSON.parse(next) as Record<string, unknown>;
+        target.updated_at = new Date(now());
+        return Promise.resolve([[{ id }], 1]);
+      }
+      // (BOT-3b) fondagi ishchi da'vosi: `worker_at IS NULL` bo'lsa oladi;
+      // yig'ishda — oxirgi xabardan `quietMs` jimlik; da'vo yig'ishni yopadi.
       if (/"worker_at" = now\(\)/.test(sql) && /"id" = \$1/.test(sql)) {
-        const [claimId, status] = params as [string, string];
+        const [claimId, status, quietMs = 0] = params as [
+          string,
+          string,
+          number?,
+        ];
         const target = rows.get(claimId);
         if (
           !target ||
           target.status !== status ||
           target.worker_at ||
-          new Date(target.expires_at).getTime() <= now()
+          new Date(target.expires_at).getTime() <= now() ||
+          (quietMs > 0 &&
+            new Date(target.updated_at ?? 0).getTime() > now() - quietMs)
         ) {
           return Promise.resolve([[], 0]);
         }
         target.worker_at = new Date(now());
         target.worker_token = `token-${++tokenSeq}`;
+        target.updated_at = new Date(now());
+        if (target.input?.meta && 'collecting' in target.input.meta) {
+          const meta = { ...(target.input.meta as Record<string, unknown>) };
+          delete meta.collecting;
+          target.input = { ...target.input, meta };
+        }
         return Promise.resolve([[{ ...target }], 1]);
       }
       const [id, from, to] = params as [string, string[], string];
