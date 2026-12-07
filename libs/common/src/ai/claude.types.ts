@@ -34,6 +34,8 @@ export type AiFeature =
   | 'finance_balance_screenshot'
   // T3 (QlLf33Ma) — kassa cheki tahlili (ichki xarajat).
   | 'finance_receipt_check'
+  // Bot kassir yordamchisi — admin matni / chek → kassa amali taklifi (ichki xarajat).
+  | 'finance_cash_assistant'
   // F7PWp6cK — AI moliyaviy yordamchi (chat + faqat o'qiydigan tool'lar).
   | 'assistant'
   // BE-5 (LhTIno57) — AI maslahatchi ogohlantirishi izohi (ichki xarajat).
