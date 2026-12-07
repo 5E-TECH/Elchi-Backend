@@ -329,7 +329,7 @@ describe('S6/S7 — tumanlar ro‘yxati', () => {
     await press(ctx, buttons(ctx)['📍 2) Tumanni tanlash']);
     await press(ctx, buttons(ctx)['Tuman 02']);
     await press(ctx, buttons(ctx)['✏️ Tuzatish']);
-    await press(ctx, buttons(ctx)['2) Ikkinchi Mijoz']);
+    await press(ctx, buttons(ctx)['2) 🟢 Ikkinchi Mijoz']);
     await press(ctx, buttons(ctx)['👤 Ism']);
     await send(ctx, 'Yangi Mijoz');
     expect(orders(ctx)[1]).toEqual(
