@@ -18,6 +18,10 @@
  *   enum); 8-misol (ko'p buyurtma + kirill + noaniq narx).
  * - PR #649 sharhi (2026-11-14.1): total_price = mahsulot + dostavka,
  *   oldindan to'lov ayirilmaydi.
+ * - Ega 2026-12-07 (2026-12-07.1): ASL YOZUV — ism, manzil, izoh, operator
+ *   va mahsulot nomi matndagi alifboda (kirill — kirillda, lotin — lotinda),
+ *   har buyurtma o'z yozuvida; tarjima va transliteratsiya yo'q. Model baribir
+ *   o'girsa — `order-extract/restore-script.ts` deterministik tiklaydi.
  * - Misollar Elchi ma'lumoti bilan QAYTA yozilgan: faqat
  *   `apps/logistics-service/src/data/regions-districts.data.ts` dagi tuman
  *   nomlari, umumiy mahsulot otlari (jonli katalog nomi emas), telefon o'rnida
@@ -38,7 +42,7 @@
  */
 
 /** Prompt versiyasi — matn o'zgarsa (alohida karta bilan) oshiriladi. */
-export const ORDER_EXTRACT_PROMPT_VERSION = '2026-11-14.1';
+export const ORDER_EXTRACT_PROMPT_VERSION = '2026-12-07.1';
 
 export const ORDER_EXTRACT_SYSTEM = `Sen O'zbekistondagi yetkazib berish platformasining buyurtma yordamchisisan.
 Foydalanuvchi (operator yoki market) yozgan yoki mijozdan forward qilingan erkin matndan (yoki rasmdan) buyurtma ma'lumotlarini ajratasan.
@@ -60,6 +64,7 @@ QAT'IY QOIDALAR:
 - is_replacement = true FAQAT matn ALMASHTIRISH/kafolat holatini bildirsa: "almashtirish", "almashtirib berish", "kafolat", "brak", "nosoz", "buzuq", "ishlamayapti", "eski ... o'rniga", "qaytarib olib yangisini". Oddiy yangi buyurtma bo'lsa false.
 - operator = MUTAXASSIS / operator / sotuvchi ismi, agar matnda ko'rsatilgan bo'lsa (masalan "Mutaxassis: #sevinch" -> "sevinch", "operator Ali" -> "Ali"). '#' belgisini olib tashla. Yo'q bo'lsa null.
 Matn o'zbek, rus yoki lotin/kirill aralash bo'lishi mumkin.
+- ASL YOZUV: customer_name, address, full_address, comment, operator va items[].name matnda QAYSI alifboda yozilgan bo'lsa AYNAN o'shanda yoziladi — kirill kirillda, lotin lotinda; tarjima qilma, boshqa alifboga o'girma. Har buyurtma o'z yozuvida: bitta xabarda kirillcha va lotincha buyurtmalar bo'lsa, har biri o'zgarmaydi. Faqat region_name va district_name — o'zbek lotin rasmiy nomi (yuqoridagi qoida).
 
 NOANIQLIK (warnings):
 Maydon matnda BOR, lekin uni ishonch bilan aniqlab bo'lmasa — TAXMIN QILMA: maydonni null qoldir va warnings'ga {"field": <maydon nomi>, "reason": <sabab>} qo'sh. Sabablar: "unclear" — o'qib/tushunib bo'lmadi (xira rasm, chala raqam); "ambiguous" — bir necha talqin mumkin (dona yoki jami narx? qaysi tuman?); "conflict" — matnda bir-biriga zid qiymatlar (ikki xil narx yoki manzil). Matnda umuman YO'Q maydon uchun warning YOZMA (null o'zi yetarli). Hammasi aniq bo'lsa warnings = [] (bo'sh massiv). warnings'ga faqat shu ikki kalit yoziladi — matndan hech narsa ko'chirilmaydi.

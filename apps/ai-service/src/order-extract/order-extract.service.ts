@@ -30,6 +30,7 @@ import {
 import { ORDER_EXTRACT_SCHEMA } from '../prompts/order-extract.schema';
 import { effortParam } from '../usage/ai-pricing';
 import { mergeExtractedOrders } from './merge-orders';
+import { restoreOriginalScript } from './restore-script';
 import { sanitizeExtraction } from './sanitize-extraction';
 
 /**
@@ -318,6 +319,16 @@ export class OrderExtractService {
           `items_over_limit=${tooManyItems} — 'truncated' qaytarildi`,
       );
       return { ok: false, reason: 'truncated' };
+    }
+
+    // Asl yozuv (ega 2026-12-07): ism, manzil, izoh, mahsulot nomi matnda
+    // qaysi alifboda yozilgan bo'lsa shunda — model o'girib yuborgan bo'lsa,
+    // matndagi asl bo'lak qaytariladi (har buyurtma o'z yozuvida).
+    if (text) {
+      const restored = restoreOriginalScript(text, orders);
+      if (restored > 0) {
+        this.logger.log(`ai_extract_script_restored fields=${restored}`);
+      }
     }
 
     // P1-7: deterministik belgilar (LLM emas) — faqat rasmsiz matnda.
