@@ -6581,6 +6581,23 @@ export class IntegrationServiceService {
     };
   }
 
+  /**
+   * «ALLAQACHON SHU HOLATDA» — rad emas (2026-12-07, Lidershop).
+   *
+   * Lidershop buyurtmani bizga «Yetkazilmoqda» (1) holatida beradi. Bizning
+   * birinchi «Kutilmoqda» (1) xabarimizga u `success:false` + «Buyurtma
+   * holati allaqachon "Yetkazilmoqda" holatida» qaytaradi. Saytdagi holat biz
+   * yubormoqchi bo'lgani bilan bir xil — lekin bu 4 urinishli xato bo'lib
+   * panelda «rad etildi» ko'rinardi.
+   *
+   * FAQAT `waiting` uchun: yakuniy statusda (sotildi / bekor) «allaqachon»
+   * ziddiyat bo'lishi mumkin («allaqachon bekor qilingan») — u yashirilmaydi.
+   */
+  private isAlreadyInStatus(action: string, message: string): boolean {
+    if (action.toLowerCase() !== 'waiting') return false;
+    return /allaqachon|already|уже/i.test(message);
+  }
+
   /** Jurnal / navbatdagi "hamkor rad etdi" xabari boshi (migratsiya 261 ham). */
   private static readonly PARTNER_REJECTED_PREFIX =
     'hamkor rad etdi (javobda success=false): ';
@@ -8840,7 +8857,10 @@ export class IntegrationServiceService {
         const rejection = this.partnerBodyRejection(
           (requestResult as { data?: { raw?: unknown } } | null)?.data?.raw,
         );
-        if (rejection) {
+        if (
+          rejection &&
+          !this.isAlreadyInStatus(String(queue.action), rejection.message)
+        ) {
           throw new RpcException({
             statusCode: rejection.status ?? 400,
             message: rejection.message,
@@ -9405,7 +9425,7 @@ export class IntegrationServiceService {
       });
       const raw = (result as { data?: { raw?: unknown } } | null)?.data?.raw;
       const rejection = this.partnerBodyRejection(raw);
-      if (rejection) {
+      if (rejection && !this.isAlreadyInStatus(action, rejection.message)) {
         return successRes({
           ok: false,
           request: sentRequest,
