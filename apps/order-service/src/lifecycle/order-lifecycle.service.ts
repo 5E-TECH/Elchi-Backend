@@ -7278,25 +7278,22 @@ export class OrderLifecycleService {
     if (postIds.length) {
       let posts: Array<{ id?: string; courier_id?: string | null }> = [];
       try {
-        if (postIds.length === 1) {
-          const one = await rmqSend<{
-            data?: { id?: string; courier_id?: string | null };
-          }>(
-            this.logisticsClient,
-            { cmd: 'logistics.post.find_by_id' },
-            { id: postIds[0] },
-          );
-          posts = one?.data ? [{ ...one.data, id: postIds[0] }] : [];
-        } else {
-          const many = await rmqSend<{
-            data?: Array<{ id?: string; courier_id?: string | null }>;
-          }>(
-            this.logisticsClient,
-            { cmd: 'logistics.post.find_by_ids' },
-            { ids: postIds },
-          );
-          posts = Array.isArray(many?.data) ? many.data : [];
-        }
+        /**
+         * Bitta pochta ham `find_by_ids` bilan (prod 2026-12-07). Ilgari
+         * bittasi `logistics.post.find_by_id` bilan o'qilardi: u so'rovchisiz
+         * ichki chaqiruvni filial doirasida 403 «Foydalanuvchi aniqlanmadi»
+         * bilan rad etadi, pastdagi `catch` esa uni 503 «Pochta ma'lumotini
+         * o'qib bo'lmadi» qilardi — superadmin va kuryer BITTA buyurtmani
+         * umuman qaytara olmasdi (#7855). `find_by_ids` — doirasiz ichki o'qish.
+         */
+        const many = await rmqSend<{
+          data?: Array<{ id?: string; courier_id?: string | null }>;
+        }>(
+          this.logisticsClient,
+          { cmd: 'logistics.post.find_by_ids' },
+          { ids: postIds },
+        );
+        posts = Array.isArray(many?.data) ? many.data : [];
       } catch {
         unavailable(
           "Pochta ma'lumotini o'qib bo'lmadi — birozdan so'ng qayta urinib ko'ring",

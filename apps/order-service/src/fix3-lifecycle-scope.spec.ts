@@ -21,6 +21,25 @@
  */
 import { RpcException } from '@nestjs/microservices';
 import { of } from 'rxjs';
+
+/**
+ * Logistics pochta o'qishi: rollback ruxsati `logistics.post.find_by_ids`
+ * (massiv) bilan o'qiydi (prod 2026-12-07, #7855), sotuv yo'llari —
+ * `find_by_id` (bitta qator).
+ */
+const postSend = (courierId: string) =>
+  jest.fn((pattern?: { cmd?: string }, payload?: { ids?: string[] }) =>
+    of(
+      pattern?.cmd === 'logistics.post.find_by_ids'
+        ? {
+            data: (payload?.ids ?? ['9001']).map((id) => ({
+              id,
+              courier_id: courierId,
+            })),
+          }
+        : { data: { id: '9001', courier_id: courierId } },
+    ),
+  );
 import { Cashbox_type, Order_status, Where_deliver } from '@app/common';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
 import { Order, OrderHolderType, Order_source } from './entities/order.entity';
@@ -940,9 +959,7 @@ function makeRollbackHarness(order: Row) {
   const s = Object.create(OrderLifecycleService.prototype) as Svc;
   Object.assign(s, {
     findById: jest.fn().mockResolvedValue({ ...order }),
-    logisticsClient: {
-      send: jest.fn(() => of({ data: { id: '9001', courier_id: '289' } })),
-    },
+    logisticsClient: { send: postSend('289') },
     orderSettlementRepo: { findOne: mocks.settlementFindOne },
     dataSource: { createQueryRunner: mocks.createQueryRunner },
     // D3 (2026-11-19) — menejer huquqi (rollback eligibility).
@@ -1196,9 +1213,7 @@ function makeApprovalService(
     extraCostApprovalRepo as never,
     {} as never,
     {} as never,
-    {
-      send: jest.fn(() => of({ data: { id: '9001', courier_id: '301' } })),
-    } as never,
+    { send: postSend('301') } as never,
     {} as never,
     {} as never,
     {} as never,

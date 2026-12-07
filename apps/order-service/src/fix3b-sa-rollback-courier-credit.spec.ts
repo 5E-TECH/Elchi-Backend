@@ -24,7 +24,7 @@
  *   market kassasi = Σ faol qatorlar market_amount
  */
 import { RpcException } from '@nestjs/microservices';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import {
   Cashbox_type,
   IdempotencyKey,
@@ -825,6 +825,61 @@ const snapshotOf = (w: Awaited<ReturnType<typeof remittedWorld>>) =>
     carries: w.state.carries,
     order: w.state.orders['7001'],
   });
+
+describe('prod 2026-12-07 (#7855) — bitta buyurtma rollback ruxsati pochtani `find_by_ids` bilan o`qiydi', () => {
+  /**
+   * Prod logistics `logistics.post.find_by_id` ni so'rovchisiz (ichki)
+   * chaqiruvda filial doirasi bilan 403 «Foydalanuvchi aniqlanmadi» bilan
+   * rad etadi. Ruxsat bosqichi uni 503 «Pochta ma'lumotini o'qib bo'lmadi»
+   * qilardi — superadmin va kuryer bitta buyurtmani umuman qaytara olmasdi.
+   */
+  const prodLikeLogistics = () =>
+    jest.fn((pattern?: { cmd?: string }, payload?: { ids?: string[] }) => {
+      if (pattern?.cmd === 'logistics.post.find_by_id') {
+        return throwError(
+          () =>
+            new RpcException({
+              statusCode: 403,
+              message: 'Foydalanuvchi aniqlanmadi',
+            }),
+        );
+      }
+      if (pattern?.cmd === 'logistics.post.find_by_ids') {
+        return of({
+          data: (payload?.ids ?? []).map((id) => ({
+            id,
+            courier_id: COURIER_ID,
+          })),
+        });
+      }
+      return of({ data: null });
+    });
+
+  it('⭐ superadmin topshirilgan sotuvni qaytaradi (503 emas), pochta `find_by_ids` bilan o`qiladi', async () => {
+    const w = makeWorld();
+    w.addOrder('7001', 165000);
+    await w.svc.sellOrder(COURIER, '7001', {}, 'sell-a');
+    await w.courierPays(140000);
+    expect(w.rowOf('7001')?.status).toBe(SettlementStatus.COURIER_SETTLED);
+
+    const send = prodLikeLogistics();
+    (
+      w.svc as unknown as { logisticsClient: { send: jest.Mock } }
+    ).logisticsClient.send = send;
+
+    await w.svc.rollbackOrderToWaiting(SUPERADMIN, '7001', undefined, 'rb-1');
+
+    expect(w.state.orders['7001']).toMatchObject({
+      status: Order_status.WAITING,
+    });
+    expect(w.carry('courier_to_branch', COURIER_ID)).toBe(140000);
+    w.assertLedgerMatchesCash();
+    expect(send).toHaveBeenCalledWith(
+      { cmd: 'logistics.post.find_by_ids' },
+      expect.objectContaining({ ids: ['9001'] }),
+    );
+  });
+});
 
 describe('fix3b M6 / D1 (2026-11-19) — kuryer yopiq, menejer (huquqi bilan) superadmin kabi', () => {
   it('⭐ kuryer — 400 COURIER_REMITTED, hech narsa o`zgarmaydi', async () => {
