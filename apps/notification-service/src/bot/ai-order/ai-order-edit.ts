@@ -3,6 +3,7 @@ import {
   escapeTelegramHtml,
   normalizeUzPhone,
 } from '@app/common';
+import { formatSum } from '../courier/courier-cards';
 import {
   activeChecks,
   type AiDistrictOption,
@@ -24,6 +25,8 @@ export const AI_EDIT_FIELDS = [
   'address',
   'comment',
   'qty',
+  // Buyurtma narxi (yetkazish bilan) — botda tuzatiladi, kabinetga o'tmasdan.
+  'price',
 ] as const;
 export type AiEditField = (typeof AI_EDIT_FIELDS)[number];
 
@@ -38,8 +41,10 @@ export type AiDistrictSource = 'c' | 'r';
 export const AI_DISTRICT_MAX_OPTIONS = 40;
 /** Kartadagi «📍 Tumanni tanlash» tugmalari soni. */
 export const AI_DISTRICT_MAX_ENTRIES = 5;
-/** Tuzatish menyusida «🔢 Soni» tugmalari soni. */
-export const AI_EDIT_MAX_ITEMS = 5;
+/** Tuzatish menyusida mahsulot qatorlari (📦) tugmalari soni. */
+export const AI_EDIT_MAX_ITEMS = 8;
+/** Botda bitta buyurtmadagi mahsulot qatorlari chegarasi («➕» shundan keyin yo'q). */
+export const AI_ADD_MAX_ITEMS = 10;
 
 const NAME_MIN = 2;
 const NAME_MAX = 120;
@@ -47,6 +52,8 @@ const ADDRESS_MIN = 3;
 const ADDRESS_MAX = 255;
 const COMMENT_MAX = 1000;
 const QTY_MAX = 999;
+/** Narx chegarasi (so'm) — gateway DTO bilan bir xil tartib. */
+const PRICE_MAX = 1_000_000_000;
 
 export const AI_EDIT_PROMPTS: Record<AiEditField, string> = {
   name: '👤 Mijozning ismini yozib yuboring.',
@@ -54,6 +61,8 @@ export const AI_EDIT_PROMPTS: Record<AiEditField, string> = {
   address: '🏠 Manzilni yozib yuboring («-» — manzilni o‘chirish).',
   comment: '💬 Izohni yozib yuboring («-» — izohni o‘chirish).',
   qty: `🔢 Mahsulot sonini yozib yuboring (1–${QTY_MAX}).`,
+  price:
+    '💰 Buyurtmaning umumiy narxini yozing (yetkazish bilan), masalan: 150 000, 150 ming yoki 1,5 mln.',
 };
 
 export const AI_EDIT_ERRORS: Record<AiEditField, string> = {
@@ -63,6 +72,8 @@ export const AI_EDIT_ERRORS: Record<AiEditField, string> = {
   address: `🏠 Manzil ${ADDRESS_MIN}–${ADDRESS_MAX} belgi bo‘lsin — qayta yozing.`,
   comment: `💬 Izoh ${COMMENT_MAX} belgidan oshmasin — qayta yozing.`,
   qty: `🔢 Son 1 dan ${QTY_MAX} gacha butun son bo‘lsin — qayta yozing.`,
+  price:
+    "💰 Narxni tushunmadim — so'mda yozing (masalan: 150 000, 150 ming, 1,5 mln).",
 };
 
 export const AI_EDIT_NO_DISTRICT_TEXT =
@@ -116,7 +127,41 @@ export function parseEditValue(
       const qty = Number(text);
       return qty >= 1 && qty <= QTY_MAX ? { ok: true, value: qty } : fail;
     }
+    case 'price': {
+      const price = parsePriceInput(text);
+      return price === null ? fail : { ok: true, value: price };
+    }
   }
+}
+
+/**
+ * Operator yozgan narx (so'm, butun): «150000», «150 000», «150.000»,
+ * «150 ming», «150k», «1,5 mln», «2 million», «150 000 so'm». 0 — mumkin
+ * (bepul almashtirish va h.k.); manfiy, kasr so'm va 1 mlrd dan katta — yo'q.
+ */
+export function parsePriceInput(input: string): number | null {
+  const text = input
+    .toLowerCase()
+    .replace(/so['ʻ‘’`]?m|сум|uzs/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const match = /^(\d+(?:[.,]\d+)?)\s*(ming|k|тыс|mln|million|млн)?$/.exec(
+    text.replace(/(\d)[ .](?=\d{3}(?:\D|$))/g, '$1'),
+  );
+  if (!match) return null;
+  const unit = match[2] ?? '';
+  const base = Number(match[1].replace(',', '.'));
+  const factor =
+    unit === 'ming' || unit === 'k' || unit === 'тыс'
+      ? 1_000
+      : unit
+        ? 1_000_000
+        : 1;
+  const value = Math.round(base * factor);
+  if (!Number.isFinite(value) || value < 0 || value > PRICE_MAX) return null;
+  // Birliksiz kasr (masalan «150,5») — so'mda kasr yo'q.
+  if (!unit && !Number.isInteger(base)) return null;
+  return value;
 }
 
 /** Maydon qiymatini kutish muddati (qidiruvdan qisqa). */
@@ -166,6 +211,9 @@ export function endsEditInput(field: AiEditField, text: string): boolean {
     case 'name':
     case 'qty':
       return multiline || digits >= 7;
+    case 'price':
+      // Narx ham 7+ raqamli bo'lishi mumkin — yangi buyurtma: ko'p qator yoki telefon.
+      return multiline || containsUzPhone(trimmed);
   }
 }
 
@@ -233,6 +281,19 @@ export function applyFieldEdit(
         return { ...o, address: value === null ? null : String(value) };
       case 'comment':
         return { ...o, comment: value === null ? null : String(value) };
+      case 'price':
+        return {
+          ...o,
+          // AI ack: birinchi tahrirda AI narxi saqlanadi (server `edited_fields`).
+          ai_total_price:
+            o.ai_total_price !== undefined
+              ? o.ai_total_price
+              : typeof o.total_price === 'number'
+                ? o.total_price
+                : null,
+          total_price: Number(value),
+          issues: withoutIssues(o, ['price_missing', 'price_confirm']),
+        };
       case 'qty':
         return {
           ...o,
@@ -383,6 +444,7 @@ export function editMenuText(order: AiPreviewOrder): string {
     `📍 ${escapeTelegramHtml(place || '—')}`,
     `🏠 ${html(order.address) || '—'}`,
     `📦 ${items || '—'}`,
+    `💰 ${typeof order.total_price === 'number' ? escapeTelegramHtml(formatSum(order.total_price)) : '—'} · ${order.where_deliver === 'center' ? '🏢 markazga' : '🏠 uyga'}`,
     `💬 ${html(order.comment, 200) || '—'}`,
   ].join('\n');
 }
@@ -423,4 +485,207 @@ export function editPromptText(
     return `${head}: «${html(item?.resolved_name || item?.name, 60) || 'Mahsulot'}»\n${escapeTelegramHtml(AI_EDIT_PROMPTS.qty)}\nBekor qilish — «↩️ Orqaga».`;
   }
   return `${head}\n${escapeTelegramHtml(AI_EDIT_PROMPTS[field])}\nBekor qilish — «↩️ Orqaga».`;
+}
+
+// ─── Yetkazish turi, viloyat, mahsulot qatorlari (botda kabinetsiz) ───
+
+/** «🚚» — yetkazish turini almashtirish (uyga ↔ markazga). */
+export function applyDeliverToggle(
+  orders: AiPreviewOrder[],
+  orderIndex: number,
+): AiPreviewOrder[] | null {
+  if (!orders.some((o) => o.index === orderIndex)) return null;
+  return orders.map((o) =>
+    o.index === orderIndex
+      ? {
+          ...o,
+          where_deliver: o.where_deliver === 'center' ? 'address' : 'center',
+        }
+      : o,
+  );
+}
+
+/** `GET /region` javobi → viloyatlar (`{ id, name }`, nom bo'yicha). */
+export function regionsFromResponse(body: unknown): AiDistrictOption[] {
+  const data = (body as { data?: unknown } | null)?.data;
+  const list = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { data?: unknown } | null)?.data)
+      ? (data as { data: unknown[] }).data
+      : [];
+  return districtOptionsOf(
+    list
+      .map((r: { id?: unknown; name?: unknown }) => ({
+        id: r?.id,
+        name: r?.name,
+        region_name: null,
+      }))
+      .sort((a, b) => clip(a.name, 60).localeCompare(clip(b.name, 60))),
+    AI_REGION_MAX_OPTIONS,
+  );
+}
+
+/** Viloyatlar soni (O'zbekiston — 14) dan biroz ko'p. */
+export const AI_REGION_MAX_OPTIONS = 20;
+
+/**
+ * Viloyat tanlandi: viloyat yoziladi, tuman TOZALANADI (boshqa viloyat
+ * tumani qolmasin) — keyin shu viloyat tumanlari ochiladi. Birinchi tahrirda
+ * AI tumani `ai_district_id` ga saqlanadi (AI ack qoidasi).
+ */
+export function applyRegionPick(
+  orders: AiPreviewOrder[],
+  orderIndex: number,
+  region: AiDistrictOption,
+): AiPreviewOrder[] | null {
+  if (!orders.some((o) => o.index === orderIndex)) return null;
+  return orders.map((o) => {
+    if (o.index !== orderIndex) return o;
+    const sameRegion = String(o.region_id ?? '') === region.id;
+    return {
+      ...o,
+      ai_district_id:
+        o.ai_district_id !== undefined
+          ? o.ai_district_id
+          : districtId(o.district_id),
+      region_id: region.id,
+      region_name: region.name,
+      ...(sameRegion
+        ? {}
+        : {
+            district_id: null,
+            district_name: null,
+            district_candidates: [],
+            district_options: null,
+            district_options_total: undefined,
+            issues: [
+              ...(withoutIssues(o, ['region_missing', 'district_missing']) ??
+                []),
+              'district_missing',
+            ],
+          }),
+    };
+  });
+}
+
+/** Mahsulot soni ±1 (1…999). */
+export function applyQtyDelta(
+  orders: AiPreviewOrder[],
+  orderIndex: number,
+  itemIndex: number,
+  delta: number,
+): AiPreviewOrder[] | null {
+  const order = orders.find((o) => o.index === orderIndex);
+  const item = order?.items?.[itemIndex];
+  if (!item || !Number.isInteger(delta)) return null;
+  const current = Math.max(1, Math.trunc(Number(item.quantity ?? 1)));
+  const next = Math.min(QTY_MAX, Math.max(1, current + delta));
+  if (next === current) return null;
+  return applyFieldEdit(orders, orderIndex, 'qty', itemIndex, next);
+}
+
+/**
+ * Mahsulot qatorini o'chirish (oxirgisi o'chirilmaydi). Indeksga bog'liq
+ * yumshoq tekshiruvlar (`qty_check`, `duplicate_items`) shu buyurtmada
+ * olib tashlanadi — indekslar siljiydi.
+ */
+export function applyRemoveItem(
+  orders: AiPreviewOrder[],
+  orderIndex: number,
+  itemIndex: number,
+): AiPreviewOrder[] | null {
+  const order = orders.find((o) => o.index === orderIndex);
+  const items = order?.items ?? [];
+  if (!order || !items[itemIndex] || items.length <= 1) return null;
+  return orders.map((o) => {
+    if (o.index !== orderIndex) return o;
+    const rest = items.filter((_, i) => i !== itemIndex);
+    const checks = Array.isArray(o.checks) ? o.checks : [];
+    return {
+      ...o,
+      items: rest,
+      checks: checks.filter(
+        (c) => c?.code !== 'qty_check' && c?.code !== 'duplicate_items',
+      ),
+      issues: rest.some((item) => !item.product_id && item.keep_name !== true)
+        ? o.issues
+        : withoutIssues(o, ['item_unresolved']),
+    };
+  });
+}
+
+/** Qo'shiladigan mahsulot qatori — hali tanlanmagan (`pending_add`). */
+export const AI_ADD_ITEM_NAME = 'Yangi mahsulot';
+
+/** «➕ Mahsulot qo'shish»: bo'sh qator, keyin katalogdan tanlanadi. */
+export function applyAddItemPlaceholder(
+  orders: AiPreviewOrder[],
+  orderIndex: number,
+): { orders: AiPreviewOrder[]; itemIndex: number } | null {
+  const order = orders.find((o) => o.index === orderIndex);
+  const items = order?.items ?? [];
+  if (!order || items.length >= AI_ADD_MAX_ITEMS) return null;
+  // Tanlanmagan qo'shilgan qator bo'lsa — yangisi ochilmaydi, o'shani tanlash.
+  const pending = items.findIndex((item) => item.pending_add === true);
+  if (pending >= 0) return { orders, itemIndex: pending };
+  return {
+    itemIndex: items.length,
+    orders: orders.map((o) =>
+      o.index === orderIndex
+        ? {
+            ...o,
+            items: [
+              ...items,
+              {
+                name: AI_ADD_ITEM_NAME,
+                quantity: 1,
+                product_id: null,
+                resolved_name: null,
+                unresolved: true,
+                candidates: [],
+                pending_add: true,
+                added_manually: true,
+              },
+            ],
+          }
+        : o,
+    ),
+  };
+}
+
+export const AI_REGION_LOAD_FAILED_TEXT =
+  '❌ Viloyatlar ro‘yxatini olib bo‘lmadi — birozdan so‘ng qayta urinib ko‘ring.';
+
+/** Saqlangan viloyatlar (bot ichki `region_options`). */
+export function regionsFromStored(order: AiPreviewOrder): AiDistrictOption[] {
+  return districtOptionsOf(order.region_options, AI_REGION_MAX_OPTIONS);
+}
+
+/** Viloyat tanlash oynasining matni (HTML). */
+export function regionPickerText(order: AiPreviewOrder): string {
+  const current = clip(order.region_name, 60);
+  return [
+    `🗺 <b>${order.index + 1}-buyurtma</b> — viloyatni tanlang.`,
+    current ? `Hozir: ${escapeTelegramHtml(current)}` : 'Hozir: —',
+    'Viloyat almashsa, tuman qaytadan tanlanadi.',
+  ].join('\n');
+}
+
+/** Mahsulot qatori menyusining matni (HTML). */
+export function itemMenuText(
+  order: AiPreviewOrder,
+  item: NonNullable<AiPreviewOrder['items']>[number],
+): string {
+  const qty = Math.max(1, Math.trunc(Number(item.quantity ?? 1)));
+  const shown = clip(item.resolved_name || item.name, 80) || 'Mahsulot';
+  const ai = clip(item.name, 80);
+  return [
+    `📦 <b>${order.index + 1}-buyurtma</b>: ${escapeTelegramHtml(shown)} ×${qty}`,
+    ...(item.product_id
+      ? ai && ai !== shown
+        ? [`AI o‘qigan: «${escapeTelegramHtml(ai)}»`]
+        : []
+      : ['⚠️ Katalogdagi mahsulot tanlanmagan']),
+    'Sonini o‘zgartiring, boshqa mahsulotga almashtiring yoki qatorni o‘chiring.',
+  ].join('\n');
 }

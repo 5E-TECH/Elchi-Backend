@@ -52,19 +52,21 @@ import {
   AI_SEARCH_FAILED_TEXT,
   AI_SEARCH_MAX_CHARS,
   AI_SEARCH_MIN_CHARS,
+  AI_PICK_PAGE_SIZE,
   AI_SEARCH_PROMPT_TEXT,
   type AiPickSource,
   applyKeepName,
   applyProductPick,
   applySearchResults,
   findItem,
+  itemOptions,
   needsPick,
   optionLabel,
   pickEntries,
   pickEntryLabel,
   pickerText,
   productOptions,
-  productsFromSearch,
+  productPageFromSearch,
 } from './ai-product-pick';
 import {
   AI_DISTRICT_LOAD_FAILED_TEXT,
@@ -73,9 +75,20 @@ import {
   AI_EDIT_MAX_ITEMS,
   endsEditInput,
   AI_EDIT_NO_DISTRICT_TEXT,
+  AI_ADD_MAX_ITEMS,
   type AiDistrictSource,
   type AiEditField,
+  applyAddItemPlaceholder,
+  applyDeliverToggle,
   applyDistrictPick,
+  applyQtyDelta,
+  applyRegionPick,
+  applyRemoveItem,
+  AI_REGION_LOAD_FAILED_TEXT,
+  itemMenuText,
+  regionPickerText,
+  regionsFromResponse,
+  regionsFromStored,
   applyFieldEdit,
   canPickDistrict,
   districtCandidates,
@@ -148,6 +161,24 @@ export const AI_ORDER_ACTIONS = {
   operator: 'ai.op',
   /** Operator tanlandi (`{k, oid}`) yoki «Tanlamaslik» (`{k: -1}`). */
   operatorPick: 'ai.opick',
+  /** Tuzatish: yetkazish turi uyga ↔ markazga (`{o}`). */
+  deliver: 'ai.dlv',
+  /** Tuzatish: viloyatlar ro'yxati (`{o}`). */
+  region: 'ai.reg',
+  /** Viloyat tanlandi (`{o, k, rid}`) — keyin shu viloyat tumanlari. */
+  regionPick: 'ai.rpick',
+  /** Mahsulot qatori menyusi: soni ±, almashtirish, o'chirish (`{o, i}`). */
+  itemMenu: 'ai.imenu',
+  /** Soni ±1 (`{o, i, d}`). */
+  qty: 'ai.qty',
+  /** Mahsulot qatorini o'chirish (`{o, i}`). */
+  removeItem: 'ai.irm',
+  /** «➕ Mahsulot qo'shish» (`{o}`). */
+  addItem: 'ai.iadd',
+  /** Qidiruv / katalog sahifasi (`{o, i, p}`). */
+  page: 'ai.pg',
+  /** «📚 Katalog» — butun katalog, 1-sahifa (`{o, i}`). */
+  catalog: 'ai.cat',
 } as const;
 
 /**
@@ -245,6 +276,12 @@ export const AI_STALE_TEXT =
  * bilan tashlanadi.
  */
 export const AI_STALE_AFTER_MS = 4 * 60_000;
+/** Takroriy matn oynasi: shundan yangi ayni matn AI ga qayta yuborilmaydi. */
+export const AI_DUPLICATE_WINDOW_MS = 10 * 60_000;
+export const AI_DUPLICATE_TEXT =
+  '♻️ Bu matn yaqinda tahlil qilingan — natija pastda (AI qayta chaqirilmadi).';
+export const AI_DUPLICATE_PARSING_TEXT =
+  '⏳ Bu matn hozir tahlil qilinmoqda — natijani kuting.';
 /** Yangi qoralamani zaxira tick shuncha kutadi (start «⏳» message_id ni yozsin). */
 const AI_TICK_MIN_AGE_MS = 5_000;
 /** (BOT-3b) Bir replikada bir vaqtda ishlanadigan AI qoralamalar. */
@@ -427,6 +464,10 @@ export class AiOrderService implements OnModuleDestroy {
     /** Aktor roli — «🎧 Operator» tanlovi faqat market uchun. */
     role?: string,
   ): Promise<void> {
+    // Takroriy matn: shu chatda 10 daqiqa ichida AYNAN shu matn tahlil
+    // qilingan / qilinmoqda — AI qayta chaqirilmaydi (pul va vaqt), natija
+    // pastga qayta chiqadi.
+    if (await this.reuseRecentDraft(ctx, actorUserId, input)) return;
     const draft: Partial<TelegramAiDraft> = {
       id: deterministicUuid(
         `telegram-ai-draft:${ctx.chatId}:${str(ctx.update?.update_id)}`,
@@ -452,6 +493,53 @@ export class AiOrderService implements OnModuleDestroy {
       );
     }
     this.schedule(String(draft.id), 'parsing');
+  }
+
+  /**
+   * Faqat matnli kirish (rasm emas): shu chat + aktor, oxirgi
+   * `AI_DUPLICATE_WINDOW_MS` ichida ayni matn — `parsing` bo'lsa kutish
+   * xabari, `preview` bo'lsa karta yangi xabar bo'lib qayta. `true` —
+   * javob berildi, yangi qoralama ochilmaydi.
+   */
+  private async reuseRecentDraft(
+    ctx: BotContext,
+    actorUserId: string,
+    input: TelegramAiDraftInput,
+  ): Promise<boolean> {
+    const text = str(input.text).trim();
+    if (!text || (input.files ?? []).length) return false;
+    let recent: TelegramAiDraft | null;
+    try {
+      recent =
+        rowsOf<TelegramAiDraft>(
+          await this.drafts.query(
+            `SELECT * FROM "notification_schema"."telegram_ai_drafts"
+            WHERE "chat_id" = $1 AND "actor_user_id" = $2
+              AND "status" IN ('parsing', 'preview')
+              AND "expires_at" > now()
+              AND "created_at" > now() - ($3::int * interval '1 millisecond')
+              AND jsonb_array_length(COALESCE("input"->'files', '[]'::jsonb)) = 0
+              AND btrim("input"->>'text') = $4
+            ORDER BY "created_at" DESC
+            LIMIT 1`,
+            [ctx.chatId, actorUserId, AI_DUPLICATE_WINDOW_MS, text],
+          ),
+        )[0] ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `ai draft: takror tekshiruvi ishlamadi — ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+    if (!recent) return false;
+    if (recent.status === 'parsing') {
+      await ctx.reply(AI_DUPLICATE_PARSING_TEXT);
+      return true;
+    }
+    await ctx.reply(AI_DUPLICATE_TEXT);
+    await this.dropCard(ctx, recent);
+    await this.showPreview(ctx, recent);
+    return true;
   }
 
   /** `🔁 Qayta urinish` — saqlangan kirish bilan (failed → parsing), fonda. */
@@ -1813,23 +1901,55 @@ export class AiOrderService implements OnModuleDestroy {
     const rows: InlineKeyboardButton[][] = [
       [await field('👤 Ism', 'name'), await field('📞 Telefon', 'phone')],
       [await field('🏠 Manzil', 'address'), await field('💬 Izoh', 'comment')],
+      [
+        await field('💰 Narx', 'price'),
+        await this.button(
+          ctx,
+          draft,
+          order.where_deliver === 'center'
+            ? '🏢 Markazga → 🏠'
+            : '🏠 Uyga → 🏢',
+          AI_ORDER_ACTIONS.deliver,
+          { o },
+        ),
+      ],
     ];
+    const place: InlineKeyboardButton[] = [
+      await this.button(ctx, draft, '🗺 Viloyat', AI_ORDER_ACTIONS.region, {
+        o,
+      }),
+    ];
+    if (canPickDistrict(order)) {
+      place.push(
+        await this.button(ctx, draft, '📍 Tuman', AI_ORDER_ACTIONS.district, {
+          o,
+        }),
+      );
+    }
+    rows.push(place);
+    // Mahsulot qatorlari: menyusi — soni ±, almashtirish, o'chirish.
     for (const [i, item] of (order.items ?? [])
       .slice(0, AI_EDIT_MAX_ITEMS)
       .entries()) {
       rows.push([
-        await field(
-          `🔢 Soni: ${str(item.resolved_name || item.name).slice(0, 30) || 'Mahsulot'}`,
-          'qty',
-          i,
+        await this.button(
+          ctx,
+          draft,
+          `📦 ${str(item.resolved_name || item.name).slice(0, 28) || 'Mahsulot'} ×${Math.max(1, Math.trunc(Number(item.quantity ?? 1)))}`,
+          AI_ORDER_ACTIONS.itemMenu,
+          { o, i },
         ),
       ]);
     }
-    if (canPickDistrict(order)) {
+    if ((order.items ?? []).length < AI_ADD_MAX_ITEMS) {
       rows.push([
-        await this.button(ctx, draft, '📍 Tuman', AI_ORDER_ACTIONS.district, {
-          o,
-        }),
+        await this.button(
+          ctx,
+          draft,
+          "➕ Mahsulot qo'shish",
+          AI_ORDER_ACTIONS.addItem,
+          { o },
+        ),
       ]);
     }
     rows.push(
@@ -1837,6 +1957,311 @@ export class AiOrderService implements OnModuleDestroy {
       [this.cabinetCreateButton()],
     );
     await this.show(ctx, draft, editMenuText(order), rows, 'HTML');
+  }
+
+  /** Saqlash va shu buyurtmaning tuzatish menyusiga qaytish. */
+  private async saveAndEditMenu(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    orderIndex: number,
+    orders: AiPreviewOrder[] | null,
+  ): Promise<void> {
+    if (orders && !(await this.saveOrders(draft, orders))) {
+      await this.explainState(ctx, draft.id);
+      return;
+    }
+    const order = ((draft.orders ?? []) as AiPreviewOrder[]).find(
+      (o) => o.index === orderIndex,
+    );
+    if (!order) {
+      await this.showPreview(ctx, draft);
+      return;
+    }
+    await this.showEditMenu(ctx, draft, order);
+  }
+
+  /** «🏠 Uyga ↔ 🏢 Markazga» — yetkazish turini almashtirish. */
+  async toggleDeliver(
+    ctx: BotContext,
+    draftId: string,
+    orderIndex: unknown,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, orderIndex);
+    if (!draft || !Number.isInteger(orderIndex)) return;
+    await this.saveAndEditMenu(
+      ctx,
+      draft,
+      orderIndex as number,
+      applyDeliverToggle(
+        (draft.orders ?? []) as AiPreviewOrder[],
+        orderIndex as number,
+      ),
+    );
+  }
+
+  /** «🗺 Viloyat» — viloyatlar ro'yxati (`GET /region`, qoralamada saqlanadi). */
+  async openRegions(
+    ctx: BotContext,
+    draftId: string,
+    orderIndex: unknown,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, orderIndex);
+    if (!draft) return;
+    let orders = (draft.orders ?? []) as AiPreviewOrder[];
+    let order = orders.find((o) => o.index === orderIndex);
+    if (!order) {
+      await this.showPreview(ctx, draft);
+      return;
+    }
+    const back = await this.button(
+      ctx,
+      draft,
+      '↩️ Orqaga',
+      AI_ORDER_ACTIONS.edit,
+      {
+        o: order.index,
+      },
+    );
+    let options = regionsFromStored(order);
+    if (!options.length) {
+      let res: { status: number; body: unknown };
+      try {
+        res = await this.gateway.request(
+          ctx.fromId ?? ctx.chatId,
+          'GET',
+          '/region',
+        );
+      } catch (error) {
+        if (error instanceof BotPasswordChangeRequiredError) throw error;
+        this.logger.warn(
+          `ai draft ${draft.id}: viloyatlar ro'yxati — ${error instanceof Error ? error.message : 'error'}`,
+        );
+        res = { status: 503, body: null };
+      }
+      options = res.status < 400 ? regionsFromResponse(res.body) : [];
+      if (!options.length) {
+        await this.show(ctx, draft, AI_REGION_LOAD_FAILED_TEXT, [[back]]);
+        return;
+      }
+      orders = orders.map((o) =>
+        o.index === order!.index ? { ...o, region_options: options } : o,
+      );
+      if (!(await this.saveOrders(draft, orders))) {
+        await this.explainState(ctx, draft.id);
+        return;
+      }
+      order = orders.find((o) => o.index === orderIndex)!;
+    }
+    const current = str(order.region_id);
+    const rows: InlineKeyboardButton[][] = [];
+    for (let k = 0; k < options.length; k += 2) {
+      const row: InlineKeyboardButton[] = [];
+      for (const [j, option] of options.slice(k, k + 2).entries()) {
+        row.push(
+          await this.button(
+            ctx,
+            draft,
+            `${option.id === current ? '• ' : ''}${option.name}`,
+            AI_ORDER_ACTIONS.regionPick,
+            { o: order.index, k: k + j, rid: option.id },
+          ),
+        );
+      }
+      rows.push(row);
+    }
+    rows.push([back]);
+    await this.show(ctx, draft, regionPickerText(order), rows, 'HTML');
+  }
+
+  /** Viloyat tanlandi → tuman tozalanadi → shu viloyat tumanlari ochiladi. */
+  async pickRegion(
+    ctx: BotContext,
+    draftId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, payload.o);
+    if (!draft) return;
+    const orders = (draft.orders ?? []) as AiPreviewOrder[];
+    const order = orders.find((o) => o.index === payload.o);
+    const list = order ? regionsFromStored(order) : [];
+    const candidate = Number.isInteger(payload.k)
+      ? list[payload.k as number]
+      : undefined;
+    const region =
+      candidate && candidate.id === payload.rid ? candidate : undefined;
+    const next =
+      order && region ? applyRegionPick(orders, order.index, region) : null;
+    if (!order || !next) {
+      await this.saveAndShow(ctx, draft, null);
+      return;
+    }
+    if (!(await this.saveOrders(draft, next))) {
+      await this.explainState(ctx, draft.id);
+      return;
+    }
+    await this.openDistrict(ctx, draft.id, order.index);
+  }
+
+  /** «📦 …» — mahsulot qatori menyusi: −/+, 🔄 Almashtirish, 🗑 O'chirish. */
+  async openItemMenu(
+    ctx: BotContext,
+    draftId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, payload.o);
+    if (!draft) return;
+    await this.showItemMenu(ctx, draft, payload.o, payload.i);
+  }
+
+  private async showItemMenu(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    orderIndex: unknown,
+    itemIndex: unknown,
+  ): Promise<void> {
+    const found = findItem(
+      (draft.orders ?? []) as AiPreviewOrder[],
+      orderIndex,
+      itemIndex,
+    );
+    if (!found) {
+      await this.showPreview(ctx, draft);
+      return;
+    }
+    const ref = { o: found.order.index, i: itemIndex as number };
+    const qty = Math.max(1, Math.trunc(Number(found.item.quantity ?? 1)));
+    const rows: InlineKeyboardButton[][] = [
+      [
+        await this.button(ctx, draft, '➖', AI_ORDER_ACTIONS.qty, {
+          ...ref,
+          d: -1,
+        }),
+        await this.button(ctx, draft, `🔢 ${qty}`, AI_ORDER_ACTIONS.field, {
+          ...ref,
+          f: 'qty',
+        }),
+        await this.button(ctx, draft, '➕', AI_ORDER_ACTIONS.qty, {
+          ...ref,
+          d: 1,
+        }),
+      ],
+      [
+        await this.button(
+          ctx,
+          draft,
+          found.item.product_id ? '🔄 Almashtirish' : '🔎 Katalogdan tanlash',
+          AI_ORDER_ACTIONS.item,
+          ref,
+        ),
+      ],
+    ];
+    if ((found.order.items ?? []).length > 1) {
+      rows.push([
+        await this.button(
+          ctx,
+          draft,
+          "🗑 O'chirish",
+          AI_ORDER_ACTIONS.removeItem,
+          ref,
+        ),
+      ]);
+    }
+    rows.push([
+      await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.edit, {
+        o: found.order.index,
+      }),
+    ]);
+    await this.show(
+      ctx,
+      draft,
+      itemMenuText(found.order, found.item),
+      rows,
+      'HTML',
+    );
+  }
+
+  /** −/+ — soni (1…999), menyu qayta. */
+  async changeQty(
+    ctx: BotContext,
+    draftId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, payload.o);
+    if (!draft) return;
+    const delta = payload.d === 1 || payload.d === -1 ? payload.d : 0;
+    const orders =
+      Number.isInteger(payload.o) && Number.isInteger(payload.i) && delta
+        ? applyQtyDelta(
+            (draft.orders ?? []) as AiPreviewOrder[],
+            payload.o as number,
+            payload.i as number,
+            delta,
+          )
+        : null;
+    if (orders && !(await this.saveOrders(draft, orders))) {
+      await this.explainState(ctx, draft.id);
+      return;
+    }
+    await this.showItemMenu(ctx, draft, payload.o, payload.i);
+  }
+
+  /** «🗑 O'chirish» — mahsulot qatori (oxirgisi emas), tuzatish menyusi. */
+  async removeItem(
+    ctx: BotContext,
+    draftId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, payload.o);
+    if (!draft || !Number.isInteger(payload.o)) return;
+    await this.saveAndEditMenu(
+      ctx,
+      draft,
+      payload.o as number,
+      Number.isInteger(payload.i)
+        ? applyRemoveItem(
+            (draft.orders ?? []) as AiPreviewOrder[],
+            payload.o as number,
+            payload.i as number,
+          )
+        : null,
+    );
+  }
+
+  /** «➕ Mahsulot qo'shish» — yangi qator va katalogning 1-sahifasi. */
+  async addItem(
+    ctx: BotContext,
+    draftId: string,
+    orderIndex: unknown,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, orderIndex);
+    if (!draft || !Number.isInteger(orderIndex)) return;
+    const added = applyAddItemPlaceholder(
+      (draft.orders ?? []) as AiPreviewOrder[],
+      orderIndex as number,
+    );
+    if (!added) {
+      await this.saveAndEditMenu(ctx, draft, orderIndex as number, null);
+      return;
+    }
+    if (!(await this.saveOrders(draft, added.orders))) {
+      await this.explainState(ctx, draft.id);
+      return;
+    }
+    await this.loadProductPage(
+      ctx,
+      draft,
+      orderIndex as number,
+      added.itemIndex,
+      null,
+      1,
+    );
   }
 
   /** «❓ … — tanlash»: shu item uchun nomzodlar oynasi. */
@@ -1854,11 +2279,145 @@ export class AiOrderService implements OnModuleDestroy {
       orderIndex,
       itemIndex,
     );
-    if (!found || !needsPick(found.item)) {
+    if (!found) {
       await this.showPreview(ctx, draft);
       return;
     }
+    // Har qanday qator (avto-mos kelgani ham — «🔄 Almashtirish»). AI
+    // nomzodlari bo'lmasa — darhol katalogning 1-sahifasi.
+    if (!productOptions(found.item.candidates).length) {
+      await this.loadProductPage(
+        ctx,
+        draft,
+        found.order.index,
+        itemIndex as number,
+        null,
+        1,
+      );
+      return;
+    }
     await this.showPicker(ctx, draft, found.order, itemIndex as number, 'c');
+  }
+
+  /**
+   * Qidiruv / katalog sahifasi (`GET /product/my-products`, aktor JWT) →
+   * qoralamaga → tanlash oynasi. `query` null — butun katalog.
+   */
+  private async loadProductPage(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    orderIndex: number,
+    itemIndex: number,
+    query: string | null,
+    page: number,
+  ): Promise<void> {
+    const params = new URLSearchParams({
+      page: String(Math.max(1, Math.trunc(page))),
+      limit: String(AI_PICK_PAGE_SIZE),
+    });
+    if (query) params.set('search', query);
+    let res: { status: number; body: unknown };
+    try {
+      res = await this.gateway.request(
+        ctx.fromId ?? ctx.chatId,
+        'GET',
+        `/product/my-products?${params.toString()}`,
+      );
+    } catch (error) {
+      if (error instanceof BotPasswordChangeRequiredError) throw error;
+      this.logger.warn(
+        `ai draft ${draft.id}: mahsulotlar ro'yxati — ${error instanceof Error ? error.message : 'error'}`,
+      );
+      await ctx.reply(AI_SEARCH_FAILED_TEXT);
+      return;
+    }
+    if (res.status >= 400) {
+      await ctx.reply(AI_SEARCH_FAILED_TEXT);
+      return;
+    }
+    const { options, total } = productPageFromSearch(res.body);
+    const orders = applySearchResults(
+      (draft.orders ?? []) as AiPreviewOrder[],
+      orderIndex,
+      itemIndex,
+      options,
+      { query, page, total },
+    );
+    if (!(await this.saveOrders(draft, orders))) {
+      await this.explainState(ctx, draft.id);
+      return;
+    }
+    const order = orders.find((o) => o.index === orderIndex);
+    if (!order?.items?.[itemIndex]) {
+      await this.showPreview(ctx, draft);
+      return;
+    }
+    await this.showPicker(
+      ctx,
+      draft,
+      order,
+      itemIndex,
+      's',
+      query ?? undefined,
+    );
+  }
+
+  /** ◀️ ▶️ — joriy so'rovning boshqa sahifasi. */
+  async pageProducts(
+    ctx: BotContext,
+    draftId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, payload.o);
+    if (!draft) return;
+    const found = findItem(
+      (draft.orders ?? []) as AiPreviewOrder[],
+      payload.o,
+      payload.i,
+    );
+    const page = Number(payload.p);
+    if (!found || !Number.isInteger(page) || page < 1) {
+      await this.showPreview(ctx, draft);
+      return;
+    }
+    await this.loadProductPage(
+      ctx,
+      draft,
+      found.order.index,
+      payload.i as number,
+      str(found.item.search_query) || null,
+      page,
+    );
+  }
+
+  /** «📚 Katalog» — butun katalog, 1-sahifa. */
+  async browseCatalog(
+    ctx: BotContext,
+    draftId: string,
+    orderIndex: unknown,
+    itemIndex: unknown,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, orderIndex);
+    if (!draft) return;
+    const found = findItem(
+      (draft.orders ?? []) as AiPreviewOrder[],
+      orderIndex,
+      itemIndex,
+    );
+    if (!found) {
+      await this.showPreview(ctx, draft);
+      return;
+    }
+    await this.loadProductPage(
+      ctx,
+      draft,
+      found.order.index,
+      itemIndex as number,
+      null,
+      1,
+    );
   }
 
   /**
@@ -1884,7 +2443,7 @@ export class AiOrderService implements OnModuleDestroy {
       payload?.pid,
     );
     const found = findItem(previews, payload?.o, payload?.i);
-    if (!orders && found && needsPick(found.item)) {
+    if (!orders && found) {
       await this.showPicker(
         ctx,
         draft,
@@ -1934,11 +2493,13 @@ export class AiOrderService implements OnModuleDestroy {
     await this.clearInput(ctx);
     const draft = await this.editableDraft(ctx, draftId, orderIndex);
     if (!draft) return;
-    const orders = applyKeepName(
-      (draft.orders ?? []) as AiPreviewOrder[],
-      orderIndex,
-      itemIndex,
-    );
+    const previews = (draft.orders ?? []) as AiPreviewOrder[];
+    const found = findItem(previews, orderIndex, itemIndex);
+    // Faqat katalogda topilmagan AI qatori; tanlangan yoki qo'shilgan qator — yo'q.
+    const orders =
+      found && needsPick(found.item) && !found.item.pending_add
+        ? applyKeepName(previews, orderIndex, itemIndex)
+        : null;
     await this.saveAndShow(ctx, draft, orders);
   }
 
@@ -1956,7 +2517,7 @@ export class AiOrderService implements OnModuleDestroy {
       orderIndex,
       itemIndex,
     );
-    if (!found || !needsPick(found.item) || !this.sessions) {
+    if (!found || !this.sessions) {
       await this.showPreview(ctx, draft);
       return;
     }
@@ -2042,7 +2603,7 @@ export class AiOrderService implements OnModuleDestroy {
       input.o,
       input.i,
     );
-    if (!found || !needsPick(found.item)) {
+    if (!found) {
       await this.clearInput(ctx);
       return false;
     }
@@ -2059,7 +2620,7 @@ export class AiOrderService implements OnModuleDestroy {
       res = await this.gateway.request(
         ctx.fromId ?? ctx.chatId,
         'GET',
-        `/product/my-products?search=${encodeURIComponent(query)}&page=1&limit=5`,
+        `/product/my-products?search=${encodeURIComponent(query)}&page=1&limit=${AI_PICK_PAGE_SIZE}`,
       );
     } catch (error) {
       // Parol almashtirish — router aniq ko'rsatma beradi.
@@ -2074,12 +2635,13 @@ export class AiOrderService implements OnModuleDestroy {
       await ctx.reply(AI_SEARCH_FAILED_TEXT);
       return true;
     }
-    const results = productsFromSearch(res.body);
+    const { options: results, total } = productPageFromSearch(res.body);
     const orders = applySearchResults(
       (draft.orders ?? []) as AiPreviewOrder[],
       input.o,
       input.i,
       results,
+      { query, page: 1, total },
     );
     if (!(await this.saveOrders(draft, orders))) {
       await this.clearInput(ctx);
@@ -2096,7 +2658,11 @@ export class AiOrderService implements OnModuleDestroy {
     return true;
   }
 
-  /** Tanlash oynasi: ro'yxat (≤5) + 🔎 Qidirish + 📝 Nomi bilan + ↩️ Orqaga. */
+  /**
+   * Tanlash oynasi: ro'yxat (AI nomzodlari ≤5 yoki qidiruv / katalog sahifasi
+   * ≤8, narxi bilan) + ◀️ ▶️ + 🔎 Qidirish / 📚 Katalog + 📝 Nomi bilan (faqat
+   * topilmagan AI qatori) + ↩️ Orqaga.
+   */
   private async showPicker(
     ctx: BotContext,
     draft: TelegramAiDraft,
@@ -2106,9 +2672,7 @@ export class AiOrderService implements OnModuleDestroy {
     query?: string,
   ): Promise<void> {
     const item = order.items![itemIndex];
-    const options = productOptions(
-      source === 's' ? item.search_results : item.candidates,
-    );
+    const options = itemOptions(item, source);
     const ref = { o: order.index, i: itemIndex };
     const rows: InlineKeyboardButton[][] = [];
     for (const [k, option] of options.entries()) {
@@ -2123,15 +2687,49 @@ export class AiOrderService implements OnModuleDestroy {
         ),
       ]);
     }
-    rows.push(
-      [
-        await this.button(
-          ctx,
-          draft,
-          source === 's' ? '🔎 Qayta qidirish' : '🔎 Qidirish',
-          AI_ORDER_ACTIONS.find,
-          ref,
-        ),
+    if (source === 's') {
+      const page = Math.max(1, Math.trunc(Number(item.search_page) || 1));
+      const total = Math.max(0, Math.trunc(Number(item.search_total) || 0));
+      const nav: InlineKeyboardButton[] = [];
+      if (page > 1) {
+        nav.push(
+          await this.button(ctx, draft, '◀️', AI_ORDER_ACTIONS.page, {
+            ...ref,
+            p: page - 1,
+          }),
+        );
+      }
+      if (page * AI_PICK_PAGE_SIZE < total) {
+        nav.push(
+          await this.button(ctx, draft, '▶️', AI_ORDER_ACTIONS.page, {
+            ...ref,
+            p: page + 1,
+          }),
+        );
+      }
+      if (nav.length) rows.push(nav);
+    }
+    const searching = source === 's' && Boolean(str(item.search_query));
+    rows.push([
+      await this.button(
+        ctx,
+        draft,
+        searching ? '🔎 Qayta qidirish' : '🔎 Qidirish',
+        AI_ORDER_ACTIONS.find,
+        ref,
+      ),
+      await this.button(
+        ctx,
+        draft,
+        '📚 Katalog',
+        AI_ORDER_ACTIONS.catalog,
+        ref,
+      ),
+    ]);
+    // «Nomi bilan» — faqat katalogda topilmagan AI qatori (almashtirish /
+    // qo'shishda emas); qo'shilgan qatorni o'chirish mumkin.
+    if (!item.product_id && !item.pending_add) {
+      rows.push([
         await this.button(
           ctx,
           draft,
@@ -2139,9 +2737,22 @@ export class AiOrderService implements OnModuleDestroy {
           AI_ORDER_ACTIONS.keep,
           ref,
         ),
-      ],
-      [await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back)],
-    );
+      ]);
+    }
+    if (item.pending_add && (order.items ?? []).length > 1) {
+      rows.push([
+        await this.button(
+          ctx,
+          draft,
+          "🗑 Qatorni o'chirish",
+          AI_ORDER_ACTIONS.removeItem,
+          ref,
+        ),
+      ]);
+    }
+    rows.push([
+      await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back),
+    ]);
     await this.show(
       ctx,
       draft,
