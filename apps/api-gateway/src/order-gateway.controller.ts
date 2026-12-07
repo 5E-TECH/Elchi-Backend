@@ -55,6 +55,11 @@ import {
   applyRollbackDecisions,
   fetchRollbackDecisions,
 } from './order-rollback-field';
+import {
+  applyHandoverStatuses,
+  fetchHandoverStatuses,
+  handoverRolesOf,
+} from './order-handover-field';
 import { UserThrottlerGuard } from './auth/user-throttler.guard';
 import { SCAN_THROTTLE } from './auth/scan-throttle';
 import { AllowTelegramScanScope } from './auth/telegram-scan-scope.guard';
@@ -723,6 +728,8 @@ function replacementIdText(value: unknown): string {
  * server qaror qiladi).
  */
 export const ROLLBACK_FIELD_TIMEOUT_MS = 300;
+/** Ega 2026-12-07 — `handover` maydoni so'rovining chegarasi (rollback bilan parallel). */
+export const HANDOVER_FIELD_TIMEOUT_MS = 400;
 
 /**
  * Masofadagi servisda shu pattern uchun handler yo'q (eski versiya / hali
@@ -886,11 +893,29 @@ export class OrderGatewayController {
     const decisions = fetchRollbackDecisions(payload, user, (pattern, data) =>
       this.sendOrderWithTimeout(pattern, data, ROLLBACK_FIELD_TIMEOUT_MS),
     );
+    // Ega 2026-12-07 — «Topshirish» holati (kuryer/menejer o'z puli), rollback
+    // bilan PARALLEL; xato yoki timeout — `handover: null`.
+    const handover = handoverRolesOf(user).length
+      ? this.resolveRequesterBranchId(user)
+          .catch(() => null)
+          .then((branchId) =>
+            fetchHandoverStatuses(payload, user, branchId, (pattern, data) =>
+              this.sendOrderWithTimeout(
+                pattern,
+                data,
+                HANDOVER_FIELD_TIMEOUT_MS,
+              ),
+            ),
+          )
+      : Promise.resolve(null);
     const projected = projectOrderPayloadForRoles(
       roles,
       await attachProblemContacts(this.problemContacts, payload),
     );
-    return applyRollbackDecisions(projected, await decisions);
+    return applyHandoverStatuses(
+      applyRollbackDecisions(projected, await decisions),
+      await handover,
+    );
   }
 
   private async sendOrderWithTimeout(
@@ -2005,11 +2030,14 @@ export class OrderGatewayController {
     orderId?: string,
   ): Promise<void> {
     try {
-      await this.aiWalletSend<AiWalletFinalizeResponse>(AI_WALLET_CMD.finalize, {
-        key,
-        outcome,
-        ...(orderId ? { order_id: orderId } : {}),
-      } satisfies AiWalletFinalizeRequest);
+      await this.aiWalletSend<AiWalletFinalizeResponse>(
+        AI_WALLET_CMD.finalize,
+        {
+          key,
+          outcome,
+          ...(orderId ? { order_id: orderId } : {}),
+        } satisfies AiWalletFinalizeRequest,
+      );
     } catch (error: unknown) {
       this.logger.warn(
         `ai-confirm: AI hamyon ${outcome} yozilmadi (${this.errorName(error)}) — tiklovchi hal qiladi`,
