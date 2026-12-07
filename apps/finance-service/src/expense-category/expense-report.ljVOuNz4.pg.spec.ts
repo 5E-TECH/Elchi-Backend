@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { of } from 'rxjs';
 import {
   Cashbox_type,
+  EXTRA_COST_ROLLBACK_COMMENT,
   ExpenseCategory,
   FinancialSource_type,
   Operation_type,
@@ -167,6 +168,7 @@ describePg('ljVOuNz4 — daftar kategoriyasi, haqiqiy Postgres', () => {
     operation_type?: Operation_type;
     source_id?: string;
     dedup_epoch?: string;
+    comment?: string;
   }) => {
     const repo = db.getRepository(CashboxHistory);
     return repo.save(
@@ -179,6 +181,7 @@ describePg('ljVOuNz4 — daftar kategoriyasi, haqiqiy Postgres', () => {
         source_id: input.source_id ?? null,
         dedup_epoch: input.dedup_epoch ?? '',
         payment_method: PaymentMethod.CASH,
+        comment: input.comment ?? null,
       }),
     );
   };
@@ -359,20 +362,60 @@ describePg('ljVOuNz4 — daftar kategoriyasi, haqiqiy Postgres', () => {
       await historyRow({ cashbox_id: main.id, amount: 9_000_000, source_type });
     }
 
-    // 7) Kuryer kassasidagi extra_cost oyog'i — daftardagi sell_extra_cost bilan
-    //    bir marta; qaytarilgani (rollback) jamdan ayriladi.
+    // 7) Qo'shimcha xarajat (ega 2026-12-06) — MARKET kassasidagi `extra_cost`
+    //    chiqimidan; rollback qaytarishi (aynan izohli `correction` kirimi)
+    //    ayriladi. Kuryer oyog'i, boshqa izohli market tuzatishi va daftardagi
+    //    eski yozuvlar (neytrallash bilan) KIRMAYDI — ikki marta emas.
+    const market = await db.getRepository(Cashbox).save(
+      db.getRepository(Cashbox).create({
+        user_id: '501',
+        cashbox_type: Cashbox_type.FOR_MARKET,
+        balance: 0,
+        balance_cash: 0,
+        balance_card: 0,
+      }),
+    );
+    await historyRow({
+      cashbox_id: market.id,
+      amount: 25_000,
+      source_type: Source_type.EXTRA_COST,
+      source_id: '901',
+    });
     await historyRow({
       cashbox_id: courier.id,
       amount: 25_000,
       source_type: Source_type.EXTRA_COST,
       source_id: '901',
     });
+    await historyRow({
+      cashbox_id: market.id,
+      amount: 15_000,
+      source_type: Source_type.EXTRA_COST,
+      source_id: '902',
+    });
+    await historyRow({
+      cashbox_id: market.id,
+      amount: 15_000,
+      source_type: Source_type.CORRECTION,
+      operation_type: Operation_type.INCOME,
+      source_id: '902',
+      comment: EXTRA_COST_ROLLBACK_COMMENT.cancelled,
+    });
+    await historyRow({
+      cashbox_id: market.id,
+      amount: 500_000,
+      source_type: Source_type.CORRECTION,
+      operation_type: Operation_type.INCOME,
+      source_id: '903',
+      comment: '[ROLLBACK] Buyurtma qaytarildi',
+    });
     await db.query(
       `INSERT INTO "finance_schema"."financial_balance_history"
          ("amount", "balance_before", "balance_after", "source_type", "dedup_key", "order_id")
        VALUES (-25000, 0, 0, 'sell_extra_cost', 'sale:1', 901),
               (-15000, 0, 0, 'cancel_extra_cost', 'cancel:1', 902),
-              (15000, 0, 0, 'correction', 'rollback-extra:1', 902)`,
+              (15000, 0, 0, 'correction', 'rollback-extra:1', 902),
+              (25000, 0, 0, 'correction', 'extra-cost-neutralize:3', NULL)`,
     );
 
     // 8) Tuzatish va foyda — xarajat emas.
@@ -401,7 +444,11 @@ describePg('ljVOuNz4 — daftar kategoriyasi, haqiqiy Postgres', () => {
       total_amount: 300_000,
       transaction_count: 1,
     });
-    expect(rowFor(data, 'courier_fee')?.total_amount).toBe(25_000);
+    // Eski daftar bilan aynan bir xil: 25 000 + 15 000 − 15 000, 3 ta qator.
+    expect(rowFor(data, 'courier_fee')).toMatchObject({
+      total_amount: 25_000,
+      transaction_count: 3,
+    });
     // Investor (daftar) + eski kassa chiqimi — «Boshqa» emas.
     expect(rowFor(data, 'other')).toBeUndefined();
     expect(data.uncategorized).toMatchObject({

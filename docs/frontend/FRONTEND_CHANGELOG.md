@@ -23,6 +23,24 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-06 — Qo'shimcha xarajat «Daftar»ga yozilmaydi, eski izlar bitta tuzatish bilan qaytarildi (ega qarori)
+
+Deploy: **order-service**, **finance-service**, **api-gateway** (faqat hujjat) (+ `@app/common`). Migratsiya
+**274** (`ExtraCostLedgerNeutralize`) — bir martalik daftar tuzatishi. FE bog'liqligi yo'q.
+
+- 🟢 Buyurtma qo'shimcha xarajati kompaniya pulini o'zgartirmaydi: market kassasidan E va pulni sarflagan
+  kuryer/filial kassasidan E chiqim (avvalgidek). Endi **Balans → Yozuvlar** («Daftar»,
+  `GET /finance/financial-balance/history`) ga `sell_extra_cost` / `cancel_extra_cost` va rollback'dagi
+  `correction` (`rollback-extra:*`) yozuvlari **qo'shilmaydi** — «Daftar qoldig'i» endi ularga tushmaydi.
+- 🟢 Eski yozuvlar o'chirilmaydi (tarix saqlanadi). Migratsiya ularni bitta `correction` qatori bilan
+  neytrallaydi: `dedup_key` = `extra-cost-neutralize:<id>`, izoh «Qo'shimcha xarajat izlari daftardan
+  chiqarildi (N ta yozuv, X so'm) — pul asosiy kassaga tegmagan…». Prod'da ~+3 428 000 so'm (summa
+  migratsiya ishga tushganda hisoblanadi). Ro'yxatda u «Tuzatish (rollback)» manbasi bilan ko'rinadi.
+- 🟢 Tizim P&L (`GET /finance/pnl`) va investor ulushi o'zgarmaydi — qo'shimcha xarajat va
+  uning tuzatishlari avvalgidek hisobga kirmaydi.
+- 🟢 Xarajat hisoboti (`GET /finance/financial-balance/expense-report`, «Kuryer haqi») natijasi o'zgarmaydi —
+  qo'shimcha xarajat endi daftardan emas, market kassasidagi `extra_cost` oyoqlaridan sanaladi.
+
 ### 2026-12-06 — Chekda tuman o'tkazilgan (xizmat) viloyati nomi (ega talabi)
 
 Deploy: **order-service** (+ `@app/common`). Migratsiya, env, backfill yo'q. FE PR bilan birga chiqadi

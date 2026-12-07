@@ -13,9 +13,10 @@ import { OperatorPayment } from './entities/operator-payment.entity';
  * 2026-11-28: investor ulushi va tizim grafigi shu manbadan):
  *   • daromad — sotuv foydasi, uning qaytarilishi, pickup haqi;
  *   • xarajat — qo'lda chiqim, ish haqi, hisoblar;
- *   • buyurtma qo'shimcha xarajati va uning qaytarilishi (`rollback-extra:*`)
- *     — umuman kirmaydi: marketdan ayriladi, kompaniyaga ta'siri nol (ega
- *     2026-11-28);
+ *   • buyurtma qo'shimcha xarajati, uning qaytarilishi (`rollback-extra:*`)
+ *     va eskilarini neytrallagan tuzatish (`extra-cost-neutralize:*`) —
+ *     umuman kirmaydi: marketdan ayriladi, kompaniyaga ta'siri nol (ega
+ *     2026-11-28, 2026-12-06);
  *   • qo'lda kirim — alohida, sof foydaga kirmaydi;
  *   • investorga foyda to'lovi (`investor-profit:*`) — umuman kirmaydi;
  *   • kun — Toshkent ish kuni (19:30 UTC = ertasi 00:30 Toshkent).
@@ -102,6 +103,14 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
         2000,
         'rollback-extra:1',
       ],
+      // Eski qo'shimcha xarajat yozuvlarini neytrallash (migratsiya 274,
+      // ega 2026-12-06) — tuzatish bo'lsa ham daromad EMAS.
+      [
+        '2026-11-02T06:45:00Z',
+        FinancialSource_type.CORRECTION,
+        500,
+        'extra-cost-neutralize:9',
+      ],
       // Sotuv qaytarildi — daromad kamayadi.
       [
         '2026-11-02T06:50:00Z',
@@ -154,8 +163,8 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
       {
         period: '2026-11-02',
         gross: 5000 - 3000,
-        // Faqat ish haqi va hisob; qo'shimcha xarajat (2000 + 500) va uning
-        // qaytarilishi (+2000) kirmaydi.
+        // Faqat ish haqi va hisob; qo'shimcha xarajat (2000 + 500), uning
+        // qaytarilishi (+2000) va neytrallash (+500) kirmaydi.
         opex: 40000 + 1000,
         net: 2000 - 41000,
         other_income: 0,

@@ -3550,9 +3550,10 @@ export class FinanceGatewayController {
     summary: 'Tizim P&L: oylik daromad, xarajat, sof foyda',
     description:
       "P&L daftari (`financial_balance_history`) bo'yicha har oy (yoki kun). `gross` — daromad: sotuv foydasi " +
-      '(`sell_profit`), uning qaytarilishi (`correction`, `rollback-extra:*` dan tashqari), pickup haqi (`pickup_fee`). ' +
-      "`opex` — xarajat (musbat son): qo'lda chiqim, ish haqi, hisoblar. Buyurtma qo'shimcha xarajati (va uning " +
-      "qaytarilishi) KIRMAYDI — marketdan ayriladi, kompaniyaga ta'siri nol. `net` = `gross` − `opex`. " +
+      '(`sell_profit`), uning qaytarilishi (`correction`, `rollback-extra:*` va `extra-cost-neutralize:*` dan tashqari), ' +
+      "pickup haqi (`pickup_fee`). `opex` — xarajat (musbat son): qo'lda chiqim, ish haqi, hisoblar. Buyurtma qo'shimcha " +
+      "xarajati (va uning tuzatishlari) KIRMAYDI — marketdan ayriladi, kompaniyaga ta'siri nol; 2026-12-06 dan daftarga " +
+      'umuman yozilmaydi, eskilari bitta tuzatish bilan neytrallangan. `net` = `gross` − `opex`. ' +
       "`other_income` — qo'lda kirim (`manual_income`), alohida, sof foydaga KIRMAYDI. Investorga foyda to'lovi " +
       '(`investor-profit:*`) umuman kirmaydi. Kalit — Toshkent ish kuni. `items` — `from_day`..`to_day` dagi HAR oy ' +
       "(kun), qatori yo'g'i 0 bilan; chetdagi oylar chala bo'lishi mumkin (masalan joriy oy). Sukut: joriy oy bilan " +

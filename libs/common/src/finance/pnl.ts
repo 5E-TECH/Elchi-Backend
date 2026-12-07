@@ -1,4 +1,8 @@
 import { FinancialSource_type } from '../enums';
+import {
+  EXTRA_COST_NEUTRALIZE_LEDGER_PREFIX,
+  EXTRA_COST_ROLLBACK_LEDGER_PREFIX,
+} from './extra-cost-ledger';
 import { addDayKey } from '../time/business-day';
 
 /**
@@ -22,8 +26,10 @@ import { addDayKey } from '../time/business-day';
  *     KIRMAYDI (ega 2026-11-28: «qo'shimcha xarajat bizning kassaga aloqasi
  *     yo'q, u marketdan to'g'ridan-to'g'ri ayriladi»). Sotuvda kuryer (menejer
  *     sotuvida — filial) pulni o'z kassasidan to'laydi va AYNI summa market
- *     haqidan (`for_market`) ayriladi — kompaniyaga sof ta'siri nol. Daftardagi
- *     −summa yozuvi pul izi, kompaniya xarajati emas.
+ *     haqidan (`for_market`) ayriladi — kompaniyaga sof ta'siri nol. 2026-12-06
+ *     dan daftarga umuman yozilmaydi; eski yozuvlarni neytrallagan tuzatish
+ *     (`correction` + `extra-cost-neutralize:*`, migratsiya 274) ham KIRMAYDI
+ *     (`extra-cost-ledger.ts`).
  *   • BOSHQA KIRIM (`other_income`) — qo'lda kirim (`manual_income`, masalan
  *     kassani to'ldirish). Alohida ko'rsatiladi, sof foydaga QO'SHILMAYDI:
  *     ko'pincha bu egasi/investor qo'ygan pul, foyda emas (BeePost ham
@@ -49,9 +55,6 @@ export function isProfitBasis(value: unknown): value is ProfitBasis {
 /** Investor foyda to'lovining daftar kaliti (`markProfitPaid`). */
 export const INVESTOR_PROFIT_DEDUP_PREFIX = 'investor-profit:';
 
-/** Qo'shimcha xarajat qaytarilishi (`correction`) kaliti. */
-const EXTRA_COST_ROLLBACK_PREFIX = 'rollback-extra:';
-
 const GROSS_SOURCES = [
   FinancialSource_type.SELL_PROFIT,
   FinancialSource_type.PICKUP_FEE,
@@ -76,12 +79,15 @@ export function pnlSql(alias: string) {
   const source = `${alias}.source_type`;
   const key = `${alias}.dedup_key`;
   const correction = `'${FinancialSource_type.CORRECTION}'`;
-  const extraRollback = `${key} LIKE '${EXTRA_COST_ROLLBACK_PREFIX}%'`;
+  // Qo'shimcha xarajat tuzatishlari: rollback qaytarilishi va eski
+  // yozuvlarni neytrallash (migratsiya 274).
+  const extraRollback = `(${key} LIKE '${EXTRA_COST_ROLLBACK_LEDGER_PREFIX}%' OR ${key} LIKE '${EXTRA_COST_NEUTRALIZE_LEDGER_PREFIX}%')`;
   return {
     /** Daftar qatori P&L ga kiradimi (investor to'lovi — yo'q). */
     included: `${key} NOT LIKE '${INVESTOR_PROFIT_DEDUP_PREFIX}%'`,
-    // `rollback-extra:*` (qo'shimcha xarajat qaytarilishi) — na daromad, na
-    // xarajat: qo'shimcha xarajatning o'zi ham P&L ga kirmaydi.
+    // `rollback-extra:*` / `extra-cost-neutralize:*` (qo'shimcha xarajat
+    // tuzatishlari) — na daromad, na xarajat: qo'shimcha xarajatning o'zi ham
+    // P&L ga kirmaydi.
     gross: `(${source} IN (${list(GROSS_SOURCES)}) OR (${source} = ${correction} AND NOT (${extraRollback})))`,
     opex: `${source} IN (${list(OPEX_SOURCES)})`,
     otherIncome: `${source} = '${FinancialSource_type.MANUAL_INCOME}'`,

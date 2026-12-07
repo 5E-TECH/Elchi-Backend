@@ -113,6 +113,7 @@ export * from './finance/cashbox-receipt';
 export * from './finance/shift-account-check';
 export * from './finance/money';
 export * from './finance/pnl';
+export * from './finance/extra-cost-ledger';
 export * from './telegram/verify-init-data';
 export * from './telegram/cabinet-links';
 export * from './telegram/telegram-events';

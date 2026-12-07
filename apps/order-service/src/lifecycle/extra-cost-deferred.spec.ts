@@ -21,6 +21,7 @@ import { of } from 'rxjs';
 import { RpcException } from '@nestjs/microservices';
 import {
   Cashbox_type,
+  isExtraCostLedgerEntry,
   Order_status,
   SettlementStatus,
   Where_deliver,
@@ -497,6 +498,13 @@ const ledgerKinds = (enqueued: Array<{ pattern: string; payload: Row }>) =>
   enqueued
     .filter((e) => e.pattern === 'finance.financial_balance.record')
     .map((e) => e.payload.source_type);
+/** Daftardagi qo'shimcha xarajat yozuvlari — 2026-12-06 dan doim bo'sh. */
+const extraCostLedger = (enqueued: Array<{ pattern: string; payload: Row }>) =>
+  enqueued.filter(
+    (e) =>
+      e.pattern === 'finance.financial_balance.record' &&
+      isExtraCostLedgerEntry(e.payload),
+  );
 
 describe('SPEC v2 — amal paytida E kechiktiriladi', () => {
   it('⭐ sotuv: 200 + `extra_cost_request`, E pulida HECH NARSA yo‘q, so‘rov — tovarlar va snapshot bilan', async () => {
@@ -658,7 +666,7 @@ describe('SPEC v2 — amal paytida E kechiktiriladi', () => {
       },
     });
     expect(t.cashboxLegs).toEqual([]);
-    expect(ledgerKinds(t.enqueued)).toEqual([]);
+    expect(extraCostLedger(t.enqueued)).toEqual([]);
     expect(t.saved).toEqual([]);
     expect(t.updates[0]).toMatchObject({
       status: Order_status.CANCELLED,
@@ -701,7 +709,8 @@ describe('SPEC v2 — amal paytida E kechiktiriladi', () => {
     expect(extraCostLegs(t.cashboxLegs).map((leg) => leg.cashbox_type)).toEqual(
       [Cashbox_type.FOR_MARKET, Cashbox_type.FOR_COURIER],
     );
-    expect(ledgerKinds(t.enqueued)).toContain('sell_extra_cost');
+    // Daftarga yozilmaydi (ega 2026-12-06) — E faqat kassa oyoqlarida.
+    expect(extraCostLedger(t.enqueued)).toEqual([]);
     expect(t.saved[0]).toMatchObject({
       courier_amount: 180000,
       branch_amount: 170000,
@@ -941,7 +950,8 @@ describe('SPEC v2 — qisman sotuvda E kechiktiriladi', () => {
     expect(extraCostLegs(t.cashboxLegs).map((leg) => leg.cashbox_type)).toEqual(
       [Cashbox_type.FOR_MARKET, Cashbox_type.FOR_COURIER],
     );
-    expect(ledgerKinds(t.enqueued)).toContain('sell_extra_cost');
+    // Daftarga yozilmaydi (ega 2026-12-06) — E faqat kassa oyoqlarida.
+    expect(extraCostLedger(t.enqueued)).toEqual([]);
     expect(t.table.rows).toHaveLength(1);
     expect(t.table.row('7')).toMatchObject({
       status: 'approved',
@@ -1045,7 +1055,8 @@ describe('SPEC v2 — eski (replay) so‘rov: tasdiq yoqiq, oddiy buyurtma (D5 /
     expect(extraCostLegs(t.cashboxLegs).map((leg) => leg.cashbox_type)).toEqual(
       [Cashbox_type.FOR_MARKET, Cashbox_type.FOR_COURIER],
     );
-    expect(ledgerKinds(t.enqueued)).toContain('sell_extra_cost');
+    // Daftarga yozilmaydi (ega 2026-12-06) — E faqat kassa oyoqlarida.
+    expect(extraCostLedger(t.enqueued)).toEqual([]);
     expect(t.updates[0]).toMatchObject({
       status: Order_status.SOLD,
       extra_cost: E,
@@ -1090,7 +1101,8 @@ describe('SPEC v2 — eski (replay) so‘rov: tasdiq yoqiq, oddiy buyurtma (D5 /
     expect(extraCostLegs(t.cashboxLegs).map((leg) => leg.cashbox_type)).toEqual(
       [Cashbox_type.FOR_MARKET, Cashbox_type.FOR_COURIER],
     );
-    expect(ledgerKinds(t.enqueued)).toContain('cancel_extra_cost');
+    // Daftarga yozilmaydi (ega 2026-12-06) — E faqat kassa oyoqlarida.
+    expect(extraCostLedger(t.enqueued)).toEqual([]);
     expect(t.updates[0]).toMatchObject({
       status: Order_status.CANCELLED,
       extra_cost: E,
@@ -1337,15 +1349,8 @@ describe('SPEC v2 — kechiktirilgan E tasdig‘i', () => {
         dedup_epoch: 'extra-cost:41',
       }),
     ]);
-    expect(
-      t.enqueued.find((e) => e.pattern === 'finance.financial_balance.record')
-        ?.payload,
-    ).toMatchObject({
-      amount: -E,
-      source_type: 'sell_extra_cost',
-      order_id: '7001',
-      dedup_key: 'extra-cost:41',
-    });
+    // Daftarga yozilmaydi (ega 2026-12-06): kompaniya pulini o'zgartirmaydi.
+    expect(extraCostLedger(t.enqueued)).toEqual([]);
     expect(t.settlementRows).toEqual([
       expect.objectContaining({
         kind: 'extra_cost_chain',
@@ -1486,7 +1491,7 @@ describe('SPEC v2 — kechiktirilgan E tasdig‘i', () => {
     ]);
   });
 
-  it('bekor qilish tasdig‘i — `cancel_extra_cost`, faqat `extra_cost`', async () => {
+  it('bekor qilish tasdig‘i — kassa oyoqlari bor, daftar yo‘q, faqat `extra_cost`', async () => {
     const t = makeDecision({
       order: { status: Order_status.CANCELLED, to_be_paid: 0 },
       approval: {
@@ -1497,10 +1502,11 @@ describe('SPEC v2 — kechiktirilgan E tasdig‘i', () => {
 
     await t.s.approveExtraCostApproval(MARKET_OWNER, '41');
 
-    expect(
-      t.enqueued.find((e) => e.pattern === 'finance.financial_balance.record')
-        ?.payload.source_type,
-    ).toBe('cancel_extra_cost');
+    expect(extraCostLegs(t.cashboxLegs).map((leg) => leg.amount)).toEqual([
+      E,
+      E,
+    ]);
+    expect(extraCostLedger(t.enqueued)).toEqual([]);
     expect(t.updates).toEqual([{ extra_cost: E }]);
   });
 
