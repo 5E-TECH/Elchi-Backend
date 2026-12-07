@@ -1,0 +1,176 @@
+import { Injectable } from '@nestjs/common';
+import { CASH_INTENT_TEXT_MAX_CHARS, Roles } from '@app/common';
+import type { TelegramBotAction } from '../../entities/telegram-bot-action.entity';
+import type { BotActor } from '../bot-actor.service';
+import { pickPhotoSize } from '../bot-media';
+import type {
+  BotActionHandler,
+  BotContext,
+  BotMessageHandler,
+} from '../handlers/bot-context';
+import {
+  CASHIER_ACTIONS,
+  CASHIER_EXPIRED_TEXT,
+  CASHIER_IMAGE_MAX_BYTES,
+  CashierService,
+  looksLikeCash,
+} from './cashier.service';
+
+/** Bot kassir yordamchisi — faqat admin / superadmin (superadmin yoqqan bo'lsa). */
+export const CASHIER_ROLES: readonly string[] = [Roles.ADMIN, Roles.SUPERADMIN];
+const CASHIER_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'];
+
+export const CASHIER_MEDIA_TEXT =
+  '📷 Chekni SURAT sifatida yuboring — JPG/PNG/WebP, 5 MB gacha.';
+export const CASHIER_TEXT_TOO_LONG_TEXT = `✂️ Matn juda uzun (${CASH_INTENT_TEXT_MAX_CHARS} belgigacha) — qisqartirib yuboring.`;
+
+/** Yoqilgan kassir: shaxsiy chat, admin/superadmin, `bot_cashier_enabled`. */
+export const isCashierActor = (actor: BotActor | null): actor is BotActor =>
+  Boolean(
+    actor &&
+    CASHIER_ROLES.includes(actor.role) &&
+    actor.bot_cashier_enabled === true,
+  );
+
+/**
+ * Admin shaxsiy chatda MATN (raqam yoki summa so'zi bilan) yoki chek RASMI
+ * tashlaydi → «⏳» → tasdiq kartasi. Router zanjirida AI-buyurtmadan OLDIN
+ * (aks holda adminning rasmi «faqat market» javobiga tushardi). Yoqilmagan
+ * admin va boshqa rollar — bu handlerga tushmaydi (oldingidek).
+ */
+@Injectable()
+export class CashierHandler implements BotMessageHandler {
+  constructor(private readonly cashier: CashierService) {}
+
+  private async cashierActor(ctx: BotContext): Promise<BotActor | null> {
+    if (!ctx.isPrivate) return null;
+    const actor = await ctx.actor();
+    return isCashierActor(actor) ? actor : null;
+  }
+
+  async handle(ctx: BotContext): Promise<boolean> {
+    const text = ctx.text;
+    if (!text || text.startsWith('/')) return false;
+    const actor = await this.cashierActor(ctx);
+    if (!actor) return false;
+    // «✍️ Summani yozish» va h.k. dan keyin kutilgan matn — AI emas.
+    if (await this.cashier.handleInput(ctx, actor.user_id, text)) return true;
+    // Salom / savol — AI chaqirilmaydi (pul va vaqt), odatdagi javob.
+    if (!looksLikeCash(text)) return false;
+    if (text.length > CASH_INTENT_TEXT_MAX_CHARS) {
+      await ctx.reply(CASHIER_TEXT_TOO_LONG_TEXT);
+      return true;
+    }
+    await this.cashier.start(ctx, actor.user_id, { text });
+    return true;
+  }
+
+  /**
+   * Chek rasmi (izohi — «kimdan kimga»): eng katta ≤ 5 MB o'lcham; hujjat —
+   * faqat JPG/PNG/WebP ≤ 5 MB. Boshqasi — yo'naltiruvchi matn, AI chaqirilmaydi.
+   */
+  async handleMedia(ctx: BotContext): Promise<boolean> {
+    const message = ctx.update.message;
+    if (!message?.photo?.length && !message?.document) return false;
+    const actor = await this.cashierActor(ctx);
+    if (!actor) return false;
+    const caption = (message.caption ?? '')
+      .trim()
+      .slice(0, CASH_INTENT_TEXT_MAX_CHARS);
+    let file: { file_id: string; mime: string } | null = null;
+    if (message.photo?.length) {
+      const size = pickPhotoSize(message.photo, CASHIER_IMAGE_MAX_BYTES);
+      if (size) file = { file_id: size.file_id, mime: 'image/jpeg' };
+    } else {
+      const document = message.document!;
+      const mime = String(document.mime_type ?? '').toLowerCase();
+      if (
+        CASHIER_IMAGE_MIME.includes(mime) &&
+        (document.file_size ?? 0) <= CASHIER_IMAGE_MAX_BYTES
+      ) {
+        file = { file_id: document.file_id, mime };
+      }
+    }
+    if (!file) {
+      await ctx.reply(CASHIER_MEDIA_TEXT);
+      return true;
+    }
+    await this.cashier.start(ctx, actor.user_id, {
+      ...(caption ? { text: caption } : {}),
+      file,
+    });
+    return true;
+  }
+}
+
+/**
+ * Karta tugmalari: ✅ Tasdiqlash / ✏️ Tuzatish / ❌ Bekor / 🔁 Qayta urinish,
+ * ro'yxatlar va nomzodlar. Payload — faqat qoralama id, maydon kaliti va
+ * qiymat id'si (PII yo'q).
+ */
+@Injectable()
+export class CashierActions {
+  readonly handlers: BotActionHandler[];
+
+  constructor(private readonly cashier: CashierService) {
+    const draftOf = (action: TelegramBotAction) => {
+      const id = action.payload?.draft_id;
+      return typeof id === 'string' ? id : '';
+    };
+    const on =
+      (
+        fn: (
+          ctx: BotContext,
+          draftId: string,
+          payload: Record<string, unknown>,
+        ) => Promise<void>,
+      ) =>
+      async (ctx: BotContext, action: TelegramBotAction) => {
+        if (!ctx.isPrivate) return;
+        await fn(ctx, draftOf(action), action.payload ?? {});
+      };
+    this.handlers = [
+      {
+        action: CASHIER_ACTIONS.confirm,
+        expiredText: CASHIER_EXPIRED_TEXT,
+        ackText: '⏳ Kassaga yozilmoqda…',
+        handle: on((ctx, id) => this.cashier.confirm(ctx, id)),
+      },
+      {
+        action: CASHIER_ACTIONS.cancel,
+        expiredText: CASHIER_EXPIRED_TEXT,
+        handle: on((ctx, id) => this.cashier.cancel(ctx, id)),
+      },
+      {
+        action: CASHIER_ACTIONS.edit,
+        expiredText: CASHIER_EXPIRED_TEXT,
+        handle: on((ctx, id, p) => this.cashier.editMenu(ctx, id, p.f, p.v)),
+      },
+      {
+        action: CASHIER_ACTIONS.set,
+        expiredText: CASHIER_EXPIRED_TEXT,
+        handle: on((ctx, id, p) => this.cashier.setField(ctx, id, p.f, p.v)),
+      },
+      {
+        action: CASHIER_ACTIONS.pick,
+        expiredText: CASHIER_EXPIRED_TEXT,
+        handle: on((ctx, id, p) => this.cashier.pick(ctx, id, p.f, p.v)),
+      },
+      {
+        action: CASHIER_ACTIONS.input,
+        expiredText: CASHIER_EXPIRED_TEXT,
+        handle: on((ctx, id, p) => this.cashier.startInput(ctx, id, p.f)),
+      },
+      {
+        action: CASHIER_ACTIONS.back,
+        expiredText: CASHIER_EXPIRED_TEXT,
+        handle: on((ctx, id) => this.cashier.back(ctx, id)),
+      },
+      {
+        action: CASHIER_ACTIONS.retry,
+        expiredText: CASHIER_EXPIRED_TEXT,
+        handle: on((ctx, id) => this.cashier.retry(ctx, id)),
+      },
+    ];
+  }
+}

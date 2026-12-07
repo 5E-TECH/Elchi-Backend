@@ -58,6 +58,9 @@ import {
   AiOrderActions,
   AiOrderHandler,
 } from './bot/ai-order/ai-order.handler';
+import { TelegramCashierDraft } from './entities/telegram-cashier-draft.entity';
+import { CashierService } from './bot/cashier/cashier.service';
+import { CashierActions, CashierHandler } from './bot/cashier/cashier.handler';
 import { OrderCardSyncService } from './bot/cards/order-card-sync.service';
 import { OrderCardSyncController } from './bot/cards/order-card-sync.controller';
 import { TelegramLinkToken } from './entities/telegram-link-token.entity';
@@ -183,6 +186,8 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
       TelegramBranchSetting,
       // (e7KhaeOO) AI buyurtma qoralamalari (migratsiya 128).
       TelegramAiDraft,
+      // Bot kassir yordamchisi qoralamalari (migratsiya 285).
+      TelegramCashierDraft,
     ]),
     // Push yetkazish bir partiyada 100 tagacha bildirishnomani parallel
     // yuboradi — 5 s lik standart javob muddati qisqa: muddat o'tsa outbox
@@ -238,6 +243,9 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
     AiOrderService,
     AiOrderHandler,
     AiOrderActions,
+    CashierService,
+    CashierHandler,
+    CashierActions,
     {
       provide: BOT_ACTION_HANDLERS,
       useFactory: (
@@ -245,17 +253,20 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
         extraCost: ExtraCostActions,
         paymentAck: PaymentAckActions,
         aiOrder: AiOrderActions,
+        cashier: CashierActions,
       ) => [
         ...courier.handlers,
         ...extraCost.handlers,
         ...paymentAck.handlers,
         ...aiOrder.handlers,
+        ...cashier.handlers,
       ],
       inject: [
         CourierActions,
         ExtraCostActions,
         PaymentAckActions,
         AiOrderActions,
+        CashierActions,
       ],
     },
     BotRouterService,
