@@ -20,7 +20,7 @@ import {
   cabinetButton,
   courierCardText,
   oldItemToCollect,
-  opsForStatus,
+  opsForOrder,
   toCourierOrderView,
   type CourierOp,
   type CourierOrderView,
@@ -168,7 +168,7 @@ export class CourierService {
     actorUserId: string,
   ): Promise<InlineKeyboardButton[][]> {
     const row: InlineKeyboardButton[] = [];
-    for (const op of opsForStatus(order.status)) {
+    for (const op of opsForOrder(order)) {
       row.push({
         text: OP_LABEL[op],
         callback_data: await this.actions.create({

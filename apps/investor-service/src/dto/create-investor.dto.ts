@@ -38,11 +38,26 @@ export class CreateInvestorDto {
 
   /** Foyda asosi: 'net' — sof foydadan (sukut), 'gross' — daromaddan. */
   @IsOptional()
-  @IsIn(['net', 'gross'])
-  profit_basis?: 'net' | 'gross';
+  @IsIn(['net', 'gross', 'fixed'])
+  profit_basis?: 'net' | 'gross' | 'fixed';
 
   /** «Investorlik sanasi» — ulush shu kundan hisoblanadi (`YYYY-MM-DD`; bo'sh — bugun). */
   @IsOptional()
   @IsString()
   share_started_at?: string;
+
+  /** «Belgilangan oylik to'lov»: oyiga summa (so'm) — `monthly_percent` bilan bittasi. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  monthly_amount?: number | null;
+
+  /** «Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  monthly_percent?: number | null;
+
+  /** Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv); `null` — muddatsiz. */
+  @IsOptional()
+  @IsString()
+  share_ends_at?: string | null;
 }

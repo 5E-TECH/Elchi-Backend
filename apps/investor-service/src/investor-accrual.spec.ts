@@ -1,4 +1,5 @@
 import {
+  addMonthsClamped,
   allocatePaid,
   computeAccrual,
   planShareTermChange,
@@ -128,8 +129,10 @@ describe('allocatePaid (FIFO)', () => {
 
 describe('planShareTermChange', () => {
   const change = (over: Partial<TermRow> = {}) => ({
-    share_percent: 10,
-    profit_basis: 'net' as const,
+    share_percent: 10 as number | null,
+    profit_basis: 'net' as TermRow['profit_basis'],
+    monthly_amount: null as number | null,
+    monthly_percent: null as number | null,
     effective_from: '2026-11-01',
     ...over,
   });
@@ -173,6 +176,8 @@ describe('planShareTermChange', () => {
           patch: {
             share_percent: 10,
             profit_basis: 'gross',
+            monthly_amount: null,
+            monthly_percent: null,
             effective_from: '2026-10-20',
           },
         },
@@ -225,5 +230,105 @@ describe('planStartChange («Investorlik sanasi»)', () => {
         '2026-11-10',
       ),
     ).toMatchObject({ kind: 'error' });
+  });
+});
+
+describe('belgilangan oylik to`lov (ega 2026-12-07)', () => {
+  const fixed = (over: Partial<TermRow> = {}): TermRow =>
+    term({
+      profit_basis: 'fixed',
+      share_percent: null,
+      monthly_amount: 1000,
+      monthly_percent: null,
+      ...over,
+    });
+
+  it('addMonthsClamped: oy oxiri qisqa bo`lsa — oxirgi kun, har safar asl sanadan', () => {
+    expect(addMonthsClamped('2026-01-31', 1)).toBe('2026-02-28');
+    expect(addMonthsClamped('2026-01-31', 2)).toBe('2026-03-31');
+    expect(addMonthsClamped('2026-11-15', 2)).toBe('2027-01-15');
+    expect(addMonthsClamped('2028-01-30', 1)).toBe('2028-02-29');
+  });
+
+  it('⭐ har to`liq oy o`tgach, bugungacha; foydaga bog`liq emas', () => {
+    const result = computeAccrual(
+      [fixed({ effective_from: '2026-11-01' })],
+      [{ period: '2026-11-10', gross: 999, net: 999 }],
+      { today: '2027-01-01' },
+    );
+    expect(result.months.map((m) => [m.month, m.accruedCents])).toEqual([
+      ['2026-12', 100000],
+      ['2027-01', 100000],
+    ]);
+    expect(result.totalBasisCents).toBe(0);
+  });
+
+  it('foiz: o`sha oy oxirigacha kiritilgan kapitaldan', () => {
+    const result = computeAccrual(
+      [fixed({ monthly_amount: null, monthly_percent: 2.5 })],
+      [],
+      {
+        today: '2026-12-01',
+        capitalCentsAt: (day) => (day >= '2026-11-20' ? 4_000_000_00 : 0),
+      },
+    );
+    // 1-dekabr: oxirgi kun 30-noyabr, kapital 4 mln → 2,5% = 100 000.
+    expect(result.totalCents).toBe(100000_00);
+  });
+
+  it('tugash kuni: to`liq bo`lmagan oy oyligi va keyingi kunlar ulushi kirmaydi', () => {
+    const result = computeAccrual(
+      [
+        term({ id: '1', effective_to: '2026-12-01' }),
+        fixed({ id: '2', effective_from: '2026-12-01' }),
+      ],
+      [
+        { period: '2026-11-05', gross: 1000, net: 1000 },
+        { period: '2026-11-25', gross: 1000, net: 1000 },
+      ],
+      { today: '2027-03-01', endDay: '2026-11-20' },
+    );
+    // Faqat 5-noyabr ulushi: 25-noyabr tugashdan keyin; oylik umuman yo'q.
+    expect(result.totalCents).toBe(10000);
+  });
+
+  it('turi o`zgarsa — oylik faqat oy oxirida `fixed` amal qilgan oylar uchun', () => {
+    const result = computeAccrual(
+      [
+        term({
+          id: '1',
+          effective_from: '2026-11-01',
+          effective_to: '2026-12-15',
+        }),
+        fixed({ id: '2', effective_from: '2026-12-15' }),
+      ],
+      [],
+      { today: '2027-02-01' },
+    );
+    // 1-dekabr (oxirgi kun 30-noy — `net`) — yo'q; 1-yanvar, 1-fevral — bor.
+    expect(result.months.map((m) => [m.month, m.accruedCents])).toEqual([
+      ['2027-01', 100000],
+      ['2027-02', 100000],
+    ]);
+  });
+
+  it('planShareTermChange: summa o`zgarsa — yangi versiya; o`zgarmasa — noop', () => {
+    const terms = [fixed({ id: '5', effective_from: '2026-11-01' })];
+    const base = {
+      share_percent: null,
+      profit_basis: 'fixed' as const,
+      monthly_percent: null,
+      effective_from: '2026-12-01',
+    };
+    expect(
+      planShareTermChange(terms, { ...base, monthly_amount: 1000 }),
+    ).toEqual({ kind: 'noop' });
+    expect(
+      planShareTermChange(terms, { ...base, monthly_amount: 2000 }),
+    ).toMatchObject({
+      kind: 'apply',
+      updates: [{ id: '5', patch: { effective_to: '2026-12-01' } }],
+      insert: { monthly_amount: 2000, profit_basis: 'fixed' },
+    });
   });
 });

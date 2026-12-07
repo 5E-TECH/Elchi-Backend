@@ -561,12 +561,12 @@ describe('4BftLLnc — sale_market_paid_max boshqa rollarda (mavjud qoidalar bo`
     list = await enrichedList();
   });
 
-  it('kuryer: QOLADI (SellModal «Marketga to`langan summa» chegarasi — readMarketPaidBase), market tarifi yo`q', () => {
-    expect(COURIER_HIDDEN_ORDER_FIELDS).not.toContain('sale_market_paid_max');
+  it('kuryer: yo`q (ega 2026-12-07 — market to`lovi kuryerga ko`rinmaydi; FE SellModal undan foydalanmaydi), market tarifi yo`q', () => {
+    expect(COURIER_HIDDEN_ORDER_FIELDS).toContain('sale_market_paid_max');
     const out = projectOrderPayloadForRoles(['courier'], list) as {
       data: Row[];
     };
-    expect(out.data[0].sale_market_paid_max).toBe(30_000);
+    expect(out.data[0]).not.toHaveProperty('sale_market_paid_max');
     expect(out.data[0]).not.toHaveProperty('market_tariff');
     expect(out.data[0].market).not.toHaveProperty('tariff_center');
     expect(out.data[0].market).not.toHaveProperty('tariff_home');

@@ -63,9 +63,9 @@ describe('vbu7Wr3o #3 — sale_market_paid_max rol proyeksiyasida', () => {
     },
   );
 
-  it('⭐ kuryer: chegara qoladi (SellModal undan foydalanadi)', () => {
+  it('⭐ kuryer: chegara yo`q (ega 2026-12-07 — market to`lovi kuryerga ko`rinmaydi; FE SellModal undan foydalanmaydi)', () => {
     const list = projectOrderPayloadForRoles(['courier'], listPayload());
-    expect(list.data[0].sale_market_paid_max).toBe(25000);
+    expect(list.data[0]).not.toHaveProperty('sale_market_paid_max');
   });
 
   it('market: chegara qoladi', () => {

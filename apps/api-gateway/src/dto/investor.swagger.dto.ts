@@ -34,7 +34,7 @@ const toIdString = ({ value }: { value: unknown }) =>
 
 /** Ulush sanasi — Toshkent kuni `YYYY-MM-DD`. */
 const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const PROFIT_BASIS_VALUES = ['net', 'gross'];
+const PROFIT_BASIS_VALUES = ['net', 'gross', 'fixed'];
 
 export class CreateInvestorDto {
   @ApiProperty()
@@ -81,14 +81,14 @@ export class CreateInvestorDto {
   share_percent?: number;
 
   @ApiPropertyOptional({
-    enum: ['net', 'gross'],
+    enum: ['net', 'gross', 'fixed'],
     default: 'net',
     description:
       "Foyda asosi: 'net' — sof foydadan (daromad − xarajatlar), 'gross' — daromaddan (xarajat ayrilmaydi)",
   })
   @IsOptional()
   @IsIn(PROFIT_BASIS_VALUES)
-  profit_basis?: 'net' | 'gross';
+  profit_basis?: 'net' | 'gross' | 'fixed';
 
   @ApiPropertyOptional({
     example: '2026-11-01',
@@ -100,6 +100,40 @@ export class CreateInvestorDto {
     message: "share_started_at 'YYYY-MM-DD' bo'lishi kerak",
   })
   share_started_at?: string;
+
+  @ApiPropertyOptional({
+    example: 5000000,
+    nullable: true,
+    description:
+      "«Belgilangan oylik to'lov» (`profit_basis: fixed`): oyiga summa (so'm). `monthly_percent` bilan aynan bittasi",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(MONEY_MAX_NUMERIC_14_2)
+  monthly_amount?: number | null;
+
+  @ApiPropertyOptional({
+    example: 3,
+    nullable: true,
+    description:
+      "«Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi (0 < x ≤ 100). `monthly_amount` bilan aynan bittasi",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100)
+  monthly_percent?: number | null;
+
+  @ApiPropertyOptional({
+    example: '2027-11-01',
+    nullable: true,
+    description:
+      'Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv; kelajak mumkin). `null` — muddatsiz',
+  })
+  @IsOptional()
+  @Matches(DAY_KEY_RE, { message: "share_ends_at 'YYYY-MM-DD' bo'lishi kerak" })
+  share_ends_at?: string | null;
 }
 
 export class UpdateInvestorDto {
@@ -150,13 +184,13 @@ export class UpdateInvestorDto {
   share_percent?: number | null;
 
   @ApiPropertyOptional({
-    enum: ['net', 'gross'],
+    enum: ['net', 'gross', 'fixed'],
     description:
       "Foyda asosi: 'net' — sof foydadan, 'gross' — daromaddan. Yangi shart `share_effective_from` (sukut bugun) dan",
   })
   @IsOptional()
   @IsIn(PROFIT_BASIS_VALUES)
-  profit_basis?: 'net' | 'gross';
+  profit_basis?: 'net' | 'gross' | 'fixed';
 
   @ApiPropertyOptional({
     example: '2026-12-01',
@@ -179,24 +213,65 @@ export class UpdateInvestorDto {
     message: "share_started_at 'YYYY-MM-DD' bo'lishi kerak",
   })
   share_started_at?: string;
+
+  @ApiPropertyOptional({
+    example: 5000000,
+    nullable: true,
+    description:
+      "«Belgilangan oylik to'lov» (`profit_basis: fixed`): oyiga summa (so'm). `monthly_percent` bilan aynan bittasi",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(MONEY_MAX_NUMERIC_14_2)
+  monthly_amount?: number | null;
+
+  @ApiPropertyOptional({
+    example: 3,
+    nullable: true,
+    description:
+      "«Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi (0 < x ≤ 100). `monthly_amount` bilan aynan bittasi",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100)
+  monthly_percent?: number | null;
+
+  @ApiPropertyOptional({
+    example: '2027-11-01',
+    nullable: true,
+    description:
+      'Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv; kelajak mumkin). `null` — muddatsiz',
+  })
+  @IsOptional()
+  @Matches(DAY_KEY_RE, { message: "share_ends_at 'YYYY-MM-DD' bo'lishi kerak" })
+  share_ends_at?: string | null;
 }
 
 /** PUT /investors/:id/share-terms — «shu sanadan boshlab ulush X%, asos Y». */
 export class SetInvestorShareTermsDto {
-  @ApiProperty({ example: 10, minimum: 0, maximum: 100 })
+  @ApiPropertyOptional({
+    example: 10,
+    minimum: 0,
+    maximum: 100,
+    description:
+      'Ulush foizi — `net` / `gross` turida majburiy, `fixed` da berilmaydi',
+  })
+  @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
-  share_percent!: number;
+  share_percent?: number;
 
   @ApiPropertyOptional({
-    enum: ['net', 'gross'],
+    enum: ['net', 'gross', 'fixed'],
     description:
       "Foyda asosi: 'net' — sof foydadan, 'gross' — daromaddan. Bo'sh — joriy asos",
   })
   @IsOptional()
   @IsIn(PROFIT_BASIS_VALUES)
-  profit_basis?: 'net' | 'gross';
+  profit_basis?: 'net' | 'gross' | 'fixed';
 
   @ApiPropertyOptional({
     example: '2026-11-01',
@@ -208,6 +283,40 @@ export class SetInvestorShareTermsDto {
     message: "effective_from 'YYYY-MM-DD' bo'lishi kerak",
   })
   effective_from?: string;
+
+  @ApiPropertyOptional({
+    example: 5000000,
+    nullable: true,
+    description:
+      "«Belgilangan oylik to'lov» (`profit_basis: fixed`): oyiga summa (so'm). `monthly_percent` bilan aynan bittasi",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(MONEY_MAX_NUMERIC_14_2)
+  monthly_amount?: number | null;
+
+  @ApiPropertyOptional({
+    example: 3,
+    nullable: true,
+    description:
+      "«Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi (0 < x ≤ 100). `monthly_amount` bilan aynan bittasi",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100)
+  monthly_percent?: number | null;
+
+  @ApiPropertyOptional({
+    example: '2027-11-01',
+    nullable: true,
+    description:
+      'Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv; kelajak mumkin). `null` — muddatsiz',
+  })
+  @IsOptional()
+  @Matches(DAY_KEY_RE, { message: "ends_at 'YYYY-MM-DD' bo'lishi kerak" })
+  ends_at?: string | null;
 
   @ApiPropertyOptional({ description: 'Izoh (ixtiyoriy)' })
   @IsOptional()
@@ -411,14 +520,14 @@ export class CreateInvestorUserRequestDto {
   share_percent?: number;
 
   @ApiPropertyOptional({
-    enum: ['net', 'gross'],
+    enum: ['net', 'gross', 'fixed'],
     default: 'net',
     description:
       "Foyda asosi: 'net' — sof foydadan (daromad − xarajatlar), 'gross' — daromaddan (xarajat ayrilmaydi)",
   })
   @IsOptional()
   @IsIn(PROFIT_BASIS_VALUES)
-  profit_basis?: 'net' | 'gross';
+  profit_basis?: 'net' | 'gross' | 'fixed';
 
   @ApiPropertyOptional({
     example: '2026-11-01',
@@ -430,4 +539,50 @@ export class CreateInvestorUserRequestDto {
     message: "share_started_at 'YYYY-MM-DD' bo'lishi kerak",
   })
   share_started_at?: string;
+
+  @ApiPropertyOptional({
+    example: 5000000,
+    nullable: true,
+    description:
+      "«Belgilangan oylik to'lov» (`profit_basis: fixed`): oyiga summa (so'm). `monthly_percent` bilan aynan bittasi",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(MONEY_MAX_NUMERIC_14_2)
+  monthly_amount?: number | null;
+
+  @ApiPropertyOptional({
+    example: 3,
+    nullable: true,
+    description:
+      "«Belgilangan oylik to'lov»: oyiga kiritilgan kapitalning foizi (0 < x ≤ 100). `monthly_amount` bilan aynan bittasi",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100)
+  monthly_percent?: number | null;
+
+  @ApiPropertyOptional({
+    example: '2027-11-01',
+    nullable: true,
+    description:
+      'Kelishuv tugash kuni (`YYYY-MM-DD`, inklyuziv; kelajak mumkin). `null` — muddatsiz',
+  })
+  @IsOptional()
+  @Matches(DAY_KEY_RE, { message: "share_ends_at 'YYYY-MM-DD' bo'lishi kerak" })
+  share_ends_at?: string | null;
+}
+
+/** POST /investors/:id/payouts — investorga to'lov (Asosiy kassadan). */
+export class PayInvestorDto {
+  @ApiProperty({ example: 5000000, minimum: 0.01 })
+  @IsMoneyAmount('amount', { coerce: false, max: MONEY_MAX_NUMERIC_14_2 })
+  amount!: number;
+
+  @ApiPropertyOptional({ example: 'Dekabr oyi uchun', maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  comment?: string;
 }

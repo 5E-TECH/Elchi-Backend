@@ -88,8 +88,9 @@ describe('assessHqCourierScan', () => {
   describe('2. yakunlangan holatlar', () => {
     const cases: Array<[Order_status, string]> = [
       [Order_status.SOLD, 'sotilgan'],
-      [Order_status.PAID, "to'langan"],
-      [Order_status.PARTLY_PAID, "qisman to'langan"],
+      // Ega 2026-12-07: kuryerga market to'lovi aytilmaydi.
+      [Order_status.PAID, 'sotilgan'],
+      [Order_status.PARTLY_PAID, 'sotilgan'],
       [Order_status.CANCELLED, 'bekor qilingan'],
       [Order_status.CANCELLED_SENT, "bekor qilinib pochtaga qo'shilgan"],
       [Order_status.RETURNED_TO_MARKET, 'marketga qaytarilgan'],

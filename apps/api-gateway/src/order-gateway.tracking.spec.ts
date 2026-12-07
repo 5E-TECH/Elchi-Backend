@@ -58,7 +58,7 @@ describe('OrderGatewayController tracking access', () => {
     ).resolves.toEqual(trackingResponse);
     expect(orderClient.send).toHaveBeenCalledWith(
       { cmd: 'order.tracking' },
-      { id: '101', page: 1, limit: 20 },
+      { id: '101', page: 1, limit: 20, audience: 'staff' },
     );
   });
 
@@ -196,7 +196,7 @@ describe('Ho5qcDn4 TC9 — market o`z buyurtmasi tarixini ko`radi', () => {
 
     expect(orderClient.send).toHaveBeenCalledWith(
       { cmd: 'order.tracking' },
-      { id: '78', page: 1, limit: 20 },
+      { id: '78', page: 1, limit: 20, audience: 'external' },
     );
     expect(result.total).toBe(2);
     expect(result.data[0].actor).toEqual({

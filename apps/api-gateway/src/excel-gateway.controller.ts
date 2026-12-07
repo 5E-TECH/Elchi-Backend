@@ -1,4 +1,9 @@
 import {
+  expandMaskedStatusFilter,
+  maskMarketPaymentStatus,
+  shouldMaskMarketPayment,
+} from './auth/order-market-status-mask';
+import {
   BadRequestException,
   Controller,
   ForbiddenException,
@@ -259,8 +264,20 @@ export class ExcelGatewayController {
      * `end_day` (Toshkent kuni), kuryerni `courier_ids` dan o'qiydi —
      * `from_date`/`to_date`/`courier_id` ni JIMGINA e'tiborsiz qoldirardi.
      */
+    // Ega 2026-12-07: filial xodimiga «To'langan» yo'q — `sold` filtri
+    // to'langanlarni ham oladi, qatorlar holati `sold` bo'lib chiqadi.
+    const maskPaid = shouldMaskMarketPayment(roles);
+    const statusFilter = status
+      ? expandMaskedStatusFilter(
+          roles,
+          String(status)
+            .split(',')
+            .map((value) => value.trim().toLowerCase())
+            .filter(Boolean),
+        )?.join(',')
+      : status;
     const baseQuery = {
-      status,
+      status: statusFilter,
       market_id,
       region_id,
       courier_ids: courier_id ? [courier_id] : undefined,
@@ -287,7 +304,9 @@ export class ExcelGatewayController {
         // ortiq buyurtma JIMGINA tushib qolardi.
         query: { ...baseQuery, page, limit: PAGE_SIZE, max_limit: PAGE_SIZE },
       });
-      const batch = res2?.data ?? [];
+      const batch = maskPaid
+        ? maskMarketPaymentStatus(roles, res2?.data ?? [])
+        : (res2?.data ?? []);
       fetched += batch.length;
       total = Number(res2?.total ?? fetched) || 0;
       if (page === 1) {

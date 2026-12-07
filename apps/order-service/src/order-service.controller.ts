@@ -24,6 +24,7 @@ import {
 import { OrderAnalyticsService } from './analytics/order-analytics.service';
 import { BranchTransferBatchService } from './transfer-batch/branch-transfer-batch.service';
 import { OrderSettlementService } from './settlement/order-settlement.service';
+import { HandoverStatusService } from './settlement/handover-status.service';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
 import { keepPartnerCancelMessage } from './lifecycle/partner-cancel-messages';
 import { OrderNotificationService } from './notification/order-notification.service';
@@ -168,6 +169,10 @@ export class OrderServiceController {
     // controllerni pozitsion argumentlar bilan quradi.
     @Optional()
     private readonly courierHold?: CourierHoldService,
+    // Ega 2026-12-07: «Topshirish» holati va kassa tarkibi (faqat o'qish).
+    // Ixtiyoriy: eski spec'lar controllerni pozitsion argumentlar bilan quradi.
+    @Optional()
+    private readonly handoverStatus?: HandoverStatusService,
   ) {}
 
   /**
@@ -553,6 +558,57 @@ export class OrderServiceController {
    * (≤ 200 id): `{ items: [{ order_id, allowed, code, message }] }`.
    * Endpoint (`order.rollback_waiting`) bilan AYNI qaror funksiyasi.
    */
+  /**
+   * Ega (2026-12-07): «Topshirish» holati — partiya (≤ 200 id):
+   * `{ items: [{ order_id, handover }] }`. Faqat o'qish; rol bo'yicha
+   * (kuryer — o'z bo'g'ini, menejer — o'z filiali, superadmin — hammasi).
+   */
+  @MessagePattern({ cmd: 'order.handover.status' })
+  handoverStatusForOrders(
+    @Payload()
+    data: {
+      order_ids?: unknown;
+      requester?: { id?: string; roles?: string[]; branch_id?: string | null };
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.requireHandoverStatus().statusForOrders(data ?? {}),
+    );
+  }
+
+  /** Kuryer kassasi tarkibi (ruxsat — gateway'da). */
+  @MessagePattern({ cmd: 'order.handover.courier_breakdown' })
+  handoverCourierBreakdown(
+    @Payload() data: { courier_id?: unknown },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.requireHandoverStatus().courierBreakdown(data ?? {}),
+    );
+  }
+
+  /** Menejer paneli raqamlari tarkibi (ruxsat — gateway'da). */
+  @MessagePattern({ cmd: 'order.handover.branch_breakdown' })
+  handoverBranchBreakdown(
+    @Payload() data: { branch_id?: unknown; courier_ids?: unknown },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.requireHandoverStatus().branchBreakdown(data ?? {}),
+    );
+  }
+
+  private requireHandoverStatus(): HandoverStatusService {
+    if (!this.handoverStatus) {
+      throw new RpcException({
+        statusCode: 503,
+        message: 'Topshirish holati xizmati mavjud emas',
+      });
+    }
+    return this.handoverStatus;
+  }
+
   @MessagePattern({ cmd: 'order.rollback_eligibility' })
   rollbackEligibility(
     @Payload()
@@ -744,11 +800,17 @@ export class OrderServiceController {
 
   @MessagePattern({ cmd: 'order.tracking' })
   tracking(
-    @Payload() data: { id: string; page?: number; limit?: number },
+    @Payload()
+    data: { id: string; page?: number; limit?: number; audience?: string },
     @Ctx() context: RmqContext,
   ) {
     return this.executeAndAck(context, () =>
-      this.orderService.getTrackingByOrderId(data.id, data.page, data.limit),
+      this.orderService.getTrackingByOrderId(
+        data.id,
+        data.page,
+        data.limit,
+        data.audience,
+      ),
     );
   }
 
@@ -3039,6 +3101,17 @@ export class OrderServiceController {
   ) {
     return this.executeAndAck(context, () =>
       this.orderService.findOrdersForPrint(data?.order_ids ?? []),
+    );
+  }
+
+  /** Faoliyat jurnali «Buyurtma ID yoki telefon» → bog'liq buyurtma id'lari. */
+  @MessagePattern({ cmd: 'order.activity_refs.resolve' })
+  activityRefsResolve(
+    @Payload() data: { query?: string },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderService.resolveActivityOrderRefs(data ?? {}),
     );
   }
 

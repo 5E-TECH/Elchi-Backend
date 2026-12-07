@@ -41,8 +41,9 @@ export const SCAN_ASSIGN_MESSAGES = {
 /** Yakunlangan holatlar — bunday buyurtmani hech bir kuryerga berib bo'lmaydi. */
 export const FINISHED_ORDER_STATUS_LABELS: Readonly<Record<string, string>> = {
   [Order_status.SOLD]: 'sotilgan',
-  [Order_status.PAID]: "to'langan",
-  [Order_status.PARTLY_PAID]: "qisman to'langan",
+  // Ega 2026-12-07: skan rad xabari kuryerga — market to'lovi aytilmaydi.
+  [Order_status.PAID]: 'sotilgan',
+  [Order_status.PARTLY_PAID]: 'sotilgan',
   [Order_status.CANCELLED]: 'bekor qilingan',
   [Order_status.CANCELLED_SENT]: "bekor qilinib pochtaga qo'shilgan",
   [Order_status.RETURNED_TO_MARKET]: 'marketga qaytarilgan',
