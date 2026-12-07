@@ -7,6 +7,7 @@ import {
 import { createHash } from 'node:crypto';
 import { formatSum } from '../courier/courier-cards';
 import { validOperatorId } from './ai-order-operator';
+import type { AiPlaceOption } from './ai-place-pick';
 
 /** ai-confirm'ga odam yo'lidan qo'shiladigan maydonlar (preview'dan EMAS). */
 export interface ConfirmExtra {
@@ -130,6 +131,11 @@ export interface AiPreviewOrder {
   district_options?: AiDistrictOption[] | null;
   /** BOT ICHKI maydoni: viloyatdagi tumanlar soni (ro'yxat 40 bilan cheklangan). */
   district_options_total?: number;
+  /**
+   * BOT ICHKI maydoni: operator tuman nomini YOZGANDA topilgan nomzodlar
+   * (viloyati bilan, `GET /district`) — tugmalar shu ro'yxatdan tanlaydi.
+   */
+  place_options?: AiPlaceOption[] | null;
   /**
    * BOT ICHKI maydoni: shu buyurtma ai-confirm'ga YUBORILDI, lekin natija
    * noma'lum (timeout / tarmoq / 5xx / tushunarsiz javob, qotgan

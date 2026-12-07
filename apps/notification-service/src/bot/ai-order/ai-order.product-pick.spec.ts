@@ -313,7 +313,10 @@ describe('bot — katalogda topilmagan mahsulotni tanlash', () => {
     // AI chaqirilmadi (qidiruv so'rovi yangi buyurtma emas).
     expect(calls.filter((c) => c.path === '/orders/ai-parse')).toHaveLength(1);
     expect(lastShown(ctx)).toContain('«qidirilgan krem» bo‘yicha topildi');
-    expect(ctx.sessions.states.get('40')?.ai_input).toBeUndefined();
+    // Natija oynasi ochiq — boshqa nom yozilsa yana qidiriladi.
+    expect(ctx.sessions.states.get('40')?.ai_input).toEqual(
+      expect.objectContaining({ kind: 'search', o: 0, i: 0 }),
+    );
     const results = buttons(ctx);
     expect(Object.keys(results)).toEqual([
       '✅ Qidirilgan krem',

@@ -83,6 +83,7 @@ import {
   applyAddItemPlaceholder,
   applyDeliverToggle,
   applyDistrictPick,
+  applyPlacePick,
   applyQtyDelta,
   applyRegionPick,
   applyRemoveItem,
@@ -106,6 +107,19 @@ import {
   parseEditValue,
   storedDistrictOptions,
 } from './ai-order-edit';
+import {
+  AI_PLACE_BAD_QUERY_TEXT,
+  AI_PLACE_MAX_CHARS,
+  AI_PLACE_MIN_CHARS,
+  type AiPlaceOption,
+  matchPlaces,
+  matchRegions,
+  placeLabel,
+  placeNotFoundText,
+  placeOptionsOf,
+  placeOptionsText,
+  placesFromResponse,
+} from './ai-place-pick';
 import {
   AI_BALANCE_RETRY_TEXT,
   WALLET_DENY_EMOJI,
@@ -188,7 +202,12 @@ export const AI_ORDER_ACTIONS = {
   fixNext: 'ai.fxn',
   /** «🛠» usta: «📋 Boshqa tuzatish» — buyurtma tanlash / maydonlar menyusi. */
   fixAll: 'ai.fxa',
+  /** Tuman nomi yozildi — topilgan nomzodlardan biri (`{o, k, did}`). */
+  placePick: 'ai.ppick',
 } as const;
+
+/** Hamma tumanlar (`GET /district`) keshi — geografik ro'yxat, PII yo'q. */
+const AI_PLACES_TTL_MS = 10 * 60_000;
 
 /**
  * «🛠» tuzatish ustasi rejimi: `{}` — tugma payload'idagi `w: 1` dan
@@ -211,8 +230,11 @@ export const AI_INPUT_TTL_MS = 15 * 60_000;
 
 interface AiInputState {
   draft_id: string;
-  /** `search` — mahsulot qidiruvi; `edit` — maydonning yangi qiymati. */
-  kind: 'search' | 'edit';
+  /**
+   * `search` — mahsulot qidiruvi; `edit` — maydonning yangi qiymati;
+   * `place` — tuman nomi (tuman / viloyat oynasi ochiq).
+   */
+  kind: 'search' | 'edit' | 'place';
   o: number;
   /** Item o'rni (search / qty); boshqa maydonlarda -1. */
   i: number;
@@ -228,7 +250,9 @@ const inputStateOf = (value: unknown): AiInputState | null => {
   if (
     !v ||
     typeof v.draft_id !== 'string' ||
-    (v.kind !== 'search' && !(v.kind === 'edit' && isEditField(v.f))) ||
+    (v.kind !== 'search' &&
+      v.kind !== 'place' &&
+      !(v.kind === 'edit' && isEditField(v.f))) ||
     !Number.isInteger(v.o) ||
     !Number.isInteger(v.i) ||
     typeof v.at !== 'number'
@@ -254,11 +278,16 @@ export function endsSearch(text: string): boolean {
 
 /** Kutish turi bo'yicha: matn yangi buyurtma bo'lsa kutish tugaydi. */
 const endsInput = (input: AiInputState, text: string): boolean =>
-  input.kind === 'edit' ? endsEditInput(input.f!, text) : endsSearch(text);
+  input.kind === 'edit'
+    ? endsEditInput(input.f!, text)
+    : input.kind === 'place'
+      ? // Tuman nomi — manzil qoidasi (ko'p qator / telefon — yangi buyurtma).
+        endsEditInput('address', text)
+      : endsSearch(text);
 
-/** Kutish muddati: qidiruv 15 daqiqa, maydon qiymati 5 daqiqa. */
+/** Kutish muddati: qidiruv 15 daqiqa, maydon qiymati / tuman nomi 5 daqiqa. */
 const inputTtl = (input: AiInputState): number =>
-  input.kind === 'edit' ? AI_EDIT_INPUT_TTL_MS : AI_INPUT_TTL_MS;
+  input.kind === 'search' ? AI_INPUT_TTL_MS : AI_EDIT_INPUT_TTL_MS;
 
 export const AI_WORKING_TEXT = '⏳ AI buyurtmani o‘qiyapti… (1 daqiqagacha)';
 export const AI_EXPIRED_TEXT =
@@ -479,6 +508,8 @@ export class AiOrderService implements OnModuleDestroy {
     { promise: Promise<void>; cancel: () => void }
   >();
   private collectWindowMs: number | null = null;
+  /** Hamma tumanlar (yozib tanlash uchun), `AI_PLACES_TTL_MS` keshlanadi. */
+  private placesCache: { at: number; places: AiPlaceOption[] } | null = null;
   private ticking = false;
   private stopped = false;
 
@@ -2264,12 +2295,27 @@ export class AiOrderService implements OnModuleDestroy {
     if (!options.length) {
       const regionId = str(order.region_id);
       if (!/^\d{1,20}$/.test(regionId)) {
+        // Viloyat noma'lum: tuman nomini yozish yoki avval viloyat.
         await this.show(
           ctx,
           draft,
           AI_EDIT_NO_DISTRICT_TEXT,
-          await bottom(order),
+          fix
+            ? await bottom(order)
+            : [
+                [
+                  await this.button(
+                    ctx,
+                    draft,
+                    '🗺 Viloyat',
+                    AI_ORDER_ACTIONS.region,
+                    { o: order.index },
+                  ),
+                ],
+                ...(await bottom(order)),
+              ],
         );
+        await this.awaitPlace(ctx, draft, order.index, fix);
         return;
       }
       let res: { status: number; body: unknown };
@@ -2298,6 +2344,7 @@ export class AiOrderService implements OnModuleDestroy {
           AI_DISTRICT_LOAD_FAILED_TEXT,
           await bottom(order),
         );
+        await this.awaitPlace(ctx, draft, order.index, fix);
         return;
       }
       orders = orders.map((o) =>
@@ -2351,6 +2398,8 @@ export class AiOrderService implements OnModuleDestroy {
       rows,
       'HTML',
     );
+    // Ro'yxatdan tanlash yoki tuman nomini yozish.
+    await this.awaitPlace(ctx, draft, order.index, fix);
   }
 
   /**
@@ -2567,6 +2616,7 @@ export class AiOrderService implements OnModuleDestroy {
           AI_REGION_LOAD_FAILED_TEXT,
           await bottom(order),
         );
+        await this.awaitPlace(ctx, draft, order.index, fix);
         return;
       }
       orders = orders.map((o) =>
@@ -2611,6 +2661,8 @@ export class AiOrderService implements OnModuleDestroy {
       rows,
       'HTML',
     );
+    // Ro'yxatdan tanlash yoki tuman nomini yozish.
+    await this.awaitPlace(ctx, draft, order.index, fix);
   }
 
   /** Viloyat tanlandi → tuman tozalanadi → shu viloyat tumanlari ochiladi. */
@@ -3093,17 +3145,13 @@ export class AiOrderService implements OnModuleDestroy {
       await this.showPreview(ctx, draft);
       return;
     }
-    const state: AiInputState = {
-      draft_id: draft.id,
-      kind: 'search',
-      o: found.order.index,
-      i: itemIndex as number,
-      ...(fix ? { w: true } : {}),
-      at: Date.now(),
-    };
-    await this.sessions.update(ctx.chatId, ctx.slug, (s) => ({
-      state: { ...s.state, ai_input: state },
-    }));
+    await this.awaitSearch(
+      ctx,
+      draft,
+      found.order.index,
+      itemIndex as number,
+      fix,
+    );
     await this.show(ctx, draft, AI_SEARCH_PROMPT_TEXT, [
       [await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back)],
     ]);
@@ -3159,9 +3207,202 @@ export class AiOrderService implements OnModuleDestroy {
       await this.showPreview(ctx, draft);
       return true;
     }
+    if (input.kind === 'place') return this.placeInput(ctx, draft, input, text);
     return input.kind === 'edit'
       ? this.editInput(ctx, draft, input, text)
       : this.searchInput(ctx, draft, input, text);
+  }
+
+  /** Tuman / viloyat oynasi ochiq — keyingi oddiy matn tuman nomi. */
+  private async awaitPlace(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    orderIndex: number,
+    fix: AiFixMode,
+  ): Promise<void> {
+    if (!this.sessions) return;
+    const state: AiInputState = {
+      draft_id: draft.id,
+      kind: 'place',
+      o: orderIndex,
+      i: -1,
+      ...(fix ? { w: true } : {}),
+      at: Date.now(),
+    };
+    await this.sessions.update(ctx.chatId, ctx.slug, (s) => ({
+      state: { ...s.state, ai_input: state },
+    }));
+  }
+
+  /** Hamma tumanlar (viloyati bilan) — kesh yoki `GET /district`. */
+  private async loadPlaces(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+  ): Promise<AiPlaceOption[] | null> {
+    const cached = this.placesCache;
+    if (cached && Date.now() - cached.at < AI_PLACES_TTL_MS) {
+      return cached.places;
+    }
+    let res: { status: number; body: unknown };
+    try {
+      res = await this.gateway.request(
+        ctx.fromId ?? ctx.chatId,
+        'GET',
+        '/district',
+      );
+    } catch (error) {
+      if (error instanceof BotPasswordChangeRequiredError) throw error;
+      this.logger.warn(
+        `ai draft ${draft.id}: tumanlar (hammasi) — ${error instanceof Error ? error.message : 'error'}`,
+      );
+      return null;
+    }
+    const places = res.status < 400 ? placesFromResponse(res.body) : [];
+    if (!places.length) return null;
+    this.placesCache = { at: Date.now(), places };
+    return places;
+  }
+
+  /**
+   * Yozilgan tuman nomi: aniq moslik — darhol (viloyati bilan) qo'yiladi;
+   * yaqinlari — tugmalar; tuman emas, viloyat nomi — o'sha viloyat
+   * tumanlari; hech narsa — izoh (kutish davom etadi).
+   */
+  private async placeInput(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    input: AiInputState,
+    text: string,
+  ): Promise<boolean> {
+    const previews = (draft.orders ?? []) as AiPreviewOrder[];
+    const order = previews.find((o) => o.index === input.o);
+    if (!order) {
+      await this.clearInput(ctx);
+      return false;
+    }
+    const query = text.replace(/\s+/g, ' ').trim();
+    if (
+      query.length < AI_PLACE_MIN_CHARS ||
+      query.length > AI_PLACE_MAX_CHARS
+    ) {
+      await ctx.reply(AI_PLACE_BAD_QUERY_TEXT);
+      return true;
+    }
+    const places = await this.loadPlaces(ctx, draft);
+    if (!places) {
+      await ctx.reply(AI_DISTRICT_LOAD_FAILED_TEXT);
+      return true;
+    }
+    const fix: AiFixMode = input.w === true ? {} : null;
+    // Viloyat nomi yozilgan — o'sha viloyat tumanlari (bir nechta — viloyat
+    // tanlash oynasi).
+    const regions = matchRegions(query, places);
+    if (regions.length > 1) {
+      await this.dropCard(ctx, draft);
+      await this.openRegions(ctx, draft.id, order.index, fix);
+      return true;
+    }
+    if (regions.length === 1) {
+      const next = applyRegionPick(previews, order.index, regions[0]);
+      if (!next || !(await this.saveOrders(draft, next))) {
+        await this.clearInput(ctx);
+        await this.explainState(ctx, draft.id);
+        return true;
+      }
+      await this.dropCard(ctx, draft);
+      await this.openDistrict(ctx, draft.id, order.index, fix);
+      return true;
+    }
+    const match = matchPlaces(query, places, str(order.region_id) || null);
+    if (match.pick) {
+      await this.clearInput(ctx);
+      const next = applyPlacePick(previews, order.index, match.pick);
+      if (!next || !(await this.saveOrders(draft, next))) {
+        await this.explainState(ctx, draft.id);
+        return true;
+      }
+      // Operator matn yozdi — karta pastga (yangi xabar) ko'chadi.
+      await this.dropCard(ctx, draft);
+      if (fix) await this.continueFix(ctx, draft, order.index);
+      else await this.showPreview(ctx, draft);
+      return true;
+    }
+    if (!match.options.length) {
+      await ctx.reply(placeNotFoundText(query));
+      return true;
+    }
+    const next = previews.map((o) =>
+      o.index === order.index ? { ...o, place_options: match.options } : o,
+    );
+    if (!(await this.saveOrders(draft, next))) {
+      await this.clearInput(ctx);
+      await this.explainState(ctx, draft.id);
+      return true;
+    }
+    const current = next.find((o) => o.index === order.index)!;
+    const rows: InlineKeyboardButton[][] = [];
+    for (const [k, place] of match.options.entries()) {
+      rows.push([
+        await this.button(
+          ctx,
+          draft,
+          placeLabel(place),
+          AI_ORDER_ACTIONS.placePick,
+          { o: order.index, k, did: place.id, ...(fix ? { w: 1 } : {}) },
+        ),
+      ]);
+    }
+    rows.push(
+      ...(fix
+        ? await this.fixNavRows(ctx, draft, current)
+        : [
+            [await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back)],
+          ]),
+    );
+    const body = placeOptionsText(order.index, query);
+    await this.dropCard(ctx, draft);
+    // Kutish davom etadi — operator boshqacha yozishi mumkin.
+    await this.show(
+      ctx,
+      draft,
+      fix
+        ? `${fixHeader(current, fixSteps(current), fix.done)}\n\n${body}`
+        : body,
+      rows,
+      'HTML',
+    );
+    return true;
+  }
+
+  /** Yozilgan nom bo'yicha nomzod tanlandi (`{o, k, did}`) → tuman + viloyat. */
+  async pickPlace(
+    ctx: BotContext,
+    draftId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, payload.o);
+    if (!draft) return;
+    const previews = (draft.orders ?? []) as AiPreviewOrder[];
+    const order = previews.find((o) => o.index === payload.o);
+    const list = order ? placeOptionsOf(order.place_options) : [];
+    const candidate = Number.isInteger(payload.k)
+      ? list[payload.k as number]
+      : undefined;
+    // `did` — tugma ko'rsatgan tuman; ro'yxat almashgan bo'lsa yozilmaydi.
+    const place =
+      candidate && candidate.id === payload.did ? candidate : undefined;
+    const next =
+      order && place ? applyPlacePick(previews, order.index, place) : null;
+    if (order && fixModeOf(payload)) {
+      if (next && !(await this.saveOrders(draft, next))) {
+        await this.explainState(ctx, draft.id);
+        return;
+      }
+      await this.continueFix(ctx, draft, order.index);
+      return;
+    }
+    await this.saveAndShow(ctx, draft, next);
   }
 
   /** «🔎 Qidirish» so'rovi → my-products → natijalar oynasi. */
@@ -3221,9 +3462,8 @@ export class AiOrderService implements OnModuleDestroy {
       await this.explainState(ctx, draft.id);
       return true;
     }
-    // Natija bor — kutish tugaydi (yana — «🔎 Qayta qidirish»); topilmasa
-    // operator darhol boshqa nom yozishi mumkin.
-    if (results.length) await this.clearInput(ctx);
+    // Kutish davom etadi (`showPicker` qayta qo'yadi): operator darhol
+    // boshqa nom yozishi mumkin.
     const order = orders.find((o) => o.index === input.o)!;
     // Operator matn yozdi — karta pastga (yangi xabar) ko'chadi.
     await this.dropCard(ctx, draft);
@@ -3350,6 +3590,30 @@ export class AiOrderService implements OnModuleDestroy {
       rows,
       'HTML',
     );
+    // Oyna ochiq turganda yozilgan nom — qidiruv («🔎» ni bosmasdan).
+    await this.awaitSearch(ctx, draft, order.index, itemIndex, fix);
+  }
+
+  /** Keyingi oddiy matn — shu item uchun mahsulot qidiruvi. */
+  private async awaitSearch(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    orderIndex: number,
+    itemIndex: number,
+    fix: AiFixMode,
+  ): Promise<void> {
+    if (!this.sessions) return;
+    const state: AiInputState = {
+      draft_id: draft.id,
+      kind: 'search',
+      o: orderIndex,
+      i: itemIndex,
+      ...(fix ? { w: true } : {}),
+      at: Date.now(),
+    };
+    await this.sessions.update(ctx.chatId, ctx.slug, (s) => ({
+      state: { ...s.state, ai_input: state },
+    }));
   }
 
   /** Preview kartasi (joriy `orders` bilan) va tugmalari. */
