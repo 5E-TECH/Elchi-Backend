@@ -225,6 +225,15 @@ export class User extends BaseEntity {
   cashbox_debt_enabled: boolean;
 
   /**
+   * (Bot kassir yordamchisi, ega 2026-12-07) Admin/superadmin Telegram
+   * botida AI kassir yordamchisidan foydalana oladimi. Sukut FALSE
+   * (migratsiya 1716000000275); faqat SUPERADMIN yoqadi va faqat
+   * admin/superadmin xodimga (`updateUser`).
+   */
+  @Column({ type: 'boolean', default: false })
+  bot_cashier_enabled: boolean;
+
+  /**
    * (ysBqD9Nx, EGA QARORI 2026-09-20) Market Telegram guruhi kartasida mijoz
    * ismi va telefoni ko'rinadimi. Sukut TRUE (ega tanlovi: operator kabinetni
    * ochmay qo'ng'iroq qilsin); FALSE — ism yo'q, telefon niqoblangan.
