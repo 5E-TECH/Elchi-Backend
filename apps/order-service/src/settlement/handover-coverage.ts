@@ -61,6 +61,12 @@ export interface HandoverRowCoverage {
   /** Hali topshirilishi kerak bo'lgan qism, so'm (`leg − covered`; tortilgan kreditda 0). */
   open: number;
   state: HandoverRowState;
+  /**
+   * FIFO hozir (yangi pulsiz) shu qatorni yopadimi: qoplangan, tortilgan kredit
+   * va navbat to'xtagan joydan OLDINGI 0 so'mlik qator. To'xtagan joydan
+   * keyingi 0 so'mlik qator ochiq qoladi (FIFO `break` qiladi).
+   */
+  settles: boolean;
 }
 
 export interface HandoverCoverage {
@@ -114,6 +120,7 @@ export function simulateCarryCoverage(
     row: HandoverLedgerRow,
     coveredTiyin: number,
     state: HandoverRowState,
+    settles = false,
   ) => {
     const legTiyin = tiyin(row.leg);
     result.set(row.id, {
@@ -129,6 +136,7 @@ export function simulateCarryCoverage(
             : legTiyin - coveredTiyin,
       ),
       state,
+      settles,
     });
   };
 
@@ -153,8 +161,8 @@ export function simulateCarryCoverage(
       stoppedAt = index;
       break;
     }
-    for (const credit of pulled) put(credit, 0, 'credit_used');
-    put(row, leg, leg === 0 ? 'zero' : 'covered');
+    for (const credit of pulled) put(credit, 0, 'credit_used', true);
+    put(row, leg, leg === 0 ? 'zero' : 'covered', true);
     remaining -= leg;
   }
 
