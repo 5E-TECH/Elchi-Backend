@@ -5806,7 +5806,13 @@ export class LogisticsServiceService implements OnModuleInit {
       if (target && POST_RECEIVE_BLOCKED_STATUSES.has(String(target.status))) {
         failures.push({
           order_id: String(orderId),
-          error: `${POST_SCAN_ORDER_NOT_RECEIVABLE_MESSAGE} (holati: ${String(target.status)})`,
+          // Ega 2026-12-07: kuryer / filialga market to'lovi aytilmaydi.
+          error: `${POST_SCAN_ORDER_NOT_RECEIVABLE_MESSAGE} (holati: ${
+            target.status === Order_status.PAID ||
+            target.status === Order_status.PARTLY_PAID
+              ? Order_status.SOLD
+              : String(target.status)
+          })`,
         });
         failedSelectedOrderIds.push(String(orderId));
         continue;

@@ -55,6 +55,11 @@ import {
   applyRollbackDecisions,
   fetchRollbackDecisions,
 } from './order-rollback-field';
+import {
+  applyHandoverStatuses,
+  fetchHandoverStatuses,
+  handoverRolesOf,
+} from './order-handover-field';
 import { UserThrottlerGuard } from './auth/user-throttler.guard';
 import { SCAN_THROTTLE } from './auth/scan-throttle';
 import { AllowTelegramScanScope } from './auth/telegram-scan-scope.guard';
@@ -244,6 +249,13 @@ import {
   projectOrderTrackingForRoles,
   trackingAudienceForRoles,
 } from './auth/order-tracking-projection';
+import {
+  expandMaskedStatusFilter,
+  maskMarketPaymentStatus,
+  maskSettlementView,
+  maskTrackingEvents,
+  shouldMaskMarketPayment,
+} from './auth/order-market-status-mask';
 import {
   LogistRegionScopeService,
   isLogistRequester,
@@ -726,6 +738,8 @@ function replacementIdText(value: unknown): string {
  * server qaror qiladi).
  */
 export const ROLLBACK_FIELD_TIMEOUT_MS = 300;
+/** Ega 2026-12-07 — `handover` maydoni so'rovining chegarasi (rollback bilan parallel). */
+export const HANDOVER_FIELD_TIMEOUT_MS = 400;
 
 /**
  * Masofadagi servisda shu pattern uchun handler yo'q (eski versiya / hali
@@ -889,11 +903,29 @@ export class OrderGatewayController {
     const decisions = fetchRollbackDecisions(payload, user, (pattern, data) =>
       this.sendOrderWithTimeout(pattern, data, ROLLBACK_FIELD_TIMEOUT_MS),
     );
+    // Ega 2026-12-07 — «Topshirish» holati (kuryer/menejer o'z puli), rollback
+    // bilan PARALLEL; xato yoki timeout — `handover: null`.
+    const handover = handoverRolesOf(user).length
+      ? this.resolveRequesterBranchId(user)
+          .catch(() => null)
+          .then((branchId) =>
+            fetchHandoverStatuses(payload, user, branchId, (pattern, data) =>
+              this.sendOrderWithTimeout(
+                pattern,
+                data,
+                HANDOVER_FIELD_TIMEOUT_MS,
+              ),
+            ),
+          )
+      : Promise.resolve(null);
     const projected = projectOrderPayloadForRoles(
       roles,
       await attachProblemContacts(this.problemContacts, payload),
     );
-    return applyRollbackDecisions(projected, await decisions);
+    return applyHandoverStatuses(
+      applyRollbackDecisions(projected, await decisions),
+      await handover,
+    );
   }
 
   private async sendOrderWithTimeout(
@@ -1663,7 +1695,11 @@ export class OrderGatewayController {
     return { page: normalizedPage, limit: parsedLimit };
   }
 
-  private parseStatusQuery(status?: string | string[]) {
+  /**
+   * `roles` berilsa (ega 2026-12-07): kuryer / filial xodimi uchun `sold`,
+   * `paid`, `partly_paid` — bitta «Sotilgan» holati (`expandMaskedStatusFilter`).
+   */
+  private parseStatusQuery(status?: string | string[], roles?: unknown) {
     if (status == null) {
       return undefined;
     }
@@ -1690,7 +1726,10 @@ export class OrderGatewayController {
 
     const statuses = flattened;
 
-    return Array.from(new Set(statuses)) as Order_status[];
+    return expandMaskedStatusFilter(
+      roles,
+      Array.from(new Set(statuses)),
+    ) as Order_status[];
   }
 
   private withPaginationMeta(
@@ -2008,11 +2047,14 @@ export class OrderGatewayController {
     orderId?: string,
   ): Promise<void> {
     try {
-      await this.aiWalletSend<AiWalletFinalizeResponse>(AI_WALLET_CMD.finalize, {
-        key,
-        outcome,
-        ...(orderId ? { order_id: orderId } : {}),
-      } satisfies AiWalletFinalizeRequest);
+      await this.aiWalletSend<AiWalletFinalizeResponse>(
+        AI_WALLET_CMD.finalize,
+        {
+          key,
+          outcome,
+          ...(orderId ? { order_id: orderId } : {}),
+        } satisfies AiWalletFinalizeRequest,
+      );
     } catch (error: unknown) {
       this.logger.warn(
         `ai-confirm: AI hamyon ${outcome} yozilmadi (${this.errorName(error)}) — tiklovchi hal qiladi`,
@@ -5192,7 +5234,7 @@ export class OrderGatewayController {
       EXTERNAL_ALLOWED_LIMITS,
     );
 
-    const statuses = this.parseStatusQuery(status);
+    const statuses = this.parseStatusQuery(status, req?.user?.roles);
 
     /**
      * ⚠️ FILIAL DOIRASI (audit K8).
@@ -6067,9 +6109,21 @@ export class OrderGatewayController {
       newIncoming: unknown,
       searchTruncated: boolean,
     ) => {
-      const by = (status: Order_status) => toCount(byStatus[status]);
-      const by_status: Record<string, number> = {};
+      // Ega 2026-12-07: kuryer / filial xodimiga «To'langan» yo'q — to'langan
+      // va qisman to'langanlar «Sotilgan» ga qo'shiladi (filtr ham shunday).
+      const maskPaid = shouldMaskMarketPayment(user?.roles);
+      const counts: Record<string, number> = {};
       for (const [status, count] of Object.entries(byStatus)) {
+        const key =
+          maskPaid &&
+          (status === Order_status.PAID || status === Order_status.PARTLY_PAID)
+            ? Order_status.SOLD
+            : status;
+        counts[key] = (counts[key] ?? 0) + toCount(count);
+      }
+      const by = (status: Order_status) => toCount(counts[status]);
+      const by_status: Record<string, number> = {};
+      for (const [status, count] of Object.entries(counts)) {
         if (toCount(count) > 0) by_status[status] = toCount(count);
       }
       return successRes(
@@ -6439,7 +6493,7 @@ export class OrderGatewayController {
       .filter(Boolean);
     const useFetchAll = String(fetch_all ?? '').toLowerCase() === 'true';
 
-    const statuses = this.parseStatusQuery(status);
+    const statuses = this.parseStatusQuery(status, user?.roles);
     const normalizedWhereDeliver = where_deliver
       ? String(where_deliver).trim().toLowerCase()
       : undefined;
@@ -6984,7 +7038,7 @@ export class OrderGatewayController {
     @Query('scope') scope?: string,
   ) {
     const pagination = this.parsePaginationQuery(page, limit);
-    const statuses = this.parseStatusQuery(status);
+    const statuses = this.parseStatusQuery(status, req?.user?.roles);
     // yKtzKXeM: «Yetkazish: barchasi» — bo'sh qiymat filtrsiz.
     const deliverFilter = this.parseCourierWhereDeliver(whereDeliver);
     const normalizedRoles = this.normalizeRoles(req?.user?.roles);
@@ -8254,7 +8308,11 @@ export class OrderGatewayController {
     )) as {
       data?: { items?: Array<Record<string, unknown>> };
     } | null;
-    return this.attachReplacementCustomers(response);
+    // Ega 2026-12-07: sotilgan buyurtma holati kuryer / filial xodimiga `sold`.
+    return maskMarketPaymentStatus(
+      roles,
+      await this.attachReplacementCustomers(response),
+    );
   }
 
   /**
@@ -8304,7 +8362,11 @@ export class OrderGatewayController {
     )) as {
       data?: { items?: Array<Record<string, unknown>> };
     } | null;
-    return this.attachReplacementCustomers(response);
+    // Ega 2026-12-07: sotilgan buyurtma holati kuryer / filial xodimiga `sold`.
+    return maskMarketPaymentStatus(
+      roles,
+      await this.attachReplacementCustomers(response),
+    );
   }
 
   /** (lQjt6sKP) Qatorlarga mijoz ismi/telefoni (identity, bitta so'rov). */
@@ -8580,7 +8642,8 @@ export class OrderGatewayController {
     const data: Record<string, unknown> =
       response?.data && typeof response.data === 'object' ? response.data : {};
     const total = Number(data.total ?? 0);
-    return {
+    // Ega 2026-12-07: `items[].order_status` — kuryer / menejerga `sold`.
+    return maskMarketPaymentStatus(req?.user?.roles, {
       ...response,
       data: {
         ...data,
@@ -8590,7 +8653,7 @@ export class OrderGatewayController {
           Number(data.limit ?? pagination.limit),
         ),
       },
-    };
+    });
   }
 
   /**
@@ -9034,9 +9097,13 @@ export class OrderGatewayController {
       throw error;
     });
     // 4BftLLnc: logistga tarix hodisalaridagi pul maydonlari ham chiqmaydi.
+    // Ega 2026-12-07: kuryer / filial xodimiga market to'lovi hodisalari yo'q.
     return projectLogistPayload(
       req?.user?.roles,
-      projectOrderTrackingForRoles(req?.user?.roles, tracking),
+      maskTrackingEvents(
+        req?.user?.roles,
+        projectOrderTrackingForRoles(req?.user?.roles, tracking),
+      ),
     );
   }
 
@@ -9388,8 +9455,12 @@ export class OrderGatewayController {
           .pipe(timeout(8000)),
       )
         // D5NxxpJW: `market_amount` = yig'ilgan − market tarifi — filial xodimiga yo'q.
+        // Ega 2026-12-07: market to'lovi bosqichi ham yo'q (`maskSettlementView`).
         .then((response: unknown) =>
-          projectOrderSettlementForRoles(roles, response),
+          maskSettlementView(
+            roles,
+            projectOrderSettlementForRoles(roles, response),
+          ),
         )
         .catch((error: unknown) => {
           if (error instanceof TimeoutError) {

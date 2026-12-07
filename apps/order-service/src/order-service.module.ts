@@ -6,6 +6,7 @@ import { OrderServiceService } from './order-service.service';
 import { OrderAnalyticsService } from './analytics/order-analytics.service';
 import { BranchTransferBatchService } from './transfer-batch/branch-transfer-batch.service';
 import { OrderSettlementService } from './settlement/order-settlement.service';
+import { HandoverStatusService } from './settlement/handover-status.service';
 import { OrderLookupService } from './lookup/order-lookup.service';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
 import { ExtraCostAutoApproveScheduler } from './lifecycle/extra-cost-auto-approve.scheduler';
@@ -154,6 +155,8 @@ import { IntegrationOrderViewsService } from './integration-views/integration-or
     OrderAnalyticsService,
     BranchTransferBatchService,
     OrderSettlementService,
+    // Ega 2026-12-07: «Topshirish» holati va kassa tarkibi (faqat o'qish).
+    HandoverStatusService,
     OrderLookupService,
     OrderLifecycleService,
     // (1tnpaIqd) muddat o'tgan extra-cost so'rovlarini avtomatik tasdiqlash.

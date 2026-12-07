@@ -35,7 +35,11 @@ interface RowRef {
   id: string;
 }
 
-function collectRows(payload: unknown): {
+/**
+ * Javobdagi buyurtma qatorlari (ro'yxat, `{data: [...]}`, `{data: {data: [...]}}`,
+ * bitta buyurtma) — `rollback` va `handover` maydonlari uchun umumiy.
+ */
+export function collectRows(payload: unknown): {
   refs: RowRef[];
   rebuild: (
     rows: Map<Record<string, unknown>, Record<string, unknown>>,

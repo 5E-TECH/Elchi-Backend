@@ -1,3 +1,4 @@
+import { maskMarketPaymentStatus } from './auth/order-market-status-mask';
 import {
   BadRequestException,
   Body,
@@ -382,7 +383,11 @@ export class ScanGatewayController {
         // Sm3LZ6EN: market begona qopni, son esa ro'yxat doirasidan chiqmaydi.
         { token: normalizedToken, ...qrBatchScope(req?.user) },
       );
-      return this.shapeResponse('batch', batch);
+      // Ega 2026-12-07: qop a'zolarining holati — kuryer / filial xodimiga `sold`.
+      return this.shapeResponse(
+        'batch',
+        maskMarketPaymentStatus(req?.user?.roles, batch),
+      );
     }
   }
 

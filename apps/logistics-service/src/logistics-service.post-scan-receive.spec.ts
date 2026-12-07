@@ -986,7 +986,12 @@ describe('bulk himoya (scan yo‘q yo‘l) — sotilgan buyurtma «kutilmoqda» 
       expect(res.failures).toEqual([
         {
           order_id: '103',
-          error: `Buyurtma yo'lda emas — qabul qilib bo'lmaydi (holati: ${status})`,
+          // Ega 2026-12-07: market to'lovi kuryer / filialga aytilmaydi.
+          error: `Buyurtma yo'lda emas — qabul qilib bo'lmaydi (holati: ${
+            status === Order_status.PAID || status === Order_status.PARTLY_PAID
+              ? Order_status.SOLD
+              : status
+          })`,
         },
       ]);
       // Yo'lda emas — not_received ga tushmaydi (FE uni qayta skanlamaydi).

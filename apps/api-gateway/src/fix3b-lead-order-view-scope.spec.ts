@@ -98,7 +98,7 @@ describe("fix3b lead — GET /orders/:id o'ramsiz qator bilan tekshiriladi", () 
 
     await expect(
       controller.findById('10', user('300', ['courier'])),
-    ).resolves.toEqual({ ...row, rollback: null });
+    ).resolves.toEqual({ ...row, rollback: null, handover: null });
   });
 
   it("begona market — 403, o'z marketi — buyurtma qaytadi", async () => {
@@ -120,7 +120,7 @@ describe("fix3b lead — GET /orders/:id o'ramsiz qator bilan tekshiriladi", () 
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
       setup(row).controller.findById('10', user('5', ['manager'], '21')),
-    ).resolves.toEqual({ ...row, rollback: null });
+    ).resolves.toEqual({ ...row, rollback: null, handover: null });
   });
 
   it("HQ registratori HQ qo'lidagi buyurtmani ko'radi (holder_branch_id NULL)", async () => {
@@ -143,7 +143,7 @@ describe("fix3b lead — GET /orders/:id o'ramsiz qator bilan tekshiriladi", () 
 
     await expect(
       controller.findById('10', user('1', ['superadmin'])),
-    ).resolves.toEqual({ ...row, rollback: null });
+    ).resolves.toEqual({ ...row, rollback: null, handover: null });
     // Doira uchun filial so'ralmaydi; 0Rn5U6AD — faqat filial kontakti.
     expect(
       branch.send.mock.calls.map(
@@ -162,7 +162,7 @@ describe("fix3b lead — GET /orders/:id o'ramsiz qator bilan tekshiriladi", () 
       setup(wrapped).controller.findById('10', user('300', ['courier'])),
     ).resolves.toEqual({
       ...wrapped,
-      data: { ...wrapped.data, rollback: null },
+      data: { ...wrapped.data, rollback: null, handover: null },
     });
   });
 });
