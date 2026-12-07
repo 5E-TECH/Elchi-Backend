@@ -98,7 +98,7 @@ export function makeOutboxRepo() {
     insert: jest.fn((value: Omit<OutboxRow, 'id'>) => {
       seq += 1;
       const id = String(seq);
-      rows.set(id, { ...value, id } as OutboxRow);
+      rows.set(id, { ...value, id });
       return Promise.resolve({ identifiers: [{ id }] });
     }),
     update: jest.fn(
@@ -619,6 +619,28 @@ export function makeAiDraftsStore(now: () => number = Date.now) {
       Promise.resolve(rows.get(where.id) ? { ...rows.get(where.id) } : null),
     ),
     query: jest.fn((sql: string, params: unknown[]) => {
+      // Takroriy matn (`reuseRecentDraft`): shu chat + aktor, `parsing` /
+      // `preview`, rasmsiz, ayni matn — eng yangisi.
+      if (/btrim\("input"->>'text'\)/.test(sql)) {
+        const [chatId, actorId, , text] = params as [
+          string,
+          string,
+          number,
+          string,
+        ];
+        const matches = [...rows.values()]
+          .filter(
+            (r) =>
+              String(r.chat_id) === String(chatId) &&
+              String(r.actor_user_id) === String(actorId) &&
+              ['parsing', 'preview'].includes(r.status) &&
+              new Date(r.expires_at).getTime() > now() &&
+              !(r.input?.files ?? []).length &&
+              String(r.input?.text ?? '').trim() === text,
+          )
+          .map((r) => ({ ...r }));
+        return Promise.resolve(matches.slice(-1));
+      }
       // Operator tanlovi: `preview` va natijasi NOMA'LUM buyurtma yo'q bo'lsa.
       if (/SET "input" = jsonb_set\(/.test(sql)) {
         const [id, metaPatch] = params as [string, string];

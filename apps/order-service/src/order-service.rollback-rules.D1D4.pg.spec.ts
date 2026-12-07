@@ -265,15 +265,28 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       lookup,
       // Pochta 9001 — X kuryeri; 9002 — filial o'tkazma pochtasi (kuryersiz,
       // menejer sotuvi).
+      // Rollback ruxsati — `find_by_ids` (massiv, prod 2026-12-07 #7855),
+      // sotuv / endpoint — `find_by_id` (bitta qator).
       logisticsClient: {
-        send: jest.fn((_pattern: unknown, payload: Row) =>
-          of({
-            data: {
-              id: String(payload?.id ?? '9001'),
-              courier_id: String(payload?.id) === '9002' ? null : COURIER_ID,
-            },
-          }),
-        ),
+        send: jest.fn((pattern: { cmd?: string } | undefined, payload: Row) => {
+          const post = (id: string | undefined) => ({
+            id: id ?? '9001',
+            courier_id: id === '9002' ? null : COURIER_ID,
+          });
+          return of(
+            pattern?.cmd === 'logistics.post.find_by_ids'
+              ? {
+                  data: ((payload?.ids as string[] | undefined) ?? []).map(
+                    (id) => post(String(id)),
+                  ),
+                }
+              : {
+                  data: post(
+                    payload?.id == null ? undefined : String(payload.id),
+                  ),
+                },
+          );
+        }),
       },
       custody: {
         createTrackingEvent: jest.fn(),

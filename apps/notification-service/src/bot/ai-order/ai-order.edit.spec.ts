@@ -329,8 +329,12 @@ describe('bot — ✏️ Tuzatish menyusi', () => {
       '📞 Telefon',
       '🏠 Manzil',
       '💬 Izoh',
-      '🔢 Soni: Namuna atir',
+      '💰 Narx',
+      '🏠 Uyga → 🏢',
+      '🗺 Viloyat',
       '📍 Tuman',
+      '📦 Namuna atir ×2',
+      "➕ Mahsulot qo'shish",
       '↩️ Orqaga',
     ]);
     expect([...ctx.aiDrafts.rows.values()][0].status).toBe('preview');
@@ -380,7 +384,9 @@ describe('bot — ✏️ Tuzatish menyusi', () => {
     expect(lastShown(ctx)).toContain('Soni shubhali');
 
     await press(ctx, buttons(ctx)['✏️ Tuzatish']);
-    await press(ctx, buttons(ctx)['🔢 Soni: Namuna atir']);
+    // Mahsulot qatori menyusi → «🔢 2» — son matn bilan.
+    await press(ctx, buttons(ctx)['📦 Namuna atir ×2']);
+    await press(ctx, buttons(ctx)['🔢 2']);
     await send(ctx, '0');
     expect(lastShown(ctx)).toBe(AI_EDIT_ERRORS.qty);
     await send(ctx, '3');

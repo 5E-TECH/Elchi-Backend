@@ -27,6 +27,8 @@ export interface AiReplacementCandidate {
 export interface AiProductOption {
   id: string;
   name: string;
+  /** Katalog narxi (so'm), bo'lsa — tanlash tugmasida ko'rsatiladi. */
+  price?: number | null;
 }
 
 /** Preview'dagi bitta mahsulot (order-service `AiPreviewItem`). */
@@ -43,8 +45,20 @@ export interface AiPreviewItem {
    * katalogsiz (`allow_unlisted_product`) yaratiladi, tanlash so'ralmaydi.
    */
   keep_name?: boolean;
-  /** BOT ICHKI maydoni: oxirgi «🔎 Qidirish» natijalari (≤5). */
+  /** BOT ICHKI maydoni: oxirgi «🔎 Qidirish» / «📚 Katalog» natijalari (bir sahifa). */
   search_results?: AiProductOption[] | null;
+  /** BOT ICHKI: natijalar qaysi so'rov (bo'sh — butun katalog) va sahifadan. */
+  search_query?: string | null;
+  search_page?: number;
+  /** BOT ICHKI: so'rov bo'yicha jami mahsulotlar (sahifalash uchun). */
+  search_total?: number;
+  /**
+   * BOT ICHKI: operator «➕ Mahsulot qo'shish» bilan qo'shgan, hali katalogdan
+   * TANLANMAGAN qator — yaratilmaydi (nomi bilan ham), tanlash yoki o'chirish kerak.
+   */
+  pending_add?: boolean;
+  /** BOT ICHKI: operator qo'shgan qator (AI o'qimagan). */
+  added_manually?: boolean;
 }
 
 /**
@@ -104,6 +118,14 @@ export interface AiPreviewOrder {
    * `district_low_confidence` tasdiq so'ramaydi (server ham shunday).
    */
   ai_district_id?: string | null;
+  /**
+   * BOT ICHKI maydoni: operator narxni birinchi marta o'zgartirganda AI
+   * taklif qilgan narx. `undefined` — narx tahrirlanmagan. AI ack: narx
+   * shundan farq qilsa `price_check` tasdiq so'ramaydi (server ham shunday).
+   */
+  ai_total_price?: number | null;
+  /** BOT ICHKI maydoni: viloyatlar ro'yxati (`GET /region`, «🗺 Viloyat»). */
+  region_options?: AiDistrictOption[] | null;
   /** BOT ICHKI maydoni: viloyat tumanlari ro'yxati (`GET /district`). */
   district_options?: AiDistrictOption[] | null;
   /** BOT ICHKI maydoni: viloyatdagi tumanlar soni (ro'yxat 40 bilan cheklangan). */
@@ -171,9 +193,25 @@ export function districtEdited(order: AiPreviewOrder): boolean {
  */
 export function activeChecks(order: AiPreviewOrder): AiPreviewCheck[] {
   const checks = Array.isArray(order.checks) ? order.checks : [];
-  return districtEdited(order)
-    ? checks.filter((check) => check?.code !== 'district_low_confidence')
-    : checks;
+  const district = districtEdited(order);
+  const price = priceEdited(order);
+  return checks.filter(
+    (check) =>
+      !(district && check?.code === 'district_low_confidence') &&
+      !(price && check?.code === 'price_check'),
+  );
+}
+
+/**
+ * Operator narxni botda AI taklifidan BOSHQASIGA o'zgartirdimi (server
+ * `edited_fields` → `total_price` bilan bir xil: `price_check` tasdiq
+ * so'ralmaydi).
+ */
+export function priceEdited(order: AiPreviewOrder): boolean {
+  return (
+    order.ai_total_price !== undefined &&
+    Number(order.ai_total_price ?? NaN) !== Number(order.total_price ?? NaN)
+  );
 }
 
 /**
@@ -289,6 +327,8 @@ export function isCreatable(order: AiPreviewOrder): boolean {
     /^\d{1,20}$/.test(String(order.district_id ?? '')) &&
     Array.isArray(order.items) &&
     order.items.length > 0 &&
+    // «➕ Mahsulot qo'shish» dan keyin tanlanmagan qator — yaratilmaydi.
+    !order.items.some((item) => item?.pending_add === true) &&
     (hasPrice(order.total_price) ||
       (linked &&
         (order.total_price === null || order.total_price === undefined))) &&

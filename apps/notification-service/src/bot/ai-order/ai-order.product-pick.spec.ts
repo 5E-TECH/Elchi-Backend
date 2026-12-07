@@ -232,6 +232,7 @@ describe('bot — katalogda topilmagan mahsulotni tanlash', () => {
       '✅ Namuna atir 1',
       '✅ Namuna atir 2',
       '🔎 Qidirish',
+      '📚 Katalog',
       '📝 Nomi bilan qoldirish',
       '↩️ Orqaga',
     ]);
@@ -306,7 +307,7 @@ describe('bot — katalogda topilmagan mahsulotni tanlash', () => {
       expect.objectContaining({
         tg: '40',
         method: 'GET',
-        path: '/product/my-products?search=qidirilgan%20krem&page=1&limit=5',
+        path: '/product/my-products?search=qidirilgan%20krem&page=1&limit=8',
       }),
     ]);
     // AI chaqirilmadi (qidiruv so'rovi yangi buyurtma emas).
@@ -318,6 +319,7 @@ describe('bot — katalogda topilmagan mahsulotni tanlash', () => {
       '✅ Qidirilgan krem',
       '✅ Qidirilgan krem 2',
       '🔎 Qayta qidirish',
+      '📚 Katalog',
       '📝 Nomi bilan qoldirish',
       '↩️ Orqaga',
     ]);
@@ -470,7 +472,7 @@ describe('review (#713) — qidiruv rejimi, eski tugma, egasi, xatolar', () => {
     await openSearch(ctx);
     await send(ctx, '4780000000012');
     expect(searches(calls).map((c) => c.path)).toEqual([
-      '/product/my-products?search=4780000000012&page=1&limit=5',
+      '/product/my-products?search=4780000000012&page=1&limit=8',
     ]);
     expect(calls.filter((c) => c.path === '/orders/ai-parse')).toHaveLength(1);
   });

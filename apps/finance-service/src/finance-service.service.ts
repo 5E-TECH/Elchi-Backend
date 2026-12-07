@@ -56,6 +56,11 @@ import {
   resolveLedgerExpenseCategory,
 } from '@app/common/finance/expense-category';
 import {
+  buildExtraCostNeutralizeSql,
+  FINANCIAL_BALANCE_ADVISORY_LOCK_KEY,
+  isExtraCostLedgerEntry,
+} from '@app/common/finance/extra-cost-ledger';
+import {
   BRANCH_SHIFT_REQUIRED_MESSAGE,
   SHIFT_REQUIRED_MESSAGE,
   isShiftRequiredFor,
@@ -533,6 +538,28 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         balance_card: 0,
       });
       await this.cashboxRepo.save(entity);
+    }
+
+    await this.neutralizeExtraCostLedger();
+  }
+
+  /**
+   * Eski qo'shimcha xarajat yozuvlari qoldig'ini neytrallash (migratsiya 274
+   * bilan bir xil SQL, idempotent). Migratsiya eski servislar ishlab turganda
+   * yuradi — o'sha oraliqda eski finance yozib qo'ygan qator shu yerda
+   * tuzaladi. Qoldiq 0 bo'lsa hech narsa yozilmaydi. Xato servis ishga
+   * tushishini to'xtatmaydi (keyingi ishga tushishda qayta urinadi).
+   */
+  private async neutralizeExtraCostLedger(): Promise<void> {
+    try {
+      const table = this.dataSource.getMetadata(
+        FinancialBalanceHistory,
+      ).tablePath;
+      await this.dataSource.query(buildExtraCostNeutralizeSql(table));
+    } catch (error) {
+      this.logger.warn(
+        `extra cost ledger neutralize skipped: ${(error as Error)?.message ?? error}`,
+      );
     }
   }
 
@@ -9068,7 +9095,8 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
 
   // Advisory lock key — serialises ledger appends so balance_before/after of
   // concurrent writers can't interleave and corrupt the running total.
-  private static readonly FBH_ADVISORY_LOCK_KEY = 947_310_021;
+  private static readonly FBH_ADVISORY_LOCK_KEY =
+    FINANCIAL_BALANCE_ADVISORY_LOCK_KEY;
 
   /**
    * zTYaGWui — daftar zanjirining davomi: oxirgi TIRIK (`is_deleted = false`)
@@ -9160,6 +9188,22 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isFinite(amount) || amount === 0) {
       // A zero-impact event has nothing to ledger.
       return this.successRes(null, 200, 'zero amount — ledger entry skipped');
+    }
+    /**
+     * Buyurtma qo'shimcha xarajati daftarga yozilmaydi (ega 2026-12-06):
+     * kompaniya pulini o'zgartirmaydi, faqat «Daftar qoldig'i»ni buzardi.
+     * order-service endi yubormaydi; bu — eski koddan qolgan outbox
+     * xabarlari (deploy oralig'i) uchun. 200: outbox qayta urmasin.
+     */
+    if (isExtraCostLedgerEntry(input)) {
+      this.logger.warn(
+        `extra cost ledger entry dropped (${input.source_type}, order ${input.order_id ?? '-'})`,
+      );
+      return this.successRes(
+        null,
+        200,
+        'extra cost is not a ledger entry — skipped',
+      );
     }
 
     // ljVOuNz4 — manba qoidasi: `salary` avtomatik, kirim/tuzatish NULL; RMQ

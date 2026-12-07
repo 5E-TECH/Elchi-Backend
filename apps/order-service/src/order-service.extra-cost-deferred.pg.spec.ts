@@ -764,7 +764,8 @@ type Snapshot = {
       });
       expect(base.unsettled).toEqual([]);
       expect(base.carries).toEqual({});
-      expect(base.ledger.sell_extra_cost).toBe(-E);
+      // Daftarga yozilmaydi (ega 2026-12-06) — E faqat kassa oyoqlarida.
+      expect(base.ledger.sell_extra_cost).toBeUndefined();
       expect(base.orders['7001']).toMatchObject({
         status: Order_status.PAID,
         to_be_paid: 170_000,
@@ -933,7 +934,8 @@ type Snapshot = {
         steps(false),
       );
       expect(base.unsettled).toEqual([]);
-      expect(base.ledger.cancel_extra_cost).toBe(-E);
+      // Daftarga yozilmaydi (ega 2026-12-06) — E faqat kassa oyoqlarida.
+      expect(base.ledger.cancel_extra_cost).toBeUndefined();
       expect(base.orders['7001']).toMatchObject({
         status: Order_status.CANCELLED,
         extra_cost: E,
