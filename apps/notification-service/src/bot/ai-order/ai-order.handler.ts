@@ -260,6 +260,12 @@ export class AiOrderActions {
         expiredText: AI_EXPIRED_TEXT,
         handle: withPayload((ctx, id, p) => this.ai.pickDistrict(ctx, id, p)),
       },
+      // Yozilgan tuman nomi bo'yicha nomzodlar: payload — `{o, k, did, w?}`.
+      {
+        action: AI_ORDER_ACTIONS.placePick,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: withPayload((ctx, id, p) => this.ai.pickPlace(ctx, id, p)),
+      },
       // «🎧 Operator» (faqat market): payload — `{k, oid}` / `{k: -1}`.
       {
         action: AI_ORDER_ACTIONS.operator,

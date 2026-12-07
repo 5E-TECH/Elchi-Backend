@@ -4,6 +4,7 @@ import {
   normalizeUzPhone,
 } from '@app/common';
 import { formatSum } from '../courier/courier-cards';
+import { AI_PLACE_TYPE_HINT, type AiPlaceOption } from './ai-place-pick';
 import {
   activeChecks,
   type AiDistrictOption,
@@ -78,7 +79,7 @@ export const AI_EDIT_ERRORS: Record<AiEditField, string> = {
 };
 
 export const AI_EDIT_NO_DISTRICT_TEXT =
-  '📍 Viloyat aniqlanmadi — tumanni botda tanlab bo‘lmaydi. Matnga viloyatni qo‘shib qayta yuboring yoki kabinetda yarating.';
+  '📍 Viloyat aniqlanmadi — tuman nomini yozib yuboring (masalan: Chilonzor) yoki avval viloyatni tanlang.';
 export const AI_DISTRICT_LOAD_FAILED_TEXT =
   '❌ Tumanlar ro‘yxatini olib bo‘lmadi — birozdan so‘ng qayta urinib ko‘ring.';
 
@@ -424,6 +425,43 @@ export function applyDistrictPick(
   });
 }
 
+/**
+ * Tuman nomi YOZIB tanlandi (`GET /district` dan, viloyati bilan): viloyat
+ * ham, tuman ham yoziladi; birinchi tahrirda AI tumani `ai_district_id` ga
+ * (AI ack qoidasi). Viloyat almashsa eski viloyat ro'yxatlari tozalanadi.
+ */
+export function applyPlacePick(
+  orders: AiPreviewOrder[],
+  orderIndex: number,
+  place: AiPlaceOption,
+): AiPreviewOrder[] | null {
+  if (!orders.some((o) => o.index === orderIndex)) return null;
+  return orders.map((o) => {
+    if (o.index !== orderIndex) return o;
+    const sameRegion = String(o.region_id ?? '') === place.region_id;
+    return {
+      ...o,
+      ai_district_id:
+        o.ai_district_id !== undefined
+          ? o.ai_district_id
+          : districtId(o.district_id),
+      region_id: place.region_id,
+      region_name: place.region_name ?? o.region_name ?? null,
+      district_id: place.id,
+      district_name: place.name,
+      place_options: null,
+      ...(sameRegion
+        ? {}
+        : {
+            district_candidates: [],
+            district_options: null,
+            district_options_total: undefined,
+          }),
+      issues: withoutIssues(o, ['district_missing', 'region_missing']),
+    };
+  });
+}
+
 /** «✏️ Tuzatish» menyusining matni (HTML) — joriy qiymatlar bilan. */
 export function editMenuText(order: AiPreviewOrder): string {
   const items = (order.items ?? [])
@@ -549,8 +587,9 @@ export function districtPickerText(
       ? 'AI taklif qilgan tumanlar:'
       : `${escapeTelegramHtml(clip(order.region_name, 60) || 'Viloyat')} tumanlari:`,
     ...(hidden > 0
-      ? [`… yana ${hidden} ta — kerakli tuman bo‘lmasa kabinetda yarating.`]
+      ? [`… yana ${hidden} ta — ro‘yxatda bo‘lmasa nomini yozing.`]
       : []),
+    escapeTelegramHtml(AI_PLACE_TYPE_HINT),
   ].join('\n');
 }
 
@@ -752,6 +791,7 @@ export function regionPickerText(order: AiPreviewOrder): string {
     `🗺 <b>${order.index + 1}-buyurtma</b> — viloyatni tanlang.`,
     current ? `Hozir: ${escapeTelegramHtml(current)}` : 'Hozir: —',
     'Viloyat almashsa, tuman qaytadan tanlanadi.',
+    escapeTelegramHtml(AI_PLACE_TYPE_HINT),
   ].join('\n');
 }
 

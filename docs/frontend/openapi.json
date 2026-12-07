@@ -13521,6 +13521,56 @@
         ]
       }
     },
+    "/finance/cash-assistant/candidates": {
+      "get": {
+        "description": "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar); `search` — 2–60 belgi. Javob `data.items` (≤ 5): `{ type, id, name, balance }` (balance — kassa qoldig'i yoki null). Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
+        "operationId": "CashAssistantGatewayController_candidates",
+        "parameters": [
+          {
+            "name": "type",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "market",
+                "courier",
+                "branch"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "minLength": 2,
+              "maxLength": 60,
+              "example": "Baraka",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "(Bot kassir yordamchisi) Kontragentni nomi bilan qidirish",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
     "/notifications/audience/preview": {
       "post": {
         "operationId": "NotificationCampaignGatewayController_previewAudience",

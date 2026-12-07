@@ -459,6 +459,23 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       default_audience: [Roles.MARKET, Roles.COURIER, Roles.BRANCH],
       user_can_mute: true,
     }),
+    // Bot kassir yordamchisi (ega 2026-12-07, qaror 3): admin botda tasdiqlagan
+    // amal SHUBHALI bo'lsa (summa farqi, takroriy chek, karta mos emas, 24
+    // soatda o'xshash amal, eski chek, katta summa) — superadminlarga.
+    def({
+      key: 'finance.bot_cashier_alert',
+      category: NotificationCategory.FINANCE,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: null,
+      label_uz: 'Bot kassir: shubhali amal',
+      default_audience: [Roles.SUPERADMIN],
+      user_can_mute: false,
+      default_channels: [
+        NotificationChannel.IN_APP,
+        NotificationChannel.REALTIME,
+        NotificationChannel.TELEGRAM,
+      ],
+    }),
     def({
       key: 'finance.manual_expense',
       category: NotificationCategory.FINANCE,

@@ -27,6 +27,9 @@ export const AI_SEARCH_MAX_CHARS = 100;
 
 export const AI_SEARCH_PROMPT_TEXT =
   '🔎 Mahsulot nomini yozib yuboring (masalan: «Atir 50ml»). Bekor qilish — «↩️ Orqaga».';
+/** Tanlash oynasi ostidagi izoh (oyna ochiq — yozilgan matn qidiriladi). */
+export const AI_PICK_TYPE_HINT =
+  '✍️ Yoki mahsulot nomini yozib yuboring — qidiraman.';
 export const AI_SEARCH_BAD_QUERY_TEXT = `✏️ Mahsulot nomini ${AI_SEARCH_MIN_CHARS}–${AI_SEARCH_MAX_CHARS} belgida yozing.`;
 export const AI_SEARCH_FAILED_TEXT =
   '❌ Qidirib bo‘lmadi — birozdan so‘ng qayta yozib ko‘ring.';
@@ -144,19 +147,24 @@ export function pickerText(
       '',
       options.length
         ? q
-          ? `🔎 «${escapeTelegramHtml(q)}» bo‘yicha topildi${range} — mosini tanlang:`
+          ? `🔎 «${escapeTelegramHtml(q)}» bo‘yicha topildi${range} — mosini tanlang yoki boshqa nom yozing:`
           : `📚 Katalog${range} — mosini tanlang yoki nomini yozib qidiring:`
         : q
           ? `🤷 «${escapeTelegramHtml(q)}» bo‘yicha mahsulot topilmadi — boshqa nom yozib yuboring${item.product_id || item.pending_add ? '' : ' yoki nomi bilan qoldiring'}.`
           : '🤷 Katalogda mahsulot yo‘q.',
     ].join('\n');
   }
+  const keep =
+    item.product_id || item.pending_add
+      ? ''
+      : ' yoki «📝 Nomi bilan qoldirish»';
   return [
     head,
     '',
     options.length
-      ? 'Katalogdan mosini tanlang, «🔎 Qidirish» yoki «📝 Nomi bilan qoldirish».'
-      : 'Katalogda o‘xshash mahsulot yo‘q — «🔎 Qidirish» yoki «📝 Nomi bilan qoldirish».',
+      ? `Ro‘yxatdan mosini tanlang${keep}.`
+      : `Katalogda o‘xshash mahsulot yo‘q${keep ? ` — «📝 Nomi bilan qoldirish» mumkin` : ''}.`,
+    AI_PICK_TYPE_HINT,
   ].join('\n');
 }
 
