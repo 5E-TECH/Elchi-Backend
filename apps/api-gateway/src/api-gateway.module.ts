@@ -48,6 +48,7 @@ import { SearchGatewayController } from './search-gateway.controller';
 import { LogisticsGatewayController } from './logistics-gateway.controller';
 import { OrderGatewayController } from './order-gateway.controller';
 import { FinanceGatewayController } from './finance-gateway.controller';
+import { CashAssistantGatewayController } from './cash-assistant/cash-assistant-gateway.controller';
 import { AnalyticsGatewayController } from './analytics-gateway.controller';
 import { NotificationGatewayController } from './notification-gateway.controller';
 import { NotificationCampaignGatewayController } from './notification-campaign-gateway.controller';
@@ -181,6 +182,7 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     LogisticsGatewayController,
     SearchGatewayController,
     FinanceGatewayController,
+    CashAssistantGatewayController,
     // (W8aerwL6/xHPdpj0W) `notifications/campaigns` — `notifications/:id` dan OLDIN.
     NotificationCampaignGatewayController,
     NotificationGatewayController,

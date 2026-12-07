@@ -60,7 +60,11 @@ export const AI_SLOT_DEFS: readonly AiSlotDef[] = [
   {
     slot: 'finance_vision',
     env: 'AI_FINANCE_VISION_MODEL',
-    features: ['finance_balance_screenshot', 'finance_receipt_check'],
+    features: [
+      'finance_balance_screenshot',
+      'finance_receipt_check',
+      'finance_cash_assistant',
+    ],
     defaultModel: AI_MODEL_DEFAULTS.vision,
     needs: { image: true, structured: true, tools: false },
     extraction: true,

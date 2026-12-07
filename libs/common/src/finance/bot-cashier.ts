@@ -27,3 +27,56 @@ export const isBotCashierUser = (user: {
 }): boolean =>
   user?.bot_cashier_enabled === true &&
   (user.role === Roles.ADMIN || user.role === Roles.SUPERADMIN);
+
+/**
+ * `finance.cash_assistant.precheck` — FAQAT O'QISH (gateway
+ * `POST /finance/cash-assistant/parse` chaqiradi). Bot tasdiq kartochkasida
+ * ogohlantirish va superadmin xabari (faqat shubhali holat — ega qarori 3)
+ * shu natijaga tayanadi.
+ */
+export const FINANCE_CASH_ASSISTANT_PRECHECK =
+  'finance.cash_assistant.precheck';
+
+/** «Shunga o'xshash amal» oynasi — so'nggi shuncha soat. */
+export const CASH_ASSISTANT_SIMILAR_HOURS = 24;
+/** Ko'pi bilan shuncha o'xshash qator qaytadi. */
+export const CASH_ASSISTANT_SIMILAR_LIMIT = 3;
+
+export type CashAssistantOperation =
+  | 'expense'
+  | 'market_payment'
+  | 'courier_receive'
+  | 'branch_receive'
+  | 'card_transfer'
+  | 'card_convert'
+  | 'unknown';
+
+export interface CashAssistantPrecheckRequest {
+  operation: CashAssistantOperation;
+  /** Tekshiriladigan summalar (yozilgan va chekdagi) — so'm, musbat. */
+  amounts?: number[] | null;
+  /** Chek rasmining sha256 (EXIF tozalangandan keyin — saqlanadigan fayl bilan bir xil). */
+  file_sha256?: string | null;
+  /** AI o'qigan tranzaksiya raqami (`sanitizeReference` dan o'tgan). */
+  receipt_reference?: string | null;
+}
+
+export interface CashAssistantSimilarRow {
+  /** `history` — `cashbox_history`, `card_movement` — `cashbox_card_movements`. */
+  kind: 'history' | 'card_movement';
+  id: string;
+  amount: number;
+  created_at: string;
+  source_user_id: string | null;
+  created_by: string | null;
+  comment: string | null;
+}
+
+export interface CashAssistantPrecheckResult {
+  /** Shu rasm (sha256) bog'langan, qaytarilmagan chekda bor. */
+  duplicate_photo: boolean;
+  /** Shu tranzaksiya raqami `RECEIPT_DUPLICATE_REFERENCE_DAYS` ichida bor. */
+  duplicate_reference: boolean;
+  /** HQ asosiy kassada so'nggi 24 soatda shu turdagi, shu summali amallar. */
+  similar_recent: CashAssistantSimilarRow[];
+}

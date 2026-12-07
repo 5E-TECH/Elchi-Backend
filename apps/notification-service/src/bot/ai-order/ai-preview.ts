@@ -306,7 +306,8 @@ const hasPrice = (price: unknown): price is number =>
  * Botdan yaratsa bo'ladimi: majburiy maydonlar bor va kamchiliklar faqat
  * "Yaratish" bosilishi bilan hal bo'ladiganlar (narxni ko'rib tasdiqlash,
  * katalogda yo'q mahsulot — nomi bilan, Elchida katalog shart emas).
- * Qolganlari (tuman, telefon, ism, …) — kabinetda tuzatiladi.
+ * Qolganlari (tuman, telefon, ism, …) — botda «✏️ Tuzatish» (usta) yoki
+ * kabinetda tuzatiladi.
  * Almashtirish: eski buyurtma bog'langan bo'lsa narx bo'sh bo'lishi mumkin
  * (0 bilan yaratiladi); topilmagan bo'lsa — oddiy buyurtma kabi; tekshirib
  * bo'lmagan / band / eski draft — yo'q.
@@ -726,9 +727,10 @@ export function aiPreviewCard(orders: AiPreviewOrder[]): {
 } {
   const creatable = orders.filter(isCreatable).length;
   const head = `🤖 <b>AI ${orders.length} ta buyurtma topdi</b> — tekshiring:`;
+  // 🟠 dagi bo'shliqlar botda «✏️ Tuzatish» (usta) bilan to'ldiriladi.
   const footer = creatable
-    ? `✅ «Yaratish» — ${creatable} ta tayyor buyurtma yaratiladi. 🟠 belgilisini kabinetda tuzating.`
-    : '🟠 Tayyor buyurtma yo‘q — matnni tuzatib qayta yuboring yoki kabinetda yarating.';
+    ? `✅ «Yaratish» — ${creatable} ta tayyor buyurtma yaratiladi.${creatable < orders.length ? ' 🟠 belgilisini «✏️ Tuzatish» bilan to‘ldiring.' : ''}`
+    : '🟠 Tayyor buyurtma yo‘q — «✏️ Tuzatish» bilan yetishmaganini to‘ldiring yoki matnni tuzatib qayta yuboring.';
   // «Yana N ta» — ko'rsatilmaganlarning tayyorlari ham «✅» bilan
   // yaratiladi (e7KhaeOO dan beri xatti-harakat) — matn shuni aytadi.
   const moreLine = (hidden: number) =>

@@ -8,6 +8,7 @@ import {
   activeChecks,
   type AiDistrictOption,
   type AiPreviewOrder,
+  linkedReplacementId,
 } from './ai-preview';
 
 /**
@@ -449,6 +450,86 @@ export function editMenuText(order: AiPreviewOrder): string {
   ].join('\n');
 }
 
+// ─── «🛠» tuzatish ustasi: yetishmagan maydonlarni ketma-ket so'rash ───
+
+/**
+ * Usta qadamlari (Beepost tartibida): ism → telefon → manzil joyi (viloyat /
+ * tuman) → narx → mahsulot. Faqat YARATISHNI TO'SADIGAN bo'shliqlar:
+ * `price_confirm`, `item_unresolved` va AI ogohlantirishlari «✅ Yaratish»
+ * da hal bo'ladi — usta ularni so'ramaydi.
+ */
+export type AiFixStep = 'name' | 'phone' | 'place' | 'price' | 'item';
+
+export const AI_FIX_STEP_LABELS: Record<AiFixStep, string> = {
+  name: 'ism',
+  phone: 'telefon',
+  place: 'tuman',
+  price: 'narx',
+  item: 'mahsulot',
+};
+
+/** Buyurtmada botda to'ldiriladigan bo'shliqlar (usta tartibida). */
+export function fixSteps(order: AiPreviewOrder): AiFixStep[] {
+  const issues = Array.isArray(order.issues) ? order.issues : [];
+  const items = Array.isArray(order.items) ? order.items : [];
+  const steps: AiFixStep[] = [];
+  if (!clip(order.customer_name, 120) || issues.includes('name_missing')) {
+    steps.push('name');
+  }
+  if (!clip(order.phone_number, 40) || issues.includes('phone_invalid')) {
+    steps.push('phone');
+  }
+  if (
+    !districtId(order.district_id) ||
+    issues.includes('district_missing') ||
+    issues.includes('region_missing')
+  ) {
+    steps.push('place');
+  }
+  // Bog'langan almashtirishda narx so'ralmaydi (bo'sh — 0, bepul almashtirish).
+  const price = order.total_price;
+  const hasPrice =
+    typeof price === 'number' && Number.isFinite(price) && price >= 0;
+  if (
+    !linkedReplacementId(order) &&
+    (!hasPrice || issues.includes('price_missing'))
+  ) {
+    steps.push('price');
+  }
+  if (
+    !items.length ||
+    issues.includes('items_missing') ||
+    items.some((item) => item?.pending_add === true)
+  ) {
+    steps.push('item');
+  }
+  return steps;
+}
+
+/**
+ * Usta sarlavhasi (HTML): avvalgi buyurtma tayyor bo'lgan bo'lsa «✅ …»,
+ * keyin «🛠 N-buyurtma — ism» va qolgan bo'shliqlar ro'yxati.
+ */
+export function fixHeader(
+  order: AiPreviewOrder,
+  steps: AiFixStep[],
+  done?: number | null,
+): string {
+  const name = clip(order.customer_name, 40);
+  return [
+    ...(Number.isInteger(done)
+      ? [`✅ ${(done as number) + 1}-buyurtma tayyor.`, '']
+      : []),
+    `🛠 <b>${order.index + 1}-buyurtma</b>${name ? ` — ${escapeTelegramHtml(name)}` : ''}`,
+    `Yetishmayapti: ${steps.map((step) => AI_FIX_STEP_LABELS[step]).join(', ')}`,
+  ].join('\n');
+}
+
+/** Ustaning matn bilan to'ldiriladigan qadami (ism / telefon / narx). */
+export function fixPromptText(head: string, field: AiEditField): string {
+  return `${head}\n\n${escapeTelegramHtml(AI_EDIT_PROMPTS[field])}`;
+}
+
 /** Tuman tanlash oynasining matni (HTML). */
 export function districtPickerText(
   order: AiPreviewOrder,
@@ -530,8 +611,9 @@ export const AI_REGION_MAX_OPTIONS = 20;
 
 /**
  * Viloyat tanlandi: viloyat yoziladi, tuman TOZALANADI (boshqa viloyat
- * tumani qolmasin) — keyin shu viloyat tumanlari ochiladi. Birinchi tahrirda
- * AI tumani `ai_district_id` ga saqlanadi (AI ack qoidasi).
+ * tumani qolmasin) — keyin shu viloyat tumanlari ochiladi (AI nomzodlari
+ * emas). Birinchi tahrirda AI tumani `ai_district_id` ga saqlanadi (AI ack
+ * qoidasi).
  */
 export function applyRegionPick(
   orders: AiPreviewOrder[],
@@ -551,7 +633,9 @@ export function applyRegionPick(
       region_id: region.id,
       region_name: region.name,
       ...(sameRegion
-        ? {}
+        ? // Viloyat ataylab tanlandi — tumanlar ro'yxati AI nomzodlari emas,
+          // shu viloyatning hamma tumanlari bo'lsin (nomzodlar noto'g'ri edi).
+          { district_candidates: [] }
         : {
             district_id: null,
             district_name: null,

@@ -98,6 +98,9 @@ import {
   districtsFromResponse,
   editMenuText,
   editPromptText,
+  fixHeader,
+  fixPromptText,
+  fixSteps,
   isEditField,
   needsDistrict,
   parseEditValue,
@@ -181,7 +184,23 @@ export const AI_ORDER_ACTIONS = {
   page: 'ai.pg',
   /** «📚 Katalog» — butun katalog, 1-sahifa (`{o, i}`). */
   catalog: 'ai.cat',
+  /** «🛠» usta: «⏭ Keyingi buyurtma» — shu buyurtmani o'tkazib yuborish (`{o}`). */
+  fixNext: 'ai.fxn',
+  /** «🛠» usta: «📋 Boshqa tuzatish» — buyurtma tanlash / maydonlar menyusi. */
+  fixAll: 'ai.fxa',
 } as const;
+
+/**
+ * «🛠» tuzatish ustasi rejimi: `{}` — tugma payload'idagi `w: 1` dan
+ * (davomi), `done` — hozirgina tayyor bo'lgan buyurtma (sarlavhada «✅»).
+ * `null` — oddiy (ustasiz) tuzatish: tanlovdan keyin karta qayta.
+ */
+export type AiFixMode = { done?: number } | null;
+
+/** Tugma payload'i → usta rejimi (`w: 1`). */
+export const fixModeOf = (
+  payload: Record<string, unknown> | null | undefined,
+): AiFixMode => (payload?.w === 1 ? {} : null);
 
 /**
  * Operator matn kiritishini kutish (`telegram_sessions.state.ai_input`):
@@ -199,6 +218,8 @@ interface AiInputState {
   i: number;
   /** `edit` da maydon. */
   f?: AiEditField;
+  /** «🛠» usta rejimi: qiymat saqlangach keyingi bo'shliq so'raladi. */
+  w?: boolean;
   at: number;
 }
 
@@ -1867,8 +1888,10 @@ export class AiOrderService implements OnModuleDestroy {
   }
 
   /**
-   * `✏️ Tuzatish` — qoralama ochiq qoladi: bitta buyurtma bo'lsa darhol
-   * maydonlar menyusi, bir nechta bo'lsa avval buyurtma tanlanadi.
+   * `✏️ Tuzatish` — qoralama ochiq qoladi. 🟠 buyurtmada botda to'ldirsa
+   * bo'ladigan bo'shliq bo'lsa — «🛠» usta (Beepost kabi): birinchi
+   * shunday buyurtmaning birinchi bo'shlig'i so'raladi. Aks holda: bitta
+   * buyurtma — darhol maydonlar menyusi, bir nechta — avval tanlash.
    */
   async editMenu(ctx: BotContext, draftId: string): Promise<void> {
     await this.clearInput(ctx);
@@ -1877,13 +1900,44 @@ export class AiOrderService implements OnModuleDestroy {
       await this.explainState(ctx, draftId);
       return;
     }
-    // Kartada TO'LIQ ko'rinadiganlar (avval kesish, keyin filtr — indekslar
-    // karta bilan mos). Natijasi noma'lum urinishdagi (belgili) buyurtma botda
-    // tuzatilmaydi; hammasi belgili — karta qayta; bitta qolsa — darhol
-    // uning menyusi.
-    const orders = ((draft.orders ?? []) as AiPreviewOrder[])
-      .slice(0, aiPreviewCard((draft.orders ?? []) as AiPreviewOrder[]).shown)
+    const orders = this.editableShown(draft);
+    const first = orders.find((o) => fixSteps(o).length);
+    if (first) {
+      await this.showFixStep(ctx, draft, first, null);
+      return;
+    }
+    await this.showEditChooser(ctx, draft, orders);
+  }
+
+  /** «📋 Boshqa tuzatish» — ustadan chiqib buyurtma / maydon tanlash. */
+  async editChooser(ctx: BotContext, draftId: string): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.previewDraft(draftId);
+    if (!draft) {
+      await this.explainState(ctx, draftId);
+      return;
+    }
+    await this.showEditChooser(ctx, draft, this.editableShown(draft));
+  }
+
+  /**
+   * Kartada TO'LIQ ko'rinadiganlar (avval kesish, keyin filtr — indekslar
+   * karta bilan mos). Natijasi noma'lum urinishdagi (belgili) buyurtma botda
+   * tuzatilmaydi.
+   */
+  private editableShown(draft: TelegramAiDraft): AiPreviewOrder[] {
+    const all = (draft.orders ?? []) as AiPreviewOrder[];
+    return all
+      .slice(0, aiPreviewCard(all).shown)
       .filter((o) => !confirmAttempted(o));
+  }
+
+  /** Hammasi belgili — karta qayta; bitta qolsa — darhol uning menyusi. */
+  private async showEditChooser(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    orders: AiPreviewOrder[],
+  ): Promise<void> {
     if (!orders.length) {
       await this.showPreview(ctx, draft);
       return;
@@ -1898,7 +1952,7 @@ export class AiOrderService implements OnModuleDestroy {
         await this.button(
           ctx,
           draft,
-          `${order.index + 1}) ${str(order.customer_name).slice(0, 30) || '—'}`,
+          `${order.index + 1}) ${isCreatable(order) ? '🟢' : '🟠'} ${str(order.customer_name).slice(0, 30) || '—'}`,
           AI_ORDER_ACTIONS.edit,
           { o: order.index },
         ),
@@ -1908,6 +1962,159 @@ export class AiOrderService implements OnModuleDestroy {
       await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back),
     ]);
     await this.show(ctx, draft, AI_EDIT_CHOOSE_TEXT, rows);
+  }
+
+  /**
+   * «🛠» usta: buyurtmaning birinchi bo'shlig'i — ism / telefon / narx
+   * (keyingi matn qiymat), joy (tuman, nomzod yo'q bo'lsa avval viloyat)
+   * yoki mahsulot (katalogdan). Bo'shliq qolmagan bo'lsa — karta.
+   */
+  private async showFixStep(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    order: AiPreviewOrder,
+    done: number | null,
+  ): Promise<void> {
+    const steps = fixSteps(order);
+    const fix: AiFixMode = done === null ? {} : { done };
+    switch (steps[0]) {
+      case undefined:
+        await this.showPreview(ctx, draft);
+        return;
+      case 'place':
+        if (canPickDistrict(order)) {
+          await this.openDistrict(ctx, draft.id, order.index, fix);
+        } else {
+          await this.openRegions(ctx, draft.id, order.index, fix);
+        }
+        return;
+      case 'item': {
+        const pending = (order.items ?? []).findIndex(
+          (item) => item?.pending_add === true,
+        );
+        if (pending >= 0) {
+          await this.openItem(ctx, draft.id, order.index, pending, fix);
+        } else {
+          await this.addItem(ctx, draft.id, order.index, fix);
+        }
+        return;
+      }
+      default: {
+        const field = steps[0];
+        if (!this.sessions) {
+          await this.showEditMenu(ctx, draft, order);
+          return;
+        }
+        const state: AiInputState = {
+          draft_id: draft.id,
+          kind: 'edit',
+          o: order.index,
+          i: -1,
+          f: field,
+          w: true,
+          at: Date.now(),
+        };
+        await this.sessions.update(ctx.chatId, ctx.slug, (s) => ({
+          state: { ...s.state, ai_input: state },
+        }));
+        await this.show(
+          ctx,
+          draft,
+          fixPromptText(fixHeader(order, steps, done), field),
+          await this.fixNavRows(ctx, draft, order),
+          'HTML',
+        );
+      }
+    }
+  }
+
+  /**
+   * Usta tugmalari: «⏭ Keyingi buyurtma» (keyin bo'shlig'i bor buyurtma
+   * bo'lsa), «📋 Boshqa tuzatish» (ustadan chiqish), «↩️ Orqaga» (karta).
+   */
+  private async fixNavRows(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    order: AiPreviewOrder,
+  ): Promise<InlineKeyboardButton[][]> {
+    const rows: InlineKeyboardButton[][] = [];
+    if (
+      this.editableShown(draft).some(
+        (o) => o.index > order.index && fixSteps(o).length,
+      )
+    ) {
+      rows.push([
+        await this.button(
+          ctx,
+          draft,
+          '⏭ Keyingi buyurtma',
+          AI_ORDER_ACTIONS.fixNext,
+          { o: order.index },
+        ),
+      ]);
+    }
+    rows.push([
+      await this.button(
+        ctx,
+        draft,
+        '📋 Boshqa tuzatish',
+        AI_ORDER_ACTIONS.fixAll,
+      ),
+      await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back),
+    ]);
+    return rows;
+  }
+
+  /**
+   * Usta davomi (qiymat saqlangach): shu buyurtmaning keyingi bo'shlig'i;
+   * u to'lgan bo'lsa — KEYINGI (indeksi kattaroq) bo'shliqli buyurtma
+   * («⏭» bilan o'tkazilgani qayta so'ralmaydi); qolmasa — karta.
+   */
+  private async continueFix(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    orderIndex: number,
+  ): Promise<void> {
+    const orders = this.editableShown(draft);
+    const same = orders.find((o) => o.index === orderIndex);
+    if (same && fixSteps(same).length) {
+      await this.showFixStep(ctx, draft, same, null);
+      return;
+    }
+    const next = orders.find((o) => o.index > orderIndex && fixSteps(o).length);
+    if (!next) {
+      await this.showPreview(ctx, draft);
+      return;
+    }
+    await this.showFixStep(
+      ctx,
+      draft,
+      next,
+      same && isCreatable(same) ? orderIndex : null,
+    );
+  }
+
+  /** «⏭ Keyingi buyurtma» — shu buyurtma 🟠 qoladi, keyingisi so'raladi. */
+  async skipFix(
+    ctx: BotContext,
+    draftId: string,
+    orderIndex: unknown,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.previewDraft(draftId);
+    if (!draft) {
+      await this.explainState(ctx, draftId);
+      return;
+    }
+    const after = Number.isInteger(orderIndex) ? (orderIndex as number) : -1;
+    const next = this.editableShown(draft).find(
+      (o) => o.index > after && fixSteps(o).length,
+    );
+    if (next) {
+      await this.showFixStep(ctx, draft, next, null);
+      return;
+    }
+    await this.showPreview(ctx, draft);
   }
 
   /** Tanlangan buyurtmaning maydonlar menyusi. */
@@ -2003,6 +2210,10 @@ export class AiOrderService implements OnModuleDestroy {
       return true;
     }
     await this.dropCard(ctx, draft);
+    if (input.w === true) {
+      await this.continueFix(ctx, draft, input.o);
+      return true;
+    }
     await this.showPreview(ctx, draft);
     return true;
   }
@@ -2010,11 +2221,13 @@ export class AiOrderService implements OnModuleDestroy {
   /**
    * «📍 Tuman»: AI nomzodlari bo'lsa — ular; aks holda viloyat tumanlari
    * (`GET /district?region_id`, operator JWT) — qoralamada saqlanadi.
+   * Usta rejimida (`fix`): sarlavha, «🗺 Boshqa viloyat» va usta tugmalari.
    */
   async openDistrict(
     ctx: BotContext,
     draftId: string,
     orderIndex: unknown,
+    fix: AiFixMode = null,
   ): Promise<void> {
     await this.clearInput(ctx);
     const draft = await this.editableDraft(ctx, draftId, orderIndex);
@@ -2025,12 +2238,23 @@ export class AiOrderService implements OnModuleDestroy {
       await this.showPreview(ctx, draft);
       return;
     }
-    const back = await this.button(
-      ctx,
-      draft,
-      '↩️ Orqaga',
-      AI_ORDER_ACTIONS.back,
-    );
+    const bottom = async (
+      current: AiPreviewOrder,
+    ): Promise<InlineKeyboardButton[][]> =>
+      fix
+        ? [
+            [
+              await this.button(
+                ctx,
+                draft,
+                '🗺 Boshqa viloyat',
+                AI_ORDER_ACTIONS.region,
+                { o: current.index, w: 1 },
+              ),
+            ],
+            ...(await this.fixNavRows(ctx, draft, current)),
+          ]
+        : [[await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back)]];
     let source: AiDistrictSource = 'c';
     let options = districtCandidates(order);
     if (!options.length) {
@@ -2040,7 +2264,12 @@ export class AiOrderService implements OnModuleDestroy {
     if (!options.length) {
       const regionId = str(order.region_id);
       if (!/^\d{1,20}$/.test(regionId)) {
-        await this.show(ctx, draft, AI_EDIT_NO_DISTRICT_TEXT, [[back]]);
+        await this.show(
+          ctx,
+          draft,
+          AI_EDIT_NO_DISTRICT_TEXT,
+          await bottom(order),
+        );
         return;
       }
       let res: { status: number; body: unknown };
@@ -2063,7 +2292,12 @@ export class AiOrderService implements OnModuleDestroy {
           : { options: [], total: 0 };
       options = loaded.options;
       if (!options.length) {
-        await this.show(ctx, draft, AI_DISTRICT_LOAD_FAILED_TEXT, [[back]]);
+        await this.show(
+          ctx,
+          draft,
+          AI_DISTRICT_LOAD_FAILED_TEXT,
+          await bottom(order),
+        );
         return;
       }
       orders = orders.map((o) =>
@@ -2094,17 +2328,26 @@ export class AiOrderService implements OnModuleDestroy {
             draft,
             `${option.id === current ? '• ' : ''}${option.name}`,
             AI_ORDER_ACTIONS.districtPick,
-            { o: order.index, s: source, k: k + j, did: option.id },
+            {
+              o: order.index,
+              s: source,
+              k: k + j,
+              did: option.id,
+              ...(fix ? { w: 1 } : {}),
+            },
           ),
         );
       }
       rows.push(row);
     }
-    rows.push([back]);
+    rows.push(...(await bottom(order)));
+    const picker = districtPickerText(order, source);
     await this.show(
       ctx,
       draft,
-      districtPickerText(order, source),
+      fix
+        ? `${fixHeader(order, fixSteps(order), fix.done)}\n\n${picker}`
+        : picker,
       rows,
       'HTML',
     );
@@ -2135,11 +2378,17 @@ export class AiOrderService implements OnModuleDestroy {
       : undefined;
     const option =
       candidate && candidate.id === payload.did ? candidate : undefined;
-    await this.saveAndShow(
-      ctx,
-      draft,
-      order && option ? applyDistrictPick(orders, order.index, option) : null,
-    );
+    const next =
+      order && option ? applyDistrictPick(orders, order.index, option) : null;
+    if (order && fixModeOf(payload)) {
+      if (next && !(await this.saveOrders(draft, next))) {
+        await this.explainState(ctx, draft.id);
+        return;
+      }
+      await this.continueFix(ctx, draft, order.index);
+      return;
+    }
+    await this.saveAndShow(ctx, draft, next);
   }
 
   /** Maydonlar menyusi: ism / telefon / manzil / izoh / soni / tuman. */
@@ -2257,11 +2506,15 @@ export class AiOrderService implements OnModuleDestroy {
     );
   }
 
-  /** «🗺 Viloyat» — viloyatlar ro'yxati (`GET /region`, qoralamada saqlanadi). */
+  /**
+   * «🗺 Viloyat» — viloyatlar ro'yxati (`GET /region`, qoralamada saqlanadi).
+   * Usta rejimida (`fix`) — sarlavha va usta tugmalari.
+   */
   async openRegions(
     ctx: BotContext,
     draftId: string,
     orderIndex: unknown,
+    fix: AiFixMode = null,
   ): Promise<void> {
     await this.clearInput(ctx);
     const draft = await this.editableDraft(ctx, draftId, orderIndex);
@@ -2272,15 +2525,24 @@ export class AiOrderService implements OnModuleDestroy {
       await this.showPreview(ctx, draft);
       return;
     }
-    const back = await this.button(
-      ctx,
-      draft,
-      '↩️ Orqaga',
-      AI_ORDER_ACTIONS.edit,
-      {
-        o: order.index,
-      },
-    );
+    const bottom = async (
+      current: AiPreviewOrder,
+    ): Promise<InlineKeyboardButton[][]> =>
+      fix
+        ? this.fixNavRows(ctx, draft, current)
+        : [
+            [
+              await this.button(
+                ctx,
+                draft,
+                '↩️ Orqaga',
+                AI_ORDER_ACTIONS.edit,
+                {
+                  o: current.index,
+                },
+              ),
+            ],
+          ];
     let options = regionsFromStored(order);
     if (!options.length) {
       let res: { status: number; body: unknown };
@@ -2299,7 +2561,12 @@ export class AiOrderService implements OnModuleDestroy {
       }
       options = res.status < 400 ? regionsFromResponse(res.body) : [];
       if (!options.length) {
-        await this.show(ctx, draft, AI_REGION_LOAD_FAILED_TEXT, [[back]]);
+        await this.show(
+          ctx,
+          draft,
+          AI_REGION_LOAD_FAILED_TEXT,
+          await bottom(order),
+        );
         return;
       }
       orders = orders.map((o) =>
@@ -2322,14 +2589,28 @@ export class AiOrderService implements OnModuleDestroy {
             draft,
             `${option.id === current ? '• ' : ''}${option.name}`,
             AI_ORDER_ACTIONS.regionPick,
-            { o: order.index, k: k + j, rid: option.id },
+            {
+              o: order.index,
+              k: k + j,
+              rid: option.id,
+              ...(fix ? { w: 1 } : {}),
+            },
           ),
         );
       }
       rows.push(row);
     }
-    rows.push([back]);
-    await this.show(ctx, draft, regionPickerText(order), rows, 'HTML');
+    rows.push(...(await bottom(order)));
+    const picker = regionPickerText(order);
+    await this.show(
+      ctx,
+      draft,
+      fix
+        ? `${fixHeader(order, fixSteps(order), fix.done)}\n\n${picker}`
+        : picker,
+      rows,
+      'HTML',
+    );
   }
 
   /** Viloyat tanlandi → tuman tozalanadi → shu viloyat tumanlari ochiladi. */
@@ -2351,7 +2632,12 @@ export class AiOrderService implements OnModuleDestroy {
       candidate && candidate.id === payload.rid ? candidate : undefined;
     const next =
       order && region ? applyRegionPick(orders, order.index, region) : null;
+    const fix = fixModeOf(payload);
     if (!order || !next) {
+      if (order && fix) {
+        await this.continueFix(ctx, draft, order.index);
+        return;
+      }
       await this.saveAndShow(ctx, draft, null);
       return;
     }
@@ -2359,7 +2645,7 @@ export class AiOrderService implements OnModuleDestroy {
       await this.explainState(ctx, draft.id);
       return;
     }
-    await this.openDistrict(ctx, draft.id, order.index);
+    await this.openDistrict(ctx, draft.id, order.index, fix);
   }
 
   /** «📦 …» — mahsulot qatori menyusi: −/+, 🔄 Almashtirish, 🗑 O'chirish. */
@@ -2495,6 +2781,7 @@ export class AiOrderService implements OnModuleDestroy {
     ctx: BotContext,
     draftId: string,
     orderIndex: unknown,
+    fix: AiFixMode = null,
   ): Promise<void> {
     await this.clearInput(ctx);
     const draft = await this.editableDraft(ctx, draftId, orderIndex);
@@ -2518,6 +2805,7 @@ export class AiOrderService implements OnModuleDestroy {
       added.itemIndex,
       null,
       1,
+      fix,
     );
   }
 
@@ -2527,6 +2815,7 @@ export class AiOrderService implements OnModuleDestroy {
     draftId: string,
     orderIndex: unknown,
     itemIndex: unknown,
+    fix: AiFixMode = null,
   ): Promise<void> {
     await this.clearInput(ctx);
     const draft = await this.editableDraft(ctx, draftId, orderIndex);
@@ -2550,10 +2839,19 @@ export class AiOrderService implements OnModuleDestroy {
         itemIndex as number,
         null,
         1,
+        fix,
       );
       return;
     }
-    await this.showPicker(ctx, draft, found.order, itemIndex as number, 'c');
+    await this.showPicker(
+      ctx,
+      draft,
+      found.order,
+      itemIndex as number,
+      'c',
+      undefined,
+      fix,
+    );
   }
 
   /**
@@ -2567,6 +2865,7 @@ export class AiOrderService implements OnModuleDestroy {
     itemIndex: number,
     query: string | null,
     page: number,
+    fix: AiFixMode = null,
   ): Promise<void> {
     const params = new URLSearchParams({
       page: String(Math.max(1, Math.trunc(page))),
@@ -2616,6 +2915,7 @@ export class AiOrderService implements OnModuleDestroy {
       itemIndex,
       's',
       query ?? undefined,
+      fix,
     );
   }
 
@@ -2645,6 +2945,7 @@ export class AiOrderService implements OnModuleDestroy {
       payload.i as number,
       str(found.item.search_query) || null,
       page,
+      fixModeOf(payload),
     );
   }
 
@@ -2654,6 +2955,7 @@ export class AiOrderService implements OnModuleDestroy {
     draftId: string,
     orderIndex: unknown,
     itemIndex: unknown,
+    fix: AiFixMode = null,
   ): Promise<void> {
     await this.clearInput(ctx);
     const draft = await this.editableDraft(ctx, draftId, orderIndex);
@@ -2674,6 +2976,7 @@ export class AiOrderService implements OnModuleDestroy {
       itemIndex as number,
       null,
       1,
+      fix,
     );
   }
 
@@ -2700,6 +3003,7 @@ export class AiOrderService implements OnModuleDestroy {
       payload?.pid,
     );
     const found = findItem(previews, payload?.o, payload?.i);
+    const fix = fixModeOf(payload);
     if (!orders && found) {
       await this.showPicker(
         ctx,
@@ -2707,7 +3011,17 @@ export class AiOrderService implements OnModuleDestroy {
         found.order,
         payload?.i as number,
         payload?.s === 's' ? 's' : 'c',
+        undefined,
+        fix,
       );
+      return;
+    }
+    if (fix && found) {
+      if (orders && !(await this.saveOrders(draft, orders))) {
+        await this.explainState(ctx, draft.id);
+        return;
+      }
+      await this.continueFix(ctx, draft, found.order.index);
       return;
     }
     await this.saveAndShow(ctx, draft, orders);
@@ -2766,6 +3080,7 @@ export class AiOrderService implements OnModuleDestroy {
     draftId: string,
     orderIndex: unknown,
     itemIndex: unknown,
+    fix: AiFixMode = null,
   ): Promise<void> {
     const draft = await this.editableDraft(ctx, draftId, orderIndex);
     if (!draft) return;
@@ -2783,6 +3098,7 @@ export class AiOrderService implements OnModuleDestroy {
       kind: 'search',
       o: found.order.index,
       i: itemIndex as number,
+      ...(fix ? { w: true } : {}),
       at: Date.now(),
     };
     await this.sessions.update(ctx.chatId, ctx.slug, (s) => ({
@@ -2911,7 +3227,15 @@ export class AiOrderService implements OnModuleDestroy {
     const order = orders.find((o) => o.index === input.o)!;
     // Operator matn yozdi — karta pastga (yangi xabar) ko'chadi.
     await this.dropCard(ctx, draft);
-    await this.showPicker(ctx, draft, order, input.i, 's', query);
+    await this.showPicker(
+      ctx,
+      draft,
+      order,
+      input.i,
+      's',
+      query,
+      input.w === true ? {} : null,
+    );
     return true;
   }
 
@@ -2927,10 +3251,12 @@ export class AiOrderService implements OnModuleDestroy {
     itemIndex: number,
     source: AiPickSource,
     query?: string,
+    fix: AiFixMode = null,
   ): Promise<void> {
     const item = order.items![itemIndex];
     const options = itemOptions(item, source);
-    const ref = { o: order.index, i: itemIndex };
+    // Usta rejimi (`w`) hamma tugmada — tanlovdan keyin keyingi bo'shliq.
+    const ref = { o: order.index, i: itemIndex, ...(fix ? { w: 1 } : {}) };
     const rows: InlineKeyboardButton[][] = [];
     for (const [k, option] of options.entries()) {
       rows.push([
@@ -3007,13 +3333,20 @@ export class AiOrderService implements OnModuleDestroy {
         ),
       ]);
     }
-    rows.push([
-      await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back),
-    ]);
+    if (fix) {
+      rows.push(...(await this.fixNavRows(ctx, draft, order)));
+    } else {
+      rows.push([
+        await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back),
+      ]);
+    }
+    const picker = pickerText(order, item, source, options, query);
     await this.show(
       ctx,
       draft,
-      pickerText(order, item, source, options, query),
+      fix
+        ? `${fixHeader(order, fixSteps(order), fix.done)}\n\n${picker}`
+        : picker,
       rows,
       'HTML',
     );

@@ -183,13 +183,24 @@ export function findItem(
   return order && item ? { order, item } : null;
 }
 
-/** Itemlarning hammasi hal bo'lsa `item_unresolved` kamchiligi olib tashlanadi. */
+/**
+ * Itemlarning hammasi hal bo'lsa `item_unresolved` kamchiligi olib
+ * tashlanadi; katalogdan tanlangan qator paydo bo'lsa — `items_missing` ham
+ * (AI mahsulotsiz o'qigan buyurtmaga «➕» bilan qo'shilgan).
+ */
 function syncUnresolvedIssue(order: AiPreviewOrder): AiPreviewOrder {
-  const pending = (order.items ?? []).some((item) => !item.product_id);
-  if (pending || !Array.isArray(order.issues)) return order;
+  if (!Array.isArray(order.issues)) return order;
+  const items = order.items ?? [];
+  const pending = items.some((item) => !item.product_id);
+  const hasItem = items.some((item) => item.pending_add !== true);
+  const drop = [
+    ...(pending ? [] : ['item_unresolved']),
+    ...(hasItem ? ['items_missing'] : []),
+  ];
+  if (!drop.some((issue) => order.issues!.includes(issue))) return order;
   return {
     ...order,
-    issues: order.issues.filter((issue) => issue !== 'item_unresolved'),
+    issues: order.issues.filter((issue) => !drop.includes(issue)),
   };
 }
 
