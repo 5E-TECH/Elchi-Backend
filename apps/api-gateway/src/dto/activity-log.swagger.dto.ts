@@ -111,6 +111,16 @@ export class ActivityLogQueryDto {
 
   @ApiPropertyOptional({
     description:
+      "Buyurtma ID («7175», «EL-107175») yoki telefon («+998 90 123 45 67») — shu buyurtma(lar)ga bog'liq barcha servislar qatorlari (kassa oyoqlari, pochta, sinxron). Telefon — mijozning asosiy/qo'shimcha raqami va buyurtmaning qo'shimcha raqami; eng yangi 200 ta buyurtma. Javobda `meta.related`.",
+    example: '7175',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  order_ref?: string;
+
+  @ApiPropertyOptional({
+    description:
       "(8eYmt4NV) Keyset kursor — oldingi javobdagi `meta.next_cursor`. Berilsa `page` e'tiborsiz; istalgan chuqurlikda aniq.",
   })
   @IsOptional()

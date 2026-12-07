@@ -240,7 +240,10 @@ import {
   ProblemContactsService,
   attachProblemContacts,
 } from './contacts/problem-contacts.service';
-import { projectOrderTrackingForRoles } from './auth/order-tracking-projection';
+import {
+  projectOrderTrackingForRoles,
+  trackingAudienceForRoles,
+} from './auth/order-tracking-projection';
 import {
   LogistRegionScopeService,
   isLogistRequester,
@@ -9015,9 +9018,12 @@ export class OrderGatewayController {
       req?.user,
       this.unwrapOrderRow(order),
     );
+    // Ega 2026-12-07: to'liq iz — admin/superadmin IP/qurilma bilan, boshqa
+    // xodimlar IP'siz, market/logist jurnalsiz (avvalgidek).
+    const audience = trackingAudienceForRoles(req?.user?.roles);
     const tracking: unknown = await firstValueFrom(
       this.orderClient
-        .send({ cmd: 'order.tracking' }, { id, page, limit })
+        .send({ cmd: 'order.tracking' }, { id, page, limit, audience })
         .pipe(timeout(8000)),
     ).catch((error: unknown) => {
       if (error instanceof TimeoutError) {
