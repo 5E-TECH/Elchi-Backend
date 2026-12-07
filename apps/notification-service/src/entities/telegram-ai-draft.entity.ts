@@ -48,6 +48,25 @@ export interface TelegramAiDraftMeta {
    * O'qishda `walletInfoOf` bilan tekshiriladi.
    */
   wallet?: Record<string, unknown> | null;
+  /**
+   * Ketma-ket xabarlarni yig'ish (forward / albom / bo'lib yuborilgan
+   * buyurtma): `true` — qoralama hali yangi xabar qabul qiladi (ishchi
+   * olganda o'chiriladi).
+   */
+  collecting?: boolean;
+  /**
+   * Yig'ilgan xabarlar: `u` — update_id (takrorni tanish), `m` — Telegram
+   * message_id (tartib), `t` — xabar matni / izohi. `input.text` — shu
+   * qismlarning `m` tartibidagi birikmasi.
+   */
+  parts?: TelegramAiDraftPart[];
+}
+
+/** Yig'ilgan bitta xabar (`TelegramAiDraftMeta.parts`). */
+export interface TelegramAiDraftPart {
+  u: number;
+  m: number;
+  t: string;
 }
 
 /**

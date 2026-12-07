@@ -7,11 +7,16 @@ import type {
   BotContext,
   BotMessageHandler,
 } from '../handlers/bot-context';
+import type { TelegramMessage } from '../telegram.types';
 import {
   AI_EXPIRED_TEXT,
+  AI_HINT_TEXT,
   AI_ORDER_ACTIONS,
   AiOrderService,
+  looksLikeOrder,
 } from './ai-order.service';
+
+export { AI_HINT_TEXT, looksLikeOrder };
 
 /** AI orqali buyurtma — market va market operatori (shaxsiy chatda). */
 export const AI_ORDER_ROLES: readonly string[] = [
@@ -23,20 +28,25 @@ const AI_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 
 export const AI_MEDIA_TEXT =
   '📷 Rasmni SURAT sifatida yuboring — JPG/PNG/WebP, 2MB gacha. HEIC, katta fayl va boshqa formatlar qabul qilinmaydi (AI chaqirilmadi).';
-export const AI_HINT_TEXT =
-  '📝 Buyurtma yaratish: mijoz ismi, telefoni, manzili, mahsulot va narxini BITTA xabarda yuboring yoki rasm tashlang. Buyruqlar: /status <id>, /balans, /ai, /help.';
 export const AI_TEXT_TOO_LONG_TEXT = `✂️ Matn juda uzun (${AI_TEXT_MAX_CHARS} belgigacha) — qismlarga bo‘lib yuboring.`;
 
-/** Buyurtma matni emas (salomlashish va h.k.) — telefon raqami kabi 7+ raqam yo'q. */
-export const looksLikeOrder = (text: string) =>
-  (text.match(/\d/g) ?? []).length >= 7;
+/** Boshqa chatdan forward qilingan xabar (yangi va eski Bot API maydonlari). */
+export const isForwarded = (message?: TelegramMessage | null): boolean =>
+  Boolean(
+    message &&
+    (message.forward_origin ||
+      message.forward_date ||
+      message.forward_from ||
+      message.forward_from_chat ||
+      message.forward_sender_name),
+  );
 
 /**
  * Market menyusi va Telegram ulangandan keyingi ko'rsatma (ega 2026-11-27: bot
  * orqali buyurtma imkoniyati hech qayerda aytilmagan, topilmagan edi).
  */
 export const MARKET_AI_ORDER_HINT =
-  "📝 <b>Yangi buyurtma:</b> mijoz ismi, telefoni, manzili, mahsulot va narxini BITTA xabarda yuboring yoki rasmini tashlang — AI buyurtmani tayyorlab, tasdiqlashga ko'rsatadi.";
+  "📝 <b>Yangi buyurtma:</b> mijoz ismi, telefoni, manzili, mahsulot va narxini yuboring — bitta xabarda, ketma-ket bir nechta xabarda yoki boshqa chatdan forward qilib (bir nechta buyurtma ham bo'ladi), yoki rasmini tashlang — AI buyurtmani tayyorlab, tasdiqlashga ko'rsatadi.";
 
 /**
  * Telegram'i XODIM (market emas) akkauntiga ulangan odam buyurtma matni yoki
@@ -55,7 +65,7 @@ const isStaffActor = (role: string) =>
  * tashlaydi → AI preview. Buyruq reyestri yalang'och qoladi (BeePost
  * qarori). Bog'lanmagan chat va boshqa rollar — bu handlerga tushmaydi
  * (fail-closed). Ketma-ketlik — ChatSequencer (chat bo'yicha, DB qulfi,
- * ko'pi bilan 12 ta navbat): draftlar ustma-ust yozilmaydi.
+ * ko'pi bilan `CHAT_QUEUE_MAX` navbat): draftlar ustma-ust yozilmaydi.
  */
 @Injectable()
 export class AiOrderHandler implements BotMessageHandler {
@@ -78,19 +88,26 @@ export class AiOrderHandler implements BotMessageHandler {
       await ctx.reply(AI_TEXT_TOO_LONG_TEXT);
       return true;
     }
-    if (!looksLikeOrder(text)) {
+    // Telefonsiz qism (forward qilingan buyurtmaning ism / manzil xabari,
+    // bo'lib yuborilgan buyurtma) — yig'ishga jim qo'shiladi; yig'ilganda
+    // ham telefon bo'lmasa ko'rsatma. Yig'ish o'chiq — avvalgidek darhol.
+    const strong = looksLikeOrder(text);
+    if (!strong && !this.ai.collectMs) {
       await ctx.reply(AI_HINT_TEXT);
       return true;
     }
-    await this.ai.start(ctx, actor.user_id, { text }, actor.role);
+    await this.ai.start(ctx, actor.user_id, { text }, actor.role, {
+      strong: strong || isForwarded(ctx.update.message),
+    });
     return true;
   }
 
   /**
    * Rasm: limit (AI_BOT_IMAGE_MAX_BYTES = 2MB — reliz-9 gacha ham shu)
    * ostidagi eng katta o'lcham; hujjat — faqat JPG/PNG/WebP ≤2MB. Gateway
-   * xom rasmni 4 MB gacha qabul qiladi va o'zi kichraytiradi. Bitta xabarda bitta rasm (albom
-   * yig'ilmaydi) — gateway chegarasi (20) bot uchun ham amal qiladi.
+   * xom rasmni 4 MB gacha qabul qiladi va o'zi kichraytiradi. Albom (bir
+   * nechta rasm) va rasm + keyingi matn — yig'ish oynasida bitta qoralamaga
+   * (ko'pi bilan `AI_COLLECT_MAX_FILES`); gateway chegarasi (20) ham amal qiladi.
    * HEIC / katta / boshqa format → yo'naltiruvchi matn, AI CHAQIRILMAYDI.
    */
   async handleMedia(ctx: BotContext): Promise<boolean> {

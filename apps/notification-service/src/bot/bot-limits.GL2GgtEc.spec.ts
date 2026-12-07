@@ -229,7 +229,7 @@ describe('GL2GgtEc — chat bo‘yicha ketma-ketlik', () => {
     expect(events.indexOf('fast')).toBeLessThan(events.indexOf('slow:end'));
   });
 
-  it('ish xatosi navbatni BUZMAYDI; navbat to‘lsa (12) jim tashlanadi', async () => {
+  it('ish xatosi navbatni BUZMAYDI; navbat to‘lsa (CHAT_QUEUE_MAX) jim tashlanadi', async () => {
     const sequencer = new ChatSequencer(null);
     const done: number[] = [];
     let release!: () => void;

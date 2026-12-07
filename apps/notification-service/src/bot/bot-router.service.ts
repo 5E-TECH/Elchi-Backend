@@ -190,7 +190,10 @@ export class BotRouterService implements OnModuleDestroy {
     if (!chatId) return 'ignored';
     const type = update.callback_query ? 'callback_query' : 'message';
 
-    const decision = await this.limiter.inbound(chatId);
+    const decision = await this.limiter.inbound(
+      chatId,
+      chatIdIsPrivate(update),
+    );
     if (!decision.allowed) {
       // Javob YUBORILMAYDI — aks holda limitning o'zi amplifikator bo'ladi.
       botUpdatesTotal.inc({ bot: this.slug, type: 'dropped_rate' });

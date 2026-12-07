@@ -7,6 +7,7 @@ import {
   cabinetBaseUrl,
   cabinetLinks,
   AI_BOT_IMAGE_MAX_BYTES,
+  AI_TEXT_MAX_CHARS,
   deterministicUuid,
   escapeTelegramHtml,
   formatOrderNumber,
@@ -15,6 +16,7 @@ import {
   TelegramAiDraft,
   TelegramAiDraftInput,
   TelegramAiDraftMeta,
+  TelegramAiDraftPart,
   TelegramAiDraftStatus,
 } from '../../entities/telegram-ai-draft.entity';
 import { BotActionsService } from '../bot-actions.service';
@@ -284,6 +286,42 @@ export const AI_DUPLICATE_PARSING_TEXT =
   '⏳ Bu matn hozir tahlil qilinmoqda — natijani kuting.';
 /** Yangi qoralamani zaxira tick shuncha kutadi (start «⏳» message_id ni yozsin). */
 const AI_TICK_MIN_AGE_MS = 5_000;
+
+/**
+ * Ketma-ket xabarlarni BITTA qoralamaga yig'ish (ega 2026-12-07: «forward
+ * qilsa ham, bitta matnda yozsa ham bot tushunsin»). Bir nechta xabar forward
+ * qilinsa yoki albom tashlansa Telegram har birini alohida update qilib
+ * yuboradi — avval har xabar alohida tahlil qilinardi (telefoni yo'q qismi
+ * «📝 Buyurtma yaratish…» ko'rsatmasini olardi, buyurtma bo'linib ketardi).
+ * Endi oxirgi xabardan keyin shuncha jimlik bo'lsa hammasi birga AI'ga
+ * ketadi (bitta AI chaqiruvi). `BOT_AI_COLLECT_MS` (0 — o'chiq).
+ */
+export const AI_COLLECT_DEFAULT_MS = 2_500;
+/** Zaxira tick (5 s jimlik) undan oldin olmasin. */
+const AI_COLLECT_MAX_MS = 4_000;
+/** Yig'ish shundan uzoq ochiq turmaydi (to'xtovsiz oqim — yangi qoralama). */
+const AI_COLLECT_MAX_AGE_MS = 60_000;
+/** Bitta yig'ishdagi rasmlar (Telegram albomi ≤ 10). */
+export const AI_COLLECT_MAX_FILES = 10;
+/** Bitta yig'ishdagi xabarlar. */
+export const AI_COLLECT_MAX_PARTS = 50;
+export const aiCollectedText = (parts: number) =>
+  `⏳ ${parts} ta xabar birga o‘qilyapti… (1 daqiqagacha)`;
+
+/** Buyurtma matni emas (salomlashish va h.k.) — telefon raqami kabi 7+ raqam yo'q. */
+export const looksLikeOrder = (text: string) =>
+  (text.match(/\d/g) ?? []).length >= 7;
+
+export const AI_HINT_TEXT =
+  '📝 Buyurtma yaratish: mijoz ismi, telefoni, manzili, mahsulot va narxini yuboring — bitta xabarda yoki ketma-ket bir nechta xabarda (forward ham bo‘ladi), yoki rasm tashlang. Buyruqlar: /status <id>, /balans, /ai, /help.';
+
+/** Yig'ilgan qismlar Telegram tartibida (message_id, keyin update_id). */
+export const collectedText = (parts: TelegramAiDraftPart[]): string =>
+  [...parts]
+    .sort((a, b) => a.m - b.m || a.u - b.u)
+    .map((part) => part.t)
+    .filter(Boolean)
+    .join('\n\n');
 /** (BOT-3b) Bir replikada bir vaqtda ishlanadigan AI qoralamalar. */
 export const AI_WORKER_PARALLEL = 5;
 
@@ -414,6 +452,12 @@ export class AiOrderService implements OnModuleDestroy {
   private readonly inflight = new Set<Promise<void>>();
   /** Shu replikada `created` ni yozgan (yoki yozishda yiqilgan) ishlar. */
   private readonly finishingCreated = new WeakSet<TelegramAiDraft>();
+  /** Yig'ilayotgan qoralamalar: jimlik taymeri (yangi xabar — qayta boshlanadi). */
+  private readonly collectTimers = new Map<
+    string,
+    { promise: Promise<void>; cancel: () => void }
+  >();
+  private collectWindowMs: number | null = null;
   private ticking = false;
   private stopped = false;
 
@@ -431,13 +475,35 @@ export class AiOrderService implements OnModuleDestroy {
 
   onModuleDestroy() {
     this.stopped = true;
+    // Yig'ilayotgan qoralamalar DB'da qoladi — zaxira tick (boshqa replika
+    // yoki restartdan keyin) jimlikdan so'ng oladi.
+    for (const pending of this.collectTimers.values()) pending.cancel();
+    this.collectTimers.clear();
   }
 
-  /** Fondagi ishlar tugashini kutadi (testlar va shutdown uchun). */
+  /** Fondagi ishlar (va yig'ish taymerlari) tugashini kutadi (testlar va shutdown uchun). */
   async idle(): Promise<void> {
-    while (this.inflight.size) {
-      await Promise.allSettled([...this.inflight]);
+    while (this.inflight.size || this.collectTimers.size) {
+      await Promise.allSettled([
+        ...this.inflight,
+        ...[...this.collectTimers.values()].map((pending) => pending.promise),
+      ]);
     }
+  }
+
+  /** Yig'ish oynasi (ms): `BOT_AI_COLLECT_MS`, sukut 2 500; 0 — o'chiq. */
+  get collectMs(): number {
+    if (this.collectWindowMs === null) {
+      const raw = this.config.get<string | number>('BOT_AI_COLLECT_MS');
+      const value =
+        raw === undefined || raw === null || String(raw).trim() === ''
+          ? AI_COLLECT_DEFAULT_MS
+          : Number(raw);
+      this.collectWindowMs = Number.isFinite(value)
+        ? Math.min(Math.max(Math.trunc(value), 0), AI_COLLECT_MAX_MS)
+        : AI_COLLECT_DEFAULT_MS;
+    }
+    return this.collectWindowMs;
   }
 
   get cabinetUrl(): string {
@@ -463,11 +529,40 @@ export class AiOrderService implements OnModuleDestroy {
     input: TelegramAiDraftInput,
     /** Aktor roli — «🎧 Operator» tanlovi faqat market uchun. */
     role?: string,
+    options: {
+      /**
+       * `false` — buyurtmaga o'xshamagan matn (telefonsiz qism): yig'ishga
+       * jim qo'shiladi, «⏳» chiqmaydi; yig'ilgan matnda ham telefon
+       * bo'lmasa AI chaqirilmaydi, ko'rsatma beriladi.
+       */
+      strong?: boolean;
+    } = {},
   ): Promise<void> {
+    const strong = options.strong !== false;
+    const collect = this.collectMs > 0;
+    const part: TelegramAiDraftPart = {
+      u: Number(ctx.update?.update_id) || 0,
+      m: Number(ctx.update?.message?.message_id) || 0,
+      t: str(input.text).trim(),
+    };
+    // Forward / albom / bo'lib yuborilgan buyurtma: hali AI'ga ketmagan
+    // ochiq qoralamaga qo'shiladi (bitta tahlil, bitta karta).
+    if (
+      collect &&
+      (await this.appendToOpen(ctx, actorUserId, input, part, strong))
+    ) {
+      return;
+    }
     // Takroriy matn: shu chatda 10 daqiqa ichida AYNAN shu matn tahlil
     // qilingan / qilinmoqda — AI qayta chaqirilmaydi (pul va vaqt), natija
     // pastga qayta chiqadi.
-    if (await this.reuseRecentDraft(ctx, actorUserId, input)) return;
+    if (strong && (await this.reuseRecentDraft(ctx, actorUserId, input))) {
+      return;
+    }
+    const meta: TelegramAiDraftMeta = {
+      ...(role ? { role } : {}),
+      ...(collect ? { collecting: true, parts: [part] } : {}),
+    };
     const draft: Partial<TelegramAiDraft> = {
       id: deterministicUuid(
         `telegram-ai-draft:${ctx.chatId}:${str(ctx.update?.update_id)}`,
@@ -475,7 +570,7 @@ export class AiOrderService implements OnModuleDestroy {
       chat_id: ctx.chatId,
       actor_user_id: actorUserId,
       status: 'parsing',
-      input: { ...input, ...(role ? { meta: { role } } : {}) },
+      input: { ...input, ...(Object.keys(meta).length ? { meta } : {}) },
     };
     try {
       await this.drafts.insert(draft as never);
@@ -483,6 +578,16 @@ export class AiOrderService implements OnModuleDestroy {
       if (isUniqueViolation(error)) return;
       throw error;
     }
+    if (strong) await this.replyWorking(ctx, draft);
+    if (collect) this.scheduleCollect(String(draft.id));
+    else this.schedule(String(draft.id), 'parsing');
+  }
+
+  /** «⏳ AI buyurtmani o'qiyapti…» va uning message_id si (natija shu xabarga). */
+  private async replyWorking(
+    ctx: BotContext,
+    draft: Partial<TelegramAiDraft>,
+  ): Promise<void> {
     const working = await ctx.reply(AI_WORKING_TEXT);
     const messageId = working.result?.message_id;
     if (messageId) {
@@ -492,7 +597,128 @@ export class AiOrderService implements OnModuleDestroy {
         { message_id: String(messageId) },
       );
     }
-    this.schedule(String(draft.id), 'parsing');
+  }
+
+  /**
+   * Shu chat + aktorning hali ishchi olmagan, yig'ilayotgan qoralamasiga
+   * xabarni qo'shadi. `true` — qo'shildi (yoki takror update / ayni matn —
+   * jim o'tkazildi). Chegaradan oshsa (matn, rasm, xabar soni, yosh) yoki
+   * ishchi allaqachon olgan bo'lsa — `false`, yangi qoralama ochiladi.
+   * Bitta chatning update'lari ChatSequencer'da ketma-ket; ishchi bilan
+   * poyga — shartli UPDATE (`worker_at IS NULL`, qismlar soni).
+   */
+  private async appendToOpen(
+    ctx: BotContext,
+    actorUserId: string,
+    input: TelegramAiDraftInput,
+    part: TelegramAiDraftPart,
+    strong: boolean,
+  ): Promise<boolean> {
+    let open: TelegramAiDraft | null;
+    try {
+      open =
+        rowsOf<TelegramAiDraft>(
+          await this.drafts.query(
+            `SELECT * FROM "notification_schema"."telegram_ai_drafts"
+              WHERE "chat_id" = $1 AND "actor_user_id" = $2
+                AND "status" = 'parsing' AND "worker_at" IS NULL
+                AND "expires_at" > now()
+                AND ("input"->'meta'->>'collecting') = 'true'
+                AND "created_at" > now() - ($3::int * interval '1 millisecond')
+              ORDER BY "created_at" DESC
+              LIMIT 1`,
+            [ctx.chatId, actorUserId, AI_COLLECT_MAX_AGE_MS],
+          ),
+        )[0] ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `ai draft: yig'ish qoralamasi o'qilmadi — ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+    if (!open) return false;
+    const current: TelegramAiDraftInput = open.input ?? {};
+    const meta: TelegramAiDraftMeta = current.meta ?? {};
+    const parts = Array.isArray(meta.parts) ? meta.parts : [];
+    const newFiles = input.files ?? [];
+    // Router update'ni qayta ishladi — ikkinchi marta qo'shilmaydi.
+    if (part.u && parts.some((p) => p.u === part.u)) return true;
+    // Ayni matn ikki marta (qayta yuborish / ikki marta forward) — bitta.
+    if (!newFiles.length && part.t && parts.some((p) => p.t === part.t)) {
+      return true;
+    }
+    const files = [...(current.files ?? []), ...newFiles];
+    const nextParts = [...parts, part];
+    const text = collectedText(nextParts);
+    if (
+      files.length > AI_COLLECT_MAX_FILES ||
+      nextParts.length > AI_COLLECT_MAX_PARTS ||
+      text.length > AI_TEXT_MAX_CHARS
+    ) {
+      return false;
+    }
+    const nextInput: TelegramAiDraftInput = {
+      ...current,
+      ...(text ? { text } : {}),
+      ...(files.length ? { files } : {}),
+      meta: { ...meta, parts: nextParts },
+    };
+    let appended: unknown[];
+    try {
+      appended = rowsOf(
+        await this.drafts.query(
+          `UPDATE "notification_schema"."telegram_ai_drafts"
+              SET "input" = $2::jsonb, "updated_at" = now()
+            WHERE "id" = $1 AND "status" = 'parsing' AND "worker_at" IS NULL
+              AND "expires_at" > now()
+              AND ("input"->'meta'->>'collecting') = 'true'
+              AND jsonb_array_length(COALESCE("input"->'meta'->'parts', '[]'::jsonb)) = $3
+          RETURNING "id"`,
+          [open.id, JSON.stringify(nextInput), parts.length],
+        ),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `ai draft ${open.id}: xabar qo'shilmadi — ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+    if (!appended.length) return false;
+    // Avval faqat telefonsiz qism kelgan (jim) — endi buyurtma ko'rindi.
+    if (strong && !open.message_id) await this.replyWorking(ctx, open);
+    this.scheduleCollect(open.id);
+    return true;
+  }
+
+  /**
+   * Yig'ish taymeri: oxirgi xabardan `collectMs` jimlikdan keyin ishchi
+   * oladi. Yangi xabar qo'shilsa taymer qaytadan boshlanadi. Boshqa
+   * replikada qo'shilgan bo'lsa da'vo jimlik sharti bilan rad etiladi —
+   * o'sha replikaning o'z taymeri (yoki zaxira tick) oladi.
+   */
+  private scheduleCollect(draftId: string): void {
+    if (this.stopped) return;
+    this.collectTimers.get(draftId)?.cancel();
+    let done: () => void = () => undefined;
+    const promise = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    const window = this.collectMs;
+    const timer = setTimeout(() => {
+      if (this.collectTimers.get(draftId)?.promise === promise) {
+        this.collectTimers.delete(draftId);
+      }
+      this.schedule(draftId, 'parsing', window);
+      done();
+    }, window);
+    timer.unref?.();
+    this.collectTimers.set(draftId, {
+      promise,
+      cancel: () => {
+        clearTimeout(timer);
+        done();
+      },
+    });
   }
 
   /**
@@ -554,12 +780,17 @@ export class AiOrderService implements OnModuleDestroy {
   }
 
   /** Shu replikada darhol fonda ishlash (interval — zaxira / restartdan keyin). */
-  private schedule(draftId: string, status: 'parsing' | 'creating'): void {
+  private schedule(
+    draftId: string,
+    status: 'parsing' | 'creating',
+    /** Yig'ish oynasi: oxirgi xabardan shuncha jimlik bo'lmasa olinmaydi. */
+    quietMs = 0,
+  ): void {
     if (this.stopped) return;
     // Replikadagi AI parallelligi chegarasi: band bo'lsa qoralama navbatda
     // qoladi (`worker_at` NULL) — zaxira tick bo'shaganda oladi.
     if (this.inflight.size >= AI_WORKER_PARALLEL) return;
-    const job: Promise<void> = this.claimAndWork(draftId, status)
+    const job: Promise<void> = this.claimAndWork(draftId, status, quietMs)
       .catch((error: unknown) =>
         this.logger.error(
           `ai draft ${draftId}: fondagi ish — ${error instanceof Error ? error.message : String(error)}`,
@@ -574,16 +805,22 @@ export class AiOrderService implements OnModuleDestroy {
   private async claimAndWork(
     draftId: string,
     status: 'parsing' | 'creating',
+    quietMs = 0,
   ): Promise<void> {
+    // Da'vo yig'ishni yopadi (`meta.collecting` o'chadi) — keyingi xabar
+    // yangi qoralama ochadi. Jimlik sharti taymer kechikishiga 20% zaxira.
     const rows = rowsOf<TelegramAiDraft>(
       await this.drafts.query(
         `UPDATE "notification_schema"."telegram_ai_drafts"
             SET "worker_at" = now(), "worker_token" = gen_random_uuid(),
-                "updated_at" = now()
+                "updated_at" = now(),
+                "input" = "input" #- '{meta,collecting}'
           WHERE "id" = $1 AND "status" = $2 AND "worker_at" IS NULL
             AND "expires_at" > now()
+            AND ($3::int = 0
+                 OR "updated_at" <= now() - ($3::int * interval '1 millisecond'))
         RETURNING *`,
-        [draftId, status],
+        [draftId, status, Math.floor(quietMs * 0.8)],
       ),
     );
     if (rows[0]) await this.work(rows[0]);
@@ -690,7 +927,8 @@ export class AiOrderService implements OnModuleDestroy {
         await this.drafts.query(
           `UPDATE "notification_schema"."telegram_ai_drafts" d
               SET "worker_at" = now(), "worker_token" = gen_random_uuid(),
-                  "updated_at" = now()
+                  "updated_at" = now(),
+                  "input" = d."input" #- '{meta,collecting}'
             WHERE d."id" IN (
                   SELECT "id" FROM "notification_schema"."telegram_ai_drafts"
                    WHERE "status" IN ('parsing', 'creating')
@@ -762,6 +1000,25 @@ export class AiOrderService implements OnModuleDestroy {
     const telegramId = ctx.fromId ?? ctx.chatId;
     const form = new FormData();
     const text = str(draft.input?.text).trim();
+    const parts = draft.input?.meta?.parts;
+    if (Array.isArray(parts)) {
+      // Yig'ilgan xabarlarda ham telefon raqami yo'q (salom, savol…) — AI
+      // chaqirilmaydi (pul va vaqt), ko'rsatma beriladi.
+      if (!(draft.input?.files ?? []).length && !looksLikeOrder(text)) {
+        if (!(await this.finish(draft, { status: 'empty' }))) return;
+        await this.show(ctx, draft, AI_HINT_TEXT, []);
+        return;
+      }
+      // Bir nechta xabar bitta tahlilga ketdi — odam bilsin.
+      if (parts.length > 1 && draft.message_id) {
+        await this.transport
+          .editMessage(ctx.chatId, String(draft.message_id), {
+            text: aiCollectedText(parts.length),
+            reply_markup: { inline_keyboard: [] },
+          })
+          .catch(() => false);
+      }
+    }
     if (text) form.append('text', text);
     try {
       for (const file of draft.input?.files ?? []) {

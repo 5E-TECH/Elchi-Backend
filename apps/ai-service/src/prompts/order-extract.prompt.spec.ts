@@ -171,7 +171,7 @@ describe('ORDER_EXTRACT_SYSTEM (yxwpN5h5 / 32fNx0Ci / HD5zOyBp)', () => {
     const prose = ORDER_EXTRACT_SYSTEM.replace(/"[^"]*"/g, '""');
     expect(prose).not.toMatch(/[\u0400-\u04FF]/);
     expect(ORDER_EXTRACT_SYSTEM).toMatch(/[\u0400-\u04FF]/);
-    expect(ORDER_EXTRACT_PROMPT_VERSION).toBe('2026-11-14.1');
+    expect(ORDER_EXTRACT_PROMPT_VERSION).toBe('2026-12-07.1');
   });
 
   it("bo'limlar belgilangan tartibda: rol -> QOIDALAR -> XAVFSIZLIK -> TEL -> KO'P BUYURTMA -> RASM -> MISOLLAR", () => {
@@ -194,7 +194,10 @@ describe('ORDER_EXTRACT_SYSTEM (yxwpN5h5 / 32fNx0Ci / HD5zOyBp)', () => {
   it("QAT'IY QOIDALAR: aynan 12 ta '- ' qoida va 3 ta ichki qoida", () => {
     const rules = section("QAT'IY QOIDALAR:", 'NOANIQLIK (warnings):');
     const top = rules.split('\n').filter((l) => l.startsWith('- '));
-    expect(top).toHaveLength(12);
+    // Ega 2026-12-07: 13-qoida — ASL YOZUV (har buyurtma o'z alifbosida).
+    expect(top).toHaveLength(13);
+    expect(top[12]).toMatch(/^- ASL YOZUV: customer_name, address, full_address, comment, operator va items\[\]\.name/);
+    expect(top[12]).toContain('kirill kirillda, lotin lotinda');
     const sub = rules.split('\n').filter((l) => l.startsWith('  '));
     expect(sub).toHaveLength(3);
     expect(sub[0]).toMatch(/^ {2}⚠️ ANIQ AYTILGAN VILOYAT USTUN:/);
