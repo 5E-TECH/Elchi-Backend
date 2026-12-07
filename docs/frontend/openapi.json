@@ -40483,9 +40483,10 @@
               "waiting",
               "sold",
               "canceled",
-              "rollback"
+              "rollback",
+              "returned_to_market"
             ],
-            "description": "Sukut: waiting («Kutilmoqda»)"
+            "description": "Sukut: waiting («Kutilmoqda»). `returned_to_market` — «Marketga topshirildi» (sayt xaritasidagi qiymat)"
           }
         },
         "required": [

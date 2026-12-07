@@ -1379,11 +1379,12 @@ export class StatusTestRequestDto {
   external_order_id!: string;
 
   @ApiPropertyOptional({
-    enum: ['waiting', 'sold', 'canceled', 'rollback'],
-    description: 'Sukut: waiting («Kutilmoqda»)',
+    enum: ['waiting', 'sold', 'canceled', 'rollback', 'returned_to_market'],
+    description:
+      'Sukut: waiting («Kutilmoqda»). `returned_to_market` — «Marketga topshirildi» (sayt xaritasidagi qiymat)',
   })
   @IsOptional()
-  @IsIn(['waiting', 'sold', 'canceled', 'rollback'])
+  @IsIn(['waiting', 'sold', 'canceled', 'rollback', 'returned_to_market'])
   action?: string;
 }
 

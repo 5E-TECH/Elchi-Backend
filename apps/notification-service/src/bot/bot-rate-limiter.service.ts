@@ -11,6 +11,13 @@ import { TelegramRateLimit } from '../entities/telegram-rate-limit.entity';
 export const BOT_RATE_LIMITS = {
   /** Kiruvchi: chat bo'yicha 20 update/daqiqa; oshgani JIM tashlanadi. */
   inbound: { limit: 20, windowMs: 60_000 },
+  /**
+   * Shaxsiy chat: 60 update/daqiqa. Market bir nechta buyurtmani boshqa
+   * chatdan forward qilsa har xabar alohida update — 20 da qolgani jim
+   * yo'qolardi (ega 2026-12-07). AI endi xabar boshiga emas, yig'ilgan
+   * to'plamga bir marta chaqiriladi.
+   */
+  inboundPrivate: { limit: 60, windowMs: 60_000 },
   /** Bog'lash kodi: 5 urinish/daqiqa (BeePost), 6-chisida 15 daqiqa blok. */
   link: { limit: 5, windowMs: 60_000, blockMs: 15 * 60_000 },
 } as const;
@@ -39,10 +46,10 @@ export class BotRateLimiterService {
     private readonly limits: Repository<TelegramRateLimit>,
   ) {}
 
-  /** Kiruvchi update: chat bo'yicha 20/daqiqa. */
-  inbound(chatId: string): Promise<RateDecision> {
+  /** Kiruvchi update: chat bo'yicha 20/daqiqa (shaxsiy chat — 60). */
+  inbound(chatId: string, isPrivate = false): Promise<RateDecision> {
     return this.hit(`in:${chatId}`, {
-      ...BOT_RATE_LIMITS.inbound,
+      ...(isPrivate ? BOT_RATE_LIMITS.inboundPrivate : BOT_RATE_LIMITS.inbound),
       failOpen: true,
     });
   }
