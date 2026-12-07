@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 
-/** Bitta chat navbatidagi ishlar chegarasi (BeePost `MAX_QUEUE = 12`). */
-export const CHAT_QUEUE_MAX = 12;
+/**
+ * Bitta chat navbatidagi ishlar chegarasi (avval BeePost `MAX_QUEUE = 12`).
+ * BOT-3b dan beri AI fonda — navbatdagi ish qisqa (qoralamaga yozish); 12
+ * da bir nechta buyurtma forward qilinsa 13-xabardan boshlab tashlanardi
+ * (ega 2026-12-07). Shaxsiy chat kiruvchi limiti (60/daqiqa) ichida.
+ */
+export const CHAT_QUEUE_MAX = 40;
 /** Bir vaqtda bajariladigan chatlar (BOT-3b: qulf DB ulanishini ushlamaydi). */
 export const CHAT_CONCURRENCY = 4;
 /** Boshqa replika qulfni ushlab tursa — ko'pi bilan shuncha kutiladi. */
@@ -24,7 +29,7 @@ export type SequenceResult = 'done' | 'dropped' | 'failed';
  *  - replikalar orasida — `telegram_chat_locks` lease qatori (BOT-3b; avval
  *    tranzaksiyadagi advisory qulf edi va ulanishni ushlardi). Ikkinchi
  *    replika o'sha chatning ishini birinchisi tugaguncha kutadi.
- * Navbat to'lsa (12) ish JIM tashlanadi — javob yuborish limitni
+ * Navbat to'lsa (`CHAT_QUEUE_MAX`) ish tashlanadi — javob yuborish limitni
  * amplifikatorga aylantirardi.
  */
 export class ChatSequencer {

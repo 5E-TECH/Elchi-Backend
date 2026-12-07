@@ -46,6 +46,18 @@ export interface TelegramMessage {
   new_chat_members?: TelegramUser[];
   /** (BOT-3 #6) guruh supergroup'ga aylandi — yangi chat id (eski guruhda). */
   migrate_to_chat_id?: number;
+  /**
+   * Boshqa chatdan forward qilingan xabar (Bot API 7.0+ `forward_origin`;
+   * eski maydonlar — `forward_date` / `forward_from*` / `forward_sender_name`).
+   * Faqat «forward qilinganmi» belgisi uchun o'qiladi.
+   */
+  forward_origin?: { type?: string; date?: number };
+  forward_date?: number;
+  forward_from?: TelegramUser;
+  forward_from_chat?: TelegramChat;
+  forward_sender_name?: string;
+  /** Albom (bir nechta rasm bitta yuborishda) — har rasm alohida update. */
+  media_group_id?: string;
 }
 
 export interface TelegramCallbackQuery {
