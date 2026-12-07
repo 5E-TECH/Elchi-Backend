@@ -164,6 +164,131 @@ describe("navbatga qo'ymaslik sabablari", () => {
   });
 });
 
+/**
+ * «MARKETGA TOPSHIRILDI» (2026-12-07). Prod: Alion buyurtmasi 8655 (Alion'da
+ * 43396) bekor → 7 yuborildi, 12:08 da marketga topshirildi — 8 ketmadi:
+ * order-service `canceled` yuboradi va u takror deb tashlandi. Xaritalar
+ * prod'dagidek.
+ */
+describe('«Marketga topshirildi» — alohida status (Alion 8)', () => {
+  const LEGACY = {
+    sold: '12',
+    paid: '12',
+    cancelled: '7',
+    'cancelled (sent)': '7',
+    waiting: '1',
+    closed: '8',
+  };
+  const ALION = {
+    slug: 'alion',
+    status_mapping: { ...LEGACY, returned_to_market: '8' },
+    status_sync_config: {
+      external_update: { endpoint: '/orderstatus/update', method: 'POST' },
+    },
+  };
+  const LIDERSHOP = {
+    ...ALION,
+    slug: 'lidershop',
+    status_mapping: { ...LEGACY, closed: '7', returned_to_market: '7' },
+  };
+  const CANCEL_SENT = {
+    action: 'canceled',
+    external_status: '7',
+    status: 'completed',
+  };
+  const handover = (svc: Row) =>
+    svc.enqueueSync({
+      order_id: '8655',
+      external_order_id: '43396',
+      operator: 'external_alion',
+      action: 'canceled',
+      old_status: 'cancelled',
+      new_status: 'returned_to_market',
+    });
+
+  it('⭐ bekordan keyin marketga topshirish — saytga 8 ketadi', async () => {
+    const { svc } = makeService(ALION, CANCEL_SENT);
+    const res = await handover(svc);
+    expect(res.data).not.toMatchObject({ skipped: true });
+    expect(svc.syncQueueRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'returned_to_market',
+        external_status: '8',
+        new_status: 'returned_to_market',
+        external_order_id: '43396',
+      }),
+    );
+    expect(svc.processPendingSyncQueue).toHaveBeenCalled();
+  });
+
+  it('qiymati bekor bilan bir xil sayt (Lidershop, Inhayat: 7) — ikkinchi 7 ketmaydi', async () => {
+    const { svc } = makeService(LIDERSHOP, CANCEL_SENT);
+    const res = await handover(svc);
+    expect(res.data).toEqual({ skipped: true, reason: 'duplicate' });
+    expect(svc.syncQueueRepo.save).not.toHaveBeenCalled();
+  });
+
+  it("xaritada `returned_to_market` yo'q (Beepost shakli) — avvalgidek bitta bekor", async () => {
+    const { svc } = makeService(
+      {},
+      { action: 'canceled', external_status: 'cancelled' },
+    );
+    const res = await handover(svc);
+    expect(res.data).toEqual({ skipped: true, reason: 'duplicate' });
+    expect(svc.syncQueueRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('ikkinchi topshirish — takror, qayta yuborilmaydi', async () => {
+    const { svc } = makeService(ALION, {
+      action: 'returned_to_market',
+      external_status: '8',
+    });
+    const res = await handover(svc);
+    expect(res.data).toEqual({ skipped: true, reason: 'duplicate' });
+  });
+
+  it("bekor hali yuborilmagan bo'lsa ham topshirish 8 bilan ketadi", async () => {
+    const { svc } = makeService(ALION, null);
+    await handover(svc);
+    expect(svc.syncQueueRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'returned_to_market',
+        external_status: '8',
+      }),
+    );
+  });
+
+  it("oddiy bekor o'zgarmaydi — Alion 7 oladi", async () => {
+    const { svc } = makeService(ALION, null);
+    await svc.enqueueSync({
+      order_id: '8655',
+      external_order_id: '43396',
+      operator: 'external_alion',
+      action: 'canceled',
+      old_status: 'waiting',
+      new_status: 'cancelled',
+    });
+    expect(svc.syncQueueRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'canceled', external_status: '7' }),
+    );
+  });
+
+  it("operator «Marketga topshirildi»ni o'chirsa — yuborilmaydi", async () => {
+    const { svc } = makeService(
+      {
+        ...ALION,
+        status_sync_config: {
+          ...ALION.status_sync_config,
+          skip_actions: ['returned_to_market'],
+        },
+      },
+      CANCEL_SENT,
+    );
+    const res = await handover(svc);
+    expect(res.data).toEqual({ skipped: true, reason: 'action_off' });
+  });
+});
+
 describe("so'rov tanasi (Beepost `include_order_id_in_body`)", () => {
   const build = (svc: Row, integration: Row) =>
     svc.buildStatusUpdateRequest(integration, {
