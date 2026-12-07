@@ -14,10 +14,8 @@ import {
   Status,
   TASHKENT_OFFSET_MINUTES,
   isDayKey,
-  isProfitBasis,
   normalizePersonName,
   rmqSend,
-  type ProfitBasis,
 } from '@app/common';
 import { Investor } from './entities/investor.entity';
 import { Investment } from './entities/investment.entity';
@@ -26,10 +24,13 @@ import { InvestorShareTerm } from './entities/investor-share-term.entity';
 import {
   allocatePaid,
   computeAccrual,
+  isTermBasis,
   planShareTermChange,
   planStartChange,
   type Accrual,
   type DailyPnlLike,
+  type TermBasis,
+  type TermChange,
   type TermPlan,
   type TermRow,
 } from './investor-accrual';
@@ -77,17 +78,25 @@ export type SelfInvestorProfile = {
   name: string;
   phone_number: string;
   status: Status;
-  /** «Ulush (%)» — kiritilmagan bo'lsa `null`. */
+  /** «Ulush (%)» — kiritilmagan bo'lsa (yoki `fixed` turida) `null`. */
   share_percent: number | null;
-  /** Joriy foyda asosi: 'net' — sof foydadan, 'gross' — daromaddan. */
-  profit_basis: ProfitBasis;
+  /** Investor turi: 'net' — sof foydadan, 'gross' — daromaddan, 'fixed' — belgilangan oylik to'lov. */
+  profit_basis: TermBasis;
+  /** `fixed`: oyiga summa (so'm), aks holda `null`. */
+  monthly_amount: number | null;
+  /** `fixed`: oyiga kiritilgan kapitalning foizi, aks holda `null`. */
+  monthly_percent: number | null;
+  /** Kelishuv tugash kuni (inklyuziv, `YYYY-MM-DD`); `null` — muddatsiz. */
+  share_ends_at: string | null;
   created_at: Date;
 };
 
 /** Ulush sharti versiyasi (investor o'zi ham ko'radi — o'z kelishuvi). */
 export type SelfShareTerm = {
-  share_percent: number;
-  profit_basis: ProfitBasis;
+  share_percent: number | null;
+  profit_basis: TermBasis;
+  monthly_amount: number | null;
+  monthly_percent: number | null;
   /** `YYYY-MM-DD`, inklyuziv. */
   effective_from: string;
   /** `YYYY-MM-DD`, eksklyuziv; `null` — hozir amal qilmoqda. */
@@ -136,7 +145,7 @@ export type InvestorSummary = {
   accrued_through: string | null;
   /** Investorlik sanasi — birinchi ulush sharti boshi; shart yo'q — `null`. */
   share_started_at: string | null;
-  profit_basis: ProfitBasis;
+  profit_basis: TermBasis;
   /** Yozilgan, lekin hali to'lanmagan to'lov qatorlari (`profit_shares`). */
   pending_payout_amount: number;
   profit_shares_count: number;
@@ -158,9 +167,19 @@ export type MonthlyProfitPoint = {
   total_amount: number;
   /** Oyda amal qilgan oxirgi ulush foizi; hisob bo'lmagan oy — `null`. */
   share_percent: number | null;
-  profit_basis: ProfitBasis | null;
+  profit_basis: TermBasis | null;
 };
 
+/** Ulush sharti kiritmasi (normallashtirilgan; `undefined` — berilmagan). */
+type TermInput = {
+  share_percent?: number | null;
+  profit_basis?: TermBasis;
+  monthly_amount?: number | null;
+  monthly_percent?: number | null;
+};
+
+/** Oylik to'lov summasi chegarasi — numeric(14,2). */
+const MONTHLY_AMOUNT_MAX = 999_999_999_999.99;
 /** vpKijXce: oylik foyda grafigi oynasi (oy). */
 const MONTHLY_DEFAULT = 12;
 const MONTHLY_MAX = 36;
@@ -263,16 +282,53 @@ export class InvestorServiceService {
     return value;
   }
 
-  /** Foyda asosi: bo'sh — `undefined` (tegilmaydi); aks holda 'net' | 'gross'. */
-  private normalizeProfitBasis(raw: unknown): ProfitBasis | undefined {
+  /**
+   * Investor turi: bo'sh — `undefined` (tegilmaydi); aks holda 'net' (sof
+   * foydadan), 'gross' (daromaddan) yoki 'fixed' (belgilangan oylik to'lov).
+   */
+  private normalizeProfitBasis(raw: unknown): TermBasis | undefined {
     if (raw === undefined || raw === null || raw === '') return undefined;
     const value = typeof raw === 'string' ? raw.trim().toLowerCase() : raw;
-    if (!isProfitBasis(value)) {
+    if (!isTermBasis(value)) {
       this.badRequest(
-        "profit_basis 'net' (sof foyda) yoki 'gross' (daromad) bo'lishi kerak",
+        "profit_basis 'net' (sof foydadan), 'gross' (daromaddan) yoki 'fixed' (belgilangan oylik to'lov) bo'lishi kerak",
       );
     }
     return value;
+  }
+
+  /** Oylik summa (so'm): `undefined` — berilmagan, `null` — yo'q; aks holda > 0, 2 kasr. */
+  private normalizeMonthlyAmount(raw: unknown): number | null | undefined {
+    if (raw === undefined) return undefined;
+    if (raw === null || raw === '') return null;
+    const value = typeof raw === 'number' ? raw : Number(raw);
+    if (!Number.isFinite(value) || value <= 0 || value > MONTHLY_AMOUNT_MAX) {
+      this.badRequest("Oylik to'lov summasi 0 dan katta bo'lishi kerak");
+    }
+    if (Math.round(value * 100) / 100 !== value) {
+      this.badRequest("Oylik to'lov summasi ko'pi bilan 2 kasr xonali bo'lsin");
+    }
+    return value;
+  }
+
+  /** Oylik foiz (kapitaldan): `undefined` / `null`; aks holda 0 < x ≤ 100, 2 kasr. */
+  private normalizeMonthlyPercent(raw: unknown): number | null | undefined {
+    if (raw === undefined) return undefined;
+    if (raw === null || raw === '') return null;
+    const value = typeof raw === 'number' ? raw : Number(raw);
+    if (!Number.isFinite(value) || value <= 0 || value > 100) {
+      this.badRequest('Oylik foiz 0 dan katta, 100 dan oshmasligi kerak');
+    }
+    if (Math.round(value * 100) / 100 !== value) {
+      this.badRequest("Oylik foiz ko'pi bilan 2 kasr xonali bo'lsin");
+    }
+    return value;
+  }
+
+  private currentBasis(investor: Investor): TermBasis {
+    return isTermBasis(investor.profit_basis)
+      ? investor.profit_basis
+      : DEFAULT_PROFIT_BASIS;
   }
 
   /** Bugungi Toshkent sanasi (`YYYY-MM-DD`). */
@@ -285,9 +341,13 @@ export class InvestorServiceService {
   /**
    * Ulush sanasi: `YYYY-MM-DD` yoki to'liq ISO (→ Toshkent kuni). Bo'sh —
    * `undefined`. Kelajak sanasi — 400 (ulush hali boshlanmagan kunni
-   * «joriy shart» qilib qo'ymaslik uchun).
+   * «joriy shart» qilib qo'ymaslik uchun); tugash sanasi uchun ruxsat.
    */
-  private normalizeShareDay(raw: unknown, field: string): string | undefined {
+  private normalizeShareDay(
+    raw: unknown,
+    field: string,
+    options: { allowFuture?: boolean } = {},
+  ): string | undefined {
     if (raw === undefined || raw === null || raw === '') return undefined;
     let day: string | null = null;
     const text = typeof raw === 'string' ? raw.trim() : '';
@@ -302,10 +362,20 @@ export class InvestorServiceService {
     if (!day) {
       this.badRequest(`${field} noto'g'ri sana`);
     }
-    if (day > this.todayDay()) {
+    if (!options.allowFuture && day > this.todayDay()) {
       this.badRequest(`${field} kelajakdagi sana bo'lmasligi kerak`);
     }
     return day;
+  }
+
+  /** Tugash sanasi: `undefined` — tegilmaydi, `null` / '' — muddatsiz. */
+  private normalizeEndsAt(raw: unknown): string | null | undefined {
+    if (raw === undefined) return undefined;
+    if (raw === null || raw === '') return null;
+    return (
+      this.normalizeShareDay(raw, 'share_ends_at', { allowFuture: true }) ??
+      null
+    );
   }
 
   /** O'chirilmagan ulush shartlari, `effective_from` bo'yicha o'sib boruvchi. */
@@ -320,12 +390,16 @@ export class InvestorServiceService {
   }
 
   private toTermRow(term: InvestorShareTerm): TermRow {
+    const num = (value: unknown) =>
+      value === null || value === undefined ? null : Number(value);
     return {
       id: String(term.id),
-      share_percent: Number(term.share_percent),
-      profit_basis: isProfitBasis(term.profit_basis)
+      share_percent: num(term.share_percent),
+      profit_basis: isTermBasis(term.profit_basis)
         ? term.profit_basis
         : DEFAULT_PROFIT_BASIS,
+      monthly_amount: num(term.monthly_amount),
+      monthly_percent: num(term.monthly_percent),
       effective_from: String(term.effective_from),
       effective_to: term.effective_to ? String(term.effective_to) : null,
     };
@@ -336,15 +410,26 @@ export class InvestorServiceService {
     return {
       share_percent: row.share_percent,
       profit_basis: row.profit_basis,
+      monthly_amount: row.monthly_amount ?? null,
+      monthly_percent: row.monthly_percent ?? null,
       effective_from: row.effective_from,
       effective_to: row.effective_to,
     };
   }
 
+  /** Ochiq shartni investordagi nusxaga ko'chiradi (ro'yxat / forma uchun). */
+  private copyTermToInvestor(investor: Investor, term: InvestorShareTerm) {
+    const row = this.toTermRow(term);
+    investor.share_percent = row.share_percent;
+    investor.profit_basis = row.profit_basis;
+    investor.monthly_amount = row.monthly_amount ?? null;
+    investor.monthly_percent = row.monthly_percent ?? null;
+  }
+
   /**
    * Ulush sharti rejasini bitta tranzaksiyada qo'llaydi va investordagi
-   * joriy nusxani (`share_percent`, `profit_basis`) ochiq shartdan yangilaydi.
-   * Xato rejasi — 400, hech narsa yozilmaydi.
+   * joriy nusxani ochiq shartdan yangilaydi. Xato rejasi — 400, hech narsa
+   * yozilmaydi.
    */
   private async applyTermPlan(
     investor: Investor,
@@ -381,8 +466,7 @@ export class InvestorServiceService {
       const terms = await this.activeTerms(investor.id, repo);
       const open = terms.find((term) => !term.effective_to);
       if (open) {
-        investor.share_percent = Number(open.share_percent);
-        investor.profit_basis = this.toTermRow(open).profit_basis;
+        this.copyTermToInvestor(investor, open);
         await manager.getRepository(Investor).save(investor);
       }
       return { changed: true, before, terms };
@@ -432,57 +516,125 @@ export class InvestorServiceService {
   }
 
   /**
-   * PATCH / attach'dagi `share_percent` / `profit_basis` → shart versiyasi.
-   * `share_percent`: `undefined` — tegilmaydi; `null` — joriy shart yopiladi;
-   * son — `effective_from` dan (sukut bugun) yangi shart. Faqat asos berilsa —
-   * joriy foiz bilan yangi versiya. O'zgarish bo'ldimi — qaytadi.
+   * Kiritilgan maydonlardan yangi shart (joriy ochiq shart bilan
+   * to'ldirilib). `null` — qo'llanadigan narsa yo'q (masalan ulushsiz
+   * investorga faqat tur berildi). Noto'g'ri birikma — 400.
+   */
+  private resolveTermChange(
+    rows: TermRow[],
+    investor: Investor,
+    input: TermInput,
+    effectiveFrom: string,
+  ): TermChange | null {
+    const open = rows.find((row) => row.effective_to === null) ?? null;
+    const basis =
+      input.profit_basis ?? open?.profit_basis ?? this.currentBasis(investor);
+    if (basis === 'fixed') {
+      if (input.share_percent !== undefined && input.share_percent !== null) {
+        this.badRequest(
+          "Belgilangan oylik to'lovda ulush foizi bo'lmaydi — summa yoki kapital foizini kiriting",
+        );
+      }
+      let amount = input.monthly_amount;
+      let percent = input.monthly_percent;
+      if (
+        amount === undefined &&
+        percent === undefined &&
+        open?.profit_basis === 'fixed'
+      ) {
+        amount = open.monthly_amount ?? null;
+        percent = open.monthly_percent ?? null;
+      }
+      const monthlyAmount = amount ?? null;
+      const monthlyPercent = percent ?? null;
+      if ((monthlyAmount === null) === (monthlyPercent === null)) {
+        this.badRequest(
+          "Belgilangan oylik to'lov uchun oylik summa yoki kapital foizidan aynan bittasini kiriting",
+        );
+      }
+      return {
+        share_percent: null,
+        profit_basis: 'fixed',
+        monthly_amount: monthlyAmount,
+        monthly_percent: monthlyPercent,
+        effective_from: effectiveFrom,
+      };
+    }
+    if (
+      (input.monthly_amount !== undefined && input.monthly_amount !== null) ||
+      (input.monthly_percent !== undefined && input.monthly_percent !== null)
+    ) {
+      this.badRequest(
+        "Oylik summa / foiz faqat «Belgilangan oylik to'lov» turida beriladi",
+      );
+    }
+    const share =
+      input.share_percent !== undefined
+        ? input.share_percent
+        : open && open.profit_basis !== 'fixed'
+          ? open.share_percent
+          : investor.profit_basis !== 'fixed'
+            ? investor.share_percent
+            : null;
+    if (share === null || share === undefined) return null;
+    return {
+      share_percent: Number(share),
+      profit_basis: basis,
+      monthly_amount: null,
+      monthly_percent: null,
+      effective_from: effectiveFrom,
+    };
+  }
+
+  /**
+   * PATCH / attach'dagi ulush maydonlari → shart versiyasi. `share_percent`
+   * yolg'iz `null` — joriy shart yopiladi (eski xatti-harakat); aks holda
+   * `effective_from` dan (sukut bugun) yangi shart. O'zgarish bo'ldimi —
+   * qaytadi.
    */
   private async applyShareFields(
     investor: Investor,
-    fields: {
-      share_percent?: number | null;
-      profit_basis?: ProfitBasis;
-      effective_from?: string;
-    },
+    fields: TermInput & { effective_from?: string },
     requester?: Requester,
   ): Promise<boolean> {
     if (
       fields.share_percent === undefined &&
-      fields.profit_basis === undefined
+      fields.profit_basis === undefined &&
+      fields.monthly_amount === undefined &&
+      fields.monthly_percent === undefined
     ) {
       return false;
     }
-    if (fields.share_percent === null) {
+    if (
+      fields.share_percent === null &&
+      fields.profit_basis === undefined &&
+      fields.monthly_amount === undefined &&
+      fields.monthly_percent === undefined
+    ) {
       const had = investor.share_percent !== null;
       await this.closeOpenTerm(investor, requester);
       investor.share_percent = null;
-      if (fields.profit_basis) investor.profit_basis = fields.profit_basis;
       await this.investorRepo.save(investor);
       return had;
     }
-    const currentBasis = isProfitBasis(investor.profit_basis)
-      ? investor.profit_basis
-      : DEFAULT_PROFIT_BASIS;
     const { changed } = await this.applyTermPlan(
       investor,
       (rows) => {
-        const open = rows.find((row) => row.effective_to === null);
-        const share =
-          fields.share_percent ?? open?.share_percent ?? investor.share_percent;
-        if (share === null || share === undefined) return { kind: 'noop' };
-        return planShareTermChange(rows, {
-          share_percent: Number(share),
-          profit_basis:
-            fields.profit_basis ?? open?.profit_basis ?? currentBasis,
-          effective_from: fields.effective_from ?? this.todayDay(),
-        });
+        const change = this.resolveTermChange(
+          rows,
+          investor,
+          fields,
+          fields.effective_from ?? this.todayDay(),
+        );
+        return change ? planShareTermChange(rows, change) : { kind: 'noop' };
       },
       requester,
     );
-    // Ulushsiz investor: faqat asos nusxasi (shart yo'q — hisob ham yo'q).
+    // Ulushsiz investor: faqat tur nusxasi (shart yo'q — hisob ham yo'q).
     if (
       !changed &&
       fields.profit_basis &&
+      fields.profit_basis !== 'fixed' &&
       investor.share_percent === null &&
       investor.profit_basis !== fields.profit_basis
     ) {
@@ -494,55 +646,111 @@ export class InvestorServiceService {
   }
 
   /**
-   * PUT /investors/:id/share-terms — «shu sanadan boshlab ulush X%, asos Y».
-   * Sana joriy shart boshidan keyin bo'lsa — yangi versiya (o'tgan kunlar
-   * eski shart bilan qoladi); teng yoki oldin bo'lsa — joriy shart tuzatiladi.
-   * Qoidalar: `planShareTermChange`.
+   * Kelishuv tugash kuni (inklyuziv): `undefined` — tegilmaydi; `null` —
+   * muddatsiz. Investorlik sanasidan oldin bo'lishi mumkin emas.
+   */
+  private async applyEndsAt(
+    investor: Investor,
+    endsAt: string | null | undefined,
+    requester?: Requester,
+  ): Promise<boolean> {
+    if (endsAt === undefined) return false;
+    const before = investor.share_ends_at
+      ? String(investor.share_ends_at)
+      : null;
+    if (before === endsAt) return false;
+    if (endsAt !== null) {
+      const terms = await this.activeTerms(investor.id);
+      const start = terms[0] ? String(terms[0].effective_from) : null;
+      if (start && endsAt < start) {
+        this.badRequest(
+          `Tugash sanasi investorlik sanasidan (${start}) oldin bo'lmasligi kerak`,
+        );
+      }
+    }
+    investor.share_ends_at = endsAt;
+    await this.investorRepo.save(investor);
+    await this.activityLog.log({
+      entity_type: 'Investor',
+      entity_id: String(investor.id),
+      action: ActivityAction.UPDATED,
+      old_value: { share_ends_at: before },
+      new_value: { share_ends_at: endsAt },
+      metadata: { kind: 'share_terms' },
+      ...this.auditActor(requester),
+    });
+    return true;
+  }
+
+  /**
+   * PUT /investors/:id/share-terms — «shu kundan boshlab investor turi va
+   * sharti»: sof foydadan / daromaddan ulush (`share_percent`) yoki
+   * belgilangan oylik to'lov (`monthly_amount` yoki `monthly_percent`);
+   * ixtiyoriy tugash sanasi (`ends_at`). Sana joriy shart boshidan keyin
+   * bo'lsa — yangi versiya (o'tgan kunlar eski shart bilan qoladi); teng yoki
+   * oldin bo'lsa — joriy shart tuzatiladi. Qoidalar: `planShareTermChange`.
    */
   async setShareTerms(
     investorId: string,
     dto: {
       share_percent?: unknown;
       profit_basis?: unknown;
+      monthly_amount?: unknown;
+      monthly_percent?: unknown;
       effective_from?: unknown;
+      ends_at?: unknown;
       note?: unknown;
     },
     requester?: Requester,
   ) {
     const investor = await this.getInvestorOrThrow(investorId);
-    const share = this.normalizeSharePercent(dto?.share_percent);
-    if (share === undefined || share === null) {
+    const input: TermInput = {
+      share_percent: this.normalizeSharePercent(dto?.share_percent),
+      profit_basis: this.normalizeProfitBasis(dto?.profit_basis),
+      monthly_amount: this.normalizeMonthlyAmount(dto?.monthly_amount),
+      monthly_percent: this.normalizeMonthlyPercent(dto?.monthly_percent),
+    };
+    const basis = input.profit_basis ?? this.currentBasis(investor);
+    if (
+      basis !== 'fixed' &&
+      (input.share_percent === undefined || input.share_percent === null)
+    ) {
       this.badRequest('share_percent majburiy (0..100)');
     }
-    const basis =
-      this.normalizeProfitBasis(dto?.profit_basis) ??
-      (isProfitBasis(investor.profit_basis)
-        ? investor.profit_basis
-        : DEFAULT_PROFIT_BASIS);
     const from =
       this.normalizeShareDay(dto?.effective_from, 'effective_from') ??
       this.todayDay();
+    const endsAt = this.normalizeEndsAt(dto?.ends_at);
+    if (endsAt) {
+      const terms = await this.activeTerms(investor.id);
+      const start = terms[0] ? String(terms[0].effective_from) : from;
+      const first = start < from ? start : from;
+      if (endsAt < first) {
+        this.badRequest(
+          `Tugash sanasi investorlik sanasidan (${first}) oldin bo'lmasligi kerak`,
+        );
+      }
+    }
     const note =
       typeof dto?.note === 'string' && dto.note.trim() ? dto.note.trim() : null;
 
     const { changed, terms } = await this.applyTermPlan(
       investor,
-      (rows) =>
-        planShareTermChange(rows, {
-          share_percent: share,
-          profit_basis: basis,
-          effective_from: from,
-        }),
+      (rows) => {
+        const change = this.resolveTermChange(rows, investor, input, from);
+        return change ? planShareTermChange(rows, change) : { kind: 'noop' };
+      },
       requester,
       note,
     );
+    const endsChanged = await this.applyEndsAt(investor, endsAt, requester);
     return successRes(
       {
         investor,
         share_terms: terms.map((term) => this.toSelfTerm(term)),
       },
       200,
-      changed ? 'share terms updated' : 'share terms unchanged',
+      changed || endsChanged ? 'share terms updated' : 'share terms unchanged',
     );
   }
 
@@ -668,13 +876,30 @@ export class InvestorServiceService {
       linkedUserId = normalized;
     }
 
-    const sharePercent = this.normalizeSharePercent(dto.share_percent) ?? null;
     const profitBasis =
       this.normalizeProfitBasis(dto.profit_basis) ?? DEFAULT_PROFIT_BASIS;
-    // «Investorlik sanasi» — ulush shu kundan hisoblanadi (bo'sh — bugun).
-    const shareStartedAt = this.normalizeShareDay(
-      dto.share_started_at,
-      'share_started_at',
+    // «Investorlik sanasi» — ulush / oylik shu kundan hisoblanadi (bo'sh — bugun).
+    const shareStartedAt =
+      this.normalizeShareDay(dto.share_started_at, 'share_started_at') ??
+      this.todayDay();
+    const endsAt = this.normalizeEndsAt(dto.share_ends_at) ?? null;
+    if (endsAt && endsAt < shareStartedAt) {
+      this.badRequest(
+        `Tugash sanasi investorlik sanasidan (${shareStartedAt}) oldin bo'lmasligi kerak`,
+      );
+    }
+    // Birinchi shart: tur bo'yicha to'liq bo'lsa yoziladi (ulushsiz
+    // `net`/`gross` investor — shartsiz, avvalgidek).
+    const firstTerm = this.resolveTermChange(
+      [],
+      { profit_basis: profitBasis, share_percent: null } as Investor,
+      {
+        share_percent: this.normalizeSharePercent(dto.share_percent),
+        profit_basis: profitBasis,
+        monthly_amount: this.normalizeMonthlyAmount(dto.monthly_amount),
+        monthly_percent: this.normalizeMonthlyPercent(dto.monthly_percent),
+      },
+      shareStartedAt,
     );
 
     const investor = this.investorRepo.create({
@@ -683,19 +908,24 @@ export class InvestorServiceService {
       phone_number: phoneNumber,
       status: (dto.status as Status) ?? Status.ACTIVE,
       description: dto.description ? String(dto.description).trim() : null,
-      share_percent: sharePercent,
+      share_percent: firstTerm?.share_percent ?? null,
       profit_basis: profitBasis,
+      monthly_amount: firstTerm?.monthly_amount ?? null,
+      monthly_percent: firstTerm?.monthly_percent ?? null,
+      share_ends_at: endsAt,
     });
 
     const saved = await this.investorRepo.save(investor);
 
-    if (sharePercent !== null) {
+    if (firstTerm) {
       await this.termRepo.save(
         this.termRepo.create({
           investor_id: String(saved.id),
-          share_percent: sharePercent,
-          profit_basis: profitBasis,
-          effective_from: shareStartedAt ?? this.todayDay(),
+          share_percent: firstTerm.share_percent,
+          profit_basis: firstTerm.profit_basis,
+          monthly_amount: firstTerm.monthly_amount,
+          monthly_percent: firstTerm.monthly_percent,
+          effective_from: firstTerm.effective_from,
           effective_to: null,
           note: null,
           created_by: this.normalizeLinkedUserId(requester?.id),
@@ -732,7 +962,10 @@ export class InvestorServiceService {
       phone_number?: unknown;
       share_percent?: unknown;
       profit_basis?: unknown;
+      monthly_amount?: unknown;
+      monthly_percent?: unknown;
       share_started_at?: unknown;
+      share_ends_at?: unknown;
       dry_run?: boolean;
     },
     requester?: Requester,
@@ -740,13 +973,31 @@ export class InvestorServiceService {
     const phoneNumber =
       typeof dto?.phone_number === 'string' ? dto.phone_number.trim() : '';
     this.validateUzPhoneNumber(phoneNumber);
-    // dry_run da ham — noto'g'ri ulush/asos/sana login yaratilishidan OLDIN 400.
+    // dry_run da ham — noto'g'ri ulush/tur/summa/sana login yaratilishidan
+    // OLDIN 400.
     const sharePercent = this.normalizeSharePercent(dto?.share_percent);
     const profitBasis = this.normalizeProfitBasis(dto?.profit_basis);
+    const monthlyAmount = this.normalizeMonthlyAmount(dto?.monthly_amount);
+    const monthlyPercent = this.normalizeMonthlyPercent(dto?.monthly_percent);
     const shareStartedAt = this.normalizeShareDay(
       dto?.share_started_at,
       'share_started_at',
     );
+    const shareEndsAt = this.normalizeEndsAt(dto?.share_ends_at);
+    if (profitBasis === 'fixed') {
+      // Turi berilgan bo'lsa birikma ham login yaratilishidan OLDIN tekshiriladi.
+      this.resolveTermChange(
+        [],
+        { profit_basis: 'fixed', share_percent: null } as Investor,
+        {
+          profit_basis: 'fixed',
+          share_percent: sharePercent,
+          monthly_amount: monthlyAmount,
+          monthly_percent: monthlyPercent,
+        },
+        shareStartedAt ?? this.todayDay(),
+      );
+    }
 
     const existing = await this.investorRepo.findOne({
       where: { phone_number: phoneNumber, isDeleted: false },
@@ -790,11 +1041,14 @@ export class InvestorServiceService {
         {
           share_percent: sharePercent,
           profit_basis: profitBasis,
+          monthly_amount: monthlyAmount,
+          monthly_percent: monthlyPercent,
           effective_from: shareStartedAt,
         },
         requester,
       );
-      if (linkedTo === userId && !termsChanged) {
+      const endsChanged = await this.applyEndsAt(saved, shareEndsAt, requester);
+      if (linkedTo === userId && !termsChanged && !endsChanged) {
         return successRes(saved, 200, 'investor already linked');
       }
       return successRes(saved, 200, 'investor linked');
@@ -807,7 +1061,10 @@ export class InvestorServiceService {
         user_id: userId,
         share_percent: sharePercent ?? undefined,
         profit_basis: profitBasis,
+        monthly_amount: monthlyAmount ?? undefined,
+        monthly_percent: monthlyPercent ?? undefined,
         share_started_at: shareStartedAt,
+        share_ends_at: shareEndsAt ?? undefined,
       },
       requester,
     );
@@ -956,6 +1213,8 @@ export class InvestorServiceService {
     // keyin, versiyalangan shart orqali.
     const sharePercent = this.normalizeSharePercent(dto.share_percent);
     const profitBasis = this.normalizeProfitBasis(dto.profit_basis);
+    const monthlyAmount = this.normalizeMonthlyAmount(dto.monthly_amount);
+    const monthlyPercent = this.normalizeMonthlyPercent(dto.monthly_percent);
     const shareEffectiveFrom = this.normalizeShareDay(
       dto.share_effective_from,
       'share_effective_from',
@@ -964,6 +1223,7 @@ export class InvestorServiceService {
       dto.share_started_at,
       'share_started_at',
     );
+    const shareEndsAt = this.normalizeEndsAt(dto.share_ends_at);
     // vpKijXce: login bilan bog'lash / uzish (null yoki '' → '0').
     if (dto.user_id !== undefined) {
       if (dto.user_id === null || String(dto.user_id).trim() === '') {
@@ -996,6 +1256,8 @@ export class InvestorServiceService {
       {
         share_percent: sharePercent,
         profit_basis: profitBasis,
+        monthly_amount: monthlyAmount,
+        monthly_percent: monthlyPercent,
         effective_from: shareEffectiveFrom,
       },
       requester,
@@ -1007,6 +1269,7 @@ export class InvestorServiceService {
         requester,
       );
     }
+    await this.applyEndsAt(saved, shareEndsAt, requester);
 
     return successRes(saved, 200, 'investor updated');
   }
@@ -1594,6 +1857,60 @@ export class InvestorServiceService {
     return successRes(saved, 200, 'profit marked as paid');
   }
 
+  /**
+   * POST /investors/:id/payouts — investorga to'lov (ega 2026-12-07):
+   * kabinetdagi «To'lov qilish». To'lov qatori yaratiladi va DARHOL
+   * `markProfitPaid` orqali Asosiy kassadan chiqim qilinadi (P&L daftarida
+   * `investor-profit:*` — xarajat emas). Kassada pul yetmasa yoki chiqim
+   * yiqilsa — qator o'chiriladi (yetim «to'lanmagan» yozuv qolmaydi) va xato
+   * qaytadi.
+   */
+  async payInvestor(
+    investorId: string,
+    dto: { amount?: unknown; comment?: unknown },
+    requester?: Requester,
+  ) {
+    const investor = await this.getInvestorOrThrow(investorId);
+    const amount = this.normalizeMonthlyAmount(dto?.amount);
+    if (amount === undefined || amount === null) {
+      this.badRequest("To'lov summasi majburiy");
+    }
+    if (!this.normalizeLinkedUserId(requester?.id)) {
+      this.forbidden(
+        "Foyda to'lovi uchun foydalanuvchi (requester) aniqlanmadi — pul aktorsiz chiqmaydi",
+      );
+    }
+    const comment =
+      typeof dto?.comment === 'string' && dto.comment.trim()
+        ? dto.comment.trim().slice(0, 500)
+        : null;
+    const now = new Date();
+    const row = await this.profitShareRepo.save(
+      this.profitShareRepo.create({
+        investor_id: String(investor.id),
+        amount,
+        percentage:
+          investor.share_percent === null ||
+          investor.share_percent === undefined
+            ? 0
+            : Number(investor.share_percent),
+        period_start: now,
+        period_end: now,
+        is_paid: false,
+        paid_at: null,
+        description: comment ?? "Investorga to'lov",
+      }),
+    );
+    try {
+      const paid = await this.markProfitPaid(String(row.id), requester);
+      return successRes(paid.data, 201, 'investor paid');
+    } catch (error) {
+      row.isDeleted = true;
+      await this.profitShareRepo.save(row).catch(() => undefined);
+      throw error;
+    }
+  }
+
   // ---------------------------------------------------------------------
   // vpKijXce: investorning O'ZI uchun ("mening investitsiyam") o'qish.
   //
@@ -1648,9 +1965,20 @@ export class InvestorServiceService {
         investor.share_percent === null || investor.share_percent === undefined
           ? null
           : Number(investor.share_percent),
-      profit_basis: isProfitBasis(investor.profit_basis)
-        ? investor.profit_basis
-        : DEFAULT_PROFIT_BASIS,
+      profit_basis: this.currentBasis(investor),
+      monthly_amount:
+        investor.monthly_amount === null ||
+        investor.monthly_amount === undefined
+          ? null
+          : Number(investor.monthly_amount),
+      monthly_percent:
+        investor.monthly_percent === null ||
+        investor.monthly_percent === undefined
+          ? null
+          : Number(investor.monthly_percent),
+      share_ends_at: investor.share_ends_at
+        ? String(investor.share_ends_at)
+        : null,
       created_at: investor.createdAt,
     };
   }
@@ -1679,53 +2007,92 @@ export class InvestorServiceService {
   }
 
   /**
-   * Investor ulushi — kunlik, birinchi shart boshidan bugungacha
-   * (`finance.pnl.series` + `computeAccrual`). Moliya javob bermasa — 503:
-   * nol ko'rsatish («foyda yo'q») noto'g'ri bo'lardi.
+   * Investor haqqi — birinchi shart boshidan bugungacha (yoki tugash kunigacha):
+   * foydadan ulush kunlik (`finance.pnl.series`), belgilangan oylik to'lov —
+   * har to'liq oy o'tgach (`computeAccrual`). Foydadan ulush sharti bo'lsa-yu
+   * moliya javob bermasa — 503: nol ko'rsatish noto'g'ri bo'lardi.
    */
-  private async loadAccrual(investorId: string): Promise<{
+  private async loadAccrual(investor: Investor): Promise<{
     terms: InvestorShareTerm[];
     accrual: Accrual;
     throughDay: string | null;
   }> {
-    const terms = await this.activeTerms(investorId);
+    const terms = await this.activeTerms(investor.id);
     const empty: Accrual = { months: [], totalCents: 0, totalBasisCents: 0 };
+    const today = this.todayDay();
     const fromDay = terms.length ? String(terms[0].effective_from) : null;
-    if (!fromDay || fromDay > this.todayDay()) {
+    if (!fromDay || fromDay > today) {
       return { terms, accrual: empty, throughDay: null };
     }
-    let response: { data?: { to_day?: unknown; items?: unknown } } | null;
-    try {
-      response = await rmqSend(
-        this.financeClient,
-        { cmd: 'finance.pnl.series' },
-        { from_day: fromDay, granularity: 'day' },
-        // Gateway dashboard timeout — 8 s: 2 × 3,5 s + kutish undan oshmaydi.
-        { timeoutMs: 3500, retries: 1 },
-      );
-    } catch {
-      throw new RpcException(
-        errorRes(
-          "Kompaniya foydasi hozir olinmadi — birozdan keyin qayta urinib ko'ring",
-          503,
-        ),
-      );
+    const rows = terms.map((term) => this.toTermRow(term));
+    const endDay = investor.share_ends_at
+      ? String(investor.share_ends_at)
+      : null;
+
+    // Foydadan ulush — faqat `net`/`gross` shart bo'lsa daftar so'raladi.
+    const shareRows = rows.filter((row) => row.profit_basis !== 'fixed');
+    let days: DailyPnlLike[] = [];
+    let throughDay: string | null = today;
+    if (shareRows.length) {
+      const shareFrom = shareRows[0].effective_from;
+      let response: { data?: { to_day?: unknown; items?: unknown } } | null;
+      try {
+        response = await rmqSend(
+          this.financeClient,
+          { cmd: 'finance.pnl.series' },
+          { from_day: shareFrom, granularity: 'day' },
+          // Gateway dashboard timeout — 8 s: 2 × 3,5 s + kutish undan oshmaydi.
+          { timeoutMs: 3500, retries: 1 },
+        );
+      } catch {
+        throw new RpcException(
+          errorRes(
+            "Kompaniya foydasi hozir olinmadi — birozdan keyin qayta urinib ko'ring",
+            503,
+          ),
+        );
+      }
+      const data = response?.data ?? {};
+      days = (Array.isArray(data.items) ? data.items : [])
+        .map((row: { period?: unknown; gross?: unknown; net?: unknown }) => ({
+          period: typeof row?.period === 'string' ? row.period : '',
+          gross: Number(row?.gross) || 0,
+          net: Number(row?.net) || 0,
+        }))
+        .filter((row) => isDayKey(row.period));
+      throughDay = typeof data.to_day === 'string' ? data.to_day : today;
     }
-    const data = response?.data ?? {};
-    const days: DailyPnlLike[] = (Array.isArray(data.items) ? data.items : [])
-      .map((row: { period?: unknown; gross?: unknown; net?: unknown }) => ({
-        period: typeof row?.period === 'string' ? row.period : '',
-        gross: Number(row?.gross) || 0,
-        net: Number(row?.net) || 0,
-      }))
-      .filter((row) => isDayKey(row.period));
+
+    // Foizli oylik — o'sha kungacha kiritilgan kapital.
+    const fixedPercent = rows.some(
+      (row) =>
+        row.profit_basis === 'fixed' &&
+        row.monthly_percent !== null &&
+        row.monthly_percent !== undefined,
+    );
+    const investments = fixedPercent
+      ? await this.investmentRepo.find({
+          where: { investor_id: String(investor.id), isDeleted: false },
+        })
+      : [];
+    const capital = investments.map((row) => ({
+      day: this.todayDay(new Date(row.invested_at)),
+      cents: toCents(row.amount),
+    }));
+
+    if (endDay && throughDay && endDay < throughDay) throughDay = endDay;
     return {
       terms,
-      accrual: computeAccrual(
-        terms.map((term) => this.toTermRow(term)),
-        days,
-      ),
-      throughDay: typeof data.to_day === 'string' ? data.to_day : null,
+      accrual: computeAccrual(rows, days, {
+        endDay,
+        today,
+        anchorDay: fromDay,
+        capitalCentsAt: (day) =>
+          capital
+            .filter((row) => row.day <= day)
+            .reduce((sum, row) => sum + row.cents, 0),
+      }),
+      throughDay,
     };
   }
 
@@ -1801,9 +2168,7 @@ export class InvestorServiceService {
         : null,
       profit_basis: open
         ? this.toTermRow(open).profit_basis
-        : isProfitBasis(investor.profit_basis)
-          ? investor.profit_basis
-          : DEFAULT_PROFIT_BASIS,
+        : this.currentBasis(investor),
       pending_payout_amount: fromCents(pendingCents),
       profit_shares_count: Number(profitAgg?.count ?? 0) || 0,
       current_percentage: latestProfit ? Number(latestProfit.percentage) : null,
@@ -1870,7 +2235,7 @@ export class InvestorServiceService {
 
   private async buildDashboard(investor: Investor, monthsRaw: unknown) {
     const months = this.normalizeMonths(monthsRaw);
-    const loaded = await this.loadAccrual(investor.id);
+    const loaded = await this.loadAccrual(investor);
     const summary = await this.buildInvestorSummary(investor, loaded);
     const items = this.buildMonthlyProfits(
       loaded.accrual,
@@ -1888,7 +2253,7 @@ export class InvestorServiceService {
   /** GET /investors/me — o'z profili + kartalar uchun yig'indi. */
   async getMyProfile(requester: Requester) {
     const investor = await this.resolveSelfInvestor(requester);
-    const loaded = await this.loadAccrual(investor.id);
+    const loaded = await this.loadAccrual(investor);
     const summary = await this.buildInvestorSummary(investor, loaded);
     return successRes({ investor: this.toSelfProfile(investor), summary });
   }

@@ -9773,6 +9773,10 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           `COALESCE(SUM(CASE WHEN ${rules.otherIncome} THEN h.amount ELSE 0 END), 0)`,
           'other_income',
         )
+        .addSelect(
+          `COALESCE(SUM(CASE WHEN ${rules.otherExpense} THEN -h.amount ELSE 0 END), 0)`,
+          'other_expense',
+        )
         .where('h.isDeleted = false')
         .andWhere(rules.included)
         .andWhere('h.createdAt BETWEEN :pnlStart AND :pnlEnd', {
@@ -9786,6 +9790,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           gross: string | number | null;
           opex: string | number | null;
           other_income: string | number | null;
+          other_expense: string | number | null;
         }>();
 
       // Tiyinlarda — float driftisiz yig'indi.
@@ -9793,20 +9798,23 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         const n = Number(value);
         return Number.isFinite(n) ? Math.round(n * 100) : 0;
       };
-      const totals = { gross: 0, opex: 0, other_income: 0 };
+      const totals = { gross: 0, opex: 0, other_income: 0, other_expense: 0 };
       const items: PnlPoint[] = rows.map((row) => {
         const gross = cents(row.gross);
         const opex = cents(row.opex);
         const otherIncome = cents(row.other_income);
+        const otherExpense = cents(row.other_expense);
         totals.gross += gross;
         totals.opex += opex;
         totals.other_income += otherIncome;
+        totals.other_expense += otherExpense;
         return {
           period: String(row.period),
           gross: gross / 100,
           opex: opex / 100,
           net: (gross - opex) / 100,
           other_income: otherIncome / 100,
+          other_expense: otherExpense / 100,
         };
       });
 
@@ -9821,6 +9829,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
             opex: totals.opex / 100,
             net: (totals.gross - totals.opex) / 100,
             other_income: totals.other_income / 100,
+            other_expense: totals.other_expense / 100,
           },
         },
         200,

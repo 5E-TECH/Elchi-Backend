@@ -1,6 +1,6 @@
 import { Column, Entity, Index } from 'typeorm';
 import { BaseEntity, numericTransformer } from '@app/common';
-import type { ProfitBasis } from '@app/common';
+import type { TermBasis } from '../investor-accrual';
 
 /**
  * Versiyalangan ulush sharti (migratsiya 1716000000256, BeePost
@@ -18,16 +18,39 @@ export class InvestorShareTerm extends BaseEntity {
   @Column({ type: 'bigint' })
   investor_id!: string;
 
+  /** Ulush foizi (`net` / `gross`); `fixed` da NULL (migratsiya 286). */
   @Column({
     type: 'numeric',
     precision: 5,
     scale: 2,
+    nullable: true,
     transformer: numericTransformer,
   })
-  share_percent!: number;
+  share_percent!: number | null;
 
+  /** 'net' — sof foydadan, 'gross' — daromaddan, 'fixed' — belgilangan oylik to'lov. */
   @Column({ type: 'varchar', length: 8, default: 'net' })
-  profit_basis!: ProfitBasis;
+  profit_basis!: TermBasis;
+
+  /** `fixed`: oyiga summa (so'm); `monthly_percent` bilan aynan bittasi. */
+  @Column({
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  monthly_amount!: number | null;
+
+  /** `fixed`: oyiga kiritilgan kapitalning foizi. */
+  @Column({
+    type: 'numeric',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  monthly_percent!: number | null;
 
   @Column({ type: 'date' })
   effective_from!: string;

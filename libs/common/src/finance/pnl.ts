@@ -18,8 +18,14 @@ import { addDayKey } from '../time/business-day';
  *     ayrilmaydi: sotuv foydasi (`sell_profit` = market tarifi − kuryer
  *     ulushi − hamkor filial ulushi), uning qaytarilishi (`correction`,
  *     `rollback-extra:*` dan tashqari) va pickup haqi (`pickup_fee`).
- *   • XARAJAT (`opex`, musbat son) — qo'lda chiqim (`manual_expense`),
- *     ish haqi (`salary`), kommunal va boshqa hisoblar (`bills`).
+ *   • XARAJAT (`opex`, musbat son) — ish haqi (`salary`), kommunal va boshqa
+ *     hisoblar (`bills`) va TOIFALI qo'lda chiqim (`manual_expense`, toifasi
+ *     bor va «Boshqa» emas: ish haqi, ijara, yoqilg'i, ta'mir, ovqat …).
+ *   • BOSHQA CHIQIM (`other_expense`) — «Boshqa» toifali yoki toifasiz qo'lda
+ *     chiqim. Alohida ko'rsatiladi, sof foydadan AYRILMAYDI (ega 2026-12-07:
+ *     prod'da bu toifaga o'tkazmalar, qurilish, BeePost'ga pul, kamomadni
+ *     yopish yoziladi — 2 oyda 861 mln, haqiqiy xarajat esa ~24 mln edi;
+ *     investor ulushi −39 mln chiqardi).
  *   • SOF FOYDA (`net`) = daromad − xarajat.
  *   • BUYURTMA QO'SHIMCHA XARAJATI (`sell_extra_cost`, `cancel_extra_cost`
  *     va uning qaytarilishi `correction` + `rollback-extra:*`) — umuman
@@ -62,11 +68,14 @@ const GROSS_SOURCES = [
   FinancialSource_type.AI_FEE,
 ] as const;
 
+/** To'liq xarajat manbalari (toifasidan qat'i nazar). */
 const OPEX_SOURCES = [
-  FinancialSource_type.MANUAL_EXPENSE,
   FinancialSource_type.SALARY,
   FinancialSource_type.BILLS,
 ] as const;
+
+/** Sof foydadan ayrilmaydigan qo'lda chiqim toifasi («Boshqa»). */
+const NON_OPEX_EXPENSE_CATEGORY = 'other';
 
 const list = (values: readonly string[]) =>
   values.map((value) => `'${value}'`).join(', ');
@@ -79,6 +88,9 @@ export function pnlSql(alias: string) {
   const source = `${alias}.source_type`;
   const key = `${alias}.dedup_key`;
   const correction = `'${FinancialSource_type.CORRECTION}'`;
+  // enum ustun — matnga keltirib solishtiriladi.
+  const category = `${alias}.expense_category::text`;
+  const manualExpense = `${source} = '${FinancialSource_type.MANUAL_EXPENSE}'`;
   // Qo'shimcha xarajat tuzatishlari: rollback qaytarilishi va eski
   // yozuvlarni neytrallash (migratsiya 274).
   const extraRollback = `(${key} LIKE '${EXTRA_COST_ROLLBACK_LEDGER_PREFIX}%' OR ${key} LIKE '${EXTRA_COST_NEUTRALIZE_LEDGER_PREFIX}%')`;
@@ -89,7 +101,8 @@ export function pnlSql(alias: string) {
     // tuzatishlari) — na daromad, na xarajat: qo'shimcha xarajatning o'zi ham
     // P&L ga kirmaydi.
     gross: `(${source} IN (${list(GROSS_SOURCES)}) OR (${source} = ${correction} AND NOT (${extraRollback})))`,
-    opex: `${source} IN (${list(OPEX_SOURCES)})`,
+    opex: `(${source} IN (${list(OPEX_SOURCES)}) OR (${manualExpense} AND ${category} IS NOT NULL AND ${category} <> '${NON_OPEX_EXPENSE_CATEGORY}'))`,
+    otherExpense: `(${manualExpense} AND (${category} IS NULL OR ${category} = '${NON_OPEX_EXPENSE_CATEGORY}'))`,
     otherIncome: `${source} = '${FinancialSource_type.MANUAL_INCOME}'`,
   };
 }
@@ -105,6 +118,8 @@ export type PnlPoint = {
   net: number;
   /** Qo'lda kirim — sof foydaga kirmaydi. */
   other_income: number;
+  /** «Boshqa» toifali / toifasiz qo'lda chiqim (musbat) — sof foydadan ayrilmaydi. */
+  other_expense: number;
 };
 
 export type PnlGranularity = 'day' | 'month';
@@ -171,6 +186,7 @@ export function fillPnlSeries(
         opex: 0,
         net: 0,
         other_income: 0,
+        other_expense: 0,
       },
   );
 }
