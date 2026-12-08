@@ -8,6 +8,7 @@ import {
   type CancelReturnContext,
   type CancelReturnStage,
   cancelReturnStageSql,
+  marketHandoverAuthTtlSeconds,
 } from './cancel-return';
 
 /**
@@ -553,5 +554,37 @@ describe('review 2026-10-25 — ombor buyurtmasining omborga qaytishi marketga t
     expect(cancelReturnStageSql('market')).toContain(
       "fulfillment_source = 'WAREHOUSE' AND order.market_handover_at IS NULL",
     );
+  });
+});
+
+describe('marketHandoverAuthTtlSeconds — topshirish ruxsati buyurtma soniga qarab (ega 2026-12-08)', () => {
+  it.each<[number | null | undefined, number]>([
+    [0, 10],
+    [null, 10],
+    [undefined, 10],
+    [Number.NaN, 10],
+    [-5, 10],
+    [1, 11], // 10:20 → 11 daqiqa (butun daqiqaga yuqoriga)
+    [3, 11],
+    [30, 20],
+    [60, 30],
+    [100, 44],
+    [149, 60], // 10 daq + 49:40 → 60
+    [150, 60],
+    [200, 60],
+    [5000, 60], // ko'pi bilan 1 soat
+  ])('%p ta buyurtma → %p daqiqa', (count, minutes) => {
+    expect(marketHandoverAuthTtlSeconds(count)).toBe(minutes * 60);
+  });
+
+  it('hech qachon 10 daqiqadan kam emas va son oshsa kamaymaydi', () => {
+    let prev = 0;
+    for (let n = 0; n <= 600; n += 1) {
+      const ttl = marketHandoverAuthTtlSeconds(n);
+      expect(ttl).toBeGreaterThanOrEqual(600);
+      expect(ttl).toBeGreaterThanOrEqual(prev);
+      expect(ttl % 60).toBe(0);
+      prev = ttl;
+    }
   });
 });
