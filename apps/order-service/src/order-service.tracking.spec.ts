@@ -877,6 +877,51 @@ describe("Buyurtma tarixi — jurnal bilan to'liq iz (ega 2026-12-07, #7175)", (
     expect(result.data[0]).not.toHaveProperty('audit');
   });
 
+  it("faqat pochta id'si o'zgargan tahrir (texnik) — tarixda alohida hodisa emas; operator biriktirish — o'zgarishsiz ham bor", async () => {
+    const { service, findByEntity } = setup();
+    findByEntity.mockResolvedValue([
+      {
+        id: '95',
+        entity_type: 'Order',
+        entity_id: '7175',
+        action: 'updated',
+        old_value: null,
+        new_value: { post_id: '119' },
+        metadata: null,
+        description: null,
+        user_id: '1',
+        user_name: 'Super Admin',
+        user_role: 'superadmin',
+        trace_id: 't5',
+        created_at: new Date('2026-11-14T16:27:43.000Z'),
+      },
+      {
+        id: '96',
+        entity_type: 'Order',
+        entity_id: '7175',
+        action: 'order.operator_assigned',
+        old_value: null,
+        new_value: null,
+        metadata: null,
+        description: null,
+        user_id: '1',
+        user_name: 'Super Admin',
+        user_role: 'superadmin',
+        trace_id: 't6',
+        created_at: new Date('2026-11-15T10:00:00.000Z'),
+      },
+    ]);
+    const result: any = await service.getTrackingByOrderId(
+      '7175',
+      1,
+      20,
+      'full',
+    );
+    const ids = result.data.map((e: any) => e.id);
+    expect(ids).not.toContain('audit:95');
+    expect(ids).toContain('audit:96');
+  });
+
   it("jurnal o'qilmasa ham tarix chiqadi", async () => {
     const { service, findByEntity } = setup();
     findByEntity.mockRejectedValue(new Error('db down'));

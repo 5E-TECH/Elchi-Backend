@@ -85,7 +85,12 @@ const PREFERRED_LOG_ACTIONS: Record<string, readonly string[]> = {
   cancelled: ['order.cancel'],
 };
 
-/** O'zgarishlar ro'yxatida ko'rsatilmaydigan texnik maydonlar. */
+/**
+ * O'zgarishlar ro'yxatida ko'rsatilmaydigan texnik maydonlar. Logistika
+ * id'lari (filial, pochta, saqlovchi, partiya) tarix jumlasida nomi bilan
+ * allaqachon aytiladi — «Filial: #10», «Holder type: BRANCH» faqat chalkashtirardi
+ * (staging tekshiruvi, 2026-12-08). Yaratishdagi market/mijoz — sahifaning o'zida.
+ */
 const NOISE_FIELDS = new Set([
   'status',
   'assigned_at',
@@ -93,6 +98,17 @@ const NOISE_FIELDS = new Set([
   'updatedAt',
   'created_at',
   'createdAt',
+  'branch_id',
+  'post_id',
+  'holder_type',
+  'holder_branch_id',
+  'holder_courier_id',
+  'current_batch_id',
+  'fulfillment_source',
+  'source',
+  'return_requested',
+  'market_id',
+  'customer_id',
 ]);
 
 /**

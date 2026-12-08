@@ -250,9 +250,10 @@ describe('pairTrackingWithAudit — bitta trace, ikki hodisa (staging #504)', ()
     expect(buildTrackingAuditView(paired.get('ps')!, 'staff')?.changes).toEqual(
       [{ field: 'total_price', old: 120000, new: 100000 }],
     );
+    // Filial id'si — texnik (jumlada filial nomi bor); narx bu yerda yo'q.
     expect(
       buildTrackingAuditView(paired.get('recv')!, 'staff')?.changes,
-    ).toEqual([{ field: 'branch_id', old: null, new: '10' }]);
+    ).toEqual([]);
   });
 
   it("trace'dagi mos fe'lsiz qator (sotuvdagi holat yozuvi) — o'zi mos hodisaga", () => {
@@ -269,6 +270,46 @@ describe('pairTrackingWithAudit — bitta trace, ikki hodisa (staging #504)', ()
     ]);
     expect(paired.get('ps')?.map((l) => l.id)).toEqual(['1345', '1346']);
     expect(paired.get('recv')?.map((l) => l.id)).toEqual(['1344']);
+  });
+});
+
+describe('buildTrackingAuditView — texnik maydonlar (staging #469)', () => {
+  it("pochta/filial/saqlovchi id'lari va yaratishdagi market/mijoz ko'rinmaydi; summa ko'rinadi", () => {
+    const view = buildTrackingAuditView(
+      [
+        log({
+          id: 'c',
+          entity_id: '469',
+          action: 'created',
+          new_value: {
+            source: 'internal',
+            branch_id: '1',
+            market_id: '512',
+            customer_id: '528',
+            total_price: 1000000,
+            fulfillment_source: 'HQ',
+          },
+        }),
+        log({
+          id: 's',
+          entity_id: '469',
+          action: 'status_change',
+          new_value: {
+            post_id: '99',
+            branch_id: '10',
+            holder_type: 'BRANCH',
+            holder_branch_id: '10',
+            return_requested: false,
+            courier_id: '55',
+          },
+        }),
+      ],
+      'staff',
+    );
+    expect(view?.changes).toEqual([
+      { field: 'total_price', old: null, new: 1000000 },
+      { field: 'courier_id', old: null, new: '55' },
+    ]);
   });
 });
 
