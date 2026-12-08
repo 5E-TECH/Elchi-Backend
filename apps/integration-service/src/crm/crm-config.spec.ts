@@ -210,10 +210,11 @@ describe('crm_config — tekshirish va shifrlash', () => {
   });
 
   it('shifr formati asosiy servis bilan bir xil; doimiy vaqtli solishtirish', () => {
-    const enc = box.encrypt('hello')!;
+    // Rotatsiya va begona kalit chuqur tekshiruvi — `crm-secret.spec.ts`.
+    const enc = box.encrypt(AMO_TOKEN)!;
     expect(enc).toMatch(/^enc:[0-9a-f]{32}:[0-9a-f]+$/);
     expect(new CrmSecretBox('x'.repeat(40), 's'.repeat(40)).decrypt(enc)).toBe(
-      'hello',
+      AMO_TOKEN,
     );
     expect(new CrmSecretBox('x'.repeat(40)).decrypt('enc:zz')).toBeNull();
     expect(constantTimeEquals('abc', 'abc')).toBe(true);
