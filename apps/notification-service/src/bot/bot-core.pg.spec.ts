@@ -1126,7 +1126,11 @@ const migration = new TelegramBotCore1716000000120();
           status: 200,
           body: { data: { ok: true, orders: [] } },
         });
-        const { ai, outboxSend } = makeAi(parse, { BOT_AI_COLLECT_MS: '150' });
+        // Oyna keng: sekin CI runner'da xabarlar orasidagi DB so'rovi
+        // 150 ms dan oshib, taymer oraliq tekshiruvdan oldin yonib qolardi.
+        const { ai, outboxSend } = makeAi(parse, {
+          BOT_AI_COLLECT_MS: '1000',
+        });
         const parts: Array<[number, string, boolean]> = [
           [8101, 'Feruza opa, atir 50ml 2 ta, 300 ming', true],
           [8102, '+998 90 123 45 67', true],
