@@ -249,6 +249,7 @@ import {
   projectOrderTrackingForRoles,
   trackingAudienceForRoles,
 } from './auth/order-tracking-projection';
+import { attachTrackingAuditRefs } from './audit/tracking-audit-refs';
 import {
   expandMaskedStatusFilter,
   maskMarketPaymentStatus,
@@ -9096,13 +9097,24 @@ export class OrderGatewayController {
       }
       throw error;
     });
+    // Ega 2026-12-08: o'zgarishlardagi id'lar (market, mijoz, pochta,
+    // filial...) — ochiladigan karta uchun ma'lumot. Jurnal bloki faqat
+    // xodimlarga (`external` da yo'q); rolga ko'ra yashirish — keyingi qadam.
+    const withRefs =
+      audience === 'external'
+        ? tracking
+        : await attachTrackingAuditRefs(tracking, {
+            identity: this.identityClient,
+            logistics: this.logisticsClient,
+            branch: this.branchClient,
+          });
     // 4BftLLnc: logistga tarix hodisalaridagi pul maydonlari ham chiqmaydi.
     // Ega 2026-12-07: kuryer / filial xodimiga market to'lovi hodisalari yo'q.
     return projectLogistPayload(
       req?.user?.roles,
       maskTrackingEvents(
         req?.user?.roles,
-        projectOrderTrackingForRoles(req?.user?.roles, tracking),
+        projectOrderTrackingForRoles(req?.user?.roles, withRefs),
       ),
     );
   }

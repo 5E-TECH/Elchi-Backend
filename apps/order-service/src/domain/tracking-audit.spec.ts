@@ -203,6 +203,120 @@ describe('tracking-audit (ega 2026-12-07, #7175)', () => {
   });
 });
 
+describe('pairTrackingWithAudit — bitta trace, ikki hodisa (staging #504)', () => {
+  // Filial pochtani qabul qilib, shu so'rovning o'zida qisman sotgan.
+  const logs504: TrackingAuditLog[] = [
+    log({
+      id: '1344',
+      entity_id: '504',
+      action: 'status_change',
+      old_value: { status: 'on the road' },
+      new_value: { status: 'waiting', branch_id: '10' },
+      created_at: at('2026-11-16T17:40:57.937'),
+      trace_id: 'e32dc39c',
+    }),
+    log({
+      id: '1345',
+      entity_id: '504',
+      action: 'order.partly_sell',
+      old_value: { status: 'waiting', total_price: 120000 },
+      new_value: { status: 'sold', total_price: 100000 },
+      created_at: at('2026-11-16T17:40:59.189'),
+      trace_id: 'e32dc39c',
+    }),
+  ];
+  const anchors504: TrackingAuditAnchor[] = [
+    {
+      key: 'recv',
+      order_id: '504',
+      action: 'post_received',
+      to_status: 'waiting',
+      created_at_ms: at('2026-11-16T17:40:57.862').getTime(),
+    },
+    {
+      key: 'ps',
+      order_id: '504',
+      action: 'partly_sold',
+      to_status: 'sold',
+      created_at_ms: at('2026-11-16T17:40:59.033').getTime(),
+    },
+  ];
+
+  it("qisman sotuv qatori «qabul qilindi» ga emas, «qisman sotildi» ga bog'lanadi", () => {
+    const { paired, unpaired } = pairTrackingWithAudit(anchors504, logs504);
+    expect(paired.get('recv')?.map((l) => l.id)).toEqual(['1344']);
+    expect(paired.get('ps')?.map((l) => l.id)).toEqual(['1345']);
+    expect(unpaired).toEqual([]);
+    expect(buildTrackingAuditView(paired.get('ps')!, 'staff')?.changes).toEqual(
+      [{ field: 'total_price', old: 120000, new: 100000 }],
+    );
+    // Qabulda faqat filial (gateway uni ochiladigan karta qiladi); narx yo'q.
+    expect(
+      buildTrackingAuditView(paired.get('recv')!, 'staff')?.changes,
+    ).toEqual([{ field: 'branch_id', old: null, new: '10' }]);
+  });
+
+  it("trace'dagi mos fe'lsiz qator (sotuvdagi holat yozuvi) — o'zi mos hodisaga", () => {
+    const { paired } = pairTrackingWithAudit(anchors504, [
+      ...logs504,
+      log({
+        id: '1346',
+        entity_id: '504',
+        action: 'status_change',
+        new_value: { status: 'sold' },
+        created_at: at('2026-11-16T17:40:59.200'),
+        trace_id: 'e32dc39c',
+      }),
+    ]);
+    expect(paired.get('ps')?.map((l) => l.id)).toEqual(['1345', '1346']);
+    expect(paired.get('recv')?.map((l) => l.id)).toEqual(['1344']);
+  });
+});
+
+describe('buildTrackingAuditView — texnik maydonlar (staging #469)', () => {
+  it("saqlovchi/manba/partiya belgilari ko'rinmaydi; market, mijoz, pochta, filial id'lari va summa — ko'rinadi", () => {
+    const view = buildTrackingAuditView(
+      [
+        log({
+          id: 'c',
+          entity_id: '469',
+          action: 'created',
+          new_value: {
+            source: 'internal',
+            branch_id: '1',
+            market_id: '512',
+            customer_id: '528',
+            total_price: 1000000,
+            fulfillment_source: 'HQ',
+          },
+        }),
+        log({
+          id: 's',
+          entity_id: '469',
+          action: 'status_change',
+          new_value: {
+            post_id: '99',
+            branch_id: '10',
+            holder_type: 'BRANCH',
+            holder_branch_id: '10',
+            return_requested: false,
+            courier_id: '55',
+          },
+        }),
+      ],
+      'staff',
+    );
+    expect(view?.changes).toEqual([
+      { field: 'branch_id', old: null, new: '10' },
+      { field: 'market_id', old: null, new: '512' },
+      { field: 'customer_id', old: null, new: '528' },
+      { field: 'total_price', old: null, new: 1000000 },
+      { field: 'post_id', old: null, new: '99' },
+      { field: 'courier_id', old: null, new: '55' },
+    ]);
+  });
+});
+
 describe('snapshotEditedFields', () => {
   it("faqat haqiqatan o'zgarayotgan maydonlarning eski qiymati", () => {
     const order = {

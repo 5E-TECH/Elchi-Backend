@@ -3244,8 +3244,13 @@ export class OrderServiceService {
       });
       const description =
         log.description ?? AUDIT_ONLY_ACTION_TEXT[log.action] ?? null;
-      // Faqat texnik maydonlar (assigned_at…) o'zgargan qator — shovqin.
-      if (!audit || (!audit.changes.length && !description)) return [];
+      // Faqat texnik maydonlar (assigned_at, pochta/filial id…) o'zgargan
+      // tahrir yoki holat qatori — shovqin; o'z ma'nosi bor amallar
+      // (operator, qo'shimcha xarajat tasdig'i…) o'zgarishsiz ham ko'rinadi.
+      const needsChanges =
+        log.action === 'updated' || log.action === 'status_change';
+      if (!audit || (!audit.changes.length && (needsChanges || !description)))
+        return [];
       const actor = log.user_id
         ? (actorMap.get(log.user_id) ??
           (log.user_name
