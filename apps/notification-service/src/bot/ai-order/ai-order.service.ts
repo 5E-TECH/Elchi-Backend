@@ -76,9 +76,7 @@ import {
   AI_EDIT_INPUT_TTL_MS,
   AI_EDIT_MAX_ITEMS,
   endsEditInput,
-  AI_EDIT_NO_DISTRICT_TEXT,
   AI_ADD_MAX_ITEMS,
-  type AiDistrictSource,
   type AiEditField,
   applyAddItemPlaceholder,
   applyDeliverToggle,
@@ -93,7 +91,6 @@ import {
   regionsFromResponse,
   regionsFromStored,
   applyFieldEdit,
-  canPickDistrict,
   districtCandidates,
   districtPickerText,
   districtsFromResponse,
@@ -2013,11 +2010,8 @@ export class AiOrderService implements OnModuleDestroy {
         await this.showPreview(ctx, draft);
         return;
       case 'place':
-        if (canPickDistrict(order)) {
-          await this.openDistrict(ctx, draft.id, order.index, fix);
-        } else {
-          await this.openRegions(ctx, draft.id, order.index, fix);
-        }
+        // Nomzod / viloyat yo'q bo'lsa `openDistrict` viloyatlarni ochadi.
+        await this.openDistrict(ctx, draft.id, order.index, fix);
         return;
       case 'item': {
         const pending = (order.items ?? []).findIndex(
@@ -2250,9 +2244,11 @@ export class AiOrderService implements OnModuleDestroy {
   }
 
   /**
-   * «📍 Tuman»: AI nomzodlari bo'lsa — ular; aks holda viloyat tumanlari
-   * (`GET /district?region_id`, operator JWT) — qoralamada saqlanadi.
-   * Usta rejimida (`fix`): sarlavha, «🗺 Boshqa viloyat» va usta tugmalari.
+   * «📍 Tuman» (Beepost kabi — tugmalar): AI nomzodlari ⭐ bilan tepada,
+   * ostida buyurtma viloyatining HAMMA tumanlari (`GET /district?region_id`,
+   * operator JWT, qoralamada saqlanadi) — AI adashsa ham bitta bosish.
+   * Viloyat ham, nomzod ham yo'q — darhol viloyatlar ro'yxati.
+   * Usta rejimida (`fix`): sarlavha va usta tugmalari.
    */
   async openDistrict(
     ctx: BotContext,
@@ -2269,55 +2265,33 @@ export class AiOrderService implements OnModuleDestroy {
       await this.showPreview(ctx, draft);
       return;
     }
+    const regionId = str(order.region_id);
+    const knownRegion = /^\d{1,20}$/.test(regionId);
+    const candidates = districtCandidates(order);
+    if (!candidates.length && !knownRegion) {
+      await this.openRegions(ctx, draft.id, order.index, fix);
+      return;
+    }
     const bottom = async (
       current: AiPreviewOrder,
-    ): Promise<InlineKeyboardButton[][]> =>
-      fix
-        ? [
-            [
-              await this.button(
-                ctx,
-                draft,
-                '🗺 Boshqa viloyat',
-                AI_ORDER_ACTIONS.region,
-                { o: current.index, w: 1 },
-              ),
-            ],
-            ...(await this.fixNavRows(ctx, draft, current)),
-          ]
-        : [[await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back)]];
-    let source: AiDistrictSource = 'c';
-    let options = districtCandidates(order);
-    if (!options.length) {
-      source = 'r';
-      options = storedDistrictOptions(order);
-    }
-    if (!options.length) {
-      const regionId = str(order.region_id);
-      if (!/^\d{1,20}$/.test(regionId)) {
-        // Viloyat noma'lum: tuman nomini yozish yoki avval viloyat.
-        await this.show(
+    ): Promise<InlineKeyboardButton[][]> => [
+      [
+        await this.button(
           ctx,
           draft,
-          AI_EDIT_NO_DISTRICT_TEXT,
-          fix
-            ? await bottom(order)
-            : [
-                [
-                  await this.button(
-                    ctx,
-                    draft,
-                    '🗺 Viloyat',
-                    AI_ORDER_ACTIONS.region,
-                    { o: order.index },
-                  ),
-                ],
-                ...(await bottom(order)),
-              ],
-        );
-        await this.awaitPlace(ctx, draft, order.index, fix);
-        return;
-      }
+          '🗺 Boshqa viloyat',
+          AI_ORDER_ACTIONS.region,
+          { o: current.index, ...(fix ? { w: 1 } : {}) },
+        ),
+      ],
+      ...(fix
+        ? await this.fixNavRows(ctx, draft, current)
+        : [
+            [await this.button(ctx, draft, '↩️ Orqaga', AI_ORDER_ACTIONS.back)],
+          ]),
+    ];
+    let regional = storedDistrictOptions(order);
+    if (!regional.length && knownRegion) {
       let res: { status: number; body: unknown };
       try {
         res = await this.gateway.request(
@@ -2336,8 +2310,9 @@ export class AiOrderService implements OnModuleDestroy {
         res.status < 400
           ? districtsFromResponse(res.body, order.region_name ?? null)
           : { options: [], total: 0 };
-      options = loaded.options;
-      if (!options.length) {
+      regional = loaded.options;
+      // Ro'yxat kelmadi: nomzodlar bo'lsa — faqat ular, aks holda xato.
+      if (!regional.length && !candidates.length) {
         await this.show(
           ctx,
           draft,
@@ -2347,48 +2322,68 @@ export class AiOrderService implements OnModuleDestroy {
         await this.awaitPlace(ctx, draft, order.index, fix);
         return;
       }
-      orders = orders.map((o) =>
-        o.index === order!.index
-          ? {
-              ...o,
-              district_options: options,
-              district_options_total: loaded.total,
-            }
-          : o,
-      );
-      if (!(await this.saveOrders(draft, orders))) {
-        await this.explainState(ctx, draft.id);
-        return;
+      if (regional.length) {
+        orders = orders.map((o) =>
+          o.index === order!.index
+            ? {
+                ...o,
+                district_options: regional,
+                district_options_total: loaded.total,
+              }
+            : o,
+        );
+        if (!(await this.saveOrders(draft, orders))) {
+          await this.explainState(ctx, draft.id);
+          return;
+        }
+        order = orders.find((o) => o.index === orderIndex)!;
       }
-      order = orders.find((o) => o.index === orderIndex)!;
     }
     const current = str(order.district_id);
+    const mark = (id: string) => (id === current ? '• ' : '');
+    const ref = { o: order.index, ...(fix ? { w: 1 } : {}) };
     const rows: InlineKeyboardButton[][] = [];
-    // Viloyat tumanlari ko'p — ikkitadan qatorda.
-    const perRow = source === 'r' ? 2 : 1;
-    for (let k = 0; k < options.length; k += perRow) {
+    // AI nomzodlari — ⭐, bittadan (boshqa viloyatdagisi viloyati bilan).
+    const regionName = str(order.region_name).trim();
+    for (const [k, option] of candidates.entries()) {
+      const where =
+        option.region_name && option.region_name.trim() !== regionName
+          ? ` (${option.region_name})`
+          : '';
+      rows.push([
+        await this.button(
+          ctx,
+          draft,
+          `⭐ ${mark(option.id)}${option.name}${where}`,
+          AI_ORDER_ACTIONS.districtPick,
+          { ...ref, s: 'c', k, did: option.id },
+        ),
+      ]);
+    }
+    // Viloyatning hamma tumanlari (nomzodlardan tashqari) — ikkitadan.
+    const rest = [...regional.entries()].filter(
+      ([, option]) => !candidates.some((c) => c.id === option.id),
+    );
+    for (let n = 0; n < rest.length; n += 2) {
       const row: InlineKeyboardButton[] = [];
-      for (const [j, option] of options.slice(k, k + perRow).entries()) {
+      for (const [k, option] of rest.slice(n, n + 2)) {
         row.push(
           await this.button(
             ctx,
             draft,
-            `${option.id === current ? '• ' : ''}${option.name}`,
+            `${mark(option.id)}${option.name}`,
             AI_ORDER_ACTIONS.districtPick,
-            {
-              o: order.index,
-              s: source,
-              k: k + j,
-              did: option.id,
-              ...(fix ? { w: 1 } : {}),
-            },
+            { ...ref, s: 'r', k, did: option.id },
           ),
         );
       }
       rows.push(row);
     }
     rows.push(...(await bottom(order)));
-    const picker = districtPickerText(order, source);
+    const picker = districtPickerText(order, {
+      candidates: candidates.length > 0,
+      regional: regional.length > 0,
+    });
     await this.show(
       ctx,
       draft,
@@ -2469,19 +2464,14 @@ export class AiOrderService implements OnModuleDestroy {
         ),
       ],
     ];
-    const place: InlineKeyboardButton[] = [
+    rows.push([
       await this.button(ctx, draft, '🗺 Viloyat', AI_ORDER_ACTIONS.region, {
         o,
       }),
-    ];
-    if (canPickDistrict(order)) {
-      place.push(
-        await this.button(ctx, draft, '📍 Tuman', AI_ORDER_ACTIONS.district, {
-          o,
-        }),
-      );
-    }
-    rows.push(place);
+      await this.button(ctx, draft, '📍 Tuman', AI_ORDER_ACTIONS.district, {
+        o,
+      }),
+    ]);
     // Mahsulot qatorlari: menyusi — soni ±, almashtirish, o'chirish.
     for (const [i, item] of (order.items ?? [])
       .slice(0, AI_EDIT_MAX_ITEMS)
@@ -3761,9 +3751,10 @@ export class AiOrderService implements OnModuleDestroy {
     const editable = shown.filter((o) => !confirmAttempted(o));
     const locked = orders.some(confirmAttempted);
     const multi = orders.length > 1;
-    // Tuman yo'q / AI ikkilangan — nomzod yoki viloyat bo'lsa botda tanlanadi.
+    // Tuman yo'q / AI ikkilangan — botda tanlanadi (viloyat ham noma'lum
+    // bo'lsa — avval viloyat tugmalari).
     for (const order of editable
-      .filter((o) => needsDistrict(o) && canPickDistrict(o))
+      .filter(needsDistrict)
       .slice(0, AI_DISTRICT_MAX_ENTRIES)) {
       rows.push([
         await this.button(
