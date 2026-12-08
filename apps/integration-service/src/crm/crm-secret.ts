@@ -81,6 +81,8 @@ const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
  * Ochilgan baytlar haqiqiy sir matnimi — bo'lsa matn, bo'lmasa `null`.
+ * Asosiy servisning `decryptCredential` i ham shuni ishlatadi (hamkor
+ * webhook sekreti, integratsiya `api_key`/`password` — ular ham bir qatorli).
  *
  * `encrypt` ga faqat JS satri kiradi, demak to'g'ri kalit bilan ochilgan
  * baytlar HAR DOIM to'g'ri UTF-8 va bo'sh emas. CRM sirlari (token, webhook
