@@ -528,12 +528,16 @@ describe('e7KhaeOO — kimga ishlaydi', () => {
     );
   });
 
-  it('isCreatable: tuman yo‘q / narx yo‘q / tekshirilmagan almashtirish — yo‘q; narxni tasdiqlash, katalogda yo‘q mahsulot va almashtirish — ha', () => {
+  it('isCreatable: tuman yo‘q / narx yo‘q / tasdiqlanmagan kichik narx / tekshirilmagan almashtirish — yo‘q; katalogda yo‘q mahsulot va almashtirish — ha', () => {
+    expect(
+      isCreatable(preview(0, { issues: ['item_unresolved'] }) as never),
+    ).toBe(true);
+    // Kichik narx (ega 2026-12-08, Beepost kabi) — usta orqali tasdiqlanadi.
     expect(
       isCreatable(
         preview(0, { issues: ['price_confirm', 'item_unresolved'] }) as never,
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isCreatable(
         preview(0, {

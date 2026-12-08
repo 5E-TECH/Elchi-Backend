@@ -247,17 +247,19 @@ describe('fixSteps — usta qadamlari', () => {
     expect(fixSteps(ready())).toEqual([]);
   });
 
-  it('«✅» da hal bo‘ladiganlar (kichik narx, katalogda yo‘q mahsulot, AI ogohlantirishi) — qadam emas', () => {
+  it('«✅» da hal bo‘ladiganlar (katalogda yo‘q mahsulot, AI ogohlantirishi) — qadam emas; kichik narx — narx qadami', () => {
     expect(
       fixSteps(
         ready({
-          issues: ['price_confirm', 'item_unresolved'],
-          total_price: 500,
+          issues: ['item_unresolved'],
           items: [{ name: 'Nomsiz', quantity: 1, product_id: null }],
           checks: [{ code: 'district_low_confidence' }],
         }),
       ),
     ).toEqual([]);
+    expect(
+      fixSteps(ready({ issues: ['price_confirm'], total_price: 500 })),
+    ).toEqual(['price']);
   });
 
   it('bog‘langan almashtirishda narx so‘ralmaydi; tanlanmagan «➕» qatori — mahsulot qadami', () => {
