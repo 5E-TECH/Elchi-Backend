@@ -877,7 +877,7 @@ describe("Buyurtma tarixi — jurnal bilan to'liq iz (ega 2026-12-07, #7175)", (
     expect(result.data[0]).not.toHaveProperty('audit');
   });
 
-  it("faqat pochta id'si o'zgargan tahrir (texnik) — tarixda alohida hodisa emas; operator biriktirish — o'zgarishsiz ham bor", async () => {
+  it("faqat pochta id'si o'zgargan tahrir — pochta o'zgarishi bilan ko'rinadi (gateway kartasi uchun); operator biriktirish — o'zgarishsiz ham bor", async () => {
     const { service, findByEntity } = setup();
     findByEntity.mockResolvedValue([
       {
@@ -918,8 +918,12 @@ describe("Buyurtma tarixi — jurnal bilan to'liq iz (ega 2026-12-07, #7175)", (
       'full',
     );
     const ids = result.data.map((e: any) => e.id);
-    expect(ids).not.toContain('audit:95');
+    expect(ids).toContain('audit:95');
     expect(ids).toContain('audit:96');
+    const edit = result.data.find((e: any) => e.id === 'audit:95');
+    expect(edit.audit.changes).toEqual([
+      { field: 'post_id', old: null, new: '119' },
+    ]);
   });
 
   it("jurnal o'qilmasa ham tarix chiqadi", async () => {

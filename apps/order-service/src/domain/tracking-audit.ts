@@ -86,10 +86,11 @@ const PREFERRED_LOG_ACTIONS: Record<string, readonly string[]> = {
 };
 
 /**
- * O'zgarishlar ro'yxatida ko'rsatilmaydigan texnik maydonlar. Logistika
- * id'lari (filial, pochta, saqlovchi, partiya) tarix jumlasida nomi bilan
- * allaqachon aytiladi — «Filial: #10», «Holder type: BRANCH» faqat chalkashtirardi
- * (staging tekshiruvi, 2026-12-08). Yaratishdagi market/mijoz — sahifaning o'zida.
+ * O'zgarishlar ro'yxatida ko'rsatilmaydigan texnik maydonlar. Saqlovchi
+ * (`holder_*`) — `branch_id` / `courier_id` ning takrori, partiya va manba —
+ * ichki belgi: «Holder type: BRANCH» faqat chalkashtirardi (staging, 2026-12-08).
+ * Market, mijoz, pochta, filial id'lari QOLADI — gateway ularni ochiladigan
+ * karta qiladi (`old_ref` / `new_ref`, ega 2026-12-08).
  */
 const NOISE_FIELDS = new Set([
   'status',
@@ -98,8 +99,6 @@ const NOISE_FIELDS = new Set([
   'updatedAt',
   'created_at',
   'createdAt',
-  'branch_id',
-  'post_id',
   'holder_type',
   'holder_branch_id',
   'holder_courier_id',
@@ -107,8 +106,6 @@ const NOISE_FIELDS = new Set([
   'fulfillment_source',
   'source',
   'return_requested',
-  'market_id',
-  'customer_id',
 ]);
 
 /**

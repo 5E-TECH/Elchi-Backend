@@ -250,10 +250,10 @@ describe('pairTrackingWithAudit — bitta trace, ikki hodisa (staging #504)', ()
     expect(buildTrackingAuditView(paired.get('ps')!, 'staff')?.changes).toEqual(
       [{ field: 'total_price', old: 120000, new: 100000 }],
     );
-    // Filial id'si — texnik (jumlada filial nomi bor); narx bu yerda yo'q.
+    // Qabulda faqat filial (gateway uni ochiladigan karta qiladi); narx yo'q.
     expect(
       buildTrackingAuditView(paired.get('recv')!, 'staff')?.changes,
-    ).toEqual([]);
+    ).toEqual([{ field: 'branch_id', old: null, new: '10' }]);
   });
 
   it("trace'dagi mos fe'lsiz qator (sotuvdagi holat yozuvi) — o'zi mos hodisaga", () => {
@@ -274,7 +274,7 @@ describe('pairTrackingWithAudit — bitta trace, ikki hodisa (staging #504)', ()
 });
 
 describe('buildTrackingAuditView — texnik maydonlar (staging #469)', () => {
-  it("pochta/filial/saqlovchi id'lari va yaratishdagi market/mijoz ko'rinmaydi; summa ko'rinadi", () => {
+  it("saqlovchi/manba/partiya belgilari ko'rinmaydi; market, mijoz, pochta, filial id'lari va summa — ko'rinadi", () => {
     const view = buildTrackingAuditView(
       [
         log({
@@ -307,7 +307,11 @@ describe('buildTrackingAuditView — texnik maydonlar (staging #469)', () => {
       'staff',
     );
     expect(view?.changes).toEqual([
+      { field: 'branch_id', old: null, new: '10' },
+      { field: 'market_id', old: null, new: '512' },
+      { field: 'customer_id', old: null, new: '528' },
       { field: 'total_price', old: null, new: 1000000 },
+      { field: 'post_id', old: null, new: '99' },
       { field: 'courier_id', old: null, new: '55' },
     ]);
   });
