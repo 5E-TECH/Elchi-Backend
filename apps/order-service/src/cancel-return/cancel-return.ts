@@ -64,15 +64,16 @@ export const marketHandoverMethodOf = (session: {
  * 10 daqiqa ham yetmagan).
  *
  * Muddat = 10 daqiqa asos + har topshiriladigan buyurtmaga 20 soniya, butun
- * daqiqaga yuqoriga yaxlitlanadi; kamida 10 daqiqa, ko'pi bilan 3 soat.
- *   0 ta → 10, 1 → 11, 30 → 20, 60 → 30, 100 → 44, 200 → 77, 510+ → 180 daqiqa.
+ * daqiqaga yuqoriga yaxlitlanadi; kamida 10 daqiqa, ko'pi bilan 1 soat (ega:
+ * «3 soat juda ko'p»).
+ *   0 ta → 10, 1 → 11, 30 → 20, 60 → 30, 100 → 44, 150+ → 60 daqiqa.
  * Son — ruxsat OCHILGAN paytda xodim joyida (HQ yoki o'z filiali) turgan shu
  * marketning topshirilmagan bekor buyurtmalari (`completeMarketCancelledHandover`
  * holder filtri bilan bir xil). Son noma'lum bo'lsa — eng kami (10 daqiqa).
  */
 export const MARKET_HANDOVER_AUTH_MIN_SECONDS = 10 * 60;
 export const MARKET_HANDOVER_AUTH_PER_ORDER_SECONDS = 20;
-export const MARKET_HANDOVER_AUTH_MAX_SECONDS = 3 * 60 * 60;
+export const MARKET_HANDOVER_AUTH_MAX_SECONDS = 60 * 60;
 
 export function marketHandoverAuthTtlSeconds(
   orderCount: number | null | undefined,

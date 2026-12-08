@@ -569,9 +569,10 @@ describe('marketHandoverAuthTtlSeconds — topshirish ruxsati buyurtma soniga qa
     [30, 20],
     [60, 30],
     [100, 44],
-    [200, 77],
-    [510, 180],
-    [5000, 180], // ko'pi bilan 3 soat
+    [149, 60], // 10 daq + 49:40 → 60
+    [150, 60],
+    [200, 60],
+    [5000, 60], // ko'pi bilan 1 soat
   ])('%p ta buyurtma → %p daqiqa', (count, minutes) => {
     expect(marketHandoverAuthTtlSeconds(count)).toBe(minutes * 60);
   });

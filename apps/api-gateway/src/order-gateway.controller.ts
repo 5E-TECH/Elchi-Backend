@@ -8169,7 +8169,7 @@ export class OrderGatewayController {
     summary:
       'Selected CANCELLED orderlarni QR ruxsati bilan marketga topshirish',
     description:
-      'All-or-nothing. Scan = handover (2026-11-15): one market QR/PIN authorization (`MHA-…`, lifetime by order count: 10 min + 20 s per order, min 10 min, max 3 h) may be ' +
+      'All-or-nothing. Scan = handover (2026-11-15): one market QR/PIN authorization (`MHA-…`, lifetime by order count: 10 min + 20 s per order, min 10 min, max 1 h) may be ' +
       'used MANY times — the staff page sends `order_ids: [id]` for each scanned parcel; parallel calls queue on ' +
       "the session row lock. Every call of one session is written with the session's FIRST handover time " +
       '(`market_handover_at`), so all of them form ONE «Topshirilgan» batch; the real time is in ' +
