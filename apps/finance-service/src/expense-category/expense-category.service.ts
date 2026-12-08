@@ -5,7 +5,12 @@ import {
 } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { DataSource, EntityManager } from 'typeorm';
-import { ActivityLogService, Operation_type, Source_type } from '@app/common';
+import {
+  ActivityLogService,
+  Operation_type,
+  SALARY_VIA_PAYOUT_MESSAGE,
+  Source_type,
+} from '@app/common';
 import { ExpenseCategory } from '@app/common/enums';
 import { CashboxExpenseCategory } from '../entities/cashbox-expense-category.entity';
 
@@ -196,6 +201,10 @@ export async function resolveSpendExpenseCategory(
       "Xarajat kategoriyasi topilmadi yoki o'chirilgan — ro'yxatdan faol kategoriya tanlang",
     );
   }
+  // (2026-12-07) Maosh — faqat «Maosh to'lash» (xodim hisobi bilan).
+  if (category.ledger_category === ExpenseCategory.SALARY) {
+    throw new BadRequestException(SALARY_VIA_PAYOUT_MESSAGE);
+  }
   return {
     id: String(category.id),
     name: category.name,
@@ -211,6 +220,11 @@ export type ExpenseCategoryView = {
   is_deleted: boolean;
   /** Standart (seed) kategoriya — tahrirlanmaydi, o'chirilmaydi. */
   is_default: boolean;
+  /**
+   * (2026-12-07) Daftar kategoriyasi (yopiq ro'yxat). `salary` — FE bu
+   * kategoriyada oddiy chiqim o'rniga «Maosh to'lash» oynasini ochadi.
+   */
+  ledger_category: ExpenseCategory | null;
   created_by: string | null;
   updated_by: string | null;
   created_at: Date;
@@ -243,6 +257,7 @@ export class ExpenseCategoryService {
       sort_order: Number(category.sort_order ?? 0),
       is_deleted: category.isDeleted === true,
       is_default: category.is_default === true,
+      ledger_category: category.ledger_category ?? null,
       created_by: category.created_by ?? null,
       updated_by: category.updated_by ?? null,
       created_at: category.createdAt,

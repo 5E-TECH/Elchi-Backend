@@ -100,6 +100,13 @@ describe('ljVOuNz4 — buildExpenseReportSql', () => {
     ]);
   });
 
+  it('2026-12-07: maosh qaytarish ayriladi, hamkor filial maoshi sanalmaydi', () => {
+    expect(sql).toContain(`OR l."source_type"::text = 'salary'`);
+    expect(sql).toContain(
+      `AND NOT (k."source_type" = 'salary' AND b."cashbox_type" = 'branch')`,
+    );
+  });
+
   it('qo`shimcha xarajat market kassasi oyoqlaridan, daftar tuzatishlari yo`q', () => {
     expect(sql).not.toContain('rollback-extra');
     expect(sql).not.toContain('extra-cost-neutralize');

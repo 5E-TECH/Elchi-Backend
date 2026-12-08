@@ -226,7 +226,7 @@ describe('2) belgili kartada yuborilmagan buyurtma tuzatiladi', () => {
     await press(ctx, buttons(ctx)['↩️ Orqaga']);
 
     await press(ctx, buttons(ctx)['📍 2) Tumanni tanlash']);
-    await press(ctx, buttons(ctx)['Birinchi tuman']);
+    await press(ctx, buttons(ctx)['⭐ Birinchi tuman']);
     expect(row(ctx).orders[1].district_id).toBe('21');
     expect(row(ctx).orders[0].district_id).toBe('12');
   });

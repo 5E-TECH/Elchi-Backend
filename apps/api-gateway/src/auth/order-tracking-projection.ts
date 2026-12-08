@@ -134,9 +134,36 @@ const HIDDEN_AUDIT_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Ega 2026-12-08: o'zgarishdagi id kartasi (`old_ref` / `new_ref`) market
+ * tomoniga tegishli bo'lsa (market yoki uning operatori) — telefon va login
+ * maydonlarisiz (kontakt proyeksiyasi bilan bir qoida).
+ */
+const isMarketSideRef = (ref: Record<string, unknown>): boolean =>
+  ref.kind === 'market' ||
+  (typeof ref.role === 'string' &&
+    MARKET_ROLES.includes(ref.role.toLowerCase()));
+
+const projectAuditRef = (ref: unknown): unknown =>
+  isRecord(ref) && isMarketSideRef(ref)
+    ? Object.fromEntries(
+        Object.entries(ref).filter(([key]) => !HIDDEN_AUDIT_FIELDS.has(key)),
+      )
+    : ref;
+
+const projectAuditChange = (change: unknown): unknown => {
+  if (!isRecord(change) || !(change.old_ref || change.new_ref)) return change;
+  return {
+    ...change,
+    ...(change.old_ref ? { old_ref: projectAuditRef(change.old_ref) } : {}),
+    ...(change.new_ref ? { new_ref: projectAuditRef(change.new_ref) } : {}),
+  };
+};
+
+/**
  * Tarixdagi `audit.changes` — `{ field, old, new }` qatorlari. Kontakt
  * proyeksiyasi KALIT nomi bo'yicha o'chiradi, bu yerda esa maydon nomi
- * qiymatda — operator/market telefoni o'zgarishi alohida olib tashlanadi.
+ * qiymatda — operator/market telefoni o'zgarishi alohida olib tashlanadi;
+ * market tomonidagi id kartalari kontaktsiz qoladi.
  */
 function stripHiddenAuditChanges(response: unknown): unknown {
   const strip = (events: unknown[]) =>
@@ -148,9 +175,11 @@ function stripHiddenAuditChanges(response: unknown): unknown {
         ...event,
         audit: {
           ...event.audit,
-          changes: changes.filter(
-            (c) => !(isRecord(c) && HIDDEN_AUDIT_FIELDS.has(String(c.field))),
-          ),
+          changes: changes
+            .filter(
+              (c) => !(isRecord(c) && HIDDEN_AUDIT_FIELDS.has(String(c.field))),
+            )
+            .map(projectAuditChange),
         },
       };
     });

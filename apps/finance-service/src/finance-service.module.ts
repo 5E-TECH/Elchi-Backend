@@ -17,6 +17,10 @@ import { Cashbox } from './entities/cashbox.entity';
 import { CashboxHistory } from './entities/cashbox-history.entity';
 import { Shift } from './entities/shift.entity';
 import { UserSalary } from './entities/user-salary.entity';
+import { SalaryEntry } from './entities/salary-entry.entity';
+import { SalaryService } from './salary/salary.service';
+import { SalaryController } from './salary/salary.controller';
+import { SalaryAccrualScheduler } from './salary/salary-accrual.scheduler';
 import { OperatorEarning } from './entities/operator-earning.entity';
 import { OperatorPayment } from './entities/operator-payment.entity';
 import { FinancialBalanceHistory } from './entities/financial-balance-history.entity';
@@ -126,6 +130,7 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
       CashboxHistory,
       Shift,
       UserSalary,
+      SalaryEntry,
       OperatorEarning,
       OperatorPayment,
       FinancialBalanceHistory,
@@ -180,6 +185,8 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
   ],
   providers: [
     FinanceServiceService,
+    SalaryService,
+    SalaryAccrualScheduler,
     AdvisorInputsService,
     FinanceNotificationService,
     FinanceRealtimeService,

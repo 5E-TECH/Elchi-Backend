@@ -1,4 +1,5 @@
 import {
+  SALARY_VIA_PAYOUT_MESSAGE,
   escapeTelegramHtml,
   type AiCashIntentReceipt,
   type CashIntentCardRef,
@@ -7,6 +8,7 @@ import {
   type CashIntentMethod,
   type CashIntentOperation,
 } from '@app/common';
+import { ExpenseCategory } from '@app/common/enums';
 
 /**
  * Bot kassir yordamchisi (ega 2026-12-07) — sof funksiyalar: qoralama
@@ -92,6 +94,42 @@ export interface CashierProposal {
   /** «Marketga o'tkazma» da pul tushgan market. */
   market: CashierRef | null;
   comment: string | null;
+  /**
+   * AI «Xodimlar oyligi» (`salary`) kategoriyasini tanlagan edi — bot uni
+   * qabul qilmaydi (`category_id` bo'sh), karta maosh ilovada to'lanishini
+   * aytadi (BE #863: kassa chiqimi `salary` bilan rad etiladi).
+   */
+  salary_hint?: boolean;
+}
+
+/**
+ * (2026-12-08) Maosh bot orqali to'lanmaydi: finance `salary` kategoriyali
+ * kassa chiqimini 400 bilan rad etadi — faqat ilovadagi «Maosh to'lash».
+ */
+export const CASHIER_SALARY_TEXT =
+  "💼 Maosh bot orqali emas, ilovadagi Kassa → «Maosh to'lash» orqali to'lanadi (xodim tanlanadi, summa uning maosh hisobidan ayriladi). Boshqa xarajat bo'lsa — boshqa kategoriya tanlang.";
+
+/** Kategoriya daftarda `salary` («Xodimlar oyligi») — bot orqali chiqim yo'q. */
+export function isSalaryCategory(
+  categories: readonly CashIntentCategoryRef[],
+  id: string | null | undefined,
+): boolean {
+  if (!id) return false;
+  return categories.some(
+    (c) => c.id === id && c.ledger_category === ExpenseCategory.SALARY,
+  );
+}
+
+/** Botda tanlash mumkin bo'lgan kategoriyalar (maoshsiz). */
+export function pickableCategories(
+  categories: readonly CashIntentCategoryRef[],
+): CashIntentCategoryRef[] {
+  return categories.filter((c) => c.ledger_category !== ExpenseCategory.SALARY);
+}
+
+/** Server rad etgan sabab — maosh kategoriyasi (eski qoralama, ro'yxatda belgisiz). */
+export function isSalaryRejection(message: string): boolean {
+  return Boolean(message) && message.includes(SALARY_VIA_PAYOUT_MESSAGE);
 }
 
 export const OPERATION_LABELS: Record<CashierOperation, string> = {
@@ -281,7 +319,8 @@ export type CashierField =
   | 'convert_direction'
   | 'counterparty'
   | 'market'
-  | 'receipt';
+  | 'receipt'
+  | 'salary';
 
 export const FIELD_LABELS: Record<CashierField, string> = {
   operation: 'amal turi',
@@ -296,12 +335,18 @@ export const FIELD_LABELS: Record<CashierField, string> = {
   counterparty: 'kim (market / kuryer / filial)',
   market: "pul tushgan market («Marketga o'tkazma»)",
   receipt: "chek rasmi (sozlama bo'yicha majburiy — rasm bilan qayta yuboring)",
+  salary: "boshqa kategoriya (maosh bot orqali to'lanmaydi)",
 };
 
 /** Tasdiqdan oldin to'ldirilishi shart bo'lgan maydonlar. */
 export function missingFields(
   p: CashierProposal,
-  ctx: { hasPhoto: boolean; settings: CashierReceiptSettings | null },
+  ctx: {
+    hasPhoto: boolean;
+    settings: CashierReceiptSettings | null;
+    /** Qoralama kategoriyalari — `salary` tanlangan bo'lsa tasdiq yo'q. */
+    categories?: readonly CashIntentCategoryRef[];
+  },
 ): CashierField[] {
   const out: CashierField[] = [];
   if (p.operation === 'unknown') return ['operation'];
@@ -310,6 +355,9 @@ export function missingFields(
   switch (p.operation) {
     case 'expense':
       if (!p.category_id) out.push('category');
+      else if (isSalaryCategory(ctx.categories ?? [], p.category_id)) {
+        out.push('salary');
+      }
       if (!p.method || !methodsFor('expense').includes(p.method)) {
         out.push('method');
       }
@@ -620,6 +668,12 @@ export function renderPreview(input: {
     lines.push(
       `Kategoriya: ${esc(categoryTitle(parse.categories, p.category_id) ?? '—')}`,
     );
+    const salary = p.category_id
+      ? isSalaryCategory(parse.categories, p.category_id)
+      : p.salary_hint === true;
+    if (salary && input.notice !== CASHIER_SALARY_TEXT) {
+      lines.push(`<b>${esc(CASHIER_SALARY_TEXT)}</b>`);
+    }
     if (p.counterparty_query) lines.push(`Kimga: ${esc(p.counterparty_query)}`);
   }
   const type = COUNTERPARTY_TYPE[p.operation];
@@ -658,6 +712,7 @@ export function renderPreview(input: {
   const missing = missingFields(p, {
     hasPhoto: input.hasPhoto,
     settings: parse.receipt_settings,
+    categories: parse.categories,
   });
   if (missing.length) {
     lines.push(
@@ -765,6 +820,20 @@ export function candidatesOf(value: unknown): CashierCandidate[] {
   return out.slice(0, 5);
 }
 
+/** Gateway kategoriyalari (`{id,name,ledger_category}`) — noto'g'risi tashlanadi. */
+export function categoriesOf(value: unknown): CashIntentCategoryRef[] {
+  if (!Array.isArray(value)) return [];
+  const out: CashIntentCategoryRef[] = [];
+  for (const row of value as Array<Record<string, unknown>>) {
+    const id = strOf(row?.id);
+    const name = strOf(row?.name);
+    if (!id || !name) continue;
+    const ledger = strOf(row?.ledger_category);
+    out.push({ id, name, ...(ledger ? { ledger_category: ledger } : {}) });
+  }
+  return out;
+}
+
 /** `POST /finance/cash-assistant/parse` `data` → saqlanadigan tahlil. */
 export function parseFromResponse(data: Record<string, unknown>): CashierParse {
   const proposal = (data.proposal ?? null) as Record<string, unknown> | null;
@@ -773,9 +842,7 @@ export function parseFromResponse(data: Record<string, unknown>): CashierParse {
     receipt: (data.receipt ?? null) as AiCashIntentReceipt | null,
     checks: (data.checks ?? null) as CashierChecks | null,
     candidates: candidatesOf(data.candidates),
-    categories: Array.isArray(data.categories)
-      ? (data.categories as CashIntentCategoryRef[])
-      : [],
+    categories: categoriesOf(data.categories),
     cards: Array.isArray(data.cards) ? (data.cards as CashIntentCardRef[]) : [],
     receipt_settings: data.receipt_settings ?? null,
     photo_sha256: strOf(data.photo_sha256),
@@ -820,7 +887,12 @@ export function proposalFromParse(
   const raw = (data.proposal ?? {}) as Record<string, unknown>;
   const operation = oneOf(raw.operation, OPERATIONS) ?? 'unknown';
   const cardIds = new Set(parse.cards.map((c) => c.id));
-  const categoryIds = new Set(parse.categories.map((c) => c.id));
+  // Maosh kategoriyasi taklif qilinmaydi — karta «Maosh to'lash» ni aytadi.
+  const categoryIds = new Set(
+    pickableCategories(parse.categories).map((c) => c.id),
+  );
+  const rawCategory = strOf(raw.category_id);
+  const salaryHint = isSalaryCategory(parse.categories, rawCategory);
   const card = (v: unknown) => {
     const id = strOf(v);
     return id && cardIds.has(id) ? id : null;
@@ -845,10 +917,8 @@ export function proposalFromParse(
     manual_amount: null,
     method: method && methodsFor(operation).includes(method) ? method : null,
     convert_direction: oneOf(raw.convert_direction, DIRECTIONS),
-    category_id: (() => {
-      const id = strOf(raw.category_id);
-      return id && categoryIds.has(id) ? id : null;
-    })(),
+    category_id:
+      rawCategory && categoryIds.has(rawCategory) ? rawCategory : null,
     card_id: card(raw.card_id),
     from_card_id: card(raw.from_card_id),
     to_card_id: card(raw.to_card_id),
@@ -856,6 +926,7 @@ export function proposalFromParse(
     counterparty_query: query,
     market: null,
     comment: strOf(raw.comment)?.slice(0, 200) ?? null,
+    ...(salaryHint ? { salary_hint: true } : {}),
   };
 }
 

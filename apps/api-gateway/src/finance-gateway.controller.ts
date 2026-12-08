@@ -52,6 +52,8 @@ import { RolesGuard } from './auth/roles.guard';
 import { projectOrderPayloadForRoles } from './auth/order-role-projection';
 import {
   Cashbox_type,
+  ExpenseCategory,
+  SALARY_VIA_PAYOUT_MESSAGE,
   FinancialSource_type,
   Operation_type,
   PAYMENT_CORRECTION_ERROR_CODES,
@@ -86,7 +88,6 @@ import {
   ShiftSettingsQueryDto,
   UpdateShiftSettingsRequestDto,
   CreateCashboxRequestDto,
-  CreateSalaryRequestDto,
   CurrentShiftQueryDto,
   RecordFinancialBalanceRequestDto,
   FindCashboxByUserQueryDto,
@@ -114,7 +115,6 @@ import {
   CourierPaymentAckRequestDto,
   PaymentToMarketRequestDto,
   UpdateCashboxBalanceRequestDto,
-  UpdateSalaryRequestDto,
   UpdatePaymentCorrectionSettingsRequestDto,
   ReversePaymentRequestDto,
   CorrectPaymentAmountRequestDto,
@@ -3434,6 +3434,14 @@ export class FinanceGatewayController {
         "Idempotency-Key 1-255 belgi bo'lishi kerak",
       );
     }
+    // (2026-12-07) Maosh — faqat «Maosh to'lash» (`POST /finance/salaries/pay`,
+    // bank usuli): xodim tanlanadi va uning maosh hisobidan ayriladi.
+    if (
+      dto.source_type === FinancialSource_type.SALARY ||
+      dto.expense_category === ExpenseCategory.SALARY
+    ) {
+      throw new BadRequestException(SALARY_VIA_PAYOUT_MESSAGE);
+    }
     // ljVOuNz4 — manba qoidasi; majburiylik FAQAT shu marshrutda (ichki
     // chaqiruvchilar: investor to'lovi, sotuv oqimlari kategoriyasiz).
     const category = resolveLedgerExpenseCategory(
@@ -6692,26 +6700,6 @@ export class FinanceGatewayController {
       );
     }
     return this.send({ cmd: 'finance.shift.find_all' }, query);
-  }
-
-  @Post('salary')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Create salary row for user' })
-  @ApiBody({ type: CreateSalaryRequestDto })
-  createSalary(@Body() dto: CreateSalaryRequestDto) {
-    return this.send({ cmd: 'finance.salary.create' }, dto);
-  }
-
-  @Patch('salary')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Update salary row for user' })
-  @ApiBody({ type: UpdateSalaryRequestDto })
-  updateSalary(@Body() dto: UpdateSalaryRequestDto) {
-    return this.send({ cmd: 'finance.salary.update' }, dto);
   }
 
   @Get('salary/:user_id')

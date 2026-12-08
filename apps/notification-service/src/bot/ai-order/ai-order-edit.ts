@@ -78,8 +78,6 @@ export const AI_EDIT_ERRORS: Record<AiEditField, string> = {
     "💰 Narxni tushunmadim — so'mda yozing (masalan: 150 000, 150 ming, 1,5 mln).",
 };
 
-export const AI_EDIT_NO_DISTRICT_TEXT =
-  '📍 Viloyat aniqlanmadi — tuman nomini yozib yuboring (masalan: Chilonzor) yoki avval viloyatni tanlang.';
 export const AI_DISTRICT_LOAD_FAILED_TEXT =
   '❌ Tumanlar ro‘yxatini olib bo‘lmadi — birozdan so‘ng qayta urinib ko‘ring.';
 
@@ -395,10 +393,6 @@ export function needsDistrict(order: AiPreviewOrder): boolean {
   );
 }
 
-/** Botda tuman tanlab bo'ladimi (nomzod yoki viloyat bor). */
-export const canPickDistrict = (order: AiPreviewOrder): boolean =>
-  districtCandidates(order).length > 0 || Boolean(districtId(order.region_id));
-
 /**
  * Tuman tanlandi: `district_id` + ko'rsatish nomlari; birinchi tahrirda
  * AI taklifi `ai_district_id` ga saqlanadi (ack qoidasi uchun).
@@ -493,8 +487,9 @@ export function editMenuText(order: AiPreviewOrder): string {
 /**
  * Usta qadamlari (Beepost tartibida): ism → telefon → manzil joyi (viloyat /
  * tuman) → narx → mahsulot. Faqat YARATISHNI TO'SADIGAN bo'shliqlar:
- * `price_confirm`, `item_unresolved` va AI ogohlantirishlari «✅ Yaratish»
- * da hal bo'ladi — usta ularni so'ramaydi.
+ * `item_unresolved` va AI ogohlantirishlari «✅ Yaratish» da hal bo'ladi —
+ * usta ularni so'ramaydi. Kichik narx (`price_confirm`, 10 000 dan kam) —
+ * narx qadami: to'g'risini yozish yoki «✅ Ha, … to'g'ri» (Beepost kabi).
  */
 export type AiFixStep = 'name' | 'phone' | 'place' | 'price' | 'item';
 
@@ -530,7 +525,9 @@ export function fixSteps(order: AiPreviewOrder): AiFixStep[] {
     typeof price === 'number' && Number.isFinite(price) && price >= 0;
   if (
     !linkedReplacementId(order) &&
-    (!hasPrice || issues.includes('price_missing'))
+    (!hasPrice ||
+      issues.includes('price_missing') ||
+      issues.includes('price_confirm'))
   ) {
     steps.push('price');
   }
@@ -559,8 +556,63 @@ export function fixHeader(
       ? [`✅ ${(done as number) + 1}-buyurtma tayyor.`, '']
       : []),
     `🛠 <b>${order.index + 1}-buyurtma</b>${name ? ` — ${escapeTelegramHtml(name)}` : ''}`,
-    `Yetishmayapti: ${steps.map((step) => AI_FIX_STEP_LABELS[step]).join(', ')}`,
+    `Yetishmayapti: ${steps
+      .map((step) =>
+        step === 'price' && smallPriceToConfirm(order) !== null
+          ? 'narxni tasdiqlash'
+          : AI_FIX_STEP_LABELS[step],
+      )
+      .join(', ')}`,
   ].join('\n');
+}
+
+/**
+ * Tasdiq kutayotgan kichik narx (`price_confirm`, server chegarasi
+ * `AI_PRICE_CONFIRM_THRESHOLD` — 10 000 so'm): AI «1 mln» ni 1 000 deb
+ * o'qigan bo'lishi mumkin. Bog'langan almashtirishda so'ralmaydi.
+ */
+export function smallPriceToConfirm(order: AiPreviewOrder): number | null {
+  const price = order.total_price;
+  if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
+    return null;
+  }
+  if (linkedReplacementId(order)) return null;
+  const issues = Array.isArray(order.issues) ? order.issues : [];
+  return issues.includes('price_confirm') ? price : null;
+}
+
+/** Usta: kichik narxni tekshirish qadami (HTML). */
+export function priceCheckText(head: string, price: number): string {
+  return [
+    head,
+    '',
+    `💰 Narx <b>${escapeTelegramHtml(formatSum(price))}</b> — juda kichik (AI «1 mln» ni ${escapeTelegramHtml(formatSum(1000))} deb o‘qigan bo‘lishi mumkin).`,
+    'To‘g‘ri narxni yozing (masalan: 150 000, 1,5 mln) yoki narx shu bo‘lsa — «✅» ni bosing.',
+  ].join('\n');
+}
+
+/** «✅ Ha, … to'g'ri» tugmasi (oddiy matn). */
+export const priceOkLabel = (price: number): string =>
+  `✅ Ha, ${formatSum(price)} to‘g‘ri`;
+
+/**
+ * Operator kichik narxni tasdiqladi: `price_confirm` olinadi (narx
+ * o'zgarmaydi). Tugma ko'rsatgan narx (`price`) hozirgisi bilan bir xil
+ * bo'lmasa (eski tugma) — `null`.
+ */
+export function applyPriceConfirm(
+  orders: AiPreviewOrder[],
+  orderIndex: number,
+  price: unknown,
+): AiPreviewOrder[] | null {
+  const order = orders.find((o) => o.index === orderIndex);
+  if (!order || smallPriceToConfirm(order) === null) return null;
+  if (order.total_price !== price) return null;
+  return orders.map((o) =>
+    o.index === orderIndex
+      ? { ...o, issues: withoutIssues(o, ['price_confirm']) }
+      : o,
+  );
 }
 
 /** Ustaning matn bilan to'ldiriladigan qadami (ism / telefon / narx). */
@@ -568,24 +620,29 @@ export function fixPromptText(head: string, field: AiEditField): string {
   return `${head}\n\n${escapeTelegramHtml(AI_EDIT_PROMPTS[field])}`;
 }
 
-/** Tuman tanlash oynasining matni (HTML). */
+/**
+ * Tuman tanlash oynasining matni (HTML): ⭐ — AI nomzodlari, ostida
+ * viloyatning hamma tumanlari.
+ */
 export function districtPickerText(
   order: AiPreviewOrder,
-  source: AiDistrictSource,
+  shown: { candidates: boolean; regional: boolean },
 ): string {
   const current = clip(order.district_name, 60);
+  const region = escapeTelegramHtml(clip(order.region_name, 60) || 'Viloyat');
   // Ro'yxat chegarasidan (40) ortiq tumanlar — jim kesilmaydi.
-  const hidden =
-    source === 'r'
-      ? Math.trunc(Number(order.district_options_total) || 0) -
-        storedDistrictOptions(order).length
-      : 0;
+  const hidden = shown.regional
+    ? Math.trunc(Number(order.district_options_total) || 0) -
+      storedDistrictOptions(order).length
+    : 0;
   return [
     `📍 <b>${order.index + 1}-buyurtma</b> — tumanni tanlang.`,
     current ? `Hozir: ${escapeTelegramHtml(current)}` : 'Hozir: —',
-    source === 'c'
-      ? 'AI taklif qilgan tumanlar:'
-      : `${escapeTelegramHtml(clip(order.region_name, 60) || 'Viloyat')} tumanlari:`,
+    shown.candidates && shown.regional
+      ? `⭐ — AI taklifi, pastda — ${region} tumanlari:`
+      : shown.candidates
+        ? '⭐ AI taklif qilgan tumanlar:'
+        : `${region} tumanlari:`,
     ...(hidden > 0
       ? [`… yana ${hidden} ta — ro‘yxatda bo‘lmasa nomini yozing.`]
       : []),

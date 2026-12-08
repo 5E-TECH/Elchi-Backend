@@ -920,6 +920,34 @@ export class BotTransportService {
     }
   }
 
+  /**
+   * Xabarni o'chirish — eng yaxshi urinish. Bot shaxsiy chatda o'z xabarini
+   * ham, odam yozganini ham o'chira oladi (48 soat ichida). Allaqachon
+   * o'chirilgan — `true`; huquq yo'q / eski — `false` (xato loglanadi).
+   */
+  async deleteMessage(
+    chatId: string,
+    messageId: number | string,
+  ): Promise<boolean> {
+    try {
+      await this.call(
+        'deleteMessage',
+        { chat_id: chatId, message_id: Number(messageId) },
+        { chatId, maxAttempts: 2 },
+      );
+      return true;
+    } catch (error) {
+      if (
+        error instanceof TelegramApiError &&
+        /message to delete not found/i.test(error.description)
+      ) {
+        return true;
+      }
+      this.logger.warn(`deleteMessage: ${this.describe(error)}`);
+      return false;
+    }
+  }
+
   describe(error: unknown): string {
     if (error instanceof TelegramApiError) return error.message;
     return redactToken(

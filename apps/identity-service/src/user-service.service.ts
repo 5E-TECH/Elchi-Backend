@@ -24,6 +24,16 @@ import {
   PASSWORD_LOGIN_DISABLED,
 } from '../../../libs/common/helpers/bcrypt';
 import { User } from './entities/user.entity';
+import { SalaryChange } from './entities/salary-change.entity';
+import {
+  initialSalaryChange,
+  resolveCreateSalaryTerms,
+  resolveSalaryTermsPatch,
+  salaryChangeFromPatch,
+  SalaryTermsError,
+  type SalaryChangeRow,
+  type SalaryTermsInput,
+} from './salary/salary-terms';
 import { CourierRegion } from './entities/courier-region.entity';
 import { invalidateAllSessions, isSessionId } from './auth/session-security';
 import { AuthSessionService } from './auth/auth-session.service';
@@ -534,6 +544,14 @@ export class UserServiceService implements OnModuleInit {
      */
     @Optional()
     private readonly memberships?: MarketOperatorMembershipService,
+    /**
+     * (2026-12-07) Maosh o'zgarishlari tarixi (`salary_changes`). Ixtiyoriy:
+     * spec'lar servisni usiz quradi — u holda tarix yozilmaydi, xodim
+     * yozuvi avvalgidek saqlanadi.
+     */
+    @Optional()
+    @InjectRepository(SalaryChange)
+    private readonly salaryChanges?: Repository<SalaryChange>,
   ) {}
 
   /**
@@ -792,18 +810,39 @@ export class UserServiceService implements OnModuleInit {
   }
 
   /**
-   * Day-of-month in Toshkent timezone, used as the salary payment day
-   * fallback. The server may run in UTC; `new Date().getDate()` would then
-   * return the UTC day, which drifts off by ±1 around midnight Toshkent
-   * time and makes the first/last day of the month flicker.
+   * (2026-12-07) Maosh shartlari xatosi (`salary-terms.ts`) → 400/403.
+   * To'lov kuni sukuti endi ishga kirgan kundan (`paymentDayFromHireDate`),
+   * avvalgi «bugungi kun» emas.
    */
-  private getBusinessPaymentDay(): number {
-    const formatted = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Tashkent',
-      day: 'numeric',
-    }).format(new Date());
-    const day = Number.parseInt(formatted, 10);
-    return Number.isFinite(day) ? day : new Date().getUTCDate();
+  private salaryTermsOrThrow<T>(resolve: () => T): T {
+    try {
+      return resolve();
+    } catch (error) {
+      if (error instanceof SalaryTermsError) {
+        if (error.status === 403) this.forbidden(error.message);
+        this.badRequest(error.message);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Xodim yozuvi va maosh tarixi qatori bitta tranzaksiyada (tarix
+   * yo'qolmasin). Tarix qatori yo'q yoki repo ulanmagan (spec) — oddiy save.
+   */
+  private async saveUserWithSalaryChange(
+    user: User,
+    change: SalaryChangeRow | null,
+  ): Promise<User> {
+    if (!change || !this.salaryChanges) return this.users.save(user);
+    return this.users.manager.transaction(async (manager) => {
+      const saved = await manager.getRepository(User).save(user);
+      await manager.getRepository(SalaryChange).insert({
+        ...change,
+        user_id: String(saved.id),
+      });
+      return saved;
+    });
   }
 
   private notFound(message: string): never {
@@ -1669,6 +1708,9 @@ export class UserServiceService implements OnModuleInit {
       initialPassword.password,
     );
 
+    const salaryTerms = this.salaryTermsOrThrow(() =>
+      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.ADMIN),
+    );
     const admin = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
       name: normalizePersonName(dto.name),
@@ -1676,8 +1718,10 @@ export class UserServiceService implements OnModuleInit {
       username: null,
       password: hashedPassword,
       ...this.initialPasswordFlags(initialPassword),
-      salary: dto.salary ?? 0,
-      payment_day: dto.payment_day ?? this.getBusinessPaymentDay(),
+      salary: salaryTerms.salary,
+      payment_day: salaryTerms.payment_day,
+      hired_at: salaryTerms.hired_at,
+      salary_payer: salaryTerms.salary_payer,
       role: Roles.ADMIN,
       status: Status.ACTIVE,
       // Yaratuvchini yozamiz (ma'lumot va audit; KQINMdeQ dan menejer
@@ -1687,7 +1731,10 @@ export class UserServiceService implements OnModuleInit {
       isDeleted: false,
     });
 
-    const saved = await this.users.save(admin);
+    const saved = await this.saveUserWithSalaryChange(
+      admin,
+      initialSalaryChange(salaryTerms, this.createdByOf(requester)),
+    );
     void this.syncUserToSearch(saved);
     await this.activityLog.log({
       entity_type: 'User',
@@ -1724,6 +1771,9 @@ export class UserServiceService implements OnModuleInit {
       initialPassword.password,
     );
 
+    const salaryTerms = this.salaryTermsOrThrow(() =>
+      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.REGISTRATOR),
+    );
     const registrator = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
       name: normalizePersonName(dto.name),
@@ -1731,8 +1781,10 @@ export class UserServiceService implements OnModuleInit {
       username: null,
       password: hashedPassword,
       ...this.initialPasswordFlags(initialPassword),
-      salary: dto.salary,
-      payment_day: dto.payment_day ?? this.getBusinessPaymentDay(),
+      salary: salaryTerms.salary,
+      payment_day: salaryTerms.payment_day,
+      hired_at: salaryTerms.hired_at,
+      salary_payer: salaryTerms.salary_payer,
       role: Roles.REGISTRATOR,
       status: Status.ACTIVE,
       // created_by — kim yaratgan (ma'lumot va audit). KQINMdeQ: menejer
@@ -1741,7 +1793,10 @@ export class UserServiceService implements OnModuleInit {
       isDeleted: false,
     });
 
-    const saved = await this.users.save(registrator);
+    const saved = await this.saveUserWithSalaryChange(
+      registrator,
+      initialSalaryChange(salaryTerms, this.createdByOf(requester)),
+    );
 
     if (dto.branch_id) {
       await this.assignUserToBranchOrCompensate(
@@ -1796,6 +1851,9 @@ export class UserServiceService implements OnModuleInit {
       initialPassword.password,
     );
 
+    const salaryTerms = this.salaryTermsOrThrow(() =>
+      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.LOGIST),
+    );
     const logist = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
       name: normalizePersonName(dto.name),
@@ -1803,15 +1861,20 @@ export class UserServiceService implements OnModuleInit {
       username: null,
       password: hashedPassword,
       ...this.initialPasswordFlags(initialPassword),
-      salary: dto.salary ?? 0,
-      payment_day: dto.payment_day ?? this.getBusinessPaymentDay(),
+      salary: salaryTerms.salary,
+      payment_day: salaryTerms.payment_day,
+      hired_at: salaryTerms.hired_at,
+      salary_payer: salaryTerms.salary_payer,
       role: Roles.LOGIST,
       status: Status.ACTIVE,
       created_by: this.createdByOf(requester),
       isDeleted: false,
     });
 
-    const saved = await this.users.save(logist);
+    const saved = await this.saveUserWithSalaryChange(
+      logist,
+      initialSalaryChange(salaryTerms, this.createdByOf(requester)),
+    );
     void this.syncUserToSearch(saved);
     await this.activityLog.log({
       entity_type: 'User',
@@ -2115,6 +2178,8 @@ export class UserServiceService implements OnModuleInit {
       status: admin.status,
       salary: admin.salary,
       payment_day: admin.payment_day,
+      hired_at: admin.hired_at ?? null,
+      salary_payer: admin.salary_payer ?? null,
       tariff_home: admin.tariff_home,
       tariff_center: admin.tariff_center,
       default_tariff: admin.default_tariff,
@@ -2199,13 +2264,30 @@ export class UserServiceService implements OnModuleInit {
       }
     }
 
-    if (typeof dto.salary !== 'undefined' && !requesterIsSelf) {
-      admin.salary = dto.salary;
-    }
-
-    if (typeof dto.payment_day !== 'undefined' && !requesterIsSelf) {
-      admin.payment_day = dto.payment_day;
-    }
+    // (2026-12-07) Maosh, to'lov kuni, to'lovchi, ishga kirgan sana — faqat
+    // superadmin va faqat qiymati o'zgargan bo'lsa (forma hamma maydonni
+    // qayta yuboradi). Avval menejer/admin istalgan xodim maoshini
+    // o'zgartira olardi, o'zini tahrirlashda esa jimgina e'tiborsiz qolardi;
+    // endi — 403. O'zgarish tarixi saqlash bilan bitta tranzaksiyada yoziladi.
+    const salaryBefore = {
+      role: admin.role,
+      salary: admin.salary,
+      payment_day: admin.payment_day,
+      salary_payer: admin.salary_payer ?? null,
+      hired_at: admin.hired_at ?? null,
+    };
+    const salaryPatch = this.salaryTermsOrThrow(() =>
+      resolveSalaryTermsPatch(dto as SalaryTermsInput, salaryBefore, requester),
+    );
+    Object.assign(admin, salaryPatch);
+    const salaryChange = salaryChangeFromPatch(
+      salaryBefore,
+      salaryPatch,
+      this.createdByOf(requester),
+      typeof dto.salary_change_reason === 'string'
+        ? dto.salary_change_reason.trim() || null
+        : null,
+    );
 
     if (
       typeof dto.tariff_home !== 'undefined' &&
@@ -2383,7 +2465,7 @@ export class UserServiceService implements OnModuleInit {
         })
       : null;
 
-    const saved = await this.users.save(admin);
+    const saved = await this.saveUserWithSalaryChange(admin, salaryChange);
     const revokedSessionIds = passwordChanged
       ? await this.revokeSessionsAfterPasswordChange(saved, {
           keepSessionId,
@@ -2405,6 +2487,8 @@ export class UserServiceService implements OnModuleInit {
         status: saved.status,
         salary: saved.salary,
         payment_day: saved.payment_day,
+        hired_at: saved.hired_at ?? null,
+        salary_payer: saved.salary_payer ?? null,
         tariff_home: saved.tariff_home,
         tariff_center: saved.tariff_center,
         default_tariff: saved.default_tariff,
@@ -4020,6 +4104,9 @@ export class UserServiceService implements OnModuleInit {
       initialPassword.password,
     );
 
+    const salaryTerms = this.salaryTermsOrThrow(() =>
+      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.COURIER),
+    );
     const courier = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
       name: normalizePersonName(dto.name),
@@ -4027,8 +4114,10 @@ export class UserServiceService implements OnModuleInit {
       username: null,
       password: hashedPassword,
       ...this.initialPasswordFlags(initialPassword),
-      salary: dto.salary,
-      payment_day: dto.payment_day ?? this.getBusinessPaymentDay(),
+      salary: salaryTerms.salary,
+      payment_day: salaryTerms.payment_day,
+      hired_at: salaryTerms.hired_at,
+      salary_payer: salaryTerms.salary_payer,
       region_id: dto.region_id,
       district_id: districtId,
       role: Roles.COURIER,
@@ -4044,7 +4133,10 @@ export class UserServiceService implements OnModuleInit {
       isDeleted: false,
     });
 
-    const saved = await this.users.save(courier);
+    const saved = await this.saveUserWithSalaryChange(
+      courier,
+      initialSalaryChange(salaryTerms, this.createdByOf(requester)),
+    );
 
     if (dto.branch_id) {
       await this.assignUserToBranchOrCompensate(
@@ -4158,6 +4250,9 @@ export class UserServiceService implements OnModuleInit {
       initialPassword.password,
     );
 
+    const salaryTerms = this.salaryTermsOrThrow(() =>
+      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.MANAGER),
+    );
     const manager = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
       name: normalizePersonName(dto.name),
@@ -4165,8 +4260,10 @@ export class UserServiceService implements OnModuleInit {
       username: null,
       password: hashedPassword,
       ...this.initialPasswordFlags(initialPassword),
-      salary: dto.salary ?? 0,
-      payment_day: dto.payment_day ?? this.getBusinessPaymentDay(),
+      salary: salaryTerms.salary,
+      payment_day: salaryTerms.payment_day,
+      hired_at: salaryTerms.hired_at,
+      salary_payer: salaryTerms.salary_payer,
       role: Roles.MANAGER,
       status: Status.ACTIVE,
       // created_by — kim yaratgan (ma'lumot va audit). KQINMdeQ: menejer
@@ -4184,7 +4281,10 @@ export class UserServiceService implements OnModuleInit {
       isDeleted: false,
     });
 
-    const saved = await this.users.save(manager);
+    const saved = await this.saveUserWithSalaryChange(
+      manager,
+      initialSalaryChange(salaryTerms, this.createdByOf(requester)),
+    );
 
     if (dto.branch_id) {
       await this.assignUserToBranchOrCompensate(

@@ -247,17 +247,19 @@ describe('fixSteps — usta qadamlari', () => {
     expect(fixSteps(ready())).toEqual([]);
   });
 
-  it('«✅» da hal bo‘ladiganlar (kichik narx, katalogda yo‘q mahsulot, AI ogohlantirishi) — qadam emas', () => {
+  it('«✅» da hal bo‘ladiganlar (katalogda yo‘q mahsulot, AI ogohlantirishi) — qadam emas; kichik narx — narx qadami', () => {
     expect(
       fixSteps(
         ready({
-          issues: ['price_confirm', 'item_unresolved'],
-          total_price: 500,
+          issues: ['item_unresolved'],
           items: [{ name: 'Nomsiz', quantity: 1, product_id: null }],
           checks: [{ code: 'district_low_confidence' }],
         }),
       ),
     ).toEqual([]);
+    expect(
+      fixSteps(ready({ issues: ['price_confirm'], total_price: 500 })),
+    ).toEqual(['price']);
   });
 
   it('bog‘langan almashtirishda narx so‘ralmaydi; tanlanmagan «➕» qatori — mahsulot qadami', () => {
@@ -343,13 +345,15 @@ describe('bot — «🛠» tuzatish ustasi', () => {
     expect(lastShown(ctx)).toContain('Yetishmayapti: tuman, narx');
     expect(lastShown(ctx)).toContain('tumanni tanlang');
     expect(Object.keys(buttons(ctx))).toEqual([
-      'Birinchi tuman',
-      'Ikkinchi tuman',
+      '⭐ Birinchi tuman',
+      '⭐ Ikkinchi tuman',
+      'Tuman 3-1',
+      'Tuman 3-2',
       '🗺 Boshqa viloyat',
       '📋 Boshqa tuzatish',
       '↩️ Orqaga',
     ]);
-    await press(ctx, 'Ikkinchi tuman');
+    await press(ctx, '⭐ Ikkinchi tuman');
 
     expect(lastShown(ctx)).toContain('Yetishmayapti: narx');
     await send(ctx, '150 ming');

@@ -37,8 +37,14 @@ const user = {
 };
 
 const categories = [
-  { id: '11', name: 'Ijara', is_deleted: false },
+  { id: '11', name: 'Ijara', is_deleted: false, ledger_category: 'rent' },
   { id: '12', name: "Yoqilg'i", is_deleted: false },
+  {
+    id: '13',
+    name: 'Xodimlar oyligi',
+    is_deleted: false,
+    ledger_category: 'salary',
+  },
 ];
 const cards = [
   {
@@ -228,9 +234,12 @@ describe('CashAssistantGatewayController — parse', () => {
     });
     expect(res.data.proposal).not.toHaveProperty('ok');
     expect(res.data.proposal).not.toHaveProperty('model');
+    // ledger_category botga boradi: `salary` ni bot tanlovdan chiqaradi
+    // («Maosh to'lash» — faqat ilovada).
     expect(res.data.categories).toEqual([
-      { id: '11', name: 'Ijara' },
-      { id: '12', name: "Yoqilg'i" },
+      { id: '11', name: 'Ijara', ledger_category: 'rent' },
+      { id: '12', name: "Yoqilg'i", ledger_category: null },
+      { id: '13', name: 'Xodimlar oyligi', ledger_category: 'salary' },
     ]);
     const payload = ai!.send.mock.calls[0][1] as any;
     expect(ai!.send.mock.calls[0][0]).toEqual({

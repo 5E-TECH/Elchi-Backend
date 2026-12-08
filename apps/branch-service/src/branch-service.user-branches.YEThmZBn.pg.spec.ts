@@ -149,15 +149,30 @@ const MANAGER = { id: '11', roles: ['manager'] };
         { user_id: '99', branch: null },
         {
           user_id: '21',
-          branch: { id: ids.andijon, name: 'Andijon filiali' },
+          branch: {
+            id: ids.andijon,
+            name: 'Andijon filiali',
+            type: 'REGIONAL',
+            ownership: 'owned',
+          },
         },
         {
           user_id: '11',
-          branch: { id: ids.andijon, name: 'Andijon filiali' },
+          branch: {
+            id: ids.andijon,
+            name: 'Andijon filiali',
+            type: 'REGIONAL',
+            ownership: 'owned',
+          },
         },
         {
           user_id: '13',
-          branch: { id: ids.andijon, name: 'Andijon filiali' },
+          branch: {
+            id: ids.andijon,
+            name: 'Andijon filiali',
+            type: 'REGIONAL',
+            ownership: 'owned',
+          },
         },
         { user_id: '31', branch: null },
         { user_id: '41', branch: null },
@@ -177,7 +192,14 @@ const MANAGER = { id: '11', roles: ['manager'] };
         const single: any = await service.findUserBranch(row.user_id, ADMIN);
         const branch = single.data?.branch ?? null;
         expect(row.branch).toEqual(
-          branch ? { id: String(branch.id), name: branch.name } : null,
+          branch
+            ? {
+                id: String(branch.id),
+                name: branch.name,
+                type: branch.type,
+                ownership: branch.ownership,
+              }
+            : null,
         );
       }
     });
@@ -185,7 +207,15 @@ const MANAGER = { id: '11', roles: ['manager'] };
     it('menejer ham o`qiy oladi (GET /users bilan bir xil rollar)', async () => {
       const res: any = await service.findBranchesByUserIds(['13'], MANAGER);
       expect(res.data).toEqual([
-        { user_id: '13', branch: { id: ids.andijon, name: 'Andijon filiali' } },
+        {
+          user_id: '13',
+          branch: {
+            id: ids.andijon,
+            name: 'Andijon filiali',
+            type: 'REGIONAL',
+            ownership: 'owned',
+          },
+        },
       ]);
     });
   },

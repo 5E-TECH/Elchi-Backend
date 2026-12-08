@@ -250,8 +250,12 @@ export function isFullyAcked(order: AiPreviewOrder): boolean {
   return blockingCheckCodes(order).every((code) => acked.has(code));
 }
 
-/** Bot "✅ Yaratish" tugmasida operator hal qiladigan kamchiliklar. */
-const RESOLVED_BY_CONFIRM = new Set(['price_confirm', 'item_unresolved']);
+/**
+ * Bot "✅ Yaratish" tugmasida operator hal qiladigan kamchiliklar. Kichik
+ * narx (`price_confirm`) — EMAS (ega 2026-12-08, Beepost kabi): «1 mln» ni
+ * 1 000 deb o'qigan bo'lishi mumkin — operator usta orqali tasdiqlaydi.
+ */
+const RESOLVED_BY_CONFIRM = new Set(['item_unresolved']);
 /**
  * Eski buyurtma bog'langan almashtirishda narx so'ralmaydi (BeePost): bo'sh
  * narx — 0 (bepul almashtirish), kichik narx tasdiqsiz.
@@ -265,7 +269,7 @@ export const AI_ISSUE_LABELS: Record<string, string> = {
   region_missing: 'viloyat aniqlanmadi',
   district_missing: 'tuman aniqlanmadi',
   price_missing: "narx yo'q",
-  price_confirm: 'narxni tekshiring',
+  price_confirm: 'narx juda kichik — tasdiqlang',
   items_missing: "mahsulot yo'q",
   item_unresolved: 'mahsulot katalogda topilmadi — nomi bilan yaratiladi',
 };
@@ -310,10 +314,9 @@ const hasPrice = (price: unknown): price is number =>
 
 /**
  * Botdan yaratsa bo'ladimi: majburiy maydonlar bor va kamchiliklar faqat
- * "Yaratish" bosilishi bilan hal bo'ladiganlar (narxni ko'rib tasdiqlash,
- * katalogda yo'q mahsulot — nomi bilan, Elchida katalog shart emas).
- * Qolganlari (tuman, telefon, ism, …) — botda «✏️ Tuzatish» (usta) yoki
- * kabinetda tuzatiladi.
+ * "Yaratish" bosilishi bilan hal bo'ladiganlar (katalogda yo'q mahsulot —
+ * nomi bilan, Elchida katalog shart emas). Qolganlari (tuman, telefon, ism,
+ * kichik narx tasdig'i, …) — botda «✏️ Tuzatish» (usta) yoki kabinetda.
  * Almashtirish: eski buyurtma bog'langan bo'lsa narx bo'sh bo'lishi mumkin
  * (0 bilan yaratiladi); topilmagan bo'lsa — oddiy buyurtma kabi; tekshirib
  * bo'lmagan / band / eski draft — yo'q.

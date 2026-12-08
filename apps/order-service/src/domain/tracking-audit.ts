@@ -85,7 +85,13 @@ const PREFERRED_LOG_ACTIONS: Record<string, readonly string[]> = {
   cancelled: ['order.cancel'],
 };
 
-/** O'zgarishlar ro'yxatida ko'rsatilmaydigan texnik maydonlar. */
+/**
+ * O'zgarishlar ro'yxatida ko'rsatilmaydigan texnik maydonlar. Saqlovchi
+ * (`holder_*`) — `branch_id` / `courier_id` ning takrori, partiya va manba —
+ * ichki belgi: «Holder type: BRANCH» faqat chalkashtirardi (staging, 2026-12-08).
+ * Market, mijoz, pochta, filial id'lari QOLADI — gateway ularni ochiladigan
+ * karta qiladi (`old_ref` / `new_ref`, ega 2026-12-08).
+ */
 const NOISE_FIELDS = new Set([
   'status',
   'assigned_at',
@@ -93,6 +99,13 @@ const NOISE_FIELDS = new Set([
   'updatedAt',
   'created_at',
   'createdAt',
+  'holder_type',
+  'holder_branch_id',
+  'holder_courier_id',
+  'current_batch_id',
+  'fulfillment_source',
+  'source',
+  'return_requested',
 ]);
 
 /**
@@ -169,10 +182,18 @@ function scoreLog(anchor: TrackingAuditAnchor, log: TrackingAuditLog): number {
 }
 
 /**
- * Har tracking hodisasiga jurnal qatorlarini bog'laydi. Asosiy qator — eng
- * mos fe'l (keyin eng yaqin vaqt); unga o'sha `trace_id` dagi va aynan shu
- * holatni yozgan boshqa qatorlar qo'shiladi. Har qator bitta hodisaga.
- * Qolganlari — `unpaired` (tracking'da yo'q amallar).
+ * Har tracking hodisasiga jurnal qatorlarini bog'laydi. Har qator bitta
+ * hodisaga; qolganlari — `unpaired` (tracking'da yo'q amallar).
+ *
+ * 1) Asosiy qator: barcha (hodisa, qator) juftlari ballga (fe'l > holat),
+ *    so'ng vaqt farqiga ko'ra; har hodisa o'zining eng mos qatorini oladi.
+ * 2) Qolgan qatorlar: avval o'zi mos keladigan (ball > 0) hodisaga, hech
+ *    biriga mos kelmasa — asosiy qatori shu `trace_id` dagi hodisaga.
+ *
+ * Staging #504 (2026-12-08): filial «qabul qilish + qisman sotish» bitta
+ * so'rovda (bitta trace) — avval birinchi hodisa trace'dagi hamma qatorni,
+ * jumladan `order.partly_sell` ni ham o'ziga olib, «Qisman sotildi» narx
+ * o'zgarishisiz qolardi.
  */
 export function pairTrackingWithAudit(
   anchors: TrackingAuditAnchor[],
@@ -180,45 +201,72 @@ export function pairTrackingWithAudit(
   windowMs: number = TRACKING_AUDIT_WINDOW_MS,
 ): { paired: Map<string, TrackingAuditLog[]>; unpaired: TrackingAuditLog[] } {
   const used = new Set<TrackingAuditLog>();
-  const paired = new Map<string, TrackingAuditLog[]>();
+  const primary = new Map<string, TrackingAuditLog>();
+  const groups = new Map<string, TrackingAuditLog[]>();
+  const delta = (a: TrackingAuditAnchor, l: TrackingAuditLog) =>
+    Math.abs(l.created_at.getTime() - a.created_at_ms);
   const near = (a: TrackingAuditAnchor, l: TrackingAuditLog) =>
-    String(l.entity_id) === String(a.order_id) &&
-    Math.abs(l.created_at.getTime() - a.created_at_ms) <= windowMs;
+    String(l.entity_id) === String(a.order_id) && delta(a, l) <= windowMs;
 
-  // Eski hodisalardan boshlab — bir xil holat qaytarilganda (sotildi →
-  // qaytarildi → yana sotildi) har biri o'z vaqtidagi qatorni oladi.
-  const ordered = [...anchors].sort(
-    (a, b) => a.created_at_ms - b.created_at_ms,
-  );
-  for (const anchor of ordered) {
-    let best: TrackingAuditLog | null = null;
-    let bestScore = 0;
-    let bestDelta = Infinity;
+  const candidates: {
+    anchor: TrackingAuditAnchor;
+    log: TrackingAuditLog;
+    score: number;
+    delta: number;
+  }[] = [];
+  for (const anchor of anchors) {
     for (const log of logs) {
-      if (used.has(log) || !near(anchor, log)) continue;
+      if (!near(anchor, log)) continue;
       const score = scoreLog(anchor, log);
-      if (score === 0) continue;
-      const delta = Math.abs(log.created_at.getTime() - anchor.created_at_ms);
-      if (score > bestScore || (score === bestScore && delta < bestDelta)) {
-        best = log;
-        bestScore = score;
-        bestDelta = delta;
+      if (score > 0) {
+        candidates.push({ anchor, log, score, delta: delta(anchor, log) });
       }
     }
-    if (!best) continue;
-    used.add(best);
-    const group = [best];
-    for (const log of logs) {
-      if (used.has(log) || !near(anchor, log)) continue;
-      const sameTrace =
-        Boolean(best.trace_id) && log.trace_id === best.trace_id;
-      if (sameTrace || scoreLog(anchor, log) > 0) {
-        used.add(log);
-        group.push(log);
+  }
+  // Teng ball va vaqtda — eski hodisa oldin (sotildi → qaytarildi → yana
+  // sotildi: har biri o'z vaqtidagi qatorni oladi).
+  candidates.sort(
+    (x, y) =>
+      y.score - x.score ||
+      x.delta - y.delta ||
+      x.anchor.created_at_ms - y.anchor.created_at_ms,
+  );
+  for (const c of candidates) {
+    if (primary.has(c.anchor.key) || used.has(c.log)) continue;
+    primary.set(c.anchor.key, c.log);
+    groups.set(c.anchor.key, [c.log]);
+    used.add(c.log);
+  }
+
+  const withPrimary = anchors.filter((a) => primary.has(a.key));
+  for (const log of logs) {
+    if (used.has(log)) continue;
+    let target: TrackingAuditAnchor | null = null;
+    let targetScore = 0;
+    let targetDelta = Infinity;
+    for (const anchor of withPrimary) {
+      if (!near(anchor, log)) continue;
+      const score = scoreLog(anchor, log);
+      const d = delta(anchor, log);
+      if (score > targetScore || (score === targetScore && d < targetDelta)) {
+        if (score === 0) {
+          const head = primary.get(anchor.key);
+          if (!head?.trace_id || head.trace_id !== log.trace_id) continue;
+        }
+        target = anchor;
+        targetScore = score;
+        targetDelta = d;
       }
     }
+    if (!target) continue;
+    used.add(log);
+    groups.get(target.key)?.push(log);
+  }
+
+  const paired = new Map<string, TrackingAuditLog[]>();
+  for (const [key, group] of groups) {
     group.sort((a, b) => a.created_at.getTime() - b.created_at.getTime());
-    paired.set(anchor.key, group);
+    paired.set(key, group);
   }
   return { paired, unpaired: logs.filter((l) => !used.has(l)) };
 }

@@ -415,6 +415,7 @@ export function makeRouter(
     describe: (error: unknown) =>
       error instanceof Error ? error.message : String(error),
     editMessage: jest.fn(() => Promise.resolve(true)),
+    deleteMessage: jest.fn(() => Promise.resolve(true)),
     downloadFile:
       options.downloadFile ??
       jest.fn(() =>
@@ -933,11 +934,12 @@ export const textUpdate = (
     chatType?: string;
     fromId?: number;
     updateId?: number;
+    messageId?: number;
   } = {},
 ) => ({
   update_id: options.updateId ?? 1,
   message: {
-    message_id: 1,
+    message_id: options.messageId ?? 1,
     chat: { id: options.chatId ?? 111, type: options.chatType ?? 'private' },
     from: { id: options.fromId ?? options.chatId ?? 111 },
     text,

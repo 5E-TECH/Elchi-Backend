@@ -122,7 +122,7 @@ import {
   crmResultStage,
   sanitizeCrmConfig,
 } from './crm/crm-config';
-import { CrmSecretBox } from './crm/crm-secret';
+import { CrmSecretBox, toSecretText } from './crm/crm-secret';
 
 /**
  * SOTUV HOLATLARI — bu holatlarda mijozdan pul yig'ilgan bo'ladi.
@@ -6191,6 +6191,17 @@ export class IntegrationServiceService {
    * Decrypt with the primary key; on auth failure fall back to the previous
    * key (rotation window). Returns the raw value if both keys fail, matching
    * the legacy "treat unparseable as plaintext" contract.
+   *
+   * ⚠️ `final()` xato bermagani kalit TO'G'RI degani EMAS. AES-CBC
+   * autentifikatsiyasiz: begona kalit bilan ham ~1/256 hollarda PKCS#7
+   * to'ldirishi to'g'ri chiqadi va tasodifiy baytlar «ochiladi». Avval shu
+   * axlat qaytarilardi — rotatsiyada yangi asosiy kalit eski yozuvni
+   * «ochib», oldingi kalitga navbat bermasdi: hamkor webhook sekreti,
+   * `api_key`/`password` jimgina buzilardi. Endi ochilgan baytlar
+   * `toSecretText` dan (qat'iy UTF-8, bo'sh emas, C0/C1 boshqaruv belgisi
+   * yo'q) o'tmasa, keyingi kalit sinaladi. Format va «ikkala kalit mos
+   * kelmasa qiymat o'zgarmay qaytadi» shartnomasi o'zgarmadi
+   * (`resolvePartnerWebhookSecret` shunga tayanadi).
    */
   private decryptCredential(value?: string | null): string | null {
     if (!value) {
@@ -6210,16 +6221,19 @@ export class IntegrationServiceService {
     const encrypted = Buffer.from(encryptedHex, 'hex');
 
     const tryKey = (key: Buffer): string | null => {
+      let decrypted: Buffer;
       try {
         const decipher = createDecipheriv('aes-256-cbc', key, iv);
-        const decrypted = Buffer.concat([
+        decrypted = Buffer.concat([
           decipher.update(encrypted),
           decipher.final(),
         ]);
-        return decrypted.toString('utf8');
       } catch {
-        return null;
+        return null; // to'ldirish buzuq — kalit begona
       }
+      // To'ldirish tasodifan to'g'ri chiqqan bo'lsa ham matn axlat bo'ladi —
+      // `null`, ya'ni keyingi kalit.
+      return toSecretText(decrypted);
     };
 
     const primary = tryKey(this.primaryKey);
