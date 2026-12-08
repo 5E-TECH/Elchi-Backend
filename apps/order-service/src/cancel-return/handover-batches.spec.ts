@@ -38,6 +38,8 @@ describe('handover-batches', () => {
     expect(resolveHandoverBatchMethod('pin', 1, 3)).toBe('pin');
     expect(resolveHandoverBatchMethod('qr', 0, 2)).toBe('qr');
     expect(resolveHandoverBatchMethod('no_qr', 0, 1)).toBe('no_qr');
+    // 2026-12-08: superadmin market QR'isiz (sabab bilan).
+    expect(resolveHandoverBatchMethod('admin', 0, 4)).toBe('admin');
     expect(resolveHandoverBatchMethod(null, 2, 2)).toBe('manual');
     expect(resolveHandoverBatchMethod(null, 0, 2)).toBeNull();
     expect(resolveHandoverBatchMethod('boshqa', 0, 2)).toBeNull();

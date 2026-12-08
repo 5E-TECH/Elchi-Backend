@@ -823,6 +823,37 @@ export class CancelledManualOverrideDto {
   reason!: string;
 }
 
+/**
+ * Superadmin market QR/PIN'isiz topshirish sababi (ega qarori 2026-12-08).
+ * Ro'yxat order-service `ADMIN_HANDOVER_REASONS` bilan AYNAN bir xil;
+ * `other` uchun izoh kamida 5 belgi — order-service tekshiradi.
+ */
+export const CANCELLED_HANDOVER_ADMIN_REASONS = [
+  'backfill',
+  'picked_up_no_qr',
+  'agreement',
+  'other',
+] as const;
+
+export class CancelledHandoverAdminOverrideDto {
+  @ApiProperty({
+    enum: CANCELLED_HANDOVER_ADMIN_REASONS,
+    example: 'picked_up_no_qr',
+    description:
+      "backfill — avval qaytarilgan, tizimga yozilmagan; picked_up_no_qr — market vakili olib ketdi, QR/PIN yo'q; " +
+      'agreement — market bilan kelishuv (dalolatnoma); other — boshqa sabab (izoh majburiy, kamida 5 belgi).',
+  })
+  @IsString()
+  @IsIn(CANCELLED_HANDOVER_ADMIN_REASONS)
+  reason!: string;
+
+  @ApiPropertyOptional({ example: 'Dalolatnoma №12', maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  comment?: string;
+}
+
 export class HandoverCancelledOrdersToMarketRequestDto extends OrdersArrayDto {
   @ApiProperty({
     example: 'MHA-secure-one-time-token',
@@ -845,6 +876,25 @@ export class HandoverCancelledOrdersToMarketRequestDto extends OrdersArrayDto {
   @ValidateNested({ each: true })
   @Type(() => CancelledManualOverrideDto)
   manual_overrides?: CancelledManualOverrideDto[];
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Buyurtmalar ro‘yxatdan BELGILAB topshirildi (skan emas) — faqat iz (tracking `metadata.selected`); ruxsat qoidalari o‘zgarmaydi.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  selected?: boolean;
+
+  @ApiPropertyOptional({
+    type: () => CancelledHandoverAdminOverrideDto,
+    description:
+      'Faqat SUPERADMIN: market QR/PIN’isiz topshirish (usul `admin`). `authorization_token` va `manual_overrides` bilan birga yuborilmaydi.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CancelledHandoverAdminOverrideDto)
+  admin_override?: CancelledHandoverAdminOverrideDto;
 }
 
 export class SellOrderRequestDto {

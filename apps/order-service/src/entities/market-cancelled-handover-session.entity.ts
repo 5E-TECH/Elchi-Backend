@@ -64,5 +64,7 @@ export class MarketCancelledHandoverSession extends BaseEntity {
 /**
  * `no_qr` — QR talab qilinmaydigan market (admin o'chirgan, skan auditi #43)
  * topshirishlarini «Topshirilgan» partiyasiga yig'adigan ichki sessiya: tokensiz.
+ * `admin` — superadmin market QR/PIN'isiz, sabab bilan topshirganda (2026-12-08)
+ * xuddi shunday ichki sessiya. Ikkalasiga 287-migratsiya CHECK'i ruxsat beradi.
  */
-export type MarketHandoverAuthorizedVia = 'qr' | 'pin' | 'no_qr';
+export type MarketHandoverAuthorizedVia = 'qr' | 'pin' | 'no_qr' | 'admin';
