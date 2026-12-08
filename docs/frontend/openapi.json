@@ -13192,72 +13192,6 @@
         ]
       }
     },
-    "/finance/salary": {
-      "post": {
-        "operationId": "FinanceGatewayController_createSalary",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateSalaryRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Create salary row for user",
-        "tags": [
-          "Finance"
-        ],
-        "x-roles": [
-          "superadmin",
-          "admin"
-        ]
-      },
-      "patch": {
-        "operationId": "FinanceGatewayController_updateSalary",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateSalaryRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Update salary row for user",
-        "tags": [
-          "Finance"
-        ],
-        "x-roles": [
-          "superadmin",
-          "admin"
-        ]
-      }
-    },
     "/finance/salary/{user_id}": {
       "get": {
         "operationId": "FinanceGatewayController_findSalaryByUser",
@@ -30601,6 +30535,329 @@
         ]
       }
     },
+    "/finance/salaries": {
+      "get": {
+        "description": "`scope=main` — maoshini HQ to'laydigan xodimlar (superadmin, admin). `scope=branch` — maoshini filial to'laydigan shu filial xodimlari: menejer — faqat o'z filiali (`branch_id` boshqa — 403), superadmin/admin — `branch_id` majburiy. Qator: `balance` (musbat — xodimga qarz, manfiy — avans), `salary`, `payment_day`, `hired_at`, `payer`, `next_payment_date`, `last_payment`. Ro'yxatdan oldin kuni kelgan oyliklar hisobga qo'shiladi.",
+        "operationId": "SalaryGatewayController_list",
+        "parameters": [
+          {
+            "name": "scope",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "main",
+              "type": "string",
+              "enum": [
+                "main",
+                "branch"
+              ]
+            }
+          },
+          {
+            "name": "branch_id",
+            "required": false,
+            "in": "query",
+            "description": "scope=branch: superadmin/admin uchun; menejer — o`z filiali",
+            "schema": {
+              "example": "4",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Maosh ro'yxati (qoldiq bilan)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager"
+        ]
+      }
+    },
+    "/finance/salaries/me": {
+      "get": {
+        "operationId": "SalaryGatewayController_mine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Mening maosh hisobim (qoldiq va yozuvlar)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "registrator",
+          "courier"
+        ]
+      }
+    },
+    "/finance/salaries/pay": {
+      "post": {
+        "description": "Summa xodimning maosh hisobidan ayriladi; qoldiqdan ortig'i — avans (`data.advance: true`, ruxsat). `method`: `cash` | `click` (kassadan, ochiq smena kerak; `click` da `card_id` — nomli karta) yoki `bank` (kassasiz, faqat superadmin). Kassa rolga qarab: superadmin/admin — Asosiy kassa (maoshini HQ to'laydigan xodim, o'zi ham), menejer — o'z filiali kassasi (maoshini filial to'laydigan o'z filiali xodimi). O'zimizning filial kassasidan to'langan maosh filialning HQ oldidagi qarzini kamaytiradi. `Idempotency-Key` majburiy: takroriy so'rov — 200 `data.idempotent: true`, pul bir marta.",
+        "operationId": "SalaryGatewayController_pay",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaySalaryRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Maosh to'lash",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager"
+        ]
+      }
+    },
+    "/finance/salaries/adjust": {
+      "post": {
+        "description": "`amount` + — xodimga qo'shiladi (bonus, hisob xatosi), − — ushlab qolinadi. Kassa va daftarga tegmaydi. Izoh majburiy.",
+        "operationId": "SalaryGatewayController_adjust",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustSalaryRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Maosh hisobini tuzatish (pulsiz, superadmin)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin"
+        ]
+      }
+    },
+    "/finance/salaries/accrue": {
+      "post": {
+        "description": "Odatda har kuni 00:05 da o'zi yuradi. Takror yurish xavfsiz — bir davr bir marta.",
+        "operationId": "SalaryGatewayController_accrue",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Oylik hisoblashni hozir yurgizish (superadmin)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin"
+        ]
+      }
+    },
+    "/finance/salaries/entries/{id}/reverse": {
+      "post": {
+        "description": "Asosiy kassa — pul kassaga kirim bo'lib qaytadi (ochiq smena kerak), bank — daftarga; hamkor filial — filial kassasiga. O'zimizning filial kassasidan to'langan maosh qaytarilmaydi (400) — tuzatish bilan. Bir to'lov bir marta qaytariladi.",
+        "operationId": "SalaryGatewayController_reverse",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Maosh to'lovi yozuvi id'si",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReverseSalaryPaymentRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Maosh to'lovini qaytarish (superadmin)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin"
+        ]
+      }
+    },
+    "/finance/salaries/{user_id}": {
+      "get": {
+        "description": "Superadmin, admin — istalgan xodim; menejer — o'z filiali xodimi; boshqalar — faqat o'zi (aks holda 403).",
+        "operationId": "SalaryGatewayController_account",
+        "parameters": [
+          {
+            "name": "user_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Xodim maosh hisobi (qoldiq, oylik va to`lovlar tarixi)",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "registrator",
+          "courier"
+        ]
+      }
+    },
+    "/finance/salaries/{user_id}/changes": {
+      "get": {
+        "description": "Maosh, to'lov kuni, to'lovchi, ishga kirgan sana: kim, qachon, eski → yangi, qaysi kundan. Ko'rish huquqi — maosh hisobi bilan bir xil.",
+        "operationId": "SalaryGatewayController_changes",
+        "parameters": [
+          {
+            "name": "user_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Maosh shartlari o'zgarishi tarixi",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "registrator",
+          "courier"
+        ]
+      }
+    },
     "/finance/operator-payments/missing-earnings": {
       "get": {
         "description": "2026-11-20. Hech narsa yozilmaydi. `{ sold_orders, already_recorded, missing, to_record, amount, commission_type, commission_value, operator_name, truncated }` — `to_record` / `amount`: joriy stavka bo'yicha yoziladigan qatorlar va summa (stavka yo'q — 0). Barcha sotuvlar 5000 talik sahifalarda ko'riladi (audit 2026-11-22 #9); `truncated: true` — faqat 100 000 dan ortiq sotuvda (ko'rilmagan qismi qoldi).",
@@ -32198,12 +32455,23 @@
           "payment_day": {
             "type": "number",
             "example": 10
+          },
+          "hired_at": {
+            "type": "string",
+            "example": "2026-12-07"
+          },
+          "salary_payer": {
+            "type": "string",
+            "enum": [
+              "hq",
+              "branch"
+            ],
+            "nullable": true
           }
         },
         "required": [
           "name",
-          "phone_number",
-          "salary"
+          "phone_number"
         ]
       },
       "CreateRegistratorRequestDto": {
@@ -32246,6 +32514,18 @@
             "type": "number",
             "example": 10
           },
+          "hired_at": {
+            "type": "string",
+            "example": "2026-12-07"
+          },
+          "salary_payer": {
+            "type": "string",
+            "enum": [
+              "hq",
+              "branch"
+            ],
+            "nullable": true
+          },
           "branch_id": {
             "type": "string",
             "example": "1",
@@ -32254,8 +32534,7 @@
         },
         "required": [
           "name",
-          "phone_number",
-          "salary"
+          "phone_number"
         ]
       },
       "CreateLogistRequestDto": {
@@ -32297,12 +32576,23 @@
           "payment_day": {
             "type": "number",
             "example": 10
+          },
+          "hired_at": {
+            "type": "string",
+            "example": "2026-12-07"
+          },
+          "salary_payer": {
+            "type": "string",
+            "enum": [
+              "hq",
+              "branch"
+            ],
+            "nullable": true
           }
         },
         "required": [
           "name",
-          "phone_number",
-          "salary"
+          "phone_number"
         ]
       },
       "CreateInvestorUserRequestDto": {
@@ -32428,6 +32718,18 @@
             "type": "number",
             "example": 10
           },
+          "hired_at": {
+            "type": "string",
+            "example": "2026-12-07"
+          },
+          "salary_payer": {
+            "type": "string",
+            "enum": [
+              "hq",
+              "branch"
+            ],
+            "nullable": true
+          },
           "tariff_home": {
             "type": "number",
             "example": 10000
@@ -32489,6 +32791,18 @@
           "payment_day": {
             "type": "number",
             "example": 10
+          },
+          "hired_at": {
+            "type": "string",
+            "example": "2026-12-07"
+          },
+          "salary_payer": {
+            "type": "string",
+            "enum": [
+              "hq",
+              "branch"
+            ],
+            "nullable": true
           },
           "tariff_home": {
             "type": "number",
@@ -32597,6 +32911,22 @@
           "payment_day": {
             "type": "number",
             "example": 10
+          },
+          "hired_at": {
+            "type": "string",
+            "example": "2026-12-07"
+          },
+          "salary_payer": {
+            "type": "string",
+            "enum": [
+              "hq",
+              "branch"
+            ],
+            "nullable": true
+          },
+          "salary_change_reason": {
+            "type": "string",
+            "example": "Yillik oshirish"
           },
           "tariff_home": {
             "type": "number",
@@ -36933,7 +37263,6 @@
               "manual_expense",
               "manual_income",
               "correction",
-              "salary",
               "sell",
               "cancel",
               "extra_cost",
@@ -38108,74 +38437,6 @@
             "example": 2
           }
         }
-      },
-      "CreateSalaryRequestDto": {
-        "type": "object",
-        "properties": {
-          "user_id": {
-            "type": "string",
-            "example": "3001"
-          },
-          "salary_amount": {
-            "type": "number",
-            "minimum": 0.01,
-            "maximum": 999999999999.99,
-            "multipleOf": 0.01,
-            "example": 3000000
-          },
-          "have_to_pay": {
-            "type": "number",
-            "minimum": -999999999999.99,
-            "maximum": 999999999999.99,
-            "multipleOf": 0.01,
-            "example": 3000000
-          },
-          "payment_day": {
-            "type": "number",
-            "example": 10
-          }
-        },
-        "required": [
-          "user_id",
-          "salary_amount"
-        ]
-      },
-      "UpdateSalaryRequestDto": {
-        "type": "object",
-        "properties": {
-          "user_id": {
-            "type": "string",
-            "example": "3001"
-          },
-          "salary_amount": {
-            "type": "number",
-            "minimum": 0.01,
-            "maximum": 999999999999.99,
-            "multipleOf": 0.01,
-            "example": 3500000
-          },
-          "have_to_pay": {
-            "type": "number",
-            "minimum": -999999999999.99,
-            "maximum": 999999999999.99,
-            "multipleOf": 0.01,
-            "example": 1000000
-          },
-          "payment_day": {
-            "type": "number",
-            "example": 12
-          },
-          "increase_have_to_pay_by": {
-            "type": "number",
-            "minimum": -999999999999.99,
-            "maximum": 999999999999.99,
-            "multipleOf": 0.01,
-            "example": 250000
-          }
-        },
-        "required": [
-          "user_id"
-        ]
       },
       "CashAssistantParseSwaggerDto": {
         "type": "object",
@@ -47235,6 +47496,82 @@
         },
         "required": [
           "reason"
+        ]
+      },
+      "PaySalaryRequestDto": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "example": "3001"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 999999999999.99,
+            "multipleOf": 0.01,
+            "example": 3000000
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "click",
+              "bank"
+            ]
+          },
+          "card_id": {
+            "type": "string",
+            "example": "12",
+            "description": "Faqat click: nomli karta"
+          },
+          "comment": {
+            "type": "string",
+            "example": "Dekabr oyligi"
+          }
+        },
+        "required": [
+          "user_id",
+          "amount",
+          "method"
+        ]
+      },
+      "AdjustSalaryRequestDto": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "example": "3001"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": -999999999999.99,
+            "maximum": 999999999999.99,
+            "multipleOf": 0.01,
+            "example": 500000,
+            "description": "+ xodimga qo`shiladi (bonus), − ushlab qolinadi"
+          },
+          "comment": {
+            "type": "string",
+            "example": "Noyabr bonusi"
+          }
+        },
+        "required": [
+          "user_id",
+          "amount",
+          "comment"
+        ]
+      },
+      "ReverseSalaryPaymentRequestDto": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "example": "Noto'g'ri xodimga yozilgan"
+          }
+        },
+        "required": [
+          "comment"
         ]
       },
       "MissingEarningsOperatorDto": {

@@ -7740,7 +7740,8 @@ export class BranchServiceService implements OnModuleInit {
    * `branch_users` qatori (DISTINCT ON user_id … createdAt DESC); u ko'rsatgan
    * filial o'chirilgan bo'lsa — `branch: null` (eskiroq qatorga
    * "tushib ketmaydi"). Javob — so'ralgan HAR id uchun bitta element
-   * (biriktirilmagan — `branch: null`), so'ralgan tartibda; faqat `{ id, name }`.
+   * (biriktirilmagan — `branch: null`), so'ralgan tartibda; `{ id, name, type,
+   * ownership }` (2026-12-07: maosh to'lovchisi uchun tur va egalik).
    *
    * Kim: GET /users bilan bir xil — superadmin, admin, menejer (2026-11-04
    * dan menejer GET /users da faqat o'z filiali a'zolarini ko'radi; bu
@@ -7776,6 +7777,9 @@ export class BranchServiceService implements OnModuleInit {
       .select('bu.user_id', 'user_id')
       .addSelect('b.id', 'branch_id')
       .addSelect('b.name', 'branch_name')
+      // (2026-12-07) maosh to'lovchisi: HQ filiali / hamkor filial.
+      .addSelect('b.type', 'branch_type')
+      .addSelect('b.ownership', 'branch_ownership')
       .distinctOn(['bu.user_id'])
       .where('bu.user_id = ANY(:userIds)', { userIds })
       .andWhere('bu.isDeleted = false')
@@ -7786,14 +7790,26 @@ export class BranchServiceService implements OnModuleInit {
         user_id: string | number;
         branch_id: string | number | null;
         branch_name: string | null;
+        branch_type?: string | null;
+        branch_ownership?: string | null;
       }>();
 
-    const byUser = new Map<string, { id: string; name: string | null }>();
+    const byUser = new Map<
+      string,
+      {
+        id: string;
+        name: string | null;
+        type: string | null;
+        ownership: string | null;
+      }
+    >();
     for (const row of rows) {
       if (row.branch_id === null || row.branch_id === undefined) continue;
       byUser.set(String(row.user_id), {
         id: String(row.branch_id),
         name: row.branch_name ?? null,
+        type: row.branch_type ?? null,
+        ownership: row.branch_ownership ?? null,
       });
     }
 

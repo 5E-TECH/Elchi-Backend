@@ -16,6 +16,7 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
 import {
@@ -187,12 +188,15 @@ export class FindCashboxByUserQueryDto {
  * 400 bilan rad etadi (finance-service `updateBalance` da ham shu qoida).
  * B824gOu5 — `pickup_fee` ham: faqat `POST /finance/pickup-visits`.
  * AI hamyon — `ai_fee`, `ai_balance_transfer`: faqat ai-service yozadi.
+ * (2026-12-07) `salary` — faqat `POST /finance/salaries/pay`.
  */
 const INTERNAL_ONLY_SOURCE_TYPES: readonly Source_type[] = [
   Source_type.PAYMENT_REVERSAL,
   Source_type.PICKUP_FEE,
   Source_type.AI_FEE,
   Source_type.AI_BALANCE_TRANSFER,
+  // (2026-12-07) maosh — faqat «Maosh to'lash» (xodim hisobi bilan).
+  Source_type.SALARY,
 ];
 const MANUAL_BALANCE_SOURCE_TYPES = Object.values(Source_type).filter(
   (type) => !INTERNAL_ONLY_SOURCE_TYPES.includes(type),
@@ -1051,60 +1055,84 @@ export class FindShiftQueryDto {
   sort_dir?: 'asc' | 'desc';
 }
 
-export class CreateSalaryRequestDto {
+/**
+ * (2026-12-07) «Maosh to'lash» — `POST /finance/salaries/pay`. Bepost oqimi:
+ * xodim tanlanadi, summa uning maosh hisobidan ayriladi (qoldiqdan ortig'i —
+ * avans, ruxsat). Kassa rolga qarab: superadmin/admin — Asosiy kassa,
+ * menejer — o'z filiali kassasi; `bank` — kassasiz, faqat superadmin.
+ */
+export class PaySalaryRequestDto {
   @ApiProperty({ example: '3001' })
   @IsString()
   @Matches(/^\d+$/)
   user_id!: string;
 
   @ApiProperty({ example: 3000000 })
-  @IsMoneyAmount('salary_amount', { max: MONEY_MAX_NUMERIC_14_2 })
-  salary_amount!: number;
+  @IsMoneyAmount('amount', { max: MONEY_MAX_NUMERIC_14_2 })
+  amount!: number;
 
-  @ApiPropertyOptional({ example: 3000000 })
-  @IsOptional()
-  @IsMoneySigned('have_to_pay', { max: MONEY_MAX_NUMERIC_14_2 })
-  have_to_pay?: number;
+  @ApiProperty({ enum: ['cash', 'click', 'bank'] })
+  @IsIn(['cash', 'click', 'bank'])
+  method!: 'cash' | 'click' | 'bank';
 
-  @ApiPropertyOptional({ example: 10 })
+  @ApiPropertyOptional({ example: '12', description: 'Faqat click: nomli karta' })
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(1)
-  @Max(31)
-  payment_day?: number;
+  @IsString()
+  @Matches(/^\d+$/)
+  card_id?: string;
+
+  @ApiPropertyOptional({ example: 'Dekabr oyligi' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  comment?: string;
 }
 
-export class UpdateSalaryRequestDto {
+/** (2026-12-07) `POST /finance/salaries/entries/:id/reverse` — superadmin. */
+export class ReverseSalaryPaymentRequestDto {
+  @ApiProperty({ example: "Noto'g'ri xodimga yozilgan" })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  comment!: string;
+}
+
+/** (2026-12-07) `POST /finance/salaries/adjust` — superadmin, pulsiz tuzatish. */
+export class AdjustSalaryRequestDto {
   @ApiProperty({ example: '3001' })
   @IsString()
   @Matches(/^\d+$/)
   user_id!: string;
 
-  @ApiPropertyOptional({ example: 3500000 })
-  @IsOptional()
-  @IsMoneyAmount('salary_amount', { max: MONEY_MAX_NUMERIC_14_2 })
-  salary_amount?: number;
-
-  @ApiPropertyOptional({ example: 1000000 })
-  @IsOptional()
-  @IsMoneySigned('have_to_pay', { max: MONEY_MAX_NUMERIC_14_2 })
-  have_to_pay?: number;
-
-  @ApiPropertyOptional({ example: 12 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  @Min(1)
-  @Max(31)
-  payment_day?: number;
-
-  @ApiPropertyOptional({ example: 250000 })
-  @IsOptional()
-  @IsMoneySigned('increase_have_to_pay_by', {
-    max: MONEY_MAX_NUMERIC_14_2,
+  @ApiProperty({
+    example: 500000,
+    description: '+ xodimga qo`shiladi (bonus), − ushlab qolinadi',
   })
-  increase_have_to_pay_by?: number;
+  @IsMoneySigned('amount', { max: MONEY_MAX_NUMERIC_14_2 })
+  amount!: number;
+
+  @ApiProperty({ example: 'Noyabr bonusi' })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  comment!: string;
+}
+
+/** (2026-12-07) `GET /finance/salaries`. */
+export class ListSalariesQueryDto {
+  @ApiPropertyOptional({ enum: ['main', 'branch'], default: 'main' })
+  @IsOptional()
+  @IsIn(['main', 'branch'])
+  scope?: 'main' | 'branch';
+
+  @ApiPropertyOptional({
+    example: '4',
+    description: 'scope=branch: superadmin/admin uchun; menejer — o`z filiali',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d+$/)
+  branch_id?: string;
 }
 
 export class PaymentFromCourierRequestDto {

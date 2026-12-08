@@ -356,6 +356,8 @@ jobs:
           apps/investor-service/src/investor-fixed-terms.migration.pg.spec.ts
           apps/identity-service/src/market-operator/market-operator-membership.pg.spec.ts
           apps/finance-service/src/operator-payment/operator-finance-market-backfill.migration.pg.spec.ts
+          apps/finance-service/src/salary/salary.service.pg.spec.ts
+          apps/identity-service/src/salary/salary-terms.migration.pg.spec.ts
         env:
           NODE_ENV: test
           CATALOG_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
@@ -405,6 +407,8 @@ jobs:
           # seed va `admins` triggeri — o'z vaqtinchalik bazasi, elchi_e_test faqat
           # ulanish uchun.
           IDENTITY_MEMBERSHIP_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
+          # Maosh shartlari (ega 2026-12-07, migratsiya 279) — o'z vaqtinchalik bazasi.
+          IDENTITY_SALARY_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # Migratsiya 233 (HQ filiali viloyati) — o'z vaqtinchalik bazasi,
           # elchi_e_test faqat ulanish uchun. Migratsiya 234 (kuryer / market /
           # filial kassalari) — yuqoridagi FINANCE_PG_TEST_URI bilan.

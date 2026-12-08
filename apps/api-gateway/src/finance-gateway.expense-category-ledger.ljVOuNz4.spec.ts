@@ -123,9 +123,21 @@ describe('ljVOuNz4 — chiqim kategoriyasi: gateway kontrakti', () => {
         expect(finance.send).not.toHaveBeenCalled();
       });
 
-      it('salary so`ralmaydi: kategoriyasiz 201 (T5: eski mijoz buzilmaydi)', async () => {
+      it('2026-12-07: salary — faqat «Maosh to`lash» orqali (400)', async () => {
         const res = await entry({ ...expense, source_type: 'salary' });
-        expect(res.status).toBe(201);
+        expect(res.status).toBe(400);
+        expect(JSON.stringify(res.body)).toContain('Maosh to');
+        expect(finance.send).not.toHaveBeenCalled();
+      });
+
+      it('2026-12-07: manual_expense + salary kategoriyasi — 400', async () => {
+        const res = await entry({
+          ...expense,
+          source_type: 'manual_expense',
+          expense_category: 'salary',
+        });
+        expect(res.status).toBe(400);
+        expect(finance.send).not.toHaveBeenCalled();
       });
 
       it.each(['correction', 'manual_income'])(

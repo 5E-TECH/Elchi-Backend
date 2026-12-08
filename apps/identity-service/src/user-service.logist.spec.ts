@@ -171,17 +171,15 @@ describe('(dzyVftBx) Roles.LOGIST', () => {
 
 describe('(dzyVftBx) identity.logist.create — POST /logists', () => {
   it.each([
-    ['superadmin', superadmin],
-    ['admin', admin],
+    ['superadmin', superadmin, createDto],
+    // 2026-12-07: maoshni faqat superadmin belgilaydi — admin maoshsiz yaratadi.
+    ['admin', admin, { ...createDto, salary: 0, payment_day: undefined }],
   ])(
     '%s — logist yaratiladi (role logist, faol, created_by)',
-    async (_l, requester) => {
+    async (_l, requester, dto) => {
       const ctx = makeService();
 
-      const res: any = await ctx.service.createLogist(
-        { ...createDto },
-        requester,
-      );
+      const res: any = await ctx.service.createLogist({ ...dto }, requester);
 
       expect(res.statusCode).toBe(201);
       expect(res.message).toBe('Logist yaratildi');
@@ -190,8 +188,7 @@ describe('(dzyVftBx) identity.logist.create — POST /logists', () => {
           name: 'Shaxriyor',
           phone_number: '+998903333334',
           password: 'hashed-pw',
-          salary: 4_000_000,
-          payment_day: 10,
+          salary: dto.salary,
           role: Roles.LOGIST,
           status: Status.ACTIVE,
           created_by: requester.id,
@@ -210,6 +207,56 @@ describe('(dzyVftBx) identity.logist.create — POST /logists', () => {
       );
     },
   );
+
+  it('2026-12-07: superadmin to‘lov kuni va ishga kirgan sanani beradi', async () => {
+    const ctx = makeService();
+
+    await ctx.service.createLogist(
+      { ...createDto, hired_at: '2026-11-03' } as never,
+      superadmin,
+    );
+
+    expect(ctx.repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        salary: 4_000_000,
+        payment_day: 10,
+        hired_at: '2026-11-03',
+        salary_payer: null,
+      }),
+    );
+  });
+
+  it('2026-12-07: admin maosh qo‘ya olmaydi — 403, user yaratilmaydi', async () => {
+    const ctx = makeService();
+
+    await expectRpcStatus(
+      ctx.service.createLogist({ ...createDto }, admin),
+      403,
+    );
+    expect(ctx.repo.save).not.toHaveBeenCalled();
+  });
+
+  it('2026-12-07: admin yaratganda to‘lov kuni ishga kirgan kundan (31 → 30)', async () => {
+    const ctx = makeService();
+
+    await ctx.service.createLogist(
+      {
+        ...createDto,
+        salary: 0,
+        payment_day: 5,
+        hired_at: '2026-10-31',
+      } as never,
+      admin,
+    );
+
+    expect(ctx.repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        salary: 0,
+        payment_day: 30,
+        hired_at: '2026-10-31',
+      }),
+    );
+  });
 
   it('logist filial xodimi emas: branch_id bo‘lsa ham filialga biriktirilmaydi', async () => {
     const ctx = makeService();

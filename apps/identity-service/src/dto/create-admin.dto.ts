@@ -48,11 +48,12 @@ export class CreateAdminDto {
   @IsBoolean()
   must_change_password?: boolean;
 
-  @ApiProperty({ example: 3000000, minimum: 0 })
-  @IsNotEmpty()
+  /** (2026-12-07) Faqat superadmin (0 dan katta); boshqalar — 0 / yubormaydi. */
+  @ApiPropertyOptional({ example: 3000000, minimum: 0 })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  salary: number;
+  salary?: number;
 
   @ApiPropertyOptional({
     example: 10,
@@ -64,7 +65,18 @@ export class CreateAdminDto {
   @IsNumber()
   @Min(1)
   @Max(30)
-  payment_day: number;
+  payment_day?: number;
+
+  /** (2026-12-07) Ishga kirgan sana `YYYY-MM-DD` (kalendar); bo'lmasa — bugun. */
+  @ApiPropertyOptional({ example: '2026-12-07' })
+  @IsOptional()
+  @IsString()
+  hired_at?: string;
+
+  /** (2026-12-07) Maoshni kim to'laydi (`hq` | `branch`); faqat superadmin. */
+  @ApiPropertyOptional({ enum: ['hq', 'branch'], nullable: true })
+  @IsOptional()
+  salary_payer?: 'hq' | 'branch' | null;
 
   @ApiPropertyOptional({
     example: '1',

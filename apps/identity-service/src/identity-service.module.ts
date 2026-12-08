@@ -19,6 +19,9 @@ import {
   LoginThrottleService,
 } from './auth/login-throttle.service';
 import { User } from './entities/user.entity';
+import { SalaryChange } from './entities/salary-change.entity';
+import { SalaryTermsService } from './salary/salary-terms.service';
+import { SalaryTermsController } from './salary/salary-terms.controller';
 import { CourierRegion } from './entities/courier-region.entity';
 import { UserSession } from './entities/user-session.entity';
 import { UserActivity } from './entities/user-activity.entity';
@@ -71,6 +74,8 @@ import { TempPasswordService } from './temp-password/temp-password.service';
       AppSetting,
       // (aidsxJ2H) vaqtinchalik parol SMS jurnali.
       UserPasswordSms,
+      // (2026-12-07) maosh o'zgarishlari tarixi.
+      SalaryChange,
     ]),
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -83,7 +88,7 @@ import { TempPasswordService } from './temp-password/temp-password.service';
       }),
     }),
   ],
-  controllers: [IdentityController, ContactsController],
+  controllers: [IdentityController, ContactsController, SalaryTermsController],
   providers: [
     UserServiceService,
     AuthService,
@@ -96,6 +101,7 @@ import { TempPasswordService } from './temp-password/temp-password.service';
     OtpService,
     ContactsService,
     TempPasswordService,
+    SalaryTermsService,
   ],
 })
 export class IdentityServiceModule {}

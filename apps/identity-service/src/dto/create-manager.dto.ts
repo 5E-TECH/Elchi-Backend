@@ -66,6 +66,17 @@ export class CreateManagerDto {
   @Max(30)
   payment_day?: number;
 
+  /** (2026-12-07) Ishga kirgan sana `YYYY-MM-DD` (kalendar); bo'lmasa — bugun. */
+  @ApiPropertyOptional({ example: '2026-12-07' })
+  @IsOptional()
+  @IsString()
+  hired_at?: string;
+
+  /** (2026-12-07) Maoshni kim to'laydi (`hq` | `branch`); faqat superadmin. */
+  @ApiPropertyOptional({ enum: ['hq', 'branch'], nullable: true })
+  @IsOptional()
+  salary_payer?: 'hq' | 'branch' | null;
+
   @ApiProperty({
     example: '1',
     description: 'Branch ID (gateway assignment uchun)',

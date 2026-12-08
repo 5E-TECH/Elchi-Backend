@@ -151,7 +151,7 @@ const sameBranch = (targetId: string) => ({
 });
 
 describe('KQINMdeQ — identity updateUser: menejer huquqi hozirgi filial bo`yicha', () => {
-  it('⭐ admin yaratgan kuryer menejer filialida — tahrirlanadi (maosh, holat, ism)', async () => {
+  it('⭐ admin yaratgan kuryer menejer filialida — tahrirlanadi (ism; o`zgarmagan maosh qayta yuborilsa ham)', async () => {
     const h = makeHarness({
       rows: [user('101', Roles.COURIER, '1')],
       branches: sameBranch('101'),
@@ -159,13 +159,14 @@ describe('KQINMdeQ — identity updateUser: menejer huquqi hozirgi filial bo`yic
 
     const res = await h.service.updateUser(
       '101',
-      { name: 'Yangi Ism', salary: 2_000_000 },
+      // Forma hamma maydonni qayta yuboradi — o'zgarmagan maosh 403 emas.
+      { name: 'Yangi Ism', salary: 1_000_000 },
       MANAGER,
     );
 
     expect(res.statusCode).toBe(200);
     expect(h.saves.at(-1)).toEqual(
-      expect.objectContaining({ name: 'Yangi Ism', salary: 2_000_000 }),
+      expect.objectContaining({ name: 'Yangi Ism', salary: 1_000_000 }),
     );
     // Filial so'rov paytida, ikkala foydalanuvchi uchun bitta so'rov.
     expect(h.branchCalls()).toHaveLength(1);
@@ -210,6 +211,21 @@ describe('KQINMdeQ — identity updateUser: menejer huquqi hozirgi filial bo`yic
     await expect(
       h.service.updateUser('103', { name: 'Ro`yxatchi' }, MANAGER),
     ).resolves.toMatchObject({ statusCode: 200 });
+  });
+
+  it('2026-12-07: menejer o`z filiali kuryeri maoshini o`zgartira olmaydi — 403, yozuv yo`q', async () => {
+    const h = makeHarness({
+      rows: [user('104', Roles.COURIER, '1')],
+      branches: sameBranch('104'),
+    });
+
+    const err = await rpcErrorOf(
+      h.service.updateUser('104', { salary: 2_000_000 }, MANAGER),
+    );
+
+    expect(err.statusCode).toBe(403);
+    expect(err.message).toMatch(/superadmin/);
+    expect(h.saves).toHaveLength(0);
   });
 
   it('⭐ shu filialdagi boshqa menejer — 403, yozuv yo`q', async () => {
