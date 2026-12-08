@@ -5242,7 +5242,7 @@
     },
     "/orders/markets/{marketId}/cancelled/handover": {
       "post": {
-        "description": "All-or-nothing. Scan = handover (2026-11-15): one market QR/PIN authorization (`MHA-…`, 5 minutes) may be used MANY times — the staff page sends `order_ids: [id]` for each scanned parcel; parallel calls queue on the session row lock. Every call of one session is written with the session's FIRST handover time (`market_handover_at`), so all of them form ONE «Topshirilgan» batch; the real time is in `last_handover_at` and tracking. VkKDSNNn: a Central-warehouse order (`fulfillment_source=WAREHOUSE`, home branch = HQ) is never handed to the market — 409 `{ code: \"WAREHOUSE_ORDER_RETURNS_TO_STOCK\", data: { details: { order_ids: [...] } } }` lists the offending ids (deselect them and retry). HQ branch id unknown while the selection contains a WAREHOUSE order — 503.",
+        "description": "All-or-nothing. Scan = handover (2026-11-15): one market QR/PIN authorization (`MHA-…`, lifetime by order count: 10 min + 20 s per order, min 10 min, max 1 h) may be used MANY times — the staff page sends `order_ids: [id]` for each scanned parcel; parallel calls queue on the session row lock. Every call of one session is written with the session's FIRST handover time (`market_handover_at`), so all of them form ONE «Topshirilgan» batch; the real time is in `last_handover_at` and tracking. VkKDSNNn: a Central-warehouse order (`fulfillment_source=WAREHOUSE`, home branch = HQ) is never handed to the market — 409 `{ code: \"WAREHOUSE_ORDER_RETURNS_TO_STOCK\", data: { details: { order_ids: [...] } } }` lists the offending ids (deselect them and retry). HQ branch id unknown while the selection contains a WAREHOUSE order — 503.",
         "operationId": "OrderGatewayController_handoverCancelledOrdersToMarket",
         "parameters": [
           {
@@ -22256,7 +22256,7 @@
     },
     "/scan/market-cancelled": {
       "post": {
-        "description": "Tana: `{ qr_token }` (QR skani) YOKI `{ market_id, pin }` (zkRab9M2 — market ekranidagi 6 xonali kod). Javob ikkalasida bir xil: `{ type: 'market_cancelled_handover', data: { market_id, authorized: true, authorization_token: 'MHA-…', authorized_at, expires_at, remaining_seconds: 300, method: 'qr' | 'pin' } }`. Rollar — superadmin/admin (HQ), menejer/registrator (o'z filiali). Kod xatolari 400 + `data.reason`: `market_cancelled_pin_invalid` (`data.details.remaining_attempts`, `max_attempts: 5`), `market_cancelled_pin_blocked` (5 xato — sessiya QR bilan ham ochilmaydi, market yangi QR chiqarsin), `market_cancelled_pin_expired`, `market_cancelled_pin_not_found` (faol QR yo‘q). Kod bilan ochilgan ruxsatda topshirish usuli `pin` (`orders.market_handover_method`, tracking `metadata.method`).",
+        "description": "Tana: `{ qr_token }` (QR skani) YOKI `{ market_id, pin }` (zkRab9M2 — market ekranidagi 6 xonali kod). Javob ikkalasida bir xil: `{ type: 'market_cancelled_handover', data: { market_id, authorized: true, authorization_token: 'MHA-…', authorized_at, expires_at, remaining_seconds, ttl_seconds, order_count, method: 'qr' | 'pin' } }`. Muddat (`ttl_seconds`) = 10 daqiqa + har topshiriladigan buyurtmaga 20 s (butun daqiqaga yuqoriga), kamida 10 daqiqa, ko‘pi bilan 1 soat; `order_count` — ruxsat ochilgan paytda xodim joyida (HQ yoki o‘z filiali) turgan shu marketning topshirilmagan bekor buyurtmalari. Rollar — superadmin/admin (HQ), menejer/registrator (o'z filiali). Kod xatolari 400 + `data.reason`: `market_cancelled_pin_invalid` (`data.details.remaining_attempts`, `max_attempts: 5`), `market_cancelled_pin_blocked` (5 xato — sessiya QR bilan ham ochilmaydi, market yangi QR chiqarsin), `market_cancelled_pin_expired`, `market_cancelled_pin_not_found` (faol QR yo‘q). Kod bilan ochilgan ruxsatda topshirish usuli `pin` (`orders.market_handover_method`, tracking `metadata.method`).",
         "operationId": "ScanGatewayController_scanMarketCancelledHandover",
         "parameters": [],
         "requestBody": {
@@ -22279,7 +22279,7 @@
             "bearer": []
           }
         ],
-        "summary": "Market canceled handover QRni scan qilib (yoki 6 xonali kod bilan) 5 daqiqalik ruxsat olish",
+        "summary": "Market canceled handover QRni scan qilib (yoki 6 xonali kod bilan) topshirish ruxsatini olish (muddati buyurtma soniga qarab, kamida 10 daqiqa)",
         "tags": [
           "Scan"
         ],
@@ -35605,7 +35605,7 @@
           "authorization_token": {
             "type": "string",
             "example": "MHA-secure-one-time-token",
-            "description": "QR scan orqali olingan 5 daqiqalik authorization token. Marketda QR talab o‘chirilgan bo‘lsa yuborilmasligi mumkin."
+            "description": "QR scan orqali olingan authorization token (muddati buyurtma soniga qarab, kamida 10 daqiqa). Marketda QR talab o‘chirilgan bo‘lsa yuborilmasligi mumkin."
           },
           "manual_overrides": {
             "description": "QR buzilgani sabab qo‘lda tasdiqlangan orderlar ro‘yxati. Faqat HQ xodimlari uchun audit metadata.",
