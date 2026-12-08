@@ -58,6 +58,40 @@ export const marketHandoverMethodOf = (session: {
   session.authorized_via === 'pin' ? 'pin' : 'qr';
 
 /**
+ * ⚠️ MARKETGA TOPSHIRISH RUXSATI (MHA) MUDDATI — BUYURTMA SONIGA QARAB (ega
+ * qarori 2026-12-08). Ilgari qat'iy 5 daqiqa edi: ko'p bekor posilkada skan
+ * tugamay ruxsat yopilar, market yangi QR chiqarishi kerak bo'lardi (BeePost'da
+ * 10 daqiqa ham yetmagan).
+ *
+ * Muddat = 10 daqiqa asos + har topshiriladigan buyurtmaga 20 soniya, butun
+ * daqiqaga yuqoriga yaxlitlanadi; kamida 10 daqiqa, ko'pi bilan 3 soat.
+ *   0 ta → 10, 1 → 11, 30 → 20, 60 → 30, 100 → 44, 200 → 77, 510+ → 180 daqiqa.
+ * Son — ruxsat OCHILGAN paytda xodim joyida (HQ yoki o'z filiali) turgan shu
+ * marketning topshirilmagan bekor buyurtmalari (`completeMarketCancelledHandover`
+ * holder filtri bilan bir xil). Son noma'lum bo'lsa — eng kami (10 daqiqa).
+ */
+export const MARKET_HANDOVER_AUTH_MIN_SECONDS = 10 * 60;
+export const MARKET_HANDOVER_AUTH_PER_ORDER_SECONDS = 20;
+export const MARKET_HANDOVER_AUTH_MAX_SECONDS = 3 * 60 * 60;
+
+export function marketHandoverAuthTtlSeconds(
+  orderCount: number | null | undefined,
+): number {
+  const count =
+    typeof orderCount === 'number' && Number.isFinite(orderCount)
+      ? Math.max(0, Math.floor(orderCount))
+      : 0;
+  const raw =
+    MARKET_HANDOVER_AUTH_MIN_SECONDS +
+    count * MARKET_HANDOVER_AUTH_PER_ORDER_SECONDS;
+  const roundedToMinute = Math.ceil(raw / 60) * 60;
+  return Math.min(
+    MARKET_HANDOVER_AUTH_MAX_SECONDS,
+    Math.max(MARKET_HANDOVER_AUTH_MIN_SECONDS, roundedToMinute),
+  );
+}
+
+/**
  * 5Yy6r6UI (BG1) — bekor qilingan posilkaning JOY BOSQICHI (`return_stage`,
  * `cancel_return.stage`). Buyurtma holati va holat mashinasi o'zgarmaydi —
  * bosqich holat + `holder_*` + `post_id` / `canceled_post_id` dan HOSILA
