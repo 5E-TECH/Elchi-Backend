@@ -1180,4 +1180,191 @@ describe('OrderServiceService market cancelled handover', () => {
       );
     });
   });
+
+  describe('⭐ belgilab topshirish va superadmin QR’siz (ega qarori 2026-12-08)', () => {
+    const superadmin = { id: '9', roles: ['superadmin'] };
+    const trackingOf = (trackingRepo: { save: jest.Mock }) =>
+      trackingRepo.save.mock.calls.map(([value]) => value as any);
+
+    it('QR ruxsati bilan bir nechta belgilangan buyurtma — bitta so`rov, usul qr, tracking `selected`', async () => {
+      // Filial turi HQ bo'lgan menejer — HQ'da turgan bekorlar.
+      const { service, orderRepo, trackingRepo } = setup({
+        requesterBranch: { branch_id: '1', branch: { type: 'HQ' } },
+      });
+      const second = {
+        id: '102',
+        market_id: '16',
+        status: Order_status.CANCELLED,
+        holder_type: OrderHolderType.HQ,
+        holder_branch_id: null,
+        holder_courier_id: null,
+        canceled_post_id: null,
+        isDeleted: false,
+      };
+      orderRepo.find.mockResolvedValueOnce([{ ...second, id: '101' }, second]);
+
+      const response: any = await service.completeMarketCancelledHandover({
+        market_id: '16',
+        order_ids: ['101', '102'],
+        authorization_token: 'MHA-valid-token',
+        selected: true,
+        requester: { id: '9', roles: ['manager'] },
+      });
+
+      expect(response.data.closed_count).toBe(2);
+      expect(orderRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ market_handover_method: 'qr' }),
+      );
+      const events = trackingOf(trackingRepo);
+      expect(events).toHaveLength(2);
+      for (const event of events) {
+        expect(event.metadata).toMatchObject({ method: 'qr', selected: true });
+        expect(event.note).toContain('belgilab');
+        expect(event.action).toBe('returned_to_market');
+      }
+    });
+
+    it('skan (selected yo`q) — metadata`da `selected` yo`q', async () => {
+      const { service, trackingRepo } = setup();
+
+      await service.completeMarketCancelledHandover({
+        market_id: '16',
+        order_ids: ['101'],
+        authorization_token: 'MHA-valid-token',
+        requester: { id: '9', roles: ['admin'] },
+      });
+
+      const [event] = trackingOf(trackingRepo);
+      expect(event.metadata.selected).toBeUndefined();
+      expect(event.note).not.toContain('belgilab');
+    });
+
+    it('superadmin QR’siz: tokensiz topshiriladi, usul admin, sabab metadata`da, ichki `admin` sessiyasi', async () => {
+      const { service, sessionRepo, orderRepo, trackingRepo, queryRunner } =
+        setup({ candidateCount: 3 });
+      sessionRepo.findOne.mockResolvedValue(null);
+
+      const response: any = await service.completeMarketCancelledHandover({
+        market_id: '16',
+        order_ids: ['101'],
+        selected: true,
+        admin_override: { reason: 'agreement', comment: 'Dalolatnoma №12' },
+        requester: superadmin,
+      });
+
+      expect(response.data.closed_count).toBe(1);
+      expect(orderRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: Order_status.RETURNED_TO_MARKET,
+          market_handover_method: 'admin',
+        }),
+      );
+      expect(sessionRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          authorized_via: 'admin',
+          authorization_token_hash: null,
+          scanned_by_user_id: '9',
+        }),
+      );
+      expect(queryRunner.manager.query).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        ['admin_handover:16:9'],
+      );
+      const [event] = trackingOf(trackingRepo);
+      expect(event.action).toBe('cancelled_market_handover_admin');
+      expect(event.metadata).toMatchObject({
+        method: 'admin',
+        admin_override: true,
+        admin_reason: 'agreement',
+        admin_comment: 'Dalolatnoma №12',
+        selected: true,
+      });
+      expect(event.note).toContain('Market bilan kelishuv (dalolatnoma)');
+      // Token bo'yicha sessiya qidirilmaydi.
+      expect(sessionRepo.findOne).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            authorization_token_hash: expect.anything(),
+          }),
+        }),
+      );
+    });
+
+    it.each([['admin'], ['manager'], ['registrator']])(
+      '%s QR’siz topshira olmaydi — 403, hech narsa yozilmaydi',
+      async (role) => {
+        const { service, orderRepo } = setup();
+
+        await expectRpc(
+          service.completeMarketCancelledHandover({
+            market_id: '16',
+            order_ids: ['101'],
+            admin_override: { reason: 'picked_up_no_qr' },
+            requester: { id: '9', roles: [role] },
+          }),
+          403,
+        );
+        expect(orderRepo.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each<[string, Record<string, string>]>([
+      ['noma`lum sabab', { reason: 'boredom' }],
+      ['«Boshqa sabab» izohsiz', { reason: 'other' }],
+      ['«Boshqa sabab» 4 belgi', { reason: 'other', comment: ' abcd ' }],
+      ['izoh 200 dan uzun', { reason: 'backfill', comment: 'x'.repeat(201) }],
+    ])('superadmin: %s — 400', async (_name, override) => {
+      const { service, orderRepo } = setup();
+
+      await expectRpc(
+        service.completeMarketCancelledHandover({
+          market_id: '16',
+          order_ids: ['101'],
+          admin_override: override,
+          requester: superadmin,
+        }),
+        400,
+      );
+      expect(orderRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('superadmin: admin_override token yoki manual_overrides bilan birga — 400', async () => {
+      const { service } = setup();
+
+      await expectRpc(
+        service.completeMarketCancelledHandover({
+          market_id: '16',
+          order_ids: ['101'],
+          authorization_token: 'MHA-valid-token',
+          admin_override: { reason: 'backfill' },
+          requester: superadmin,
+        }),
+        400,
+      );
+      await expectRpc(
+        service.completeMarketCancelledHandover({
+          market_id: '16',
+          order_ids: ['101'],
+          manual_overrides: [{ order_id: '101', reason: 'QR yirtilgan' }],
+          admin_override: { reason: 'backfill' },
+          requester: superadmin,
+        }),
+        400,
+      );
+    });
+
+    it('«Boshqa sabab» + 5 belgilik izoh — o`tadi', async () => {
+      const { service, sessionRepo } = setup();
+      sessionRepo.findOne.mockResolvedValue(null);
+
+      const response: any = await service.completeMarketCancelledHandover({
+        market_id: '16',
+        order_ids: ['101'],
+        admin_override: { reason: 'other', comment: 'abcde' },
+        requester: superadmin,
+      });
+
+      expect(response.data.closed_count).toBe(1);
+    });
+  });
 });

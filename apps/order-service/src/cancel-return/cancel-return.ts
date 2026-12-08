@@ -24,14 +24,17 @@ import {
  *                faqat eski yozuvlar);
  *   - `pin`    — zkRab9M2 (BG6): ruxsat market ekranidagi 6 xonali kod bilan
  *                ochilgan (`market_cancelled_handover_sessions.authorized_via
- *                = 'pin'`); QR skani o'rniga.
- * Migratsiya 1716000000155 CHECK cheklovi aynan shu ro'yxat.
+ *                = 'pin'`); QR skani o'rniga;
+ *   - `admin`  — superadmin market QR/PIN'isiz, yopiq ro'yxatdagi sabab bilan
+ *                topshirdi (ega qarori 2026-12-08, BeePost `ADMIN_OVERRIDE`).
+ * Migratsiya 1716000000287 CHECK cheklovi aynan shu ro'yxat.
  */
 export const CANCEL_HANDOVER_METHODS = [
   'qr',
   'manual',
   'no_qr',
   'pin',
+  'admin',
 ] as const;
 export type CancelHandoverMethod = (typeof CANCEL_HANDOVER_METHODS)[number];
 
@@ -41,12 +44,60 @@ export type CancelHandoverMethod = (typeof CANCEL_HANDOVER_METHODS)[number];
  * `metadata.method = 'pin'` da.
  */
 export const CANCEL_HANDOVER_TRACKING_ACTION: Readonly<
-  Record<'qr' | 'manual' | 'pin', string>
+  Record<'qr' | 'manual' | 'pin' | 'admin', string>
 > = {
   qr: 'returned_to_market',
   manual: 'cancelled_market_handover_manual',
   pin: 'returned_to_market',
+  admin: 'cancelled_market_handover_admin',
 };
+
+/**
+ * SUPERADMIN QR'SIZ TOPSHIRISH SABABLARI (yopiq ro'yxat, BeePost
+ * `bulkReason*` bilan bir xil). `other` — izoh majburiy (kamida
+ * `ADMIN_HANDOVER_OTHER_COMMENT_MIN` belgi); qolganlarida izoh ixtiyoriy.
+ */
+export const ADMIN_HANDOVER_REASONS = [
+  'backfill', // Avval qaytarilgan, tizimga yozilmagan
+  'picked_up_no_qr', // Market vakili olib ketdi, QR/PIN yo'q
+  'agreement', // Market bilan kelishuv (dalolatnoma)
+  'other', // Boshqa sabab
+] as const;
+export type AdminHandoverReason = (typeof ADMIN_HANDOVER_REASONS)[number];
+/** Tracking izohi uchun (FE o'z tarjimasini ishlatadi). */
+export const ADMIN_HANDOVER_REASON_LABELS: Readonly<
+  Record<AdminHandoverReason, string>
+> = {
+  backfill: 'Avval qaytarilgan, tizimga yozilmagan',
+  picked_up_no_qr: "Market vakili olib ketdi, QR/PIN yo'q",
+  agreement: 'Market bilan kelishuv (dalolatnoma)',
+  other: 'Boshqa sabab',
+};
+export const ADMIN_HANDOVER_OTHER_COMMENT_MIN = 5;
+export const ADMIN_HANDOVER_COMMENT_MAX = 200;
+
+/**
+ * Superadmin QR'siz topshirish sababini tekshiradi. Xato bo'lsa — matn
+ * (400 xabari), aks holda `null`. Izoh bo'shliqlardan tozalangan holda.
+ */
+export function adminHandoverOverrideError(input: {
+  reason: string;
+  comment: string;
+}): string | null {
+  if (!(ADMIN_HANDOVER_REASONS as readonly string[]).includes(input.reason)) {
+    return `admin_override.reason noto'g'ri (ruxsat: ${ADMIN_HANDOVER_REASONS.join(', ')})`;
+  }
+  if (input.comment.length > ADMIN_HANDOVER_COMMENT_MAX) {
+    return `admin_override.comment ${ADMIN_HANDOVER_COMMENT_MAX} belgidan oshmasin`;
+  }
+  if (
+    input.reason === 'other' &&
+    input.comment.length < ADMIN_HANDOVER_OTHER_COMMENT_MIN
+  ) {
+    return `«Boshqa sabab» uchun izoh majburiy (kamida ${ADMIN_HANDOVER_OTHER_COMMENT_MIN} belgi)`;
+  }
+  return null;
+}
 
 /**
  * zkRab9M2 (BG6) — market ruxsati (MHA) bilan topshirish usuli: sessiya kod

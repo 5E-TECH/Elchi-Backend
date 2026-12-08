@@ -8,6 +8,7 @@ import {
   type CancelReturnContext,
   type CancelReturnStage,
   cancelReturnStageSql,
+  adminHandoverOverrideError,
   marketHandoverAuthTtlSeconds,
 } from './cancel-return';
 
@@ -586,5 +587,22 @@ describe('marketHandoverAuthTtlSeconds — topshirish ruxsati buyurtma soniga qa
       expect(ttl % 60).toBe(0);
       prev = ttl;
     }
+  });
+});
+
+describe('adminHandoverOverrideError — superadmin QR’siz topshirish sababi (2026-12-08)', () => {
+  it.each<[string, string, boolean]>([
+    ['backfill', '', true],
+    ['picked_up_no_qr', '', true],
+    ['agreement', 'Dalolatnoma №12', true],
+    ['other', 'abcde', true],
+    ['other', '', false],
+    ['other', 'abcd', false],
+    ['unknown', '', false],
+    ['', '', false],
+    ['backfill', 'x'.repeat(200), true],
+    ['backfill', 'x'.repeat(201), false],
+  ])('%p + %p izoh → ruxsat %p', (reason, comment, ok) => {
+    expect(adminHandoverOverrideError({ reason, comment }) === null).toBe(ok);
   });
 });

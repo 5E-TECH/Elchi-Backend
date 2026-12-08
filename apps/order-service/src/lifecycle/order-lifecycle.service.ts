@@ -227,6 +227,8 @@ import {
   UNLINKED_GROUP_ID_LIMIT,
 } from './order-operator-unlinked';
 import {
+  ADMIN_HANDOVER_REASON_LABELS,
+  adminHandoverOverrideError,
   CANCEL_HANDOVER_TRACKING_ACTION,
   marketHandoverMethodOf,
   canceledPostReceiveCustodyFrom,
@@ -9904,16 +9906,19 @@ export class OrderLifecycleService {
     requesterId: string,
     handoverCtx: { isHq: boolean; branchId: string | null },
     now: Date,
+    // `admin` — superadmin QR'siz topshirishi (2026-12-08): xuddi shu ichki
+    // sessiya, lekin `no_qr` partiyasi bilan aralashmaydi.
+    via: Extract<MarketHandoverAuthorizedVia, 'no_qr' | 'admin'> = 'no_qr',
   ): Promise<MarketCancelledHandoverSession> {
     await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
-      `no_qr_handover:${marketId}:${requesterId}`,
+      `${via}_handover:${marketId}:${requesterId}`,
     ]);
     const sessionRepo = manager.getRepository(MarketCancelledHandoverSession);
     const live = await sessionRepo.findOne({
       where: {
         market_id: marketId,
         scanned_by_user_id: requesterId,
-        authorized_via: 'no_qr',
+        authorized_via: via,
         authorization_expires_at: MoreThan(now),
         isDeleted: false,
       },
@@ -9936,7 +9941,7 @@ export class OrderLifecycleService {
         scanned_by_user_id: requesterId,
         authorization_token_hash: null,
         authorization_expires_at: new Date(now.getTime() + ttlSeconds * 1000),
-        authorized_via: 'no_qr',
+        authorized_via: via,
         consumed_at: null,
         pin_hash: null,
         pin_failed_attempts: 0,
@@ -9950,11 +9955,31 @@ export class OrderLifecycleService {
     order_ids: string[];
     authorization_token?: string;
     manual_overrides?: Array<{ order_id: string; reason: string }>;
+    /**
+     * Ro'yxatdan BELGILAB topshirildi (skan emas) — ega qarori 2026-12-08:
+     * «barchasini yoki bir nechtasini belgilab topshirish». Faqat iz uchun
+     * (tracking `metadata.selected`); ruxsat qoidalari o'zgarmaydi.
+     */
+    selected?: boolean;
+    /**
+     * Superadmin market QR/PIN'isiz topshiradi (ega qarori 2026-12-08, BeePost
+     * `ADMIN_OVERRIDE`): yopiq ro'yxatdagi sabab (`ADMIN_HANDOVER_REASONS`),
+     * `other` uchun izoh majburiy. Faqat SUPERADMIN; token va
+     * `manual_overrides` bilan birga yuborilmaydi. Usul — `admin`.
+     */
+    admin_override?: { reason?: string; comment?: string } | null;
     requester: { id: string; roles?: string[] };
   }) {
     const marketId = String(input?.market_id ?? '').trim();
     const requesterId = String(input?.requester?.id ?? '').trim();
     const authorizationToken = String(input?.authorization_token ?? '').trim();
+    const selected = input?.selected === true;
+    const adminOverride = input?.admin_override
+      ? {
+          reason: String(input.admin_override.reason ?? '').trim(),
+          comment: String(input.admin_override.comment ?? '').trim(),
+        }
+      : null;
     const orderIds = Array.from(
       new Set(
         (input?.order_ids ?? []).map((id) => String(id).trim()).filter(Boolean),
@@ -9995,6 +10020,26 @@ export class OrderLifecycleService {
         `manual_overrides faqat tanlangan orderlar uchun bo'lishi kerak: ${invalidManualOverrideIds.join(', ')}`,
       );
     }
+    if (adminOverride) {
+      const isSuperadmin = (input.requester?.roles ?? []).some(
+        (role) =>
+          String(role ?? '')
+            .trim()
+            .toLowerCase() === Roles.SUPERADMIN,
+      );
+      if (!isSuperadmin) {
+        this.forbidden(
+          'Market QR’isiz topshirish faqat superadmin uchun ruxsat etilgan',
+        );
+      }
+      const overrideError = adminHandoverOverrideError(adminOverride);
+      if (overrideError) this.badRequest(overrideError);
+      if (authorizationToken || manualOverrides.length) {
+        this.badRequest(
+          'admin_override authorization_token yoki manual_overrides bilan birga yuborilmaydi',
+        );
+      }
+    }
 
     const handoverCtx = await this.resolveMarketHandoverRequester(
       input.requester,
@@ -10020,10 +10065,14 @@ export class OrderLifecycleService {
      * marketga topshirish butunlay to'xtab qolardi.
      */
     const isQrRequired = market.cancelled_handover_qr_required !== false;
-    if (isQrRequired && !authorizationToken) {
+    if (isQrRequired && !authorizationToken && !adminOverride) {
       this.badRequest('authorization_token majburiy (market QR skan qilinsin)');
     }
-    if (isQrRequired && !authorizationToken.startsWith('MHA-')) {
+    if (
+      isQrRequired &&
+      !adminOverride &&
+      !authorizationToken.startsWith('MHA-')
+    ) {
       this.badRequest('authorization_token noto‘g‘ri');
     }
 
@@ -10055,7 +10104,18 @@ export class OrderLifecycleService {
 
       const now = new Date();
       let session: MarketCancelledHandoverSession | null = null;
-      if (isQrRequired) {
+      if (adminOverride) {
+        // Superadmin QR'siz: token yo'q, topshirishlar ichki `admin` sessiyasiga
+        // («Topshirilgan» partiyasi) yig'iladi.
+        session = await this.openNoQrHandoverSession(
+          queryRunner.manager,
+          marketId,
+          requesterId,
+          handoverCtx,
+          now,
+          'admin',
+        );
+      } else if (isQrRequired) {
         session = await sessionRepo.findOne({
           where: {
             authorization_token_hash:
@@ -10094,9 +10154,12 @@ export class OrderLifecycleService {
         );
       }
 
-      // QR'siz marketning ichki sessiyasi (`no_qr`) — «qr/pin» ruxsati emas.
+      // QR'siz marketning ichki sessiyasi (`no_qr`) va superadmin QR'siz
+      // topshirishi (`admin`) — «qr/pin» ruxsati emas.
       authorizedVia =
-        isQrRequired && session ? marketHandoverMethodOf(session) : null;
+        isQrRequired && !adminOverride && session
+          ? marketHandoverMethodOf(session)
+          : null;
       // «Topshirilgan» partiyasi = market + `market_handover_at` + xodim (`handover-batches.ts`), sessiya esa
       // `consumed_at` bilan tanib olinadi. Shuning uchun bitta sessiyadagi HAR skan sessiyaning birinchi
       // topshirish vaqti bilan yoziladi — partiya bitta bo'lib qoladi. Haqiqiy vaqt — `last_handover_at` va tracking.
@@ -10176,9 +10239,11 @@ export class OrderLifecycleService {
         // zkRab9M2 (BG6) — market ruxsati kod bilan ochilgan bo'lsa `pin`.
         const handoverMethod: CancelHandoverMethod = manualOverrideReason
           ? 'manual'
-          : isQrRequired
-            ? (authorizedVia ?? 'qr')
-            : 'no_qr';
+          : adminOverride
+            ? 'admin'
+            : isQrRequired
+              ? (authorizedVia ?? 'qr')
+              : 'no_qr';
         order.market_handover_at = batchAt;
         order.market_handover_by = this.numericActorId(requesterId);
         order.market_handover_method = handoverMethod;
@@ -10192,21 +10257,29 @@ export class OrderLifecycleService {
             to_status: Order_status.RETURNED_TO_MARKET,
             changed_by: requesterId,
             changed_by_role: this.custody.toTrackingRole(input.requester.roles),
-            note: manualOverrideReason
-              ? `Bekor qilingan order market ${marketId}ga QR buzilgani sabab qo'lda tasdiqlanib topshirildi: ${manualOverrideReason}`
-              : handoverMethod === 'pin'
-                ? `Bekor qilingan order market ${marketId}ga kod tasdiqi bilan topshirildi`
-                : isQrRequired
-                  ? `Bekor qilingan order market ${marketId}ga QR tasdiqi bilan topshirildi`
-                  : `Bekor qilingan order market ${marketId}ga QR talab qilinmasdan topshirildi`,
+            note:
+              (manualOverrideReason
+                ? `Bekor qilingan order market ${marketId}ga QR buzilgani sabab qo'lda tasdiqlanib topshirildi: ${manualOverrideReason}`
+                : adminOverride
+                  ? `Bekor qilingan order market ${marketId}ga superadmin tomonidan market QR'isiz topshirildi: ${ADMIN_HANDOVER_REASON_LABELS[adminOverride.reason as keyof typeof ADMIN_HANDOVER_REASON_LABELS] ?? adminOverride.reason}${adminOverride.comment ? ` (${adminOverride.comment})` : ''}`
+                  : handoverMethod === 'pin'
+                    ? `Bekor qilingan order market ${marketId}ga kod tasdiqi bilan topshirildi`
+                    : isQrRequired
+                      ? `Bekor qilingan order market ${marketId}ga QR tasdiqi bilan topshirildi`
+                      : `Bekor qilingan order market ${marketId}ga QR talab qilinmasdan topshirildi`) +
+              (selected && !manualOverrideReason
+                ? ' (ro‘yxatdan belgilab)'
+                : ''),
             // fL79tFbs (BG2): QR yo'li ham aniq `action` + `metadata` bilan
             // (ilgari ikkalasi ham bo'sh — usul faqat izoh matnidan taxmin qilinardi).
             action:
               handoverMethod === 'manual'
                 ? CANCEL_HANDOVER_TRACKING_ACTION.manual
-                : handoverMethod === 'pin'
-                  ? CANCEL_HANDOVER_TRACKING_ACTION.pin
-                  : CANCEL_HANDOVER_TRACKING_ACTION.qr,
+                : handoverMethod === 'admin'
+                  ? CANCEL_HANDOVER_TRACKING_ACTION.admin
+                  : handoverMethod === 'pin'
+                    ? CANCEL_HANDOVER_TRACKING_ACTION.pin
+                    : CANCEL_HANDOVER_TRACKING_ACTION.qr,
             metadata: {
               method: handoverMethod,
               market_id: marketId,
@@ -10217,6 +10290,16 @@ export class OrderLifecycleService {
               ...(manualOverrideReason
                 ? { manual_override: true, manual_reason: manualOverrideReason }
                 : {}),
+              ...(adminOverride
+                ? {
+                    admin_override: true,
+                    admin_reason: adminOverride.reason,
+                    ...(adminOverride.comment
+                      ? { admin_comment: adminOverride.comment }
+                      : {}),
+                  }
+                : {}),
+              ...(selected && !manualOverrideReason ? { selected: true } : {}),
             },
           },
           trackingRepo,
@@ -10235,7 +10318,9 @@ export class OrderLifecycleService {
             changed_by_role: this.custody.toTrackingRole(input.requester.roles),
             note: manualOverrideReason
               ? `Bekor qilingan order market ${marketId}ga qo'lda tasdiqlanib topshirildi: ${manualOverrideReason}`
-              : `Bekor qilingan order market ${marketId}ga topshirildi`,
+              : adminOverride
+                ? `Bekor qilingan order market ${marketId}ga superadmin tomonidan market QR'isiz topshirildi`
+                : `Bekor qilingan order market ${marketId}ga topshirildi`,
           },
           custodyRepo,
         );
@@ -10264,10 +10349,21 @@ export class OrderLifecycleService {
       new_value: { status: Order_status.RETURNED_TO_MARKET },
       ...this.custody.auditActor(input.requester),
       metadata: {
-        handover_type: isQrRequired
-          ? 'market_cancelled_qr'
-          : 'market_cancelled_without_qr',
+        handover_type: adminOverride
+          ? 'market_cancelled_admin_override'
+          : isQrRequired
+            ? 'market_cancelled_qr'
+            : 'market_cancelled_without_qr',
         qr_required: isQrRequired,
+        selected,
+        ...(adminOverride
+          ? {
+              admin_reason: adminOverride.reason,
+              ...(adminOverride.comment
+                ? { admin_comment: adminOverride.comment }
+                : {}),
+            }
+          : {}),
         // zkRab9M2 (BG6): market ruxsati qanday ochilgan — `qr` | `pin`.
         authorized_via: authorizedVia,
         order_count: handedOverOrders.length,
