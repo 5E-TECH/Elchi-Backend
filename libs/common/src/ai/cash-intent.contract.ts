@@ -48,6 +48,12 @@ export const CASH_INTENT_MAX_CARDS = 30;
 export interface CashIntentCategoryRef {
   id: string;
   name: string;
+  /**
+   * (2026-12-08) Daftar kategoriyasi (`ExpenseCategory`). Gateway botga
+   * beradi: `salary` («Xodimlar oyligi») bot orqali chiqim qilinmaydi —
+   * faqat ilovadagi «Maosh to'lash». AI xizmati bu maydonni o'qimaydi.
+   */
+  ledger_category?: string | null;
 }
 
 export interface CashIntentCardRef {

@@ -24,6 +24,7 @@ import type { BotContext } from '../handlers/bot-context';
 import type { InlineKeyboardButton } from '../telegram.types';
 import {
   BOT_CASHIER_ALERT_AMOUNT_DEFAULT,
+  CASHIER_SALARY_TEXT,
   CONVERT_LABELS,
   COUNTERPARTY_LABELS,
   COUNTERPARTY_TYPE,
@@ -41,11 +42,13 @@ import {
   candidatesOf,
   effectiveAmount,
   formatSum,
+  isSalaryRejection,
   methodsFor,
   missingFields,
   needsAmountChoice,
   parseFromResponse,
   parseUzAmount,
+  pickableCategories,
   proposalFromParse,
   receiptKindFor,
   receiptRequired,
@@ -626,6 +629,7 @@ export class CashierService implements OnModuleDestroy {
     const missing = missingFields(p, {
       hasPhoto,
       settings: parse.receipt_settings,
+      categories: parse.categories,
     });
     if (needsAmountChoice(p)) {
       rows.push([
@@ -680,10 +684,11 @@ export class CashierService implements OnModuleDestroy {
       }
       rows.push([await b('🔎 Marketni yozish', 'input', { f: 'mk' })]);
     }
-    if (missing.includes('category')) {
-      rows.push([
-        await b('🗂 Kategoriyani tanlash', 'edit', { f: 'cat', v: 0 }),
-      ]);
+    if (missing.includes('category') || missing.includes('salary')) {
+      const label = missing.includes('salary')
+        ? '🗂 Boshqa kategoriya'
+        : '🗂 Kategoriyani tanlash';
+      rows.push([await b(label, 'edit', { f: 'cat', v: 0 })]);
     }
     if (missing.includes('amount')) {
       rows.push([await b('✍️ Summani yozish', 'input', { f: 'amount' })]);
@@ -832,7 +837,9 @@ export class CashierService implements OnModuleDestroy {
       return;
     }
     if (f === 'cat') {
-      const total = parse.categories.length;
+      // Maosh («Xodimlar oyligi») ro'yxatda yo'q — u ilovadagi «Maosh to'lash».
+      const list = pickableCategories(parse.categories);
+      const total = list.length;
       if (!total) {
         await this.showPreview(
           ctx,
@@ -847,7 +854,7 @@ export class CashierService implements OnModuleDestroy {
         pages - 1,
       );
       const rows: InlineKeyboardButton[][] = [];
-      for (const cat of parse.categories.slice(
+      for (const cat of list.slice(
         page * CATEGORY_PAGE,
         (page + 1) * CATEGORY_PAGE,
       )) {
@@ -954,7 +961,7 @@ export class CashierService implements OnModuleDestroy {
         }
         break;
       case 'cat':
-        if (parse.categories.some((c) => c.id === v)) {
+        if (pickableCategories(parse.categories).some((c) => c.id === v)) {
           next = { ...p, category_id: v };
         }
         break;
@@ -1186,9 +1193,14 @@ export class CashierService implements OnModuleDestroy {
     const missing = missingFields(p, {
       hasPhoto: Boolean(draft.input?.file?.file_id),
       settings: parse.receipt_settings,
+      categories: parse.categories,
     });
     if (missing.length) {
-      await this.showPreview(ctx, draft, CASHIER_MISSING_TEXT);
+      await this.showPreview(
+        ctx,
+        draft,
+        missing.includes('salary') ? CASHIER_SALARY_TEXT : CASHIER_MISSING_TEXT,
+      );
       return;
     }
     const claimed = await this.claim(draftId, ['preview'], 'confirming');
@@ -1327,10 +1339,14 @@ export class CashierService implements OnModuleDestroy {
     }
     // Aniq rad (smena yopiq, mablag' yetmaydi, chek majburiy…) — hech narsa
     // yozilmagan: keyingi urinish YANGI kalit bilan (tuzatilgan qiymatlar).
+    // Maosh kategoriyasi (ro'yxatda belgisiz eski qoralama) — aniq yo'l-yo'riq.
+    const message = serverMessage(body);
     await this.backToPreview(
       ctx,
       draft,
-      `❌ ${serverMessage(body) || 'Server qabul qilmadi'} — tuzatib qayta tasdiqlang.`,
+      isSalaryRejection(message)
+        ? CASHIER_SALARY_TEXT
+        : `❌ ${message || 'Server qabul qilmadi'} — tuzatib qayta tasdiqlang.`,
       { attempt: attempt + 1, unknown: false },
     );
   }

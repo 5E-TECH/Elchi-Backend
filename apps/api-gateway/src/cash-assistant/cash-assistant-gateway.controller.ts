@@ -476,6 +476,9 @@ export class CashAssistantGatewayController {
       .map((row: Record<string, unknown>) => ({
         id: String(row.id),
         name: String(row.name),
+        // Bot `salary` kategoriyani tanlovdan chiqaradi (maosh — «Maosh to'lash»).
+        ledger_category:
+          typeof row.ledger_category === 'string' ? row.ledger_category : null,
       }));
   }
 
