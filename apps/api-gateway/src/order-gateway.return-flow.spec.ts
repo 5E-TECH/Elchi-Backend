@@ -221,4 +221,28 @@ describe('OrderGatewayController return flow', () => {
       },
     );
   });
+
+  it('belgilab topshirish (`selected`) va superadmin QR’siz (`admin_override`) order-service`ga uzatiladi', async () => {
+    const { controller, orderClient } = setup();
+
+    await controller.handoverCancelledOrdersToMarket(
+      '16',
+      {
+        order_ids: ['101', '102'],
+        selected: true,
+        admin_override: { reason: 'agreement', comment: 'Dalolatnoma №12' },
+      },
+      { user: { sub: '9', roles: ['superadmin'] } } as any,
+    );
+
+    expect(orderClient.send).toHaveBeenCalledWith(
+      { cmd: 'order.market_cancelled_handover.complete' },
+      expect.objectContaining({
+        market_id: '16',
+        order_ids: ['101', '102'],
+        selected: true,
+        admin_override: { reason: 'agreement', comment: 'Dalolatnoma №12' },
+      }),
+    );
+  });
 });

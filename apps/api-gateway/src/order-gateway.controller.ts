@@ -8196,13 +8196,15 @@ export class OrderGatewayController {
         order_ids: dto.order_ids,
         authorization_token: dto.authorization_token,
         manual_overrides: dto.manual_overrides,
-        selected: dto.selected === true,
-        admin_override: dto.admin_override
+        ...(dto.selected === true ? { selected: true } : {}),
+        ...(dto.admin_override
           ? {
-              reason: dto.admin_override.reason,
-              comment: dto.admin_override.comment,
+              admin_override: {
+                reason: dto.admin_override.reason,
+                comment: dto.admin_override.comment,
+              },
             }
-          : undefined,
+          : {}),
         requester: {
           id: req.user.sub,
           roles: this.normalizeRoles(req.user.roles),
