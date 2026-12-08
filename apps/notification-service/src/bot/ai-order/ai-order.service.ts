@@ -98,6 +98,10 @@ import {
   editPromptText,
   fixHeader,
   fixPromptText,
+  priceCheckText,
+  priceOkLabel,
+  smallPriceToConfirm,
+  applyPriceConfirm,
   fixSteps,
   isEditField,
   needsDistrict,
@@ -201,6 +205,7 @@ export const AI_ORDER_ACTIONS = {
   fixAll: 'ai.fxa',
   /** Tuman nomi yozildi — topilgan nomzodlardan biri (`{o, k, did}`). */
   placePick: 'ai.ppick',
+  priceOk: 'ai.pok',
 } as const;
 
 /** Hamma tumanlar (`GET /district`) keshi — geografik ro'yxat, PII yo'q. */
@@ -2042,11 +2047,31 @@ export class AiOrderService implements OnModuleDestroy {
         await this.sessions.update(ctx.chatId, ctx.slug, (s) => ({
           state: { ...s.state, ai_input: state },
         }));
+        // Kichik narx: to'g'risini yozish yoki «✅ Ha, … to'g'ri».
+        const small = field === 'price' ? smallPriceToConfirm(order) : null;
+        const head = fixHeader(order, steps, done);
         await this.show(
           ctx,
           draft,
-          fixPromptText(fixHeader(order, steps, done), field),
-          await this.fixNavRows(ctx, draft, order),
+          small === null
+            ? fixPromptText(head, field)
+            : priceCheckText(head, small),
+          [
+            ...(small === null
+              ? []
+              : [
+                  [
+                    await this.button(
+                      ctx,
+                      draft,
+                      priceOkLabel(small),
+                      AI_ORDER_ACTIONS.priceOk,
+                      { o: order.index, p: small, w: 1 },
+                    ),
+                  ],
+                ]),
+            ...(await this.fixNavRows(ctx, draft, order)),
+          ],
           'HTML',
         );
       }
@@ -3362,6 +3387,34 @@ export class AiOrderService implements OnModuleDestroy {
       'HTML',
     );
     return true;
+  }
+
+  /**
+   * «✅ Ha, … to'g'ri» — kichik narx tasdiqlandi (`{o, p, w?}`; `p` — tugma
+   * ko'rsatgan narx, o'zgargan bo'lsa yozilmaydi) → usta davom etadi.
+   */
+  async confirmPrice(
+    ctx: BotContext,
+    draftId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await this.clearInput(ctx);
+    const draft = await this.editableDraft(ctx, draftId, payload.o);
+    if (!draft) return;
+    const previews = (draft.orders ?? []) as AiPreviewOrder[];
+    const order = previews.find((o) => o.index === payload.o);
+    const next = order
+      ? applyPriceConfirm(previews, order.index, payload.p)
+      : null;
+    if (order && fixModeOf(payload)) {
+      if (next && !(await this.saveOrders(draft, next))) {
+        await this.explainState(ctx, draft.id);
+        return;
+      }
+      await this.continueFix(ctx, draft, order.index);
+      return;
+    }
+    await this.saveAndShow(ctx, draft, next);
   }
 
   /** Yozilgan nom bo'yicha nomzod tanlandi (`{o, k, did}`) → tuman + viloyat. */
