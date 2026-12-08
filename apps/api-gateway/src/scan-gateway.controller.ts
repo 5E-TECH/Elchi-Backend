@@ -399,10 +399,12 @@ export class ScanGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Market canceled handover QRni scan qilib (yoki 6 xonali kod bilan) 5 daqiqalik ruxsat olish',
+      'Market canceled handover QRni scan qilib (yoki 6 xonali kod bilan) topshirish ruxsatini olish (muddati buyurtma soniga qarab, kamida 10 daqiqa)',
     description:
       'Tana: `{ qr_token }` (QR skani) YOKI `{ market_id, pin }` (zkRab9M2 — market ekranidagi 6 xonali kod). ' +
-      "Javob ikkalasida bir xil: `{ type: 'market_cancelled_handover', data: { market_id, authorized: true, authorization_token: 'MHA-…', authorized_at, expires_at, remaining_seconds: 300, method: 'qr' | 'pin' } }`. " +
+      "Javob ikkalasida bir xil: `{ type: 'market_cancelled_handover', data: { market_id, authorized: true, authorization_token: 'MHA-…', authorized_at, expires_at, remaining_seconds, ttl_seconds, order_count, method: 'qr' | 'pin' } }`. " +
+      'Muddat (`ttl_seconds`) = 10 daqiqa + har topshiriladigan buyurtmaga 20 s (butun daqiqaga yuqoriga), kamida 10 daqiqa, ko‘pi bilan 1 soat; ' +
+      '`order_count` — ruxsat ochilgan paytda xodim joyida (HQ yoki o‘z filiali) turgan shu marketning topshirilmagan bekor buyurtmalari. ' +
       "Rollar — superadmin/admin (HQ), menejer/registrator (o'z filiali). Kod xatolari 400 + `data.reason`: " +
       '`market_cancelled_pin_invalid` (`data.details.remaining_attempts`, `max_attempts: 5`), ' +
       '`market_cancelled_pin_blocked` (5 xato — sessiya QR bilan ham ochilmaydi, market yangi QR chiqarsin), ' +

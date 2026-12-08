@@ -827,7 +827,7 @@ export class HandoverCancelledOrdersToMarketRequestDto extends OrdersArrayDto {
   @ApiProperty({
     example: 'MHA-secure-one-time-token',
     description:
-      'QR scan orqali olingan 5 daqiqalik authorization token. Marketda QR talab o‘chirilgan bo‘lsa yuborilmasligi mumkin.',
+      'QR scan orqali olingan authorization token (muddati buyurtma soniga qarab, kamida 10 daqiqa). Marketda QR talab o‘chirilgan bo‘lsa yuborilmasligi mumkin.',
     required: false,
   })
   @IsOptional()

@@ -27,6 +27,8 @@ describe('OrderServiceService market cancelled handover', () => {
     noPin?: boolean;
     noSession?: boolean;
     authorizedVia?: 'qr' | 'pin' | null;
+    /** Ruxsat muddati uchun: xodim joyidagi topshiriladigan bekorlar soni. */
+    candidateCount?: number;
   }) {
     const now = Date.now();
     const session = {
@@ -92,6 +94,7 @@ describe('OrderServiceService market cancelled handover', () => {
     };
     const orderRepo = {
       find: jest.fn().mockResolvedValue([order]),
+      count: jest.fn().mockResolvedValue(options?.candidateCount ?? 0),
       save: jest.fn((value) => value),
     };
     const trackingRepo = {
@@ -312,7 +315,7 @@ describe('OrderServiceService market cancelled handover', () => {
     );
   });
 
-  it('opens a five-minute authorization when HQ admin scans the QR', async () => {
+  it('opens an authorization of at least ten minutes when HQ admin scans the QR', async () => {
     const { service, sessionRepo, queryRunner } = setup();
 
     const response: any = await service.scanMarketCancelledHandoverQr({
@@ -321,7 +324,10 @@ describe('OrderServiceService market cancelled handover', () => {
     });
 
     expect(response.data.authorization_token).toMatch(/^MHA-/);
-    expect(response.data.remaining_seconds).toBe(300);
+    // Topshiriladigan bekor yo'q — eng kami 10 daqiqa (ilgari 5 edi).
+    expect(response.data.remaining_seconds).toBe(600);
+    expect(response.data.ttl_seconds).toBe(600);
+    expect(response.data.order_count).toBe(0);
     expect(sessionRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
         scanned_by_user_id: '9',
@@ -329,6 +335,105 @@ describe('OrderServiceService market cancelled handover', () => {
       }),
     );
     expect(queryRunner.commitTransaction).toHaveBeenCalled();
+  });
+
+  describe('⭐ ruxsat muddati — buyurtma soniga qarab (ega qarori 2026-12-08)', () => {
+    it('HQ admin: 60 ta bekor — 30 daqiqa; son HQ`da turgan, topshirilmagan bekorlar bo`yicha', async () => {
+      const { service, sessionRepo, orderRepo } = setup({ candidateCount: 60 });
+      const before = Date.now();
+
+      const response: any = await service.scanMarketCancelledHandoverQr({
+        qr_token: 'MCR-valid-token',
+        requester: { id: '9', roles: ['admin'] },
+      });
+
+      expect(response.data).toEqual(
+        expect.objectContaining({
+          remaining_seconds: 1800,
+          ttl_seconds: 1800,
+          order_count: 60,
+        }),
+      );
+      expect(response.message).toContain('30 daqiqalik');
+      expect(orderRepo.count).toHaveBeenCalledWith({
+        where: {
+          market_id: '16',
+          status: Order_status.CANCELLED,
+          holder_type: OrderHolderType.HQ,
+          canceled_post_id: IsNull(),
+          isDeleted: false,
+        },
+      });
+      const saveCalls = sessionRepo.save.mock.calls;
+      const saved = saveCalls[saveCalls.length - 1][0];
+      const ttlMs = saved.authorization_expires_at.getTime() - before;
+      expect(ttlMs).toBeGreaterThanOrEqual(1800_000 - 1_000);
+      expect(ttlMs).toBeLessThanOrEqual(1800_000 + 1_000);
+    });
+
+    it('filial menejeri (kod bilan): son FAQAT o`z filialida turganlar bo`yicha', async () => {
+      const { service, orderRepo } = setup({
+        candidateCount: 100,
+        requesterBranch: { branch_id: '7', branch: { type: 'REGIONAL' } },
+      });
+
+      const response: any = await service.verifyMarketCancelledHandoverPin({
+        market_id: '16',
+        pin: PIN,
+        requester: { id: '9', roles: ['manager'] },
+      });
+
+      // 10 daqiqa + 100 × 20 s = 43:20 → 44 daqiqa.
+      expect(response.data.ttl_seconds).toBe(44 * 60);
+      expect(response.data.order_count).toBe(100);
+      expect(orderRepo.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          market_id: '16',
+          holder_type: OrderHolderType.BRANCH,
+          holder_branch_id: '7',
+        }),
+      });
+    });
+
+    it('QR`siz market: ichki sessiya ham shu son bo`yicha muddat oladi', async () => {
+      const { service, sessionRepo } = setup({
+        marketQrRequired: false,
+        candidateCount: 30,
+      });
+      sessionRepo.findOne.mockResolvedValue(null);
+      const before = Date.now();
+
+      await service.completeMarketCancelledHandover({
+        market_id: '16',
+        order_ids: ['101'],
+        requester: { id: '9', roles: ['admin'] },
+      });
+
+      const created = sessionRepo.create.mock.calls[0][0];
+      const ttlMs = created.authorization_expires_at.getTime() - before;
+      // 10 daqiqa + 30 × 20 s = 20 daqiqa.
+      expect(ttlMs).toBeGreaterThanOrEqual(1200_000 - 1_000);
+      expect(ttlMs).toBeLessThanOrEqual(1200_000 + 1_000);
+    });
+
+    it('qayta skan (o`sha xodim) muddatni uzaytirmaydi va qayta sanamaydi', async () => {
+      const { service, session, orderRepo } = setup({ candidateCount: 500 });
+      const expiresAt = new Date(Date.now() + 200_000);
+      Object.assign(session, {
+        scanned_at: new Date(),
+        scanned_by_user_id: '9',
+        authorization_token_hash: 'b'.repeat(64),
+        authorization_expires_at: expiresAt,
+      });
+
+      const response: any = await service.scanMarketCancelledHandoverQr({
+        qr_token: 'MCR-valid-token',
+        requester: { id: '9', roles: ['admin'] },
+      });
+
+      expect(response.data.expires_at).toBe(expiresAt.toISOString());
+      expect(orderRepo.count).not.toHaveBeenCalled();
+    });
   });
 
   it('⭐ skan auditi #40: o`sha xodimning qayta QR skani — ruxsat qayta beriladi (yangi token, muddat o`zgarmaydi)', async () => {
@@ -749,7 +854,7 @@ describe('OrderServiceService market cancelled handover', () => {
     expect(sessionRepo.save).not.toHaveBeenCalled();
   });
 
-  it('rejects an expired five-minute authorization', async () => {
+  it('rejects an expired authorization', async () => {
     const { service, queryRunner } = setup({
       authorizationExpired: true,
     });
@@ -821,7 +926,7 @@ describe('OrderServiceService market cancelled handover', () => {
       expect(JSON.stringify(created)).not.toContain(`"${pin}"`);
     });
 
-    it('to`g`ri kod — QR skani bilan bir xil 5 daqiqalik ruxsat, authorized_via=pin, method=pin', async () => {
+    it('to`g`ri kod — QR skani bilan bir xil ruxsat (kamida 10 daqiqa), authorized_via=pin, method=pin', async () => {
       const { service, sessionRepo, queryRunner } = setup();
 
       const response: any = await service.verifyMarketCancelledHandoverPin({
@@ -835,7 +940,9 @@ describe('OrderServiceService market cancelled handover', () => {
           market_id: '16',
           authorized: true,
           authorization_token: expect.stringMatching(/^MHA-/),
-          remaining_seconds: 300,
+          remaining_seconds: 600,
+          ttl_seconds: 600,
+          order_count: 0,
           method: 'pin',
         }),
       );

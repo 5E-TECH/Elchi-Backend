@@ -231,6 +231,7 @@ import {
   marketHandoverMethodOf,
   canceledPostReceiveCustodyFrom,
   isCourierSender,
+  marketHandoverAuthTtlSeconds,
   normalizeCanceledPostSender,
   type CancelHandoverMethod,
 } from '../cancel-return/cancel-return';
@@ -238,8 +239,9 @@ import { snapshotEditedFields } from '../domain/tracking-audit';
 
 /** Market bekorlar QR'i (va uning yonidagi kod) amal qilish vaqti — 2 daqiqa. */
 const MARKET_CANCELLED_QR_TTL_SECONDS = 120;
-/** QR skani yoki kod bilan ochiladigan topshirish ruxsati (MHA) — 5 daqiqa. */
-const MARKET_HANDOVER_AUTH_TTL_SECONDS = 300;
+// QR skani yoki kod bilan ochiladigan topshirish ruxsati (MHA) muddati —
+// buyurtma soniga qarab, kamida 10 daqiqa (`marketHandoverAuthTtlSeconds`,
+// ega qarori 2026-12-08; ilgari qat'iy 5 daqiqa edi).
 /** zkRab9M2 (BG6): noto'g'ri kod shu marta kiritilsa sessiya bloklanadi. */
 const MARKET_CANCELLED_PIN_MAX_ATTEMPTS = 5;
 const MARKET_CANCELLED_PIN_RE = /^\d{6}$/;
@@ -1368,11 +1370,11 @@ export class OrderLifecycleService {
     requesterId: string,
     via: MarketHandoverAuthorizedVia,
     now: Date,
+    orderCount: number,
   ) {
     const authorizationToken = this.generateHandoverToken('MHA');
-    const authorizationExpiresAt = new Date(
-      now.getTime() + MARKET_HANDOVER_AUTH_TTL_SECONDS * 1000,
-    );
+    const ttlSeconds = marketHandoverAuthTtlSeconds(orderCount);
+    const authorizationExpiresAt = new Date(now.getTime() + ttlSeconds * 1000);
 
     session.scanned_at = now;
     session.scanned_by_user_id = requesterId;
@@ -1388,9 +1390,39 @@ export class OrderLifecycleService {
       authorization_token: authorizationToken,
       authorized_at: now.toISOString(),
       expires_at: authorizationExpiresAt.toISOString(),
-      remaining_seconds: MARKET_HANDOVER_AUTH_TTL_SECONDS,
+      remaining_seconds: ttlSeconds,
+      // Muddat shu son bo'yicha hisoblangan (FE «N ta buyurtma — M daqiqa»).
+      ttl_seconds: ttlSeconds,
+      order_count: orderCount,
       method: via,
     };
+  }
+
+  /**
+   * Ruxsat muddatini hisoblash uchun: xodim JOYIDA (HQ yoki o'z filiali)
+   * turgan, shu marketga hali topshirilmagan bekor buyurtmalar soni —
+   * `completeMarketCancelledHandover` dagi holder filtri bilan AYNAN bir xil.
+   */
+  private async countMarketHandoverCandidates(
+    manager: EntityManager,
+    marketId: string,
+    ctx: { isHq: boolean; branchId: string | null },
+  ): Promise<number> {
+    if (!ctx.isHq && !ctx.branchId) return 0;
+    return manager.getRepository(Order).count({
+      where: {
+        market_id: marketId,
+        status: Order_status.CANCELLED,
+        ...(ctx.isHq
+          ? { holder_type: OrderHolderType.HQ }
+          : {
+              holder_type: OrderHolderType.BRANCH,
+              holder_branch_id: ctx.branchId ?? '',
+            }),
+        canceled_post_id: IsNull(),
+        isDeleted: false,
+      },
+    });
   }
 
   /**
@@ -9336,7 +9368,7 @@ export class OrderLifecycleService {
 
       // Market QR ruxsatini tekshir: shu buyurtma marketiga tegishli, skan
       // qilgan xodim o'zi, muddati o'tmagan. ⚠️ `consumed_at` TEKSHIRILMAYDI va
-      // YOZILMAYDI — bitta market QR 5 daqiqa ichida bir nechta buyurtmaga (har
+      // YOZILMAYDI — bitta market QR ruxsat muddati ichida bir nechta buyurtmaga (har
       // biri alohida markReturnedToMarket) ishlatilishi mumkin; bulk `complete`
       // ham ko'p martalik (skan = topshirish), `consumed_at` u yerda partiya vaqti.
       const marketId = String(order.market_id ?? '').trim();
@@ -9360,7 +9392,9 @@ export class OrderLifecycleService {
           this.forbidden('Ruxsat boshqa xodimga tegishli');
         }
         if (session.authorization_expires_at.getTime() <= Date.now()) {
-          this.forbidden('5 daqiqalik topshirish ruxsati tugagan');
+          this.forbidden(
+            'Topshirish ruxsati muddati tugagan — market yangi QR chiqarsin',
+          );
         }
       }
 
@@ -9580,9 +9614,11 @@ export class OrderLifecycleService {
       ]),
     ];
 
-    // Skan — HQ yoki filial xodimi (F3). Natija bu yerda kerak emas, faqat
-    // chaqiruvchi haqiqiy xodim ekani tekshiriladi.
-    await this.resolveMarketHandoverRequester(input.requester);
+    // Skan — HQ yoki filial xodimi (F3). Joyi ruxsat muddatini hisoblashda
+    // kerak (shu joydagi topshiriladigan buyurtmalar soni).
+    const handoverCtx = await this.resolveMarketHandoverRequester(
+      input.requester,
+    );
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -9644,19 +9680,25 @@ export class OrderLifecycleService {
         );
       }
 
+      const orderCount = await this.countMarketHandoverCandidates(
+        queryRunner.manager,
+        String(session.market_id),
+        handoverCtx,
+      );
       const authorization = await this.authorizeMarketHandoverSession(
         sessionRepo,
         session,
         requesterId,
         'qr',
         now,
+        orderCount,
       );
       await queryRunner.commitTransaction();
 
       return successRes(
         authorization,
         200,
-        'Marketga topshirish uchun 5 daqiqalik ruxsat ochildi',
+        `Marketga topshirish uchun ${Math.round(authorization.ttl_seconds / 60)} daqiqalik ruxsat ochildi`,
       );
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -9679,7 +9721,8 @@ export class OrderLifecycleService {
    *   - noto'g'ri kod                       → hisoblagich +1 (COMMIT qilinadi),
    *     400 `market_cancelled_pin_invalid` + `details.remaining_attempts`;
    *     5-xatoda `pin_blocked_at` yoziladi va javob — `…_blocked`;
-   *   - to'g'ri kod → QR skani bilan AYNAN bir xil 5 daqiqalik MHA ruxsati,
+   *   - to'g'ri kod → QR skani bilan AYNAN bir xil MHA ruxsati (muddati
+   *     buyurtma soniga qarab, kamida 10 daqiqa — `marketHandoverAuthTtlSeconds`),
    *     `authorized_via = 'pin'`, javobda `method: 'pin'`.
    * Rol doirasi — QR skani bilan bir xil (`resolveMarketHandoverRequester`).
    */
@@ -9698,7 +9741,9 @@ export class OrderLifecycleService {
       this.badRequest('Kod 6 ta raqamdan iborat bo‘lishi kerak');
     }
 
-    await this.resolveMarketHandoverRequester(input.requester);
+    const handoverCtx = await this.resolveMarketHandoverRequester(
+      input.requester,
+    );
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -9807,19 +9852,25 @@ export class OrderLifecycleService {
                 remaining,
               );
       } else {
+        const orderCount = await this.countMarketHandoverCandidates(
+          queryRunner.manager,
+          marketId,
+          handoverCtx,
+        );
         const authorization = await this.authorizeMarketHandoverSession(
           sessionRepo,
           session,
           requesterId,
           'pin',
           now,
+          orderCount,
         );
         await queryRunner.commitTransaction();
 
         return successRes(
           authorization,
           200,
-          'Marketga topshirish uchun 5 daqiqalik ruxsat kod bilan ochildi',
+          `Marketga topshirish uchun ${Math.round(authorization.ttl_seconds / 60)} daqiqalik ruxsat kod bilan ochildi`,
         );
       }
     } catch (error) {
@@ -9842,8 +9893,8 @@ export class OrderLifecycleService {
    * sessiyaning `consumed_at` vaqti bo'yicha tuziladi; sessiyasiz har skan
    * alohida «partiya» bo'lib, ro'yxatda umuman ko'rinmasdi.
    *
-   * Bitta xodim + market uchun 5 daqiqalik ichki sessiya (QR ruxsati bilan bir
-   * xil muddat): QR/kod/ruxsat tokeni YO'Q (`authorization_token_hash` NULL —
+   * Bitta xodim + market uchun ichki sessiya (QR ruxsati bilan bir xil muddat —
+   * buyurtma soniga qarab, kamida 10 daqiqa): QR/kod/ruxsat tokeni YO'Q (`authorization_token_hash` NULL —
    * QR talab qilinadigan yo'lda token bilan topilmaydi, `scanned_at` bor — kod
    * yo'li ham topmaydi). Parallel skanlar advisory qulf bilan bitta sessiyaga.
    */
@@ -9851,6 +9902,7 @@ export class OrderLifecycleService {
     manager: EntityManager,
     marketId: string,
     requesterId: string,
+    handoverCtx: { isHq: boolean; branchId: string | null },
     now: Date,
   ): Promise<MarketCancelledHandoverSession> {
     await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
@@ -9869,6 +9921,9 @@ export class OrderLifecycleService {
       lock: { mode: 'pessimistic_write' },
     });
     if (live) return live;
+    const ttlSeconds = marketHandoverAuthTtlSeconds(
+      await this.countMarketHandoverCandidates(manager, marketId, handoverCtx),
+    );
     return sessionRepo.save(
       sessionRepo.create({
         market_id: marketId,
@@ -9880,9 +9935,7 @@ export class OrderLifecycleService {
         scanned_at: now,
         scanned_by_user_id: requesterId,
         authorization_token_hash: null,
-        authorization_expires_at: new Date(
-          now.getTime() + MARKET_HANDOVER_AUTH_TTL_SECONDS * 1000,
-        ),
+        authorization_expires_at: new Date(now.getTime() + ttlSeconds * 1000),
         authorized_via: 'no_qr',
         consumed_at: null,
         pin_hash: null,
@@ -10021,19 +10074,22 @@ export class OrderLifecycleService {
         if (String(session.scanned_by_user_id ?? '') !== requesterId) {
           this.forbidden('Ruxsat boshqa xodimga tegishli');
         }
-        // SKAN = TOPSHIRISH (ega qarori 2026-11-15, BeePost 7182e81d): ruxsat 5 daqiqa ichida KO'P MARTA
+        // SKAN = TOPSHIRISH (ega qarori 2026-11-15, BeePost 7182e81d): ruxsat muddati ichida KO'P MARTA
         // ishlatiladi — xodim har posilkani skanerlaganda alohida `complete([id])` keladi (ilgari bir martalik
         // edi: `consumed_at` bo'lsa 403, ya'ni skanerlanganlar oxirida bitta so'rov bilan yuborilardi). Parallel
         // so'rovlar sessiya qatoridagi `pessimistic_write` qulfi bilan navbatga tushadi. `consumed_at` endi —
         // sessiyaning BIRINCHI topshirish vaqti (partiya vaqti, pastda).
         if (session.authorization_expires_at.getTime() <= now.getTime()) {
-          this.forbidden('5 daqiqalik topshirish ruxsati tugagan');
+          this.forbidden(
+            'Topshirish ruxsati muddati tugagan — market yangi QR chiqarsin',
+          );
         }
       } else {
         session = await this.openNoQrHandoverSession(
           queryRunner.manager,
           marketId,
           requesterId,
+          handoverCtx,
           now,
         );
       }
