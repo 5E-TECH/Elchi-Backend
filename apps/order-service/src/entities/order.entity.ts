@@ -462,7 +462,7 @@ export class Order extends BaseEntity {
    * marketga topshirish EMAS — bu ustunlar unda NULL qoladi.
    *
    *   - `market_handover_method` — `CancelHandoverMethod` (`qr` | `manual` |
-   *     `no_qr` | `pin`), DB CHECK bilan;
+   *     `no_qr` | `pin` | `admin`), DB CHECK bilan (migratsiya 287);
    *   - `market_handover_branch_id` — topshirilgan joy (HQ ham filial).
    */
   @Column({ type: 'timestamptz', nullable: true })

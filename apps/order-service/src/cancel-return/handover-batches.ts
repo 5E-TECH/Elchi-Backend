@@ -49,13 +49,15 @@ export const parseHandoverBatchId = (raw: unknown): HandoverBatchKey | null => {
   return { market_id, handed_at_us, handed_by: by === '0' ? null : by };
 };
 
-export type HandoverBatchMethod = 'qr' | 'pin' | 'no_qr' | 'manual';
+/** `admin` — superadmin market QR/PIN'isiz, sabab bilan topshirgan partiya (2026-12-08). */
+export type HandoverBatchMethod = 'qr' | 'pin' | 'no_qr' | 'manual' | 'admin';
 
 const KNOWN_METHODS = new Set<HandoverBatchMethod>([
   'qr',
   'pin',
   'no_qr',
   'manual',
+  'admin',
 ]);
 
 /**
