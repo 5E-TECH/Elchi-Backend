@@ -287,6 +287,14 @@ const endsInput = (input: AiInputState, text: string): boolean =>
         endsEditInput('address', text)
       : endsSearch(text);
 
+/** Chatda saqlanadigan vaqtinchalik izohlar soni (eskisi o'chirilmay qoladi). */
+const AI_NOTES_MAX = 10;
+/** Sessiyadagi izoh id'lari (`ai_notes`) — faqat musbat butun sonlar. */
+const notesOf = (value: unknown): number[] =>
+  Array.isArray(value)
+    ? value.filter((id): id is number => Number.isInteger(id) && id > 0)
+    : [];
+
 /** Kutish muddati: qidiruv 15 daqiqa, maydon qiymati / tuman nomi 5 daqiqa. */
 const inputTtl = (input: AiInputState): number =>
   input.kind === 'search' ? AI_INPUT_TTL_MS : AI_EDIT_INPUT_TTL_MS;
@@ -2243,7 +2251,8 @@ export class AiOrderService implements OnModuleDestroy {
     const parsed = parseEditValue(field, text);
     if (!parsed.ok) {
       // Kutish davom etadi — operator qayta yozadi yoki «↩️ Orqaga».
-      await ctx.reply(parsed.error);
+      await this.consumeAnswer(ctx, draft);
+      await this.note(ctx, parsed.error);
       return true;
     }
     const orders = applyFieldEdit(
@@ -2253,13 +2262,18 @@ export class AiOrderService implements OnModuleDestroy {
       input.i,
       parsed.value,
     );
+    if (!orders) {
+      await this.clearInput(ctx);
+      return false;
+    }
+    // Javob qabul qilindi — u va eski izohlar o'chiriladi (chat toza).
+    const inPlace = await this.consumeAnswer(ctx, draft);
     await this.clearInput(ctx);
-    if (!orders) return false;
     if (!(await this.saveOrders(draft, orders))) {
       await this.explainState(ctx, draft.id);
       return true;
     }
-    await this.dropCard(ctx, draft);
+    await this.moveCard(ctx, draft, inPlace);
     if (input.w === true) {
       await this.continueFix(ctx, draft, input.o);
       return true;
@@ -2951,11 +2965,11 @@ export class AiOrderService implements OnModuleDestroy {
       this.logger.warn(
         `ai draft ${draft.id}: mahsulotlar ro'yxati — ${error instanceof Error ? error.message : 'error'}`,
       );
-      await ctx.reply(AI_SEARCH_FAILED_TEXT);
+      await this.note(ctx, AI_SEARCH_FAILED_TEXT);
       return;
     }
     if (res.status >= 400) {
-      await ctx.reply(AI_SEARCH_FAILED_TEXT);
+      await this.note(ctx, AI_SEARCH_FAILED_TEXT);
       return;
     }
     const { options, total } = productPageFromSearch(res.body);
@@ -3295,17 +3309,19 @@ export class AiOrderService implements OnModuleDestroy {
       await this.clearInput(ctx);
       return false;
     }
+    // Javob qabul qilindi — u va eski izohlar o'chiriladi (chat toza).
+    const inPlace = await this.consumeAnswer(ctx, draft);
     const query = text.replace(/\s+/g, ' ').trim();
     if (
       query.length < AI_PLACE_MIN_CHARS ||
       query.length > AI_PLACE_MAX_CHARS
     ) {
-      await ctx.reply(AI_PLACE_BAD_QUERY_TEXT);
+      await this.note(ctx, AI_PLACE_BAD_QUERY_TEXT);
       return true;
     }
     const places = await this.loadPlaces(ctx, draft);
     if (!places) {
-      await ctx.reply(AI_DISTRICT_LOAD_FAILED_TEXT);
+      await this.note(ctx, AI_DISTRICT_LOAD_FAILED_TEXT);
       return true;
     }
     const fix: AiFixMode = input.w === true ? {} : null;
@@ -3313,7 +3329,7 @@ export class AiOrderService implements OnModuleDestroy {
     // tanlash oynasi).
     const regions = matchRegions(query, places);
     if (regions.length > 1) {
-      await this.dropCard(ctx, draft);
+      await this.moveCard(ctx, draft, inPlace);
       await this.openRegions(ctx, draft.id, order.index, fix);
       return true;
     }
@@ -3324,7 +3340,7 @@ export class AiOrderService implements OnModuleDestroy {
         await this.explainState(ctx, draft.id);
         return true;
       }
-      await this.dropCard(ctx, draft);
+      await this.moveCard(ctx, draft, inPlace);
       await this.openDistrict(ctx, draft.id, order.index, fix);
       return true;
     }
@@ -3336,14 +3352,13 @@ export class AiOrderService implements OnModuleDestroy {
         await this.explainState(ctx, draft.id);
         return true;
       }
-      // Operator matn yozdi — karta pastga (yangi xabar) ko'chadi.
-      await this.dropCard(ctx, draft);
+      await this.moveCard(ctx, draft, inPlace);
       if (fix) await this.continueFix(ctx, draft, order.index);
       else await this.showPreview(ctx, draft);
       return true;
     }
     if (!match.options.length) {
-      await ctx.reply(placeNotFoundText(query));
+      await this.note(ctx, placeNotFoundText(query));
       return true;
     }
     const next = previews.map((o) =>
@@ -3375,7 +3390,7 @@ export class AiOrderService implements OnModuleDestroy {
           ]),
     );
     const body = placeOptionsText(order.index, query);
-    await this.dropCard(ctx, draft);
+    await this.moveCard(ctx, draft, inPlace);
     // Kutish davom etadi — operator boshqacha yozishi mumkin.
     await this.show(
       ctx,
@@ -3464,12 +3479,14 @@ export class AiOrderService implements OnModuleDestroy {
       await this.clearInput(ctx);
       return false;
     }
+    // Javob qabul qilindi — u va eski izohlar o'chiriladi (chat toza).
+    const inPlace = await this.consumeAnswer(ctx, draft);
     const query = text.replace(/\s+/g, ' ').trim();
     if (
       query.length < AI_SEARCH_MIN_CHARS ||
       query.length > AI_SEARCH_MAX_CHARS
     ) {
-      await ctx.reply(AI_SEARCH_BAD_QUERY_TEXT);
+      await this.note(ctx, AI_SEARCH_BAD_QUERY_TEXT);
       return true;
     }
     let res: { status: number; body: unknown };
@@ -3485,11 +3502,11 @@ export class AiOrderService implements OnModuleDestroy {
       this.logger.warn(
         `ai draft ${draft.id}: mahsulot qidiruvi — ${error instanceof Error ? error.message : 'error'}`,
       );
-      await ctx.reply(AI_SEARCH_FAILED_TEXT);
+      await this.note(ctx, AI_SEARCH_FAILED_TEXT);
       return true;
     }
     if (res.status >= 400) {
-      await ctx.reply(AI_SEARCH_FAILED_TEXT);
+      await this.note(ctx, AI_SEARCH_FAILED_TEXT);
       return true;
     }
     const { options: results, total } = productPageFromSearch(res.body);
@@ -3508,8 +3525,7 @@ export class AiOrderService implements OnModuleDestroy {
     // Kutish davom etadi (`showPicker` qayta qo'yadi): operator darhol
     // boshqa nom yozishi mumkin.
     const order = orders.find((o) => o.index === input.o)!;
-    // Operator matn yozdi — karta pastga (yangi xabar) ko'chadi.
-    await this.dropCard(ctx, draft);
+    await this.moveCard(ctx, draft, inPlace);
     await this.showPicker(
       ctx,
       draft,
@@ -3707,26 +3723,113 @@ export class AiOrderService implements OnModuleDestroy {
   }
 
   /**
-   * Operator matn yozgach karta pastga (yangi xabar) ko'chadi: eski
-   * xabarning tugmalari olib tashlanadi, `show` yangi xabar yuboradi.
+   * Karta pastga (yangi xabar) ko'chadi: eski xabar o'chiriladi (chat
+   * toza — bitta karta); o'chirib bo'lmasa (eski / huquq yo'q) — tugmalari
+   * olib tashlanadi. `show` yangi xabar yuboradi.
    */
   private async dropCard(
     ctx: BotContext,
     draft: TelegramAiDraft,
   ): Promise<void> {
     if (!draft.message_id) return;
+    const messageId = String(draft.message_id);
+    draft.message_id = null;
+    // Keyingi `show` (qayta o'qilgan qoralama bilan ham) o'chgan xabarni
+    // tahrirlashga urinmasin — yangi xabar yuborsin.
+    await this.drafts
+      .update({ id: draft.id }, { message_id: null })
+      .catch(() => undefined);
+    const deleted =
+      ctx.isPrivate &&
+      (await this.transport
+        .deleteMessage(ctx.chatId, messageId)
+        .catch(() => false));
+    if (deleted) return;
     await this.transport
-      .editMessage(ctx.chatId, String(draft.message_id), {
+      .editMessage(ctx.chatId, messageId, {
         reply_markup: { inline_keyboard: [] },
       })
       .catch(() => false);
-    draft.message_id = null;
   }
 
-  /** Kutilgan matn holatini tozalaydi (bo'lsa). */
+  /**
+   * Operator javob yozgandan keyin: karta joyida qolsa (`inPlace`) —
+   * o'sha xabar tahrirlanadi, aks holda pastga ko'chadi.
+   */
+  private async moveCard(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    inPlace: boolean,
+  ): Promise<void> {
+    if (!inPlace) await this.dropCard(ctx, draft);
+  }
+
+  /**
+   * Chat tozaligi (Beepost kabi): kutilgan so'rovga operator yozgan javob
+   * va oldingi izohlar («❌ …», «🤷 topilmadi») o'chiriladi — chatda bitta
+   * karta qoladi. Faqat shaxsiy chat. `true` — karta hali eng pastda
+   * (o'rtadagi hamma xabar o'chdi): joyida tahrirlash mumkin.
+   */
+  private async consumeAnswer(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+  ): Promise<boolean> {
+    if (!ctx.isPrivate) return false;
+    const deleted = new Set<number>(await this.clearNotes(ctx));
+    const answer = Number(ctx.update.message?.message_id);
+    if (!Number.isInteger(answer) || answer <= 0) return false;
+    const answerDeleted = await this.transport
+      .deleteMessage(ctx.chatId, answer)
+      .catch(() => false);
+    const card = Number(draft.message_id);
+    if (!answerDeleted || !Number.isInteger(card) || card <= 0) return false;
+    if (answer <= card || answer - card > AI_NOTES_MAX + 1) return false;
+    for (let id = card + 1; id < answer; id += 1) {
+      if (!deleted.has(id)) return false;
+    }
+    return true;
+  }
+
+  /** Vaqtinchalik izoh (xato / topilmadi) — keyingi javobda o'chiriladi. */
+  private async note(ctx: BotContext, text: string): Promise<void> {
+    const sent = await ctx.reply(text);
+    const id = Number(sent.result?.message_id);
+    if (!this.sessions || !ctx.isPrivate || !Number.isInteger(id)) return;
+    await this.sessions.update(ctx.chatId, ctx.slug, (s) => ({
+      state: {
+        ...s.state,
+        ai_notes: [...notesOf(s.state?.ai_notes), id].slice(-AI_NOTES_MAX),
+      },
+    }));
+  }
+
+  /** Saqlangan izohlarni o'chiradi; o'chganlarining id'lari. */
+  private async clearNotes(ctx: BotContext): Promise<number[]> {
+    if (!this.sessions) return [];
+    const session = await this.sessions.load(ctx.chatId, ctx.slug);
+    const notes = notesOf(session.state?.ai_notes);
+    if (!notes.length) return [];
+    await this.sessions.update(ctx.chatId, ctx.slug, (s) => {
+      const state = { ...s.state };
+      delete state.ai_notes;
+      return { state };
+    });
+    const deleted: number[] = [];
+    for (const id of notes) {
+      if (
+        await this.transport.deleteMessage(ctx.chatId, id).catch(() => false)
+      ) {
+        deleted.push(id);
+      }
+    }
+    return deleted;
+  }
+
+  /** Kutilgan matn holatini va eski izohlarni tozalaydi (bo'lsa). */
   private async clearInput(ctx: BotContext): Promise<void> {
     if (!this.sessions) return;
     const session = await this.sessions.load(ctx.chatId, ctx.slug);
+    if (notesOf(session.state?.ai_notes).length) await this.clearNotes(ctx);
     if (!session.state?.ai_input) return;
     await this.sessions.update(ctx.chatId, ctx.slug, (s) => {
       const state = { ...s.state };
