@@ -27,6 +27,8 @@ interface QueryPayload {
   source?: string;
   page?: number;
   limit?: number;
+  /** Shu manba natijaga kirmaydi (header qidiruvi: `order` — ro'yxatdan oladi). */
+  excludeSource?: string;
   // Set by the gateway from the JWT. Used to scope results so a low-privilege
   // account cannot harvest cross-tenant PII / order financials from the index.
   // ISeuwhfr: `market_id` — market operatorining biriktirilgan marketi
@@ -50,6 +52,8 @@ interface QueryPayload {
 const PII_SOURCES = ['identity', 'identity_fallback'];
 const PRIVILEGED_SEARCH_ROLES = ['superadmin', 'admin'];
 const MARKET_OPERATOR_ROLE = 'market_operator';
+const MARKET_ROLE = 'market';
+const COURIER_ROLE = 'courier';
 const BIGINT_ID_RE = /^[0-9]{1,19}$/;
 
 /**
@@ -89,8 +93,8 @@ const ROLES_WITH_OWN_SEARCH_SCOPE = [
   'market_operator',
   'customer',
 ];
-/** Logistga ochiq geo hujjatlar — faqat nom (PII/pul yo'q). */
-const LOGIST_GEO_TYPES = ['region', 'district'];
+/** Hamma rolga ochiq geo hujjatlar (viloyat/tuman) — faqat nom (PII/pul yo'q). */
+const GEO_TYPES = ['region', 'district'];
 
 @Injectable()
 export class SearchServiceService {
@@ -200,33 +204,18 @@ export class SearchServiceService {
       qb.andWhere('doc.source NOT IN (:...piiSources)', {
         piiSources: PII_SOURCES,
       });
-      // Order documents are owner-scoped: a non-privileged caller sees an order
-      // row only when its metadata market_id/courier_id/customer_id is theirs.
-      // ISeuwhfr: market operatori — qo'shimcha ravishda biriktirilgan
-      // marketining buyurtmalari (operatorning o'z id si hech qaysi
-      // buyurtmaning market_id si emas — ilgari u umuman buyurtma topmasdi).
-      // Market yo'q/noto'g'ri bo'lsa bu band qo'shilmaydi (fail-closed).
-      // 3b: 2+ faol market — `market_ids` (hammasi), aks holda `market_id`.
-      const operatorMarketIds = roles.includes(MARKET_OPERATOR_ROLE)
-        ? operatorMarketIdsOf(payload.requester)
-        : [];
-      const operatorArm = operatorMarketIds.length
-        ? ` OR doc.metadata->>'market_id' = ANY(:operatorMarketIds)`
+      this.applyOwnerScope(qb, roles, requesterId, payload.requester);
+    }
+
+    // Global qidiruv (header) buyurtmalarni rolning o'z ro'yxatidan
+    // (`GET /orders?search=`) oladi — indeksdagi buyurtma yozuvlari ikkinchi
+    // marta chiqmasin va sahifa joyini egallamasin.
+    const excludeSource =
+      typeof payload.excludeSource === 'string'
+        ? payload.excludeSource.trim()
         : '';
-      qb.andWhere(
-        `(doc.source <> :orderSource OR (
-            :rid <> '' AND (
-              doc.metadata->>'market_id' = :rid OR
-              doc.metadata->>'courier_id' = :rid OR
-              doc.metadata->>'customer_id' = :rid
-            )
-          )${operatorArm})`,
-        {
-          orderSource: 'order',
-          rid: requesterId,
-          ...(operatorMarketIds.length ? { operatorMarketIds } : {}),
-        },
-      );
+    if (excludeSource && excludeSource.length <= 40) {
+      qb.andWhere('doc.source <> :excludeSource', { excludeSource });
     }
 
     if (q) {
@@ -287,6 +276,67 @@ export class SearchServiceService {
   }
 
   /**
+   * Imtiyozsiz rollar (logistdan boshqa) doirasi — OQ RO'YXAT (2026-12-08).
+   * Ilgari faqat buyurtma hujjatlari cheklanardi, qolgan hamma narsa (boshqa
+   * marketlarning mahsulotlari, boshqa kuryerlarning pochtalari) har bir
+   * rolga ochiq edi. Endi faqat shu rol o'z sahifalarida ko'ra oladigani:
+   *  - viloyat/tuman nomlari — hamma uchun;
+   *  - buyurtma — `market_id`/`courier_id`/`customer_id` o'zi (avvalgidek);
+   *    ISeuwhfr: market operatori — biriktirilgan market(lar)i (3b: 2+ faol
+   *    market — `market_ids`, aks holda `market_id`; yo'q/noto'g'ri — band
+   *    qo'shilmaydi, fail-closed);
+   *  - mahsulot — market: o'z mahsulotlari (`metadata.user_id`); operator:
+   *    biriktirilgan market(lar)iniki;
+   *  - pochta — kuryer: o'ziga biriktirilgan (`metadata.courier_id`).
+   * Boshqa hamma manba/tur — yopiq.
+   */
+  private applyOwnerScope(
+    qb: SelectQueryBuilder<SearchDocument>,
+    roles: string[],
+    requesterId: string,
+    requester: QueryPayload['requester'],
+  ): void {
+    const operatorMarketIds = roles.includes(MARKET_OPERATOR_ROLE)
+      ? operatorMarketIdsOf(requester)
+      : [];
+    const hasOwnId = requesterId !== '';
+    const arms = [
+      '(doc.source = :ownLogisticsSource AND doc.type IN (:...ownGeoTypes))',
+    ];
+    if (hasOwnId) {
+      arms.push(
+        `(doc.source = :ownOrderSource AND (doc.metadata->>'market_id' = :rid OR doc.metadata->>'courier_id' = :rid OR doc.metadata->>'customer_id' = :rid))`,
+      );
+    }
+    if (operatorMarketIds.length) {
+      arms.push(
+        `(doc.source = :ownOrderSource AND doc.metadata->>'market_id' = ANY(:operatorMarketIds))`,
+        `(doc.source = :ownCatalogSource AND doc.type = :ownProductType AND doc.metadata->>'user_id' = ANY(:operatorMarketIds))`,
+      );
+    }
+    if (hasOwnId && roles.includes(MARKET_ROLE)) {
+      arms.push(
+        `(doc.source = :ownCatalogSource AND doc.type = :ownProductType AND doc.metadata->>'user_id' = :rid)`,
+      );
+    }
+    if (hasOwnId && roles.includes(COURIER_ROLE)) {
+      arms.push(
+        `(doc.source = :ownLogisticsSource AND doc.type = :ownPostType AND doc.metadata->>'courier_id' = :rid)`,
+      );
+    }
+    qb.andWhere(`(${arms.join(' OR ')})`, {
+      ownLogisticsSource: 'logistics',
+      ownGeoTypes: GEO_TYPES,
+      ownOrderSource: 'order',
+      ownCatalogSource: 'catalog',
+      ownProductType: 'product',
+      ownPostType: 'post',
+      ...(hasOwnId ? { rid: requesterId } : {}),
+      ...(operatorMarketIds.length ? { operatorMarketIds } : {}),
+    });
+  }
+
+  /**
    * hGcR8kio — LOGIST doirasi (OQ RO'YXAT, qolgani yopiq):
    *  - buyurtma — `metadata.region_id` logist viloyatlaridan biri;
    *  - mijoz (`identity`, type `customer`) — o'z `region_id` si shu
@@ -317,7 +367,7 @@ export class SearchServiceService {
     );
     const geoParams = {
       logistGeoSource: 'logistics',
-      logistGeoTypes: LOGIST_GEO_TYPES,
+      logistGeoTypes: GEO_TYPES,
     };
     if (!regionIds.length) {
       qb.andWhere(

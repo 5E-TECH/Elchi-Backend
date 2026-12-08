@@ -126,12 +126,14 @@ export class SearchGatewayController {
   @ApiOperation({
     summary: 'Global search',
     description:
-      "Imtiyozsiz rollar: buyurtma hujjatlari faqat o'ziniki (market/kuryer/mijoz). ISeuwhfr: market operatori — biriktirilgan marketining buyurtmalari (market biriktirilmagan bo'lsa buyurtma chiqmaydi). " +
+      "Imtiyozsiz rollar (2026-12-08, oq ro'yxat): viloyat/tuman nomlari; buyurtma — faqat o'ziniki (market/kuryer/mijoz); mahsulot — market o'zinikini; pochta — kuryer o'ziga biriktirilganini; boshqa hamma narsa yopiq. ISeuwhfr: market operatori — biriktirilgan marketining buyurtmalari va mahsulotlari (market biriktirilmagan bo'lsa chiqmaydi). " +
+      '`exclude_source` — shu manba natijaga kirmaydi (header qidiruvi buyurtmalarni `GET /orders?search=` dan oladi: `exclude_source=order`). ' +
       "hGcR8kio — LOGIST: o'ziga biriktirilgan viloyatlardagi buyurtmalar, shu viloyatlarda buyurtmasi bor mijozlar (ism/telefon bo'yicha, telefon formati normallashtiriladi), o'z viloyatlari pochtalari va viloyat/tuman nomlari; xodimlar (kuryer, menejer, market) va boshqa manbalar yo'q. Natija — faqat {id, source, type, sourceId, title} (summa, telefon, metadata yo'q).",
   })
   @ApiQuery({ name: 'q', required: false, type: String })
   @ApiQuery({ name: 'type', required: false, type: String })
   @ApiQuery({ name: 'source', required: false, type: String })
+  @ApiQuery({ name: 'exclude_source', required: false, type: String })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 10 })
   async query(
@@ -141,6 +143,7 @@ export class SearchGatewayController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Req() req?: { user: JwtUser },
+    @Query('exclude_source') excludeSource?: string,
   ) {
     const operatorScope = await this.resolveOperatorSearchScope(req?.user);
     const logistRegionIds = await this.resolveLogistRegionIds(req?.user);
@@ -156,6 +159,8 @@ export class SearchGatewayController {
             q,
             type,
             source,
+            excludeSource:
+              typeof excludeSource === 'string' ? excludeSource : undefined,
             page: page ? Number(page) : undefined,
             limit: limit ? Number(limit) : undefined,
             // Scope results to the caller so the index cannot be harvested for PII.
