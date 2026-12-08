@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { SALARY_VIA_PAYOUT_MESSAGE } from '@app/common';
 import {
   adminActor,
   callbackUpdate,
@@ -519,5 +520,88 @@ describe('Bot kassir — oqim', () => {
     await t.send('Baraka MChJ ga ijara 2 mln naqd');
     expect(t.card().text).toContain('yoqilmagan');
     expect(t.card().buttons['🔁 Qayta urinish']).toBeUndefined();
+  });
+});
+
+describe('Bot kassir — maosh kategoriyasi (faqat ilovadagi «Maosh to‘lash»)', () => {
+  const categories = [
+    { id: '3', name: 'Ijara', ledger_category: 'rent' },
+    { id: '4', name: 'Kommunal', ledger_category: 'utilities' },
+    { id: '5', name: 'Xodimlar oyligi', ledger_category: 'salary' },
+  ];
+
+  it('⭐ AI «oylik» ni maosh kategoriyasiga qo‘ysa — ✅ yo‘q, karta «Maosh to‘lash» ni aytadi; ro‘yxatda maosh yo‘q', async () => {
+    const t = setup({
+      parse: {
+        proposal: {
+          category_id: '5',
+          amount: 3_000_000,
+          counterparty_name: 'Alisher',
+          comment: 'oylik',
+        },
+        categories,
+      },
+    });
+    await t.send('Alisherga oylik 3 mln naqd');
+    const preview = t.card();
+    expect(preview.text).toContain("ilovadagi Kassa → «Maosh to'lash» orqali");
+    expect(preview.buttons['✅ Tasdiqlash']).toBeUndefined();
+    await t.press('🗂 Kategoriyani tanlash');
+    const picker = t.card();
+    expect(Object.keys(picker.buttons)).toEqual(
+      expect.arrayContaining(['Ijara', 'Kommunal']),
+    );
+    expect(picker.buttons['Xodimlar oyligi']).toBeUndefined();
+    expect(picker.text).toContain('(1/1)');
+    expect(t.calls('/finance/cashbox/')).toHaveLength(0);
+  });
+
+  it('⭐ boshqa kategoriya tanlansa — oddiy xarajat sifatida yoziladi', async () => {
+    const t = setup({
+      parse: { proposal: { category_id: '5' }, categories },
+    });
+    await t.send('Baraka MChJ ga 2 mln naqd');
+    await t.press('🗂 Kategoriyani tanlash');
+    await t.press('Kommunal');
+    expect(t.card().text).not.toContain('Maosh bot orqali emas');
+    await t.press('✅ Tasdiqlash');
+    const [call] = t.calls('/finance/cashbox/spend');
+    expect(call[3]).toMatchObject({ expense_category_id: '4' });
+  });
+
+  it('⭐ qoralama baribir maoshga qaragan (eski ✅ tugmasi) — tasdiqdan OLDIN aniq matn, pul endpointi chaqirilmaydi', async () => {
+    const t = setup({ parse: { categories } });
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    expect(t.card().buttons['✅ Tasdiqlash']).toBeTruthy();
+    const confirmData = t.card().buttons['✅ Tasdiqlash'];
+    (t.draft().proposal as { category_id: string }).category_id = '5';
+    await t.ctx.router.dispatch(
+      'elchi',
+      callbackUpdate(confirmData, { chatId: CHAT }),
+    );
+    const after = t.card();
+    expect(after.text).toContain('Maosh bot orqali emas');
+    expect(after.text.split('Maosh bot orqali emas')).toHaveLength(2);
+    expect(after.buttons['✅ Tasdiqlash']).toBeUndefined();
+    expect(after.buttons['🗂 Boshqa kategoriya']).toBeTruthy();
+    expect(t.draft().status).toBe('preview');
+    expect(t.calls('/finance/cashbox/')).toHaveLength(0);
+  });
+
+  it('server maosh sababi bilan rad etsa (belgisiz eski ro‘yxat) — server matni o‘rniga aniq yo‘l-yo‘riq', async () => {
+    // Belgisiz ro'yxat (deploydan oldingi qoralama) — bot bilmaydi, server rad etadi.
+    const t = setup({
+      route: (_m, path) =>
+        path === '/finance/cashbox/spend'
+          ? { status: 400, body: { message: SALARY_VIA_PAYOUT_MESSAGE } }
+          : undefined,
+    });
+    await t.send('Alisherga oylik 2 mln naqd');
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/cashbox/spend')).toHaveLength(1);
+    const text = t.card().text;
+    expect(text).toContain("ilovadagi Kassa → «Maosh to'lash» orqali");
+    expect(text).not.toContain('tuzatib qayta tasdiqlang');
+    expect(t.draft().status).toBe('preview');
   });
 });

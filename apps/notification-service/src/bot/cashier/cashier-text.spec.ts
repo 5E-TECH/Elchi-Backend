@@ -1,12 +1,18 @@
+import { SALARY_VIA_PAYOUT_MESSAGE } from '@app/common';
 import {
+  CASHIER_SALARY_TEXT,
   buildComment,
   buildOperationRequest,
   effectiveAmount,
+  categoriesOf,
   formatSum,
+  isSalaryCategory,
+  isSalaryRejection,
   missingFields,
   needsAmountChoice,
   parseReceiptDate,
   parseUzAmount,
+  pickableCategories,
   proposalFromParse,
   parseFromResponse,
   receiptKindFor,
@@ -470,5 +476,110 @@ describe('AI javobidan taklif', () => {
     expect(next.counterparty).toBeNull();
     expect(next.market).toBeNull();
     expect(next.typed_amount).toBe(2_000_000);
+  });
+});
+
+describe('maosh kategoriyasi (BE #863 — faqat «Maosh to‘lash»)', () => {
+  const categories = [
+    { id: '3', name: 'Ijara', ledger_category: 'rent' },
+    { id: '5', name: 'Xodimlar oyligi', ledger_category: 'salary' },
+    { id: '6', name: 'Boshqa' },
+  ];
+
+  it('gateway ro‘yxati: ledger_category saqlanadi, noto‘g‘ri qator tashlanadi', () => {
+    expect(
+      categoriesOf([
+        { id: 3, name: 'Ijara', ledger_category: 'rent' },
+        { id: '5', name: 'Xodimlar oyligi', ledger_category: 'salary' },
+        { id: '6', name: 'Boshqa', ledger_category: null },
+        { id: '7' },
+        null,
+      ]),
+    ).toEqual(categories);
+    expect(categoriesOf('x')).toEqual([]);
+  });
+
+  it('tanlov ro‘yxatida maosh yo‘q; belgisiz (eski) kategoriya maosh emas', () => {
+    expect(pickableCategories(categories).map((c) => c.id)).toEqual(['3', '6']);
+    expect(isSalaryCategory(categories, '5')).toBe(true);
+    expect(isSalaryCategory(categories, '3')).toBe(false);
+    expect(isSalaryCategory(categories, null)).toBe(false);
+    expect(isSalaryCategory([{ id: '5', name: 'Xodimlar oyligi' }], '5')).toBe(
+      false,
+    );
+  });
+
+  it('⭐ AI maosh kategoriyasini tanlasa — taklif qilinmaydi, karta «Maosh to‘lash» ni aytadi, ✅ uchun kategoriya kerak', () => {
+    const data = {
+      proposal: {
+        operation: 'expense',
+        amount: 3_000_000,
+        method: 'cash',
+        category_id: '5',
+        counterparty_name: 'Alisher',
+      },
+      categories,
+    };
+    const parsed = parseFromResponse(data);
+    const p = proposalFromParse(data, parsed);
+    expect(p.category_id).toBeNull();
+    expect(p.salary_hint).toBe(true);
+    expect(
+      missingFields(p, {
+        hasPhoto: false,
+        settings: null,
+        categories: parsed.categories,
+      }),
+    ).toEqual(['category']);
+    const text = renderPreview({ proposal: p, parse: parsed, hasPhoto: false });
+    expect(text).toContain("ilovadagi Kassa → «Maosh to'lash» orqali");
+    // Boshqa kategoriya tanlangach — ogohlantirish yo'qoladi.
+    const fixed = renderPreview({
+      proposal: { ...p, category_id: '6' },
+      parse: parsed,
+      hasPhoto: false,
+    });
+    expect(fixed).not.toContain('Maosh bot orqali emas');
+  });
+
+  it('oddiy kategoriya — salary_hint yo‘q (taklif o‘zgarmagan)', () => {
+    const data = {
+      proposal: { operation: 'expense', amount: 1000, category_id: '3' },
+      categories,
+    };
+    const p = proposalFromParse(data, parseFromResponse(data));
+    expect(p.category_id).toBe('3');
+    expect(p).not.toHaveProperty('salary_hint');
+  });
+
+  it('⭐ qoralama baribir maoshga qaragan bo‘lsa — «salary» yetishmaydi (✅ yo‘q), karta sababini aytadi', () => {
+    const p = base({ category_id: '5' });
+    const pr = parse({ categories });
+    expect(
+      missingFields(p, {
+        hasPhoto: false,
+        settings: null,
+        categories: pr.categories,
+      }),
+    ).toEqual(['salary']);
+    const text = renderPreview({ proposal: p, parse: pr, hasPhoto: false });
+    expect(text).toContain('Kategoriya: Xodimlar oyligi');
+    expect(text).toContain('Maosh bot orqali emas');
+    expect(text).toContain('Yetishmaydi:</b> boshqa kategoriya');
+    expect(text).not.toContain('✅ Tasdiqlash');
+    // Eslatma o'zi shu matn bo'lsa — ikki marta yozilmaydi.
+    const once = renderPreview({
+      proposal: p,
+      parse: pr,
+      hasPhoto: false,
+      notice: CASHIER_SALARY_TEXT,
+    });
+    expect(once.split('Maosh bot orqali emas')).toHaveLength(2);
+  });
+
+  it('server rad matni (SALARY_VIA_PAYOUT_MESSAGE) taniladi', () => {
+    expect(isSalaryRejection(SALARY_VIA_PAYOUT_MESSAGE)).toBe(true);
+    expect(isSalaryRejection('Kassada mablag‘ yetarli emas')).toBe(false);
+    expect(isSalaryRejection('')).toBe(false);
   });
 });
