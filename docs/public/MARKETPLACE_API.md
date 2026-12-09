@@ -476,6 +476,24 @@ YARATILMAYDI**:
 > farq qilgan maydonlar (`mismatched_fields`) qaytadi — bo'sh bo'lmasa,
 > o'zgarishni `PATCH /partner/shipments/:id` bilan yuboring (§5.5).
 
+> **Istisno — qop.** Posilkani **boshqa qopga** solib qayta `POST` qilsangiz
+> (`batch_ref` yoki `batch_label_token` berilgan va Elchi'dagidan farq
+> qiladi), qop maydonlari **qo'llanadi** — lekin faqat posilka hali Elchi'da
+> qabul qilinmagan bo'lsa (`order_status: "new"`). Javobda doim Elchi'dagi
+> **joriy** qop keladi:
+>
+> | Maydon | Ma'nosi |
+> |---|---|
+> | `batch_ref`, `batch_label_token`, `batch_size` | Posilka Elchi'da hozir turgan qop |
+> | `batch_updated: true` | Yangi qop qo'llandi — posilka yangi qop QR skanida chiqadi, eski qopdan chiqib ketdi |
+> | `batch_mismatch: true` | Qop **qo'llanmadi**: posilka Elchi'da allaqachon qabul qilingan (yoki Elchi vaqtincha javob bermadi — qayta `POST` qilsangiz yana urinadi). Elchi'dagi qop yuborganingizdan farq qiladi — tizimingizda nomuvofiqlik sifatida ko'rsating |
+>
+> Bu maydonlar faqat `POST` da qop berilganda qaytadi. Qop berilmasa
+> (`batch_ref` ham, `batch_label_token` ham yo'q) mavjud qopga tegilmaydi.
+> `batch_size` berilmasa: qop o'sha bo'lsa joriy hajm saqlanadi, yangi qop
+> bo'lsa bu posilka uchun hajm noma'lum qoladi — **yangi qopda hajmni doim
+> yuboring**.
+
 > **Timeout bo'lsa qayta yuboring.** Posilka yaratish bir necha bosqichdan
 > iboratlashi mumkin. Javob kelmasa ayni `external_order_id` bilan qayta
 > yuborish **xavfsiz** — dublikat bo'lmaydi.
