@@ -813,6 +813,12 @@ qiymatlari:
 /partner/shipments` javobidagi `order_status` va `GET /partner/shipments/:id`
 da ko'rinadi; webhook sifatida **kelmaydi**.
 
+`closed` — bekor qilingan posilkaning ichki yakuniy holati (masalan, tashqi
+tashuvchi qaytargan). U ham webhook bilan **kelmaydi**, lekin `GET
+/partner/shipments/:id` da ko'rinishi mumkin — uni `cancelled` deb
+hisoblang (pul maydonlari `null`). Elchi administratori uni `waiting` ga
+qaytarsa, sizga `waiting` keladi (§6.5.2, `cancelled → waiting` qatori).
+
 Ro'yxatda yo'q statusni **xato deb hisoblamang** — yozib qo'ying va
 e'tiborsiz qoldiring. Biz yangi oraliq status qo'shishimiz mumkin.
 
