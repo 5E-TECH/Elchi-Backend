@@ -1,6 +1,6 @@
 # Elchi Pochta — Hamkor API
 
-**Dasturchilar uchun qo'llanma** · Versiya 1 · Oxirgi yangilanish: 2026-12-03
+**Dasturchilar uchun qo'llanma** · Versiya 1 · Oxirgi yangilanish: 2026-12-09
 
 > Hamkor API ikki xil hamkorga xizmat qiladi: posilkani bizga topshiradigan
 > **yetkazish xizmatlari** (masalan Beepost) va ko'p sotuvchili
@@ -478,6 +478,13 @@ YARATILMAYDI**:
 > **Timeout bo'lsa qayta yuboring.** Posilka yaratish bir necha bosqichdan
 > iboratlashi mumkin. Javob kelmasa ayni `external_order_id` bilan qayta
 > yuborish **xavfsiz** — dublikat bo'lmaydi.
+
+> **Rad javobi sababi bilan keladi.** Elchi posilkani biznes sababi bilan
+> rad etsa (tuman topilmadi, narx yoki telefon noto'g'ri…), javob `400` /
+> `404` / `409` / `422` va `message` da aniq sabab bo'ladi — qayta
+> urinmang, ma'lumotni tuzatib, **ayni `external_order_id`** bilan qayta
+> yuboring (rad etilgan urinish kalitni band qilmaydi). `502` faqat bizning
+> tomondagi vaqtinchalik nosozlikda — uni backoff bilan qayta yuboring.
 
 #### Bugungi qabul yopiq — `409 ORDER_INTAKE_CLOSED`
 
