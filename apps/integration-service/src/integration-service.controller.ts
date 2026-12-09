@@ -145,6 +145,7 @@ export class IntegrationServiceController {
       sandbox_webhook_url?: string | null;
       sandbox_webhook_secret?: string | null;
       sandbox_enabled?: boolean;
+      intake_cutoff_exempt?: boolean;
       ip_allowlist?: string[] | null;
       kind?: string;
       status_map?: Record<string, unknown> | null;
@@ -162,12 +163,24 @@ export class IntegrationServiceController {
           sandbox_webhook_url: data?.sandbox_webhook_url,
           sandbox_webhook_secret: data?.sandbox_webhook_secret,
           sandbox_enabled: data?.sandbox_enabled,
+          intake_cutoff_exempt: data?.intake_cutoff_exempt,
           ip_allowlist: data?.ip_allowlist,
           kind: data?.kind,
           status_map: data?.status_map,
         },
         data?.requester,
       ),
+    );
+  }
+
+  /**
+   * Kunlik chegaradan ozod hamkorlarning marketlari (ega 2026-12-09, P0-3) —
+   * order-service «Kun tartibi» darvozasi yopiq paytda so'raydi.
+   */
+  @MessagePattern({ cmd: 'integration.partner.intake_exempt_markets' })
+  listIntakeExemptMarkets(@Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () =>
+      this.integrationService.listIntakeExemptMarketIds(),
     );
   }
 

@@ -13,6 +13,8 @@ import {
   IdempotencyService,
   executeIdempotent,
   ActivityLogQuery,
+  ORDER_INTAKE_CLOSED,
+  ORDER_RECEIVE_CLOSED,
 } from '@app/common';
 import { Order_status, Where_deliver } from '@app/common';
 import { successRes } from '../../../libs/common/helpers/response';
@@ -53,6 +55,7 @@ import {
   OrderIntakeService,
   type OrderIntakeUpdateInput,
 } from './intake/order-intake.service';
+import { PartnerIntakeExemptionService } from './intake/partner-intake-exemption.service';
 
 /**
  * ai-confirm (gateway) har buyurtma uchun DETERMINISTIK `request_id` yuboradi:
@@ -157,6 +160,22 @@ const CLIENT_KEY_CREATE_OPTIONS = {
  * buyurtma YARATMAYDI. Dublikatga qarshi qo'shimcha qatlam —
  * `findActivePartnerOrderId` (create handleriga qarang).
  */
+/**
+ * Darvoza rad javobi aynan «yopiq» 409 mi (`create` → `ORDER_INTAKE_CLOSED`,
+ * `receive` → `ORDER_RECEIVE_CLOSED`). DB xatosi va boshqalar — yo'q.
+ */
+function isIntakeGateClosed(error: Error, gate: 'create' | 'receive'): boolean {
+  if (!(error instanceof RpcException)) return false;
+  const body = error.getError();
+  const code =
+    body && typeof body === 'object'
+      ? (body as { code?: unknown }).code
+      : undefined;
+  return (
+    code === (gate === 'receive' ? ORDER_RECEIVE_CLOSED : ORDER_INTAKE_CLOSED)
+  );
+}
+
 const PARTNER_CREATE_REQUEST_ID_RE = /^partner:\d{1,19}:\S/;
 const PARTNER_CREATE_OPTIONS = { reclaimFailed: true } as const;
 
@@ -206,6 +225,11 @@ export class OrderServiceController {
     // Ixtiyoriy: eski spec'lar controllerni pozitsion argumentlar bilan quradi.
     @Optional()
     private readonly handoverStatus?: HandoverStatusService,
+    // Ega 2026-12-09 (P0-3): kunlik chegaradan ozod hamkor (Rizo). Ixtiyoriy:
+    // eski spec'lar controllerni pozitsion argumentlar bilan quradi (servis
+    // yo'q — ozodlik yo'q, darvoza avvalgidek).
+    @Optional()
+    private readonly intakeExemption?: PartnerIntakeExemptionService,
   ) {}
 
   /**
@@ -220,11 +244,18 @@ export class OrderServiceController {
    * `failed` bo'lib keshlanardi — hamkorning deterministik `request_id` si
    * (`reclaimFailed` yo'q) qabul ochilgandan keyin ham shu xatoni qaytarardi.
    * Rad javobi `executeAndAck` orqali (ack/nack odatdagidek).
+   *
+   * `exempt` (ega 2026-12-09, P0-3) — faqat darvoza YOPIQ (409
+   * `ORDER_INTAKE_CLOSED` / `ORDER_RECEIVE_CLOSED`) bo'lganda chaqiriladi;
+   * `true` bo'lsa handler odatdagidek ishlaydi (kunlik chegaradan ozod hamkor,
+   * `PartnerIntakeExemptionService`). DB xatosi (oddiy `Error`) — ozodlik
+   * so'ralmaydi. `exempt` ning o'zi yiqilsa — ozodlik yo'q (fail closed).
    */
   private async guardOrderIntake<T>(
     context: RmqContext,
     run: () => Promise<T>,
     gate: 'create' | 'receive' = 'create',
+    exempt?: () => Promise<boolean>,
   ): Promise<T> {
     if (!this.orderIntake) return run();
     let rejection: Error | null = null;
@@ -238,6 +269,15 @@ export class OrderServiceController {
       // 409 — RpcException; DB xatosi — oddiy Error (executeAndAck nack qiladi).
       rejection =
         error instanceof Error ? error : new Error(String(error ?? 'unknown'));
+    }
+    if (rejection && exempt && isIntakeGateClosed(rejection, gate)) {
+      let allowed = false;
+      try {
+        allowed = await exempt();
+      } catch {
+        allowed = false;
+      }
+      if (allowed) return run();
     }
     if (rejection) {
       const thrown = rejection;
@@ -453,36 +493,59 @@ export class OrderServiceController {
       if (orphanId) return this.lifecycleService.findById(orphanId);
       return create();
     };
+    /**
+     * P0-3 (ega 2026-12-09): kunlik chegaradan ozod hamkor. Faqat hamkor
+     * kaliti VA so'rovchi aynan o'sha hamkor (`partner:<pid>` —
+     * integration-service shunday yuboradi) bo'lsa; qaror — market ozod
+     * hamkorga bog'langanmi (`PartnerIntakeExemptionService`).
+     */
+    const intakeExemption = this.intakeExemption;
+    const partnerKeyId =
+      isPartnerKey && typeof requestId === 'string'
+        ? requestId.split(':')[1]
+        : null;
+    const requesterId =
+      typeof data.requester?.id === 'string' ? data.requester.id : '';
+    const intakeExempt =
+      partnerKeyId &&
+      intakeExemption &&
+      requesterId === `partner:${partnerKeyId}`
+        ? () => intakeExemption.isPartnerCreateExempt(data.dto?.market_id)
+        : undefined;
     // Bugungi qabul yopiq — idempotency kaliti egallanmasdan 409.
-    return this.guardOrderIntake(context, () =>
-      executeIdempotent(
-        this.rmqService,
-        this.idempotencyService,
-        context,
-        {
-          requestId,
-          pattern: 'order.create',
-          ...(isStable
-            ? AI_STABLE_CREATE_OPTIONS
-            : isAiRequest
-              ? AI_DEDUPE_CREATE_OPTIONS
-              : isClientKey
-                ? CLIENT_KEY_CREATE_OPTIONS
-                : isPartnerKey
-                  ? PARTNER_CREATE_OPTIONS
-                  : {}),
-        },
-        isStable
-          ? () =>
-              runWithAiSignature(
-                this.idempotencyService,
-                data.ai_signature,
-                create,
-              )
-          : isPartnerKey
-            ? createPartner
-            : create,
-      ),
+    return this.guardOrderIntake(
+      context,
+      () =>
+        executeIdempotent(
+          this.rmqService,
+          this.idempotencyService,
+          context,
+          {
+            requestId,
+            pattern: 'order.create',
+            ...(isStable
+              ? AI_STABLE_CREATE_OPTIONS
+              : isAiRequest
+                ? AI_DEDUPE_CREATE_OPTIONS
+                : isClientKey
+                  ? CLIENT_KEY_CREATE_OPTIONS
+                  : isPartnerKey
+                    ? PARTNER_CREATE_OPTIONS
+                    : {}),
+          },
+          isStable
+            ? () =>
+                runWithAiSignature(
+                  this.idempotencyService,
+                  data.ai_signature,
+                  create,
+                )
+            : isPartnerKey
+              ? createPartner
+              : create,
+        ),
+      'create',
+      intakeExempt,
     );
   }
 
@@ -961,6 +1024,9 @@ export class OrderServiceController {
     @Ctx() context: RmqContext,
   ) {
     // «Kun tartibi»: qabul qilish chegarasi o'tgan — 409 ORDER_RECEIVE_CLOSED.
+    // P0-3: qabul qilinadigan HAMMA posilka chegaradan ozod hamkorniki bo'lsa
+    // (Rizo qopi) — skan o'tadi.
+    const intakeExemption = this.intakeExemption;
     return this.guardOrderIntake(
       context,
       () =>
@@ -971,6 +1037,9 @@ export class OrderServiceController {
           }),
         ),
       'receive',
+      intakeExemption
+        ? () => intakeExemption.isScanExempt(data?.tokens)
+        : undefined,
     );
   }
 

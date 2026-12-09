@@ -500,6 +500,12 @@ Posilka **yaratilmagan**. `reopens_at` dan keyin ayni
 qilmaydi. Allaqachon yaratilgan posilkaning takroriy `POST` i yopiq paytda
 ham `200 idempotent: true` qaytaradi.
 
+> **Chegaradan ozod ulanish.** Elchi admini ulanishingizni «kunlik chegaraga
+> bo'ysunmaydi» deb belgilashi mumkin (masalan, barcha pochtasini Elchi'ga
+> topshiradigan hamkor). Shunda bu `409` umuman kelmaydi va qop o'sha kuni
+> qabul qilinadi. Belgi Elchi tomonida sozlanadi — siz hech narsa
+> yubormaysiz.
+
 ### 5.3 Statusni so'rash
 
 ```http
