@@ -810,3 +810,146 @@ function previewBlock(order: AiPreviewOrder): string[] {
   }
   return lines;
 }
+
+/** Kartadagi mahsulot qatorlari (qolgani — «… yana N ta»). */
+const CARD_MAX_ITEMS = 8;
+
+/**
+ * Bitta buyurtma kartasi (ega 2026-12-09, Beepost kabi): har maydon o'z
+ * qatorida, yetishmagani «❌» bilan, pastda holat — «🟢 Tayyor» yoki
+ * «🟠 Tuzatish kerak: …». `total` — karta chiqqan tahlildagi buyurtmalar
+ * soni («Buyurtma 2/3»; bitta bo'lsa raqamsiz). HTML (shaxsiy chat, PII).
+ */
+export function aiOrderCardText(order: AiPreviewOrder, total = 1): string {
+  const linked = replacementState(order) === 'linked';
+  const name = html(order.customer_name);
+  const number = total > 1 ? ` ${order.index + 1}/${total}` : '';
+  const phone = html(order.phone_number, 40);
+  const place = [order.region_name, order.district_name]
+    .map((part) => clip(part, 60))
+    .filter(Boolean)
+    .join(', ');
+  const address = clip(order.address, 120) ? html(order.address) : '';
+  const items = Array.isArray(order.items) ? order.items : [];
+  const price =
+    typeof order.total_price === 'number'
+      ? escapeTelegramHtml(formatSum(order.total_price))
+      : linked
+        ? `${escapeTelegramHtml(formatSum(0))} (almashtirish)`
+        : '❌ narx yo‘q';
+  const replacement = replacementLine(order);
+  const lines = [
+    `📦 <b>Buyurtma${number}</b>${name ? ` — ${name}` : ''}`,
+    ...(name ? [] : ['👤 ❌ ism yo‘q']),
+    `📞 ${phone || '❌ telefon yo‘q'}`,
+    `📍 ${place ? escapeTelegramHtml(place) : '❌ manzil aniqlanmagan'}${address ? ` — ${address}` : ''}`,
+    ...(items.length
+      ? items
+          .slice(0, CARD_MAX_ITEMS)
+          .map(
+            (item) =>
+              `🛒 ${html(item.resolved_name || item.name, 60) || '—'} ×${Math.max(1, Math.trunc(Number(item.quantity ?? 1)))}`,
+          )
+      : ['🛒 ❌ mahsulot yo‘q']),
+    ...(items.length > CARD_MAX_ITEMS
+      ? [`🛒 … yana ${items.length - CARD_MAX_ITEMS} ta`]
+      : []),
+    `💰 ${price} · ${order.where_deliver === 'center' ? '🏢 markazga' : '🏠 manzilga'}`,
+    ...(replacement ? [replacement] : []),
+    ...aiCheckLines(order),
+  ];
+  const issues = (order.issues ?? [])
+    .filter((issue) => !(linked && REPLACEMENT_PRICE_ISSUES.has(issue)))
+    .map((issue) => AI_ISSUE_LABELS[issue] ?? issue);
+  if (order.confirm_order_id) {
+    lines.push(
+      '',
+      `✅ Yaratilgan: ${escapeTelegramHtml(formatOrderNumber(order.confirm_order_id) ?? `#${clip(order.confirm_order_id, 20)}`)} — tuzatish faqat kabinetda`,
+    );
+  } else if (confirmAttempted(order)) {
+    lines.push('', AI_CONFIRM_UNKNOWN_LINE);
+  } else if (isCreatable(order)) {
+    lines.push(
+      ...(issues.length ? [`⚠️ ${escapeTelegramHtml(issues.join(', '))}`] : []),
+      '',
+      '🟢 Tayyor — «✅ Yaratish» ni bosing.',
+    );
+  } else {
+    lines.push(
+      '',
+      '━━━━━━━━━━━━',
+      `🟠 <b>Tuzatish kerak</b>${issues.length ? `: ${escapeTelegramHtml(issues.join(', '))}` : ''}`,
+      '«✏️ Tuzatish» ni bosing — bot yetishmaganini so‘raydi.',
+    );
+  }
+  return lines.join('\n');
+}
+
+/** Guruhdagi kartalar holati (xulosa xabari uchun). */
+export interface AiBatchCounts {
+  total: number;
+  created: number;
+  creating: number;
+  ready: number;
+  fix: number;
+  cancelled: number;
+  failed: number;
+}
+
+/**
+ * Kartalar holati: har qoralama — bitta buyurtma. `created` qoralamada
+ * server rad etgan natija — «yaratilmadi».
+ */
+export function aiBatchCounts(
+  cards: Array<{
+    status: string;
+    orders?: unknown[] | null;
+    results?: unknown[] | null;
+  }>,
+): AiBatchCounts {
+  const counts: AiBatchCounts = {
+    total: cards.length,
+    created: 0,
+    creating: 0,
+    ready: 0,
+    fix: 0,
+    cancelled: 0,
+    failed: 0,
+  };
+  for (const card of cards) {
+    const order = (card.orders ?? [])[0] as AiPreviewOrder | undefined;
+    if (card.status === 'created') {
+      const ok = (card.results ?? []).some(
+        (r) => (r as { ok?: unknown } | null)?.ok === true,
+      );
+      counts[ok ? 'created' : 'failed'] += 1;
+    } else if (card.status === 'creating') counts.creating += 1;
+    else if (card.status === 'cancelled') counts.cancelled += 1;
+    else if (
+      card.status === 'preview' &&
+      order &&
+      isCreatable(order) &&
+      !confirmAttempted(order)
+    ) {
+      counts.ready += 1;
+    } else if (card.status === 'preview') counts.fix += 1;
+    else counts.failed += 1;
+  }
+  return counts;
+}
+
+/** Pastdagi xulosa xabari (oddiy matn): jami va holatlar (nollar yo'q). */
+export function aiBatchSummaryText(counts: AiBatchCounts): string {
+  const rows: Array<[number, string]> = [
+    [counts.created, '✅ Yaratildi'],
+    [counts.creating, '⏳ Yaratilmoqda'],
+    [counts.ready, '🟢 Tayyor'],
+    [counts.fix, '🟠 Tuzatish kerak'],
+    [counts.cancelled, '🗑 Olib tashlandi'],
+    [counts.failed, '❌ Yaratilmadi'],
+  ];
+  return [
+    `📋 Jami: ${counts.total} ta buyurtma`,
+    ...rows.filter(([n]) => n > 0).map(([n, label]) => `${label}: ${n}`),
+  ].join('\n');
+}

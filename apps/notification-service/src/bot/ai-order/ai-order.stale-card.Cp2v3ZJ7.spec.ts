@@ -111,17 +111,25 @@ function setup() {
       status: 'active',
       market_id: '37',
       region_id: null,
-    } as never,
+    },
     gateway,
     aiOrder: true,
   });
-  const send = (text: string, updateId: number) =>
-    ctx.router.dispatch('elchi', textUpdate(text, { chatId: 40, updateId }));
-  const press = (data: string) =>
-    ctx.router.dispatch(
+  // Fondagi AI ishi (tahlil / yaratish) tugashini kutadi.
+  const send = async (text: string, updateId: number) => {
+    await ctx.router.dispatch(
+      'elchi',
+      textUpdate(text, { chatId: 40, updateId }),
+    );
+    await ctx.aiService?.idle();
+  };
+  const press = async (data: string) => {
+    await ctx.router.dispatch(
       'elchi',
       callbackUpdate(data, { chatId: 40, fromId: 40 }),
     );
+    await ctx.aiService?.idle();
+  };
   /** Bot qoralamasi (telegram_ai_drafts) — AI draft_id bo'yicha. */
   const botDraftOf = (aiDraftId: string) =>
     [...ctx.aiDrafts.rows.values()].find((d) => d.ai_draft_id === aiDraftId)!;

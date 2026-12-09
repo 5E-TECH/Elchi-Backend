@@ -60,6 +60,21 @@ export interface TelegramAiDraftMeta {
    * qismlarning `m` tartibidagi birikmasi.
    */
   parts?: TelegramAiDraftPart[];
+  /**
+   * Kartalar guruhi (ega 2026-12-09, Beepost kabi — har buyurtma alohida
+   * karta, pastda umumiy xulosa): guruh boshidagi kartaning id'si. Bitta
+   * qoralama = bitta buyurtma kartasi.
+   */
+  batch?: string;
+  /** Guruh boshi (`id === batch`): xulosa xabarining message_id si. */
+  summary_id?: string | null;
+  /**
+   * Karta chiqqan tahlildagi buyurtmalar soni («Buyurtma 2/3»). Bir nechta
+   * buyurtmali tahlil bo'linganda qo'yiladi.
+   */
+  of?: number;
+  /** Bir nechta buyurtmali tahlil boshi: undan chiqqan kartalar (o'zi birinchi). */
+  cards?: string[];
 }
 
 /** Yig'ilgan bitta xabar (`TelegramAiDraftMeta.parts`). */
@@ -67,6 +82,8 @@ export interface TelegramAiDraftPart {
   u: number;
   m: number;
   t: string;
+  /** Xabarda telefon raqami bor — alohida buyurtma, alohida tahlil. */
+  p?: 1;
 }
 
 /**
