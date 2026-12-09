@@ -2,6 +2,8 @@ import { Order_status, SettlementStatus } from '@app/common';
 import {
   buildProviderReturnBlockedNotice,
   buildProviderReturnSellerDebtNotice,
+  buildProviderSellRefusedNotice,
+  PROVIDER_SELL_REFUSED_STATUSES,
   evaluateProviderSaleReversal,
   type ProviderSaleReversalInput,
 } from './provider-sale-reversal';
@@ -202,6 +204,41 @@ describe('Q-B superadmin bildirishnomalari matni', () => {
         'fcargo-ldg EL-108101 posilkasini «qaytdi» deb xabar berdi. Sotuv avtomatik bekor qilindi, ' +
         "lekin sotuvchiga 270 000 so'm oldin to'langan edi — bu summa sotuvchi hisobida qarz bo'lib qoldi " +
         "va keyingi to'lovidan ayiriladi.",
+    });
+  });
+});
+
+describe('Q-B ko‘rib chiqish (3) — bekor qilingan buyurtmaga «yetkazildi»', () => {
+  it('rad etiladigan holatlar — bekor, qaytarish pochtasi, yopilgan, sotuvchiga qaytgan', () => {
+    expect([...PROVIDER_SELL_REFUSED_STATUSES].sort()).toEqual(
+      [
+        Order_status.CANCELLED,
+        Order_status.CANCELLED_SENT,
+        Order_status.CLOSED,
+        Order_status.RETURNED_TO_MARKET,
+      ].sort(),
+    );
+    // Qayta jo'natilgan / yo'ldagi buyurtma sotiladi.
+    expect(PROVIDER_SELL_REFUSED_STATUSES).not.toContain(Order_status.WAITING);
+    expect(PROVIDER_SELL_REFUSED_STATUSES).not.toContain(
+      Order_status.ON_THE_ROAD,
+    );
+  });
+
+  it('superadmin matni', () => {
+    expect(
+      buildProviderSellRefusedNotice({
+        orderId: '8101',
+        status: Order_status.CANCELLED_SENT,
+        providerSlug: 'fcargo-ldg',
+      }),
+    ).toEqual({
+      title:
+        'EL-108101: kargo «yetkazildi» dedi — buyurtma qaytarish pochtasida',
+      body:
+        "fcargo-ldg EL-108101 posilkasini «yetkazildi» deb xabar berdi, lekin buyurtma Elchi'da " +
+        'qaytarish pochtasida. Sotuv avtomatik yozilmadi. Kargo bilan aniqlang: posilka haqiqatan ' +
+        "yetkazilgan va pul kargoda bo'lsa, buyurtmani qo'lda tuzating.",
     });
   });
 });

@@ -224,3 +224,43 @@ export function buildProviderReturnSellerDebtNotice(input: {
       `sotuvchi hisobida qarz bo'lib qoldi va keyingi to'lovidan ayiriladi.`,
   };
 }
+
+/**
+ * Q-B ko'rib chiqish (3): kargo «yetkazildi» dedi, lekin buyurtma Elchi'da
+ * allaqachon bekor / qaytarish zanjirida. Kargo sotuvi bunday buyurtmani
+ * qayta SOTMAYDI (kechikkan webhook qaytgan posilkani «sotilgan» qilib,
+ * marketga pul va hamkorga `sold` yozardi). Qayta jo'natilgan buyurtma bu
+ * holatlarda bo'lmaydi.
+ */
+export const PROVIDER_SELL_REFUSED_STATUSES: readonly string[] = Object.freeze([
+  Order_status.CANCELLED,
+  Order_status.CANCELLED_SENT,
+  Order_status.CLOSED,
+  Order_status.RETURNED_TO_MARKET,
+]);
+
+const CANCELLED_STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze(
+  {
+    [Order_status.CANCELLED]: 'bekor qilingan',
+    [Order_status.CANCELLED_SENT]: 'qaytarish pochtasida',
+    [Order_status.CLOSED]: 'yopilgan',
+    [Order_status.RETURNED_TO_MARKET]: 'sotuvchiga qaytarilgan',
+  },
+);
+
+export function buildProviderSellRefusedNotice(input: {
+  orderId: string;
+  status: string;
+  providerSlug?: string | null;
+}): { title: string; body: string } {
+  const number = formatOrderNumber(input.orderId) ?? `#${input.orderId}`;
+  const status = CANCELLED_STATUS_LABELS[input.status] ?? input.status;
+  return {
+    title: `${number}: kargo «yetkazildi» dedi — buyurtma ${status}`,
+    body:
+      `${providerName(input.providerSlug)} ${number} posilkasini «yetkazildi» ` +
+      `deb xabar berdi, lekin buyurtma Elchi'da ${status}. Sotuv avtomatik ` +
+      `yozilmadi. Kargo bilan aniqlang: posilka haqiqatan yetkazilgan va pul ` +
+      `kargoda bo'lsa, buyurtmani qo'lda tuzating.`,
+  };
+}

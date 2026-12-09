@@ -635,4 +635,63 @@ describePg('Q-B — kargo «qaytdi» sotilgan posilkada (pg)', () => {
       block_reason: 'partial_sale',
     });
   });
+
+  it('5) ko‘rib chiqish (2): parallel ikki «yetkazildi» — marketga BIR marta, bitta sotuv qatori', async () => {
+    await addOrder('9106');
+    const mark = () =>
+      lifecycle.markByProvider({
+        order_id: '9106',
+        action: 'sell',
+        provider_slug: 'fcargo-ldg',
+        external_ref: 'LDG-9106',
+      }) as Promise<{ data: Row }>;
+    const results = await Promise.all([mark(), mark()]);
+    await relay();
+    await assertInvariants();
+
+    expect(results.map((r) => r.data.status)).toEqual([
+      Order_status.SOLD,
+      Order_status.SOLD,
+    ]);
+    expect(results.filter((r) => r.data.skipped === true)).toHaveLength(1);
+    expect(await balance(MARKET_ID, Cashbox_type.FOR_MARKET)).toBeCloseTo(
+      MARKET_SHARE,
+      2,
+    );
+    expect(
+      await sumOrder(
+        `SELECT COUNT(*) FROM "${orderSchema}".order_settlement
+          WHERE order_id = $1 AND is_deleted = false`,
+        ['9106'],
+      ),
+    ).toBe(1);
+    expect(await profitEntries()).toEqual([
+      { amount: MARKET_TARIFF, source_type: 'sell_profit' },
+    ]);
+  });
+
+  it('6) ko‘rib chiqish (3): «qaytdi» dan keyin kechikkan «yetkazildi» — QAYTA SOTILMAYDI, superadminga xabar', async () => {
+    await addOrder('9107');
+    await sellByProvider('9107');
+    await providerMark('9107', 'cancel');
+    expect(await balance(MARKET_ID, Cashbox_type.FOR_MARKET)).toBeCloseTo(0, 2);
+    partnerSync.mockClear();
+
+    const late = await providerMark('9107', 'sell');
+    expect(late).toMatchObject({
+      status: Order_status.CANCELLED,
+      refused: true,
+      reason: 'order_cancelled',
+    });
+    expect((await orderRow('9107')).status).toBe(Order_status.CANCELLED);
+    expect(await balance(MARKET_ID, Cashbox_type.FOR_MARKET)).toBeCloseTo(0, 2);
+    expect(await saleRow('9107')).toBeUndefined();
+    expect(partnerSync).not.toHaveBeenCalled(); // hamkorga yana `sold` yo'q
+    const notices = await providerReturnNotices();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      title: 'EL-109107: kargo «yetkazildi» dedi — buyurtma bekor qilingan',
+      data: { outcome: 'sell_refused', block_reason: 'order_cancelled' },
+    });
+  });
 });

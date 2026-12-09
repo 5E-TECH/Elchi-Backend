@@ -166,8 +166,10 @@ import {
 import {
   buildProviderReturnBlockedNotice,
   buildProviderReturnSellerDebtNotice,
+  buildProviderSellRefusedNotice,
   evaluateProviderSaleReversal,
   PROVIDER_RETURN_NOTIFICATION_TYPE,
+  PROVIDER_SELL_REFUSED_STATUSES,
   type ProviderSaleReversalBlock,
 } from './provider-sale-reversal';
 import {
@@ -735,6 +737,14 @@ const RECEIVE_MIN_RPC_TIMEOUT_MS = 500;
 const RECEIVE_RPC_MARGIN_MS = 300;
 
 @Injectable()
+/**
+ * Q-B ko'rib chiqish (2): `markByProvider` tranzaksiyasi ichida buyurtma
+ * qulf ostida qayta o'qilganda holat o'zgarib chiqdi (parallel kargo
+ * hodisasi) — tranzaksiya bekor qilinadi va amal yangi holat bilan qayta
+ * baholanadi.
+ */
+class ProviderMarkStatusMoved extends Error {}
+
 export class OrderLifecycleService {
   private readonly logger = new Logger(OrderLifecycleService.name);
 
@@ -15189,17 +15199,20 @@ export class OrderLifecycleService {
    * (`reverseProviderSale`) when it is safe; otherwise the order stays sold,
    * the reply carries `refused: true` and superadmins are notified.
    */
-  async markByProvider(input: {
-    order_id: string;
-    action: 'sell' | 'cancel' | 'return';
-    provider_slug?: string | null;
-    external_ref?: string | null;
-    /**
-     * Q-B: integration-service — bu buyurtma bo'yicha kargo qarzi
-     * (`provider_receivables`) allaqachon SETTLED (kargo pulni topshirgan).
-     */
-    receivable_settled?: boolean;
-  }) {
+  async markByProvider(
+    input: {
+      order_id: string;
+      action: 'sell' | 'cancel' | 'return';
+      provider_slug?: string | null;
+      external_ref?: string | null;
+      /**
+       * Q-B: integration-service — bu buyurtma bo'yicha kargo qarzi
+       * (`provider_receivables`) allaqachon SETTLED (kargo pulni topshirgan).
+       */
+      receivable_settled?: boolean;
+    },
+    attempt = 0,
+  ) {
     const order = await this.findById(input.order_id);
     const oldStatus = order.status;
 
@@ -15256,6 +15269,21 @@ export class OrderLifecycleService {
       return this.reverseProviderSale(order, input, targetStatus);
     }
 
+    /**
+     * Q-B ko'rib chiqish (3): bekor / qaytarish zanjiridagi buyurtmani
+     * kargo «yetkazildi» bilan QAYTA SOTMAYDI. Kechikkan webhook (masalan
+     * «qaytdi» dan keyin) ilgari buyurtmani yana `sold` qilib, marketga pul
+     * va hamkorga `sold` webhookini yozardi, integration esa bekor qilingan
+     * kargo qarzini qayta ochardi. Qayta jo'natilgan buyurtma bu holatlarda
+     * bo'lmaydi; haqiqiy yetkazish bo'lsa superadmin qo'lda tuzatadi.
+     */
+    if (
+      input.action === 'sell' &&
+      PROVIDER_SELL_REFUSED_STATUSES.includes(oldStatus)
+    ) {
+      return this.refuseProviderSellOnCancelled(order, input);
+    }
+
     const note =
       `Provider ${input.provider_slug ?? 'external'} → ${input.action}` +
       (input.external_ref ? ` (ref: ${input.external_ref})` : '');
@@ -15300,9 +15328,26 @@ export class OrderLifecycleService {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
+    let statusMoved = false;
     try {
       const orderRepo = queryRunner.manager.getRepository(Order);
       const trackingRepo = queryRunner.manager.getRepository(OrderTracking);
+
+      /**
+       * Q-B ko'rib chiqish (2): holat QULF OSTIDA qayta tekshiriladi.
+       * Sotuv kirimining dedup kaliti endi sotuv urinishiga bog'liq
+       * (`sold_at`), shuning uchun parallel ikki «yetkazildi» marketga ikki
+       * marta yozmasligini kalit emas, shu qulf ta'minlaydi; parallel
+       * «yetkazildi» + «qaytdi» ham sotuvni status-only bekor bilan ustidan
+       * yozmaydi. Qulf tartibi rollback bilan bir xil (avval buyurtma).
+       */
+      const locked = await orderRepo.findOne({
+        where: { id: order.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked || locked.status !== oldStatus) {
+        throw new ProviderMarkStatusMoved();
+      }
 
       order.status = targetStatus;
       if (input.action === 'sell') {
@@ -15434,9 +15479,25 @@ export class OrderLifecycleService {
       await queryRunner.commitTransaction();
     } catch (error) {
       await queryRunner.rollbackTransaction();
-      this.handleDbError(error);
+      if (!(error instanceof ProviderMarkStatusMoved)) {
+        this.handleDbError(error);
+      }
+      statusMoved = true;
     } finally {
       await queryRunner.release();
+    }
+
+    if (statusMoved) {
+      // Yangi holat bilan qayta baholanadi (idempotent / teskari / rad).
+      // Cheksiz poyga bo'lmasin — ikkinchi marta ham siljisa, hech narsa
+      // yozilmaydi (kargo keyingi webhookda qayta yuboradi).
+      if (attempt < 1) return this.markByProvider(input, attempt + 1);
+      const current = await this.findById(order.id);
+      return successRes(
+        { id: current.id, status: current.status, skipped: true },
+        200,
+        'order status changed concurrently (skipped)',
+      );
     }
 
     const updated = await this.findById(order.id);
@@ -15840,11 +15901,73 @@ export class OrderLifecycleService {
   }
 
   /** Q-B — superadminlarga (outbox → bildirishnoma yadrosi). */
+  /**
+   * Q-B ko'rib chiqish (3): bekor qilingan buyurtmaga kargo «yetkazildi» —
+   * hech narsa yozilmaydi; audit + superadmin bildirishnomasi. Javobda
+   * `refused` — integration-service kargo qarzini qayta OCHMAYDI.
+   */
+  private async refuseProviderSellOnCancelled(
+    order: Order,
+    input: {
+      order_id: string;
+      provider_slug?: string | null;
+      external_ref?: string | null;
+    },
+  ) {
+    const orderId = String(order.id);
+    this.logger.warn(
+      `provider sell refused for order ${orderId}: holat ${String(order.status)} ` +
+        `(provider=${input.provider_slug ?? 'external'}) — sotuv yozilmadi`,
+    );
+    await this.activityLog.log({
+      entity_type: 'Order',
+      entity_id: orderId,
+      action: ActivityAction.EXTERNAL_SYNC,
+      old_value: { status: order.status },
+      new_value: { status: order.status, provider_action: 'sell_refused' },
+      metadata: {
+        provider_slug: input.provider_slug ?? null,
+        external_ref: input.external_ref ?? null,
+        provider_requested: 'sell',
+        block_reason: 'order_cancelled',
+      },
+    });
+    const notice = buildProviderSellRefusedNotice({
+      orderId,
+      status: String(order.status),
+      providerSlug: input.provider_slug,
+    });
+    await this.enqueueProviderReturnNotice({
+      orderId,
+      marketId: order.market_id ? String(order.market_id) : null,
+      outcome: 'sell_refused',
+      title: notice.title,
+      body: notice.body,
+      extra: { block_reason: 'order_cancelled', status: order.status },
+    }).catch((error: unknown) =>
+      this.logger.warn(
+        `provider sell refused notice failed (order=${orderId}): ` +
+          (error instanceof Error ? error.message : String(error)),
+      ),
+    );
+    return successRes(
+      {
+        id: order.id,
+        status: order.status,
+        skipped: true,
+        refused: true,
+        reason: 'order_cancelled',
+      },
+      200,
+      'provider sell refused: order is cancelled / returning',
+    );
+  }
+
   private async enqueueProviderReturnNotice(
     input: {
       orderId: string;
       marketId: string | null;
-      outcome: 'blocked' | 'reversed_seller_debt';
+      outcome: 'blocked' | 'reversed_seller_debt' | 'sell_refused';
       title: string;
       body: string;
       extra?: Record<string, unknown>;

@@ -110,6 +110,8 @@ function makeProviderHarness(order: Row) {
         if (entity === OrderExtraCostApproval) return extraCostApprovalTable();
         if (entity === Order) {
           return {
+            // Q-B ko'rib chiqish (2): qulf ostida qayta o'qish (holat o'sha).
+            findOne: jest.fn(() => Promise.resolve({ ...order })),
             save: jest.fn((value: Row) => {
               saved.push({ ...value });
               return Promise.resolve(value);

@@ -661,6 +661,8 @@ describe('markByProvider (status-only provider transition)', () => {
       .mockResolvedValueOnce(order as any)
       .mockResolvedValueOnce({ ...order, status: Order_status.SOLD } as any);
     orderRepo.save.mockResolvedValue(order);
+    // Q-B ko'rib chiqish (2): qulf ostida qayta o'qish — holat o'sha.
+    orderRepo.findOne.mockResolvedValueOnce({ ...order });
 
     const res = await lifecycle.markByProvider({
       order_id: '500',
@@ -717,6 +719,8 @@ describe('markByProvider (status-only provider transition)', () => {
         status: Order_status.CANCELLED,
       } as any);
     orderRepo.save.mockResolvedValue(order);
+    // Q-B ko'rib chiqish (2): qulf ostida qayta o'qish — holat o'sha.
+    orderRepo.findOne.mockResolvedValueOnce({ ...order });
 
     const res = await lifecycle.markByProvider({
       order_id: '501',
@@ -736,6 +740,8 @@ describe('markByProvider (status-only provider transition)', () => {
       .mockResolvedValueOnce(order as any)
       .mockResolvedValueOnce({ ...order, status: Order_status.CLOSED } as any);
     orderRepo.save.mockResolvedValue(order);
+    // Q-B ko'rib chiqish (2): qulf ostida qayta o'qish — holat o'sha.
+    orderRepo.findOne.mockResolvedValueOnce({ ...order });
 
     const res = await lifecycle.markByProvider({
       order_id: '502',
