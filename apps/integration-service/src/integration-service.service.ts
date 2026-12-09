@@ -221,6 +221,19 @@ const PROVIDER_ORDER_ACTIONS = new Set<string>([
   'return_to_sender',
 ]);
 
+/**
+ * Q-A (ega, 2026-12-09): hamkor posilkasida kompaniyaning `return` amali
+ * shunga almashtiriladi — sukut shablonlaridagi «qaytdi» bilan AYNI
+ * (`defaultInboundStatusMapping`: bekor + qaytarish pochtasi).
+ */
+const PARTNER_PROVIDER_RETURN_MAPPING: Readonly<{
+  status: string;
+  action: string;
+}> = Object.freeze({
+  status: Order_status.CANCELLED_SENT,
+  action: 'return_to_sender',
+});
+
 /** Navbat qatorini «band qilish» muddati (jarayon yiqilsa qayta olinadi). */
 const DISPATCH_CLAIM_LEASE_MS = 5 * 60_000;
 
@@ -11951,7 +11964,7 @@ export class IntegrationServiceService {
     action?: string;
     order_id?: string;
   }> {
-    const mapped = this.mapProviderStatus(integration, providerStatus);
+    let mapped = this.mapProviderStatus(integration, providerStatus);
     if (!mapped?.status) {
       // Record the raw provider status even when unmapped, so operators can
       // see what the carrier reported and extend the mapping.
@@ -11962,6 +11975,33 @@ export class IntegrationServiceService {
         tracking_number: trackingNumber ?? undefined,
       });
       return { outcome: 'unmapped', order_id: shipment.order_id };
+    }
+
+    /**
+     * HAMKOR POSILKASI «QAYTDI» — DOIM ELCHI ORQALI HAMKORGA (ega qarori
+     * 2026-12-09, Q-A: «Elchi orqali Rizo'ga»).
+     *
+     * `return` amali buyurtmani CLOSED qiladi (status-only). Lekin kompaniyaga
+     * jo'natuvchi sifatida Elchi manzili beriladi (`dispatch_config.sender`),
+     * ya'ni posilka jismonan Elchi'ga qaytadi — CLOSED dan esa
+     * `returned_to_market` ga yo'l yo'q va HQ skan-qabul uni rad etadi:
+     * hamkorga (Rizo) tizim orqali qaytarib bo'lmasdi.
+     *
+     * Hamkor posilkasida (`partner_shipment_ref` bor — hamkor webhookini
+     * oladigan AYNI shart) `return` standart `return_to_sender` ga
+     * almashtiriladi: bekor → bog'langan kuryer nomidan qaytarish pochtasi
+     * (`cancelled (sent)`) → HQ odatdagidek qabul qiladi → hamkorga
+     * `returned_to_market`. Hamkor bo'lmagan buyurtmada xarita o'zgarmaydi.
+     *
+     * `partner_shipment_ref` o'qilmasa xato yuqoriga ketadi (hali hech narsa
+     * yozilmagan): kompaniya webhookni qayta yuboradi / solishtiruvchi qayta
+     * yuritadi — jimgina CLOSED ga tushib qolmaydi.
+     */
+    const partnerReturnRerouted =
+      mapped.action === 'return' &&
+      (await this.isPartnerShipmentOrder(shipment.order_id));
+    if (partnerReturnRerouted) {
+      mapped = { ...PARTNER_PROVIDER_RETURN_MAPPING };
     }
 
     /**
@@ -12022,7 +12062,12 @@ export class IntegrationServiceService {
         internal_status: mapped.status,
         provider_status: providerStatus,
       },
-      metadata: { provider: integration.slug, action: mapped.action ?? null },
+      metadata: {
+        provider: integration.slug,
+        action: mapped.action ?? null,
+        // Q-A: xaritadagi `return` hamkor posilkasi uchun almashtirildi.
+        ...(partnerReturnRerouted ? { mapped_action: 'return' } : {}),
+      },
     });
 
     /**
@@ -14404,6 +14449,20 @@ export class IntegrationServiceService {
       ...this.auditActor(input?.requester),
     });
     return successRes(requeued, 200, 'failed shipments re-queued');
+  }
+
+  /**
+   * Buyurtma Partner API hamkorining posilkasimi — `enqueuePartnerWebhook`
+   * bilan AYNI shart (`partner_shipment_ref`, o'chirilmagan): hamkor webhook
+   * oladigan har buyurtma shu yerda ham hamkorniki hisoblanadi.
+   */
+  private async isPartnerShipmentOrder(orderId: string): Promise<boolean> {
+    const id = String(orderId ?? '').trim();
+    if (!id) return false;
+    const ref = await this.partnerShipmentRefRepo.findOne({
+      where: { order_id: id, isDeleted: false },
+    });
+    return Boolean(ref);
   }
 
   // ---------- Bog'langan kuryer nomidan logistika amallari ----------

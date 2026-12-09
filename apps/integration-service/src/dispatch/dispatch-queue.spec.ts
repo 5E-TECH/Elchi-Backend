@@ -679,6 +679,106 @@ describe('Kompaniya statusi → buyurtma (amallar va haq)', () => {
   });
 });
 
+/**
+ * Q-A (ega, 2026-12-09: «Elchi orqali Rizo'ga»). Kompaniyaga jo'natuvchi
+ * sifatida Elchi manzili beriladi — «qaytdi» posilka Elchi'ga keladi. CLOSED
+ * dan hamkorga qaytarish yo'li yo'q, shuning uchun hamkor posilkasida
+ * `return` amali `return_to_sender` (bekor + qaytarish pochtasi) ga
+ * almashtiriladi. Hamkor bo'lmagan buyurtmada xarita o'zgarmaydi.
+ */
+describe('Q-A — hamkor posilkasida kompaniya «qaytdi» (return) → Elchi orqali qaytish', () => {
+  const CUSTOM = {
+    ...LDG,
+    inbound_status_mapping: {
+      ...LDG.inbound_status_mapping,
+      RETURNED_CLOSED: { status: 'closed', action: 'return' },
+    },
+  };
+  const shipment = {
+    id: 's1',
+    order_id: '58501',
+    integration_id: '7',
+    external_ref: '29',
+    internal_status: 'waiting',
+    dispatch_state: 'sent',
+  };
+
+  function applier(partnerRef: unknown) {
+    const findOne =
+      partnerRef instanceof Error
+        ? jest.fn().mockRejectedValue(partnerRef)
+        : jest.fn().mockResolvedValue(partnerRef);
+    return svc({
+      partnerShipmentRefRepo: { findOne },
+      upsertShipment: jest.fn().mockResolvedValue({}),
+      actAsLinkedCourier: jest.fn().mockResolvedValue('ok'),
+      recordProviderReceivable: jest.fn().mockResolvedValue({}),
+      cancelProviderReceivable: jest.fn().mockResolvedValue(undefined),
+      rmqRequest: jest.fn().mockResolvedValue({ data: {} }),
+    });
+  }
+  const call = (s: any) =>
+    s.applyProviderStatusToShipment(CUSTOM, shipment, 'RETURNED_CLOSED', null);
+  const markActions = (s: any) =>
+    s.rmqRequest.mock.calls
+      .filter((c: any[]) => c[1].cmd === 'order.provider.mark')
+      .map((c: any[]) => c[2].action);
+
+  it('⭐ hamkor posilkasi: bekor + qaytarish pochtasi, CLOSED EMAS', async () => {
+    const s = applier({ id: 'r1', order_id: '58501', partner_id: '3' });
+    const res = await call(s);
+    expect(s.partnerShipmentRefRepo.findOne).toHaveBeenCalledWith({
+      where: { order_id: '58501', isDeleted: false },
+    });
+    expect(markActions(s)).toEqual(['cancel']);
+    expect(s.cancelProviderReceivable).toHaveBeenCalled();
+    expect(s.actAsLinkedCourier).toHaveBeenCalledWith(
+      CUSTOM,
+      'return_post',
+      '58501',
+    );
+    expect(s.upsertShipment).toHaveBeenCalledWith(
+      expect.objectContaining({ internal_status: 'cancelled (sent)' }),
+    );
+    expect(res).toMatchObject({
+      outcome: 'updated',
+      internal_status: 'cancelled (sent)',
+      action: 'return_to_sender',
+    });
+    // Audit: almashtirish izi qoladi.
+    expect(s.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          action: 'return_to_sender',
+          mapped_action: 'return',
+        }),
+      }),
+    );
+  });
+
+  it('hamkor bo‘lmagan buyurtma: xarita o‘zgarmaydi (return → CLOSED)', async () => {
+    const s = applier(null);
+    const res = await call(s);
+    expect(markActions(s)).toEqual(['return']);
+    expect(s.actAsLinkedCourier).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ internal_status: 'closed', action: 'return' });
+  });
+
+  it('hamkor yozuvi o‘qilmasa — xato yuqoriga, hech narsa yozilmaydi (jimgina CLOSED yo‘q)', async () => {
+    const s = applier(new Error('db down'));
+    await expect(call(s)).rejects.toThrow('db down');
+    expect(s.upsertShipment).not.toHaveBeenCalled();
+    expect(s.rmqRequest).not.toHaveBeenCalled();
+  });
+
+  it('boshqa amallar uchun hamkor yozuvi so‘ralmaydi', async () => {
+    const s = applier({ id: 'r1' });
+    await s.applyProviderStatusToShipment(CUSTOM, shipment, 'DELIVERED', null);
+    expect(s.partnerShipmentRefRepo.findOne).not.toHaveBeenCalled();
+    expect(markActions(s)).toEqual(['sell']);
+  });
+});
+
 describe('Kompaniya haqi — qarz va balans', () => {
   it("kuryer bog'lanmagan — haq 0 (eski ma'no), tarif o'qilmadi — unavailable", async () => {
     const s = svc({ rmqRequest: jest.fn().mockResolvedValue(null) });
