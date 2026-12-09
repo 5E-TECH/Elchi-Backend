@@ -1,6 +1,10 @@
 import { RpcException } from '@nestjs/microservices';
-import { of } from 'rxjs';
-import { IntegrationServiceService } from './integration-service.service';
+import { of, throwError } from 'rxjs';
+import { passwordPolicyError } from '@app/common';
+import {
+  IntegrationServiceService,
+  partnerMarketTechnicalPassword,
+} from './integration-service.service';
 
 /**
  * provisionPartnerMarket (C1.5) — prototip orqali sinaladi (og'ir konstruktorsiz).
@@ -184,6 +188,99 @@ describe('IntegrationServiceService.provisionPartnerMarket (C1.5)', () => {
       svc.provisionPartnerMarket({ ...baseDto }),
     ).rejects.toBeInstanceOf(RpcException);
     expect(refRepo.save).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * PAROL SIYOSATI — 2026-11-02 DAN BERI HECH BIR YANGI MARKET OCHILMASDI.
+ *
+ * ⚠️ Texnik parol `randomBytes(16).toString('hex')` edi (katta harfsiz).
+ * Siyosat katta harf talab qiladi → identity 400 → `rmqRequest` xatoni
+ * yutardi → hamkor 502 «identity javob bermadi» ko'rardi (Rizo, BeePost).
+ */
+describe('⭐ provisionPartnerMarket — texnik parol va identity xatosi', () => {
+  const freshRefRepo = () => ({
+    findOne: jest.fn(() => Promise.resolve(null)),
+    create: jest.fn((x: unknown) => x),
+    save: jest.fn((x: any) => Promise.resolve({ id: '1', ...x })),
+  });
+
+  it('⭐ texnik parol har doim parol siyosatiga mos (200 marta)', () => {
+    for (let i = 0; i < 200; i += 1) {
+      const password = partnerMarketTechnicalPassword();
+      expect(
+        passwordPolicyError(password, {
+          role: 'market',
+          phone: '+998901234567',
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it('⭐ identity.market.create ga siyosatga mos parol va password_mode=manual boradi', async () => {
+    const identity = jest.fn(() => of({ data: { id: 600 } }));
+    const svc = makeService(
+      freshRefRepo(),
+      identity,
+      jest.fn(() => Promise.resolve(undefined)),
+    );
+
+    await svc.provisionPartnerMarket({ ...baseDto });
+
+    const payload = (identity.mock.calls[0] as unknown[])[1] as {
+      dto: { password: string; password_mode: string; phone_number: string };
+    };
+    expect(payload.dto.password_mode).toBe('manual');
+    expect(
+      passwordPolicyError(payload.dto.password, {
+        role: 'market',
+        phone: payload.dto.phone_number,
+      }),
+    ).toBeNull();
+  });
+
+  it('⭐ identity 409 «telefon band» — hamkorga 409 asl xabar bilan (502 emas), ref saqlanmaydi', async () => {
+    const refRepo = freshRefRepo();
+    const identity = jest.fn(() =>
+      throwError(() => ({
+        statusCode: 409,
+        message: 'Bu telefon raqam allaqachon mavjud',
+      })),
+    );
+    const svc = makeService(refRepo, identity, jest.fn());
+
+    const err = await svc
+      .provisionPartnerMarket({ ...baseDto })
+      .then(() => null)
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(RpcException);
+    expect((err as RpcException).getError()).toEqual(
+      expect.objectContaining({
+        statusCode: 409,
+        message: 'Bu telefon raqam allaqachon mavjud',
+      }),
+    );
+    expect(refRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('identity 400 (siyosat) ham 400 bo‘lib qaytadi — yutilib 502 bo‘lmaydi', async () => {
+    const identity = jest.fn(() =>
+      throwError(() => ({
+        statusCode: 400,
+        message: "Parolda kamida 1 ta katta harf bo'lishi kerak",
+      })),
+    );
+    const svc = makeService(freshRefRepo(), identity, jest.fn());
+
+    const err = await svc
+      .provisionPartnerMarket({ ...baseDto })
+      .then(() => null)
+      .catch((e: unknown) => e);
+
+    expect((err as RpcException).getError()).toEqual(
+      expect.objectContaining({ statusCode: 400 }),
+    );
   });
 });
 
