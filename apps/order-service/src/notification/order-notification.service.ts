@@ -881,6 +881,14 @@ export class OrderNotificationService implements OnApplicationBootstrap {
           : { where: { id: String(transition.order_id) } },
       );
       if (!order) return;
+      /**
+       * Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi
+       * haqida xodim/market/operator HECH NARSA olmaydi — «yangi buyurtma»
+       * ham, qabul qilinmagan holda hamkor bekor qilsa «bekor qilindi» ham.
+       * Qabul (skan) bayroqni shu tranzaksiyada OLDIN tushiradi — «qabul
+       * qilindi» bildirishnomasi odatdagidek ketadi.
+       */
+      if (order.intake_hidden === true) return;
       // (ega 2026-11-07) Narx tushirib sotilgan — «arzonroq sotildi»
       // (Telegram bilan). Oddiy sotuv mahsulotlarsiz o'qiladi; bu kam uchraydi,
       // shuning uchun mahsulotlar faqat shu holda ikkinchi so'rov bilan.

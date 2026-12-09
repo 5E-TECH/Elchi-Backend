@@ -1,6 +1,7 @@
 import { Order_status } from '@app/common';
 import { Repository } from 'typeorm';
 import { Order, Order_source } from '../entities/order.entity';
+import { intakeVisibleSql } from '../intake/intake-hidden';
 
 /**
  * QOP BO'YICHA SONLAR (Sm3LZ6EN) — «Hamkor 3 ta dedi, 2 tasi keldi».
@@ -26,6 +27,11 @@ export interface ExternalBatchCount {
 /** Qop QR'i skanerlanganda javobdagi `batch` (Sm3LZ6EN, S5). */
 export interface ScannedExternalBatch {
   external_batch_token: string;
+  /**
+   * Rizo qopi (2026-12-09): hamkor tomonidagi qop id'si — skaner ekrani
+   * qopni hamkor raqami bilan ko'rsatadi (`ExternalBatchCount` dan).
+   */
+  external_batch_ref: string | null;
   size: number | null;
   received_count: number;
   pending_count: number;
@@ -65,6 +71,7 @@ export const toScannedBatch = (
   scanned_count: number,
 ): ScannedExternalBatch => ({
   external_batch_token: count.external_batch_token,
+  external_batch_ref: count.external_batch_ref ?? null,
   size: count.external_batch_size,
   received_count: count.received_count,
   pending_count: count.pending_count,
@@ -86,6 +93,15 @@ export async function countExternalBatches(
   orderRepo: Repository<Order>,
   tokens: readonly string[],
   scope: ExternalBatchScope,
+  options: {
+    /**
+     * Rizo qopi (ega 2026-12-09): faqat xodimga KO'RINADIGAN a'zolar
+     * (`intake_hidden = false`) — ro'yxatdagi `meta.batches` uchun (son
+     * ro'yxat doirasidan chiqmaydi). Skan yo'llari (`/scan/:token`,
+     * `receive-by-scan`) bermaydi — qopdagi yashirin posilkalar ham sanaladi.
+     */
+    visibleOnly?: boolean;
+  } = {},
 ): Promise<ExternalBatchCount[]> {
   if (!tokens.length) return [];
 
@@ -119,6 +135,9 @@ export async function countExternalBatches(
     })
     .groupBy('order.external_batch_token');
 
+  if (options.visibleOnly) {
+    qb.andWhere(intakeVisibleSql('order'));
+  }
   if (scope.market_id) {
     qb.andWhere('order.market_id = :batch_market_id', {
       batch_market_id: scope.market_id,

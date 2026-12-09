@@ -47,8 +47,15 @@ export class OrderTelegramCardPublisher {
         const repo = manager ? manager.getRepository(Order) : this.orderRepo;
         const order = await repo.findOne({
           where: { id: String(transition.order_id) },
-          select: ['id', 'market_id'],
+          select: ['id', 'market_id', 'intake_hidden'],
         });
+        /**
+         * Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi —
+         * guruhga karta YUBORILMAYDI (xodim uni skanergacha ko'rmaydi).
+         * Kartasi yo'q buyurtmaning keyingi o'tishlari notification-service'da
+         * hech narsani tahrirlamaydi.
+         */
+        if (order?.intake_hidden === true) return;
         marketId = order?.market_id ? String(order.market_id) : null;
       }
       await this.outbox.enqueue(

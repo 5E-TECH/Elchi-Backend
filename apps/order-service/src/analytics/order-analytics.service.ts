@@ -19,6 +19,12 @@ import { Order } from '../entities/order.entity';
 import { OrderTracking } from '../entities/order-tracking.entity';
 import { OrderCustodyEvent } from '../entities/order-custody-event.entity';
 import { OrderLookupService } from '../lookup/order-lookup.service';
+/**
+ * Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi hech bir
+ * dashboard/hisobot so'roviga kirmaydi — har `o` (buyurtma) asosiy so'rovi
+ * `o.isDeleted` bilan birga `intakeVisibleSql('o')` ni ham qo'shadi.
+ */
+import { intakeVisibleSql } from '../intake/intake-hidden';
 import {
   CANCEL_REASON_UNKNOWN,
   CANCEL_REASON_UNKNOWN_UZ,
@@ -411,6 +417,7 @@ export class OrderAnalyticsService {
       .innerJoin(Order, 'o', 'o.id = t.order_id')
       .leftJoin(Order, 'parent_o', 'parent_o.id = o.parent_order_id')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'))
       .andWhere('t.to_status IN (:...statuses)', { statuses })
       .andWhere('(t.action IS NULL OR t.action != :cancelledPostReceived)', {
         cancelledPostReceived: 'cancelled_post_received',
@@ -503,7 +510,8 @@ export class OrderAnalyticsService {
     const query = this.applyAnalyticsBranchScope(
       this.orderRepo
         .createQueryBuilder('o')
-        .where('o.isDeleted = :isDeleted', { isDeleted: false }),
+        .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o')),
       branchId,
     ).select('COUNT(*)', 'count');
 
@@ -1081,6 +1089,7 @@ export class OrderAnalyticsService {
     const qb = this.orderRepo
       .createQueryBuilder('o')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'))
       .andWhere(`${branchExpression} IN (:...branchIds)`, { branchIds })
       .select(branchExpression, 'branch_id')
       .addSelect('COUNT(*)', 'count')
@@ -1120,7 +1129,8 @@ export class OrderAnalyticsService {
   ) {
     const qb = this.orderRepo
       .createQueryBuilder('o')
-      .where('o.isDeleted = :isDeleted', { isDeleted: false });
+      .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'));
 
     const conditions: string[] = [];
     if (branchIds.length) {
@@ -1254,6 +1264,7 @@ export class OrderAnalyticsService {
       .innerJoin(Order, 'o', 'o.id = t.order_id')
       .select('COUNT(DISTINCT t.order_id)', 'count')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'))
       .andWhere('o.status IN (:...cancelFamily)', { cancelFamily })
       .andWhere('t.to_status = :cancelledStatus', {
         cancelledStatus: Order_status.CANCELLED,
@@ -1447,6 +1458,7 @@ export class OrderAnalyticsService {
     const qb = this.orderRepo
       .createQueryBuilder('o')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'))
       .andWhere('o.status IN (:...statuses)', { statuses: cancelFamily })
       .andWhere(`EXISTS (${cancelled.getQuery()})`, {
         cancelledTrackingStatus: Order_status.CANCELLED,
@@ -1567,6 +1579,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.status IN (:...statuses)', { statuses: soldStatuses }),
       branchId,
     )
@@ -1627,6 +1640,7 @@ export class OrderAnalyticsService {
         .select('o.market_id', 'market_id')
         .addSelect('COUNT(*)', 'total')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.createdAt BETWEEN :start AND :end', { start, end })
         .andWhere('o.market_id IS NOT NULL'),
       branchId,
@@ -1640,6 +1654,7 @@ export class OrderAnalyticsService {
         .select('o.market_id', 'market_id')
         .addSelect('COUNT(*)', 'sold')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.sold_at BETWEEN :startMs AND :endMs', { startMs, endMs })
         .andWhere('o.status IN (:...statuses)', { statuses: soldStatuses })
         .andWhere('o.market_id IS NOT NULL'),
@@ -1696,6 +1711,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere(
           'COALESCE(o.assigned_at, o.createdAt) BETWEEN :start AND :end',
           { start, end },
@@ -1959,6 +1975,7 @@ export class OrderAnalyticsService {
           'successful_orders',
         )
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.createdAt >= :fromDate', { fromDate })
         .andWhere(toDate ? 'o.createdAt <= :toDate' : '1=1', { toDate })
         .andWhere('o.market_id IS NOT NULL'),
@@ -2073,6 +2090,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.createdAt BETWEEN :start AND :end', { start, end })
         .andWhere('o.post_id IS NOT NULL'),
       branchId,
@@ -2186,6 +2204,7 @@ export class OrderAnalyticsService {
           'successful_orders',
         )
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.createdAt >= :fromDate', { fromDate })
         .andWhere(toDate ? 'o.createdAt <= :toDate' : '1=1', { toDate })
         .andWhere(
@@ -2309,6 +2328,7 @@ export class OrderAnalyticsService {
         'pending_orders',
       )
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'))
       .andWhere('o.market_id = :market', { market })
       .andWhere('o.operator_id IN (:...ids)', { ids })
       .setParameter('sold', this.soldStatuses())
@@ -2429,6 +2449,7 @@ export class OrderAnalyticsService {
       .select('o.id::text', 'order_id')
       .addSelect('o.total_price', 'total_price')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'))
       .andWhere('o.market_id = :market', { market })
       .andWhere('o.operator_id = :operator', { operator })
       .andWhere('o.status IN (:...sold)', { sold: this.soldStatuses() });
@@ -2466,6 +2487,7 @@ export class OrderAnalyticsService {
         'successful_orders',
       )
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'))
       .andWhere('o.market_id = :marketId', { marketId })
       .andWhere('o.createdAt >= :lastMonth', { lastMonth })
       .andWhere('o.operator_id IS NOT NULL')
@@ -2541,7 +2563,8 @@ export class OrderAnalyticsService {
     const totalOrdersQuery = this.applyAnalyticsCourierScope(
       this.orderRepo
         .createQueryBuilder('o')
-        .where('o.isDeleted = :isDeleted', { isDeleted: false }),
+        .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o')),
       courierId,
       postIds,
     );
@@ -2549,6 +2572,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.status IN (:...statuses)', { statuses: soldStatuses }),
       courierId,
       postIds,
@@ -2638,6 +2662,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.status IN (:...fulfillmentStatuses)', {
           fulfillmentStatuses: statuses,
         })
@@ -2717,6 +2742,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.createdAt BETWEEN :start AND :end', {
           start: range.start,
           end: range.end,
@@ -2916,6 +2942,7 @@ export class OrderAnalyticsService {
       const qb = this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.market_id = :marketId', { marketId });
       return ownOperatorId
         ? qb.andWhere('o.operator_id = :operatorId', {
@@ -3046,6 +3073,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
+        .andWhere(intakeVisibleSql('o'))
         .andWhere('o.sold_at BETWEEN :startMs AND :endMs', {
           startMs: String(start.getTime()),
           endMs: String(end.getTime()),
@@ -3200,6 +3228,7 @@ export class OrderAnalyticsService {
         this.orderRepo
           .createQueryBuilder('o')
           .where('o.isDeleted = :isDeleted', { isDeleted: false })
+          .andWhere(intakeVisibleSql('o'))
           .andWhere('o.createdAt BETWEEN :start AND :end', seriesRange),
         branchId,
       )
@@ -3211,6 +3240,7 @@ export class OrderAnalyticsService {
         this.orderRepo
           .createQueryBuilder('o')
           .where('o.isDeleted = :isDeleted', { isDeleted: false })
+          .andWhere(intakeVisibleSql('o'))
           .andWhere('o.status IN (:...statuses)', {
             statuses: this.soldStatuses(),
           })
