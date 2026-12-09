@@ -926,6 +926,37 @@ describe('Q-B — sotilgan posilkaga «qaytdi»: kargo qarzi va qaytarish pochta
     expect(s.sendAdminNotification).toHaveBeenCalledWith(
       expect.stringContaining('buyurtma javob bermadi'),
     );
+    expect(s.sendAdminNotification).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Kargo qarzi yopilmadi, qaytarish pochtasi ochilmadi.',
+      ),
+    );
+  });
+
+  it('javob o‘qilmadi, lekin kargo qarzi allaqachon SETTLED — xabar «yopilgan» deydi, «ochiq» demaydi (staging 2026-12-10)', async () => {
+    const s = applier(null, { settled: true });
+    await call(s);
+    expect(s.cancelProviderReceivable).not.toHaveBeenCalled();
+    const calls = s.sendAdminNotification.mock.calls;
+    const text = String(calls[calls.length - 1]?.[0]);
+    expect(text).toContain('buyurtma javob bermadi');
+    expect(text).toContain(
+      "Kargo qarzi allaqachon yopilgan (pul Elchi'da), qaytarish pochtasi ochilmadi.",
+    );
+    expect(text).not.toContain('ochiq');
+  });
+
+  it('to‘xtatilgan amal logi qarz SETTLED bo‘lsa «ochiq» demaydi', async () => {
+    const s = applier(
+      { data: { status: 'sold', refused: true, reason: 'provider_remitted' } },
+      { settled: true },
+    );
+    await call(s);
+    expect(s.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "provider receivable KEPT for order 58501: sotuv bekor qilinmadi (provider_remitted) — kargo qarzi allaqachon yopilgan (pul Elchi'da), tegilmadi.",
+      ),
+    );
   });
 
   it('⭐ ko‘rib chiqish (1): birinchi javob kechiksa qayta so‘raladi — qarz yopiladi, holat tiklanmaydi', async () => {

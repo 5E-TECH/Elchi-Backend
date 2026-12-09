@@ -603,6 +603,11 @@ describePg('Q-B — kargo «qaytdi» sotilgan posilkada (pg)', () => {
     expect(String(notices[0].body)).toContain(
       "Kargo bu posilka pulini Elchi'ga allaqachon topshirgan",
     );
+    // Staging 2026-12-10: qarz yopilgan — «kargo qarzi ochiq» demaydi.
+    expect(String(notices[0].body)).toContain(
+      "kargo qarzi yopilgan — pul Elchi'da. Ko'rib chiqing.",
+    );
+    expect(String(notices[0].body)).not.toContain('kargo qarzi ochiq');
   });
 
   it('4) qisman sotuv: TO‘XTATILDI — hech narsa o‘zgarmaydi', async () => {

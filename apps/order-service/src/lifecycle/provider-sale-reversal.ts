@@ -12,8 +12,8 @@ import { formatOrderNumber, Order_status, SettlementStatus } from '@app/common';
  * ulushi qaytadi, kargo qarzi yopiladi va hech kim zarar ko'rmaydi.
  *
  * Qolgan hamma holat TO'XTATILADI (buyurtma sotilgan bo'lib qoladi, kargo
- * qarzi ochiq qoladi) va superadminga ko'rsatiladi — jimgina hech narsa
- * o'zgarmaydi.
+ * qarziga tegilmaydi — u avvalgi holatida qoladi) va superadminga
+ * ko'rsatiladi — jimgina hech narsa o'zgarmaydi.
  */
 export type ProviderSaleReversalBlock =
   /** Kargo pulni Elchi'ga topshirgan (qarz yopilgan yoki qator HQ'ga o'tgan). */
@@ -184,7 +184,29 @@ const formatSomPlain = (value: number): string =>
   `${String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so'm`;
 
 /**
- * To'xtatilgan holat — buyurtma sotilgan bo'lib qoldi, kargo qarzi ochiq.
+ * To'xtatilganda kargo qarzi qanday holatda — SABABGA QARAB.
+ *
+ * integration-service rad etilgan amalda qarzga TEGMAYDI, ya'ni u avvalgi
+ * holatida qoladi. Ilgari hamma sabab uchun «kargo qarzi ochiq» deyilardi —
+ * `provider_remitted` da bu noto'g'ri edi: qarz YOPILGAN, pul Elchi'da
+ * (staging, 2026-12-10). `provider_remitted` birinchi tekshiriladi, shuning
+ * uchun qolgan sabablarda kargo pulni hali topshirmagan. Kuryer / filial
+ * sotgan buyurtmada kargo qarzi umuman bo'lmasligi mumkin — «o'zgarmadi».
+ */
+const BLOCKED_RECEIVABLE_STATE: Readonly<
+  Record<ProviderSaleReversalBlock, string>
+> = Object.freeze({
+  provider_remitted: "kargo qarzi yopilgan — pul Elchi'da",
+  no_sale_record: 'kargo qarzi yopilmadi — kargo pulni hali topshirmagan',
+  not_provider_sale: "kargo qarzi o'zgarmadi",
+  partial_sale: 'kargo qarzi yopilmadi — kargo pulni hali topshirmagan',
+  extra_money: 'kargo qarzi yopilmadi — kargo pulni hali topshirmagan',
+  ledger_mismatch: 'kargo qarzi yopilmadi — kargo pulni hali topshirmagan',
+});
+
+/**
+ * To'xtatilgan holat — buyurtma sotilgan bo'lib qoldi; kargo qarzi holati
+ * sababga qarab (`BLOCKED_RECEIVABLE_STATE`).
  * Matn PR tanasida ham ko'rsatilgan (koordinator talabi).
  */
 export function buildProviderReturnBlockedNotice(input: {
@@ -201,7 +223,8 @@ export function buildProviderReturnBlockedNotice(input: {
       `${providerName(input.providerSlug)} ${number} posilkasini «qaytdi» deb ` +
       `xabar berdi, lekin buyurtma ${status}. ` +
       `${PROVIDER_SALE_REVERSAL_BLOCK_MESSAGES[input.reason]} ` +
-      `Buyurtma «${status}» holatida qoldi, kargo qarzi ochiq. Ko'rib chiqing.`,
+      `Buyurtma «${status}» holatida qoldi, ` +
+      `${BLOCKED_RECEIVABLE_STATE[input.reason]}. Ko'rib chiqing.`,
   };
 }
 
