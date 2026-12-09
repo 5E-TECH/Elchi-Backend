@@ -118,3 +118,41 @@ describe('Lx5oONlP — webhook: snapshotsiz sotuvda zaxira', () => {
     },
   );
 });
+
+describe('E3 / holat-12 — rollback webhooki eski sotuv pulini yubormaydi', () => {
+  it.each([
+    ['sold → waiting', Order_status.WAITING],
+    ['sold → cancelled', Order_status.CANCELLED],
+  ])(
+    '⭐ %s: obyekt hali eski (sotuv) holatda bo`lsa ham pul maydonlari null',
+    async (_l, newStatus) => {
+      const send = jest.fn(() => of({}));
+      const svc: any = Object.create(OrderLifecycleService.prototype);
+      Object.assign(svc, { integrationClient: { send } });
+      // Rollback snapshot'i: status SOLD, snapshot va tarif hali joyida.
+      const stale = legacyOrder({
+        status: Order_status.SOLD,
+        sale_collectible_amount: 500000,
+      } as Partial<Order>);
+      await svc.queueExternalStatusSync(
+        stale,
+        newStatus === Order_status.WAITING ? 'rollback' : 'canceled',
+        Order_status.SOLD,
+        newStatus,
+      );
+      const dto = (
+        send.mock.calls.find(
+          (c: any[]) => c[0]?.cmd === 'integration.partner.webhook.enqueue',
+        ) as any[]
+      )[1] as Record<string, unknown>;
+      expect(dto).toEqual(
+        expect.objectContaining({
+          new_status: newStatus,
+          collected_from_customer: null,
+          elchi_fee: null,
+          market_amount: null,
+        }),
+      );
+    },
+  );
+});
