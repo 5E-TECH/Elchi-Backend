@@ -377,6 +377,64 @@ describe('IntegrationServiceService.createPartnerShipment (C2.1)', () => {
       });
     });
 
+    it('hajm berilmagan, qop o`sha — joriy hajm saqlanadi, yozuv yo`q', async () => {
+      const { svc, orderSend } = make(existingOrder(), null);
+
+      const res: any = await svc.createPartnerShipment({
+        ...baseDto,
+        cod_amount: 30000,
+        subtotal: 30000,
+        batch_ref: 'QOP-A',
+        batch_label_token: 'QR-A',
+      });
+
+      expect(orderSend).not.toHaveBeenCalledWith(
+        { cmd: 'order.partner_batch.update' },
+        expect.anything(),
+      );
+      expect(res.data).toMatchObject({
+        batch_ref: 'QOP-A',
+        batch_size: 12,
+        batch_updated: false,
+        batch_mismatch: false,
+      });
+    });
+
+    it('hajm berilmagan, qop yangi — hajm null (eski qop hajmi ko`chirilmaydi)', async () => {
+      const { svc, orderSend } = make(existingOrder(), {
+        data: {
+          id: '900',
+          applied: true,
+          external_batch_ref: 'QOP-B',
+          external_batch_token: 'QR-B',
+          external_batch_size: null,
+        },
+      });
+
+      const res: any = await svc.createPartnerShipment({
+        ...baseDto,
+        cod_amount: 30000,
+        subtotal: 30000,
+        batch_ref: 'QOP-B',
+        batch_label_token: 'QR-B',
+      });
+
+      expect(orderSend).toHaveBeenCalledWith(
+        { cmd: 'order.partner_batch.update' },
+        {
+          id: '900',
+          external_batch_ref: 'QOP-B',
+          external_batch_token: 'QR-B',
+          external_batch_size: null,
+        },
+      );
+      expect(res.data).toMatchObject({
+        batch_ref: 'QOP-B',
+        batch_size: null,
+        batch_updated: true,
+      });
+    });
+
     it('qop aytilmagan POST — mavjud qopga tegilmaydi, batch_* maydonlari yo`q', async () => {
       const { svc, orderSend } = make(existingOrder(), null);
 

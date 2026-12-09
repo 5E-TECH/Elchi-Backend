@@ -490,6 +490,9 @@ YARATILMAYDI**:
 >
 > Bu maydonlar faqat `POST` da qop berilganda qaytadi. Qop berilmasa
 > (`batch_ref` ham, `batch_label_token` ham yo'q) mavjud qopga tegilmaydi.
+> `batch_size` berilmasa: qop o'sha bo'lsa joriy hajm saqlanadi, yangi qop
+> bo'lsa bu posilka uchun hajm noma'lum qoladi — **yangi qopda hajmni doim
+> yuboring**.
 
 > **Timeout bo'lsa qayta yuboring.** Posilka yaratish bir necha bosqichdan
 > iboratlashi mumkin. Javob kelmasa ayni `external_order_id` bilan qayta

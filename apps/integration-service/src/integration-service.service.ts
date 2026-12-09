@@ -283,6 +283,12 @@ type PartnerSentBatch = {
 };
 
 /**
+ * qop-3: POST'dan olingan qop. `size_given: false` — `batch_size` umuman
+ * berilmagan (hajm aytilmagan; `null` yozish EMAS, pastga qara).
+ */
+type PartnerSentBatchInput = PartnerSentBatch & { size_given: boolean };
+
+/**
  * E2 (Rizo qop auditi, 2026-12-09) — hamkor bekor qilishining `order.cancel`
  * idempotency kaliti: `partner-cancel:<pid>:<order_id>:v<updatedAt ms>`.
  *
@@ -3080,7 +3086,7 @@ export class IntegrationServiceService {
     sent?: {
       cod_amount?: number;
       subtotal?: number;
-      batch?: PartnerSentBatch | null;
+      batch?: PartnerSentBatchInput | null;
     },
   ) {
     const order = await this.rmqRequest<Record<string, any>>(
@@ -3138,14 +3144,16 @@ export class IntegrationServiceService {
     batch_ref?: string | null;
     batch_label_token?: string | null;
     batch_size?: number | null;
-  }): PartnerSentBatch | null {
+  }): PartnerSentBatchInput | null {
     const ref = nullableText(dto?.batch_ref);
     const token = nullableText(dto?.batch_label_token);
     if (!ref && !token) return null;
+    const size = nullableMoney(dto?.batch_size);
     return {
       external_batch_ref: ref,
       external_batch_token: token,
-      external_batch_size: nullableMoney(dto?.batch_size),
+      external_batch_size: size,
+      size_given: size !== null,
     };
   }
 
@@ -3164,6 +3172,14 @@ export class IntegrationServiceService {
    *     hamkor nomuvofiqlik chiqaradi;
    *   • qop bir xil → hech narsa yozilmaydi, ikkala belgi `false`.
    *
+   * ⚠️ `batch_size` BERILMASA (hajm aytilmagan):
+   *   • qop o'sha (ref + QR bir xil) → joriy hajm saqlanadi, yozuv yo'q —
+   *     aks holda `null` yozilib «11/12» sanog'i buzilardi;
+   *   • qop yangi → `null` (bu posilka uchun noma'lum). Eski qop hajmi
+   *     ko'chirilMAYDI: qop sanog'i a'zolarning `MAX(external_batch_size)`
+   *     dan olinadi, eski qopning kattaroq hajmi yangi qopda soxta kamomad
+   *     ko'rsatardi; yangi qopning boshqa a'zolari o'z hajmini beradi.
+   *
    * `new` sharti order-service'da BITTA shartli UPDATE ichida — qop skani
    * bilan poyga bo'lsa ham qabul qilingan posilkaning qopi o'zgarmaydi.
    * order-service javob bermasa (timeout) — `batch_mismatch: true`:
@@ -3172,7 +3188,7 @@ export class IntegrationServiceService {
   private async applyPartnerResendBatch(
     orderId: string,
     order: unknown,
-    sent: PartnerSentBatch,
+    sentInput: PartnerSentBatchInput,
   ) {
     const current: PartnerSentBatch = {
       external_batch_ref: nullableText(this.pluck(order, 'external_batch_ref')),
@@ -3194,10 +3210,20 @@ export class IntegrationServiceService {
       batch_updated: updated,
       batch_mismatch: mismatch,
     });
+    const sameBag =
+      current.external_batch_ref === sentInput.external_batch_ref &&
+      current.external_batch_token === sentInput.external_batch_token;
+    const sent: PartnerSentBatch = {
+      external_batch_ref: sentInput.external_batch_ref,
+      external_batch_token: sentInput.external_batch_token,
+      external_batch_size: sentInput.size_given
+        ? sentInput.external_batch_size
+        : sameBag
+          ? current.external_batch_size
+          : null,
+    };
     const same =
-      current.external_batch_ref === sent.external_batch_ref &&
-      current.external_batch_token === sent.external_batch_token &&
-      current.external_batch_size === sent.external_batch_size;
+      sameBag && current.external_batch_size === sent.external_batch_size;
     if (same) return view(current, false, false);
 
     const res = await this.rmqRequest<Record<string, any>>(
