@@ -278,7 +278,8 @@ describe("status lug'ati — admin (GET / PATCH)", () => {
         status_map: { sold: '5' },
       }),
     );
-    expect(res.data.status_map_catalog).toHaveLength(10);
+    // 11 — 2026-12-09 dan `closed` ham webhook bo'lib ketadi (markByProvider).
+    expect(res.data.status_map_catalog).toHaveLength(11);
     const json = JSON.stringify(res.data);
     expect(json).not.toContain('HASH');
     expect(json).not.toContain('enc:SECRET');

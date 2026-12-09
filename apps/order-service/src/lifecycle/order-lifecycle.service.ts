@@ -11615,6 +11615,18 @@ export class OrderLifecycleService {
       return 'canceled';
     }
 
+    /**
+     * Rizo (2026-12-09) — tashqi yetkazib beruvchi posilkani «qaytdi» dedi
+     * (`markByProvider` `return`). Avval null edi va `closed` hamkorga faqat
+     * `GET /partner/shipments/:id` orqali yetardi. Hamkor webhookida `status`
+     * o'zgarmasdan `closed` bo'lib ketadi (`new_status`); bu harakat nomi
+     * faqat eski sayt sinxroniga kerak — u uchun yopilgan posilka bekor
+     * (`SITE_CANCELED_STATUSES` bilan bir xil).
+     */
+    if (newStatus === Order_status.CLOSED) {
+      return 'canceled';
+    }
+
     // G4 — kuryer yetkaza olmadi (mijoz javob bermadi/keyinga qoldirdi).
     // Bu TERMINAL EMAS: buyurtma hamon kutmoqda, shu bois 'waiting'. Avval
     // signal chiqmasdi va hamkor tomonda buyurtma "yo'lda" holatida QOTIB
@@ -15143,6 +15155,10 @@ export class OrderLifecycleService {
    * action → status: sell → SOLD, cancel → CANCELLED, return → CLOSED.
    * Idempotent: an order already in (or past) the target terminal state is a
    * no-op, so a duplicate or out-of-order webhook can't double-apply.
+   *
+   * Partner (hamkor) webhook: after commit, a real transition is queued via
+   * `queueExternalStatusSync` (status `sold` / `cancelled` / `closed`); a
+   * no-op or refused cancel sends nothing.
    */
   async markByProvider(input: {
     order_id: string;
@@ -15419,6 +15435,39 @@ export class OrderLifecycleService {
     }
 
     const updated = await this.findById(order.id);
+
+    /**
+     * HAMKORGA WEBHOOK (Rizo, ega qarori 2026-12-09 «Ruxsat berish»).
+     *
+     * Hamkor posilkasi tashqi yetkazib beruvchiga berilishi mumkin. Bu yo'l
+     * `updateFull` dan o'tmaydi, shuning uchun ilgari `sold` / `cancelled` /
+     * `closed` hamkorga umuman webhook bo'lib ketmasdi — faqat `GET
+     * /partner/shipments/:id` da ko'rinardi. Endi commit'dan KEYIN (holat
+     * haqiqatan o'zgargan; idempotent takror va rad etilgan bekor yuqorida
+     * qaytgan) boshqa holat o'zgarishlari bilan bir xil yo'ldan navbatga
+     * qo'yiladi. Pul maydonlari sotuv snapshotidan (`sold_at`,
+     * `sale_collectible_amount`, `market_tariff`) — `GET` bilan bir xil.
+     *
+     * Fire-and-forget: bu metodni integration-service RMQ orqali kutib
+     * turibdi; javobni hamkor navbatiga bog'lash ularni bir-birini kutishga
+     * olib kelardi. Navbat xatosi faqat log — holat allaqachon saqlangan.
+     */
+    const syncAction = this.resolveSyncAction(oldStatus, targetStatus);
+    if (syncAction) {
+      void this.queueExternalStatusSync(
+        updated,
+        syncAction,
+        oldStatus,
+        targetStatus,
+      ).catch((error: unknown) =>
+        this.logger.warn(
+          `provider ${input.action} webhook navbatga qo'yilmadi ` +
+            `(order=${String(updated.id)}): ` +
+            (error instanceof Error ? error.message : String(error)),
+        ),
+      );
+    }
+
     await this.activityLog.log({
       entity_type: 'Order',
       entity_id: String(updated.id),
