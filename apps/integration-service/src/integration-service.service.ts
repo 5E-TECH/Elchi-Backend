@@ -811,10 +811,18 @@ export class IntegrationServiceService {
     sandbox_webhook_url?: string | null;
     sandbox_webhook_secret?: string | null;
     ip_allowlist?: string[] | null;
+    intake_cutoff_exempt?: boolean;
     requester?: { id?: string; roles?: string[] } | null;
   }) {
     if (!dto?.name?.trim()) {
       this.badRequest('name majburiy');
+    }
+    // P0-3: faqat aniq boolean (gateway ham `@IsBoolean`), sukut false.
+    if (
+      dto.intake_cutoff_exempt !== undefined &&
+      typeof dto.intake_cutoff_exempt !== 'boolean'
+    ) {
+      this.badRequest('intake_cutoff_exempt true yoki false bo‘lishi kerak');
     }
     const kind = this.resolvePartnerKind(dto.kind);
     // SSRF himoyasi: webhook_url ichki/loopback/metadata host'ga yo'naltirmasin —
@@ -877,6 +885,12 @@ export class IntegrationServiceService {
          */
         sandbox_enabled: false,
         ip_allowlist: dto.ip_allowlist ?? null,
+        /**
+         * P0-3 (ega 2026-12-09): ustada (Integratsiyalar → yangi ulanish)
+         * katak bor — yaratishda ham qabul qilinadi. Sandboxdan farqi:
+         * ma'lumot tashqariga oqmaydi, bu faqat operatorning aniq tanlovi.
+         */
+        intake_cutoff_exempt: dto.intake_cutoff_exempt === true,
         is_active: true,
       }),
     );
@@ -890,6 +904,7 @@ export class IntegrationServiceService {
         name: saved.name,
         kind: saved.kind ?? kind,
         is_active: saved.is_active,
+        intake_cutoff_exempt: Boolean(saved.intake_cutoff_exempt),
         // Sir QIYMATI emas — faqat avto yaratilgani.
         webhook_secret_generated: Boolean(generatedSecret),
       },

@@ -86,6 +86,16 @@ export class CreatePartnerRequestDto {
   @IsArray()
   @IsString({ each: true })
   ip_allowlist?: string[];
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      '«Kun tartibi» chegarasiga bo‘ysunmaydi (P0-3). Sukut `false`; ' +
+      'keyin PATCH bilan ham o‘zgartiriladi.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  intake_cutoff_exempt?: boolean;
 }
 
 /**

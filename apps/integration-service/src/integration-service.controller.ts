@@ -61,6 +61,7 @@ export class IntegrationServiceController {
       sandbox_webhook_url?: string | null;
       sandbox_webhook_secret?: string | null;
       ip_allowlist?: string[] | null;
+      intake_cutoff_exempt?: boolean;
       requester?: { id?: string; roles?: string[] } | null;
     },
     @Ctx() context: RmqContext,

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { RpcException } from '@nestjs/microservices';
 import { IntegrationServiceService } from './integration-service.service';
 
@@ -171,5 +172,60 @@ describe('listIntakeExemptMarketIds', () => {
     };
     expect(res.data.market_ids).toEqual([]);
     expect(m.partnerMarketRefRepo.find).not.toHaveBeenCalled();
+  });
+});
+
+describe('createPartner — intake_cutoff_exempt', () => {
+  const makeCreateSvc = () => {
+    const created: Array<Record<string, unknown>> = [];
+    const partnerRepo = {
+      create: jest.fn((x: Record<string, unknown>) => {
+        created.push(x);
+        return x;
+      }),
+      save: jest.fn((x: Record<string, unknown>) =>
+        Promise.resolve({ id: '11', ...x }),
+      ),
+    };
+    const activityLog = { log: jest.fn().mockResolvedValue(undefined) };
+    const svc = Object.create(
+      IntegrationServiceService.prototype,
+    ) as IntegrationServiceService;
+    Object.assign(svc, {
+      partnerRepo,
+      activityLog,
+      primaryKey: createHash('sha256').update('x'.repeat(40)).digest(),
+      previousKey: null,
+      logger: { warn: jest.fn(), error: jest.fn() },
+    });
+    return { svc, created, activityLog };
+  };
+
+  it('berilmasa — false', async () => {
+    const m = makeCreateSvc();
+    await m.svc.createPartner({ name: 'Acme' });
+    expect(m.created[0].intake_cutoff_exempt).toBe(false);
+  });
+
+  it('⭐ true — saqlanadi va auditda', async () => {
+    const m = makeCreateSvc();
+    await m.svc.createPartner({ name: 'Rizo', intake_cutoff_exempt: true });
+    expect(m.created[0].intake_cutoff_exempt).toBe(true);
+    const audit = m.activityLog.log.mock.calls[0][0] as {
+      new_value: Record<string, unknown>;
+    };
+    expect(audit.new_value).toMatchObject({ intake_cutoff_exempt: true });
+  });
+
+  it('boolean emas — 400, yaratilmaydi', async () => {
+    const m = makeCreateSvc();
+    const body = await errorOf(
+      m.svc.createPartner({
+        name: 'Rizo',
+        intake_cutoff_exempt: 'true' as never,
+      }),
+    );
+    expect(body.statusCode).toBe(400);
+    expect(m.created).toHaveLength(0);
   });
 });
