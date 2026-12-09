@@ -468,9 +468,9 @@ describe('IntegrationServiceService — get/cancel PartnerShipment (C2.2)', () =
     expect(orderSend).not.toHaveBeenCalled();
   });
 
-  it('TC2: cancel -> order.cancel chaqiriladi, status=cancelled', async () => {
+  it('TC2: cancel (waiting) -> order.cancel chaqiriladi, status=cancelled', async () => {
     const { svc, orderSend } = makeShipmentSvc({
-      order: { id: '900', status: 'on the road' },
+      order: { id: '900', status: 'waiting' },
     });
 
     const res: any = await svc.cancelPartnerShipment({
@@ -517,6 +517,67 @@ describe('IntegrationServiceService — get/cancel PartnerShipment (C2.2)', () =
     expect(res.statusCode).toBe(200);
     expect(res.data).toMatchObject({ status: 'cancelled', idempotent: true });
     expect(cancelCalls(orderSend)).toHaveLength(0);
+  });
+
+  describe('qaytish-2 — har holat aniq javob oladi', () => {
+    it.each([['received'], ['on the road'], ['waiting_customer'], ['closed']])(
+      '%s -> 409 SHIPMENT_NOT_CANCELLABLE, order.cancel CHAQIRILMAYDI',
+      async (status) => {
+        const { svc, orderSend } = makeShipmentSvc({
+          order: { id: '900', status },
+        });
+
+        const err = await svc
+          .cancelPartnerShipment({ partner_id: '7', shipment_id: '900' })
+          .catch((e: unknown) => e);
+
+        expect(err).toBeInstanceOf(RpcException);
+        expect((err as RpcException).getError()).toMatchObject({
+          statusCode: 409,
+          code: 'SHIPMENT_NOT_CANCELLABLE',
+          status,
+        });
+        expect(cancelCalls(orderSend)).toHaveLength(0);
+      },
+    );
+
+    it.each([['sold'], ['paid'], ['partly_paid']])(
+      '%s -> 409 SHIPMENT_DELIVERED',
+      async (status) => {
+        const { svc, orderSend } = makeShipmentSvc({
+          order: { id: '900', status },
+        });
+
+        const err = await svc
+          .cancelPartnerShipment({ partner_id: '7', shipment_id: '900' })
+          .catch((e: unknown) => e);
+
+        expect((err as RpcException).getError()).toMatchObject({
+          statusCode: 409,
+          code: 'SHIPMENT_DELIVERED',
+          status,
+        });
+        expect(cancelCalls(orderSend)).toHaveLength(0);
+      },
+    );
+
+    it('returned_to_market -> idempotent 200 (o‘z statusi bilan)', async () => {
+      const { svc, orderSend } = makeShipmentSvc({
+        order: { id: '900', status: 'returned_to_market' },
+      });
+
+      const res: any = await svc.cancelPartnerShipment({
+        partner_id: '7',
+        shipment_id: '900',
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.data).toMatchObject({
+        status: 'returned_to_market',
+        idempotent: true,
+      });
+      expect(cancelCalls(orderSend)).toHaveLength(0);
+    });
   });
 
   it('shipment_id yo‘q -> 400', async () => {

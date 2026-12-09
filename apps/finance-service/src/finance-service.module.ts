@@ -112,7 +112,9 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
     // order-service inside the cashbox-move transaction (Faza 2a). Reliable,
     // retried, DLQ-backed delivery replaces the old best-effort gateway bridge.
     OutboxModule.forService({
-      targets: ['ORDER', 'NOTIFICATION', 'GATEWAY'],
+      // INTEGRATION — hamkorga hisob-kitob to'lovi xabari (pul-4), to'lov
+      // tranzaksiyasida yoziladi.
+      targets: ['ORDER', 'NOTIFICATION', 'GATEWAY', 'INTEGRATION'],
       // (ePpLHPX2) Bildirishnoma javobi KUTILMAYDI: publisher ketma-ket
       // ishlaydi, notification-service yiqilsa har hodisa timeout'gacha
       // osilib, ortidagi PUL hodisalari (settlement advance) kechikardi.
@@ -182,6 +184,10 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
     OperatorPaymentController,
     // BE-5 LhTIno57 — AI maslahatchi qoida ma'lumotlari (FAQAT o'qish).
     AdvisorInputsController,
+    // (2026-12-07) Maosh hisobi: ro'yxat, xodim hisobi, to'lash, qaytarish,
+    // tuzatish (`finance.salary.*`). Ro'yxatda yo'q edi — gateway
+    // `/finance/salaries*` 500 qaytarardi («no matching message handler»).
+    SalaryController,
   ],
   providers: [
     FinanceServiceService,

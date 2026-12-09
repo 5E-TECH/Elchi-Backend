@@ -9,7 +9,12 @@ import { BotPasswordChangeRequiredError } from '../bot-gateway.client';
 import { TelegramChat } from '../../entities/telegram-chat.entity';
 import { TelegramOrderCard } from '../../entities/telegram-order-card.entity';
 import { NotificationServiceService } from '../../notification-service.service';
-import { GroupCardData, groupCardKeyboard, groupCardText } from './group-card';
+import {
+  GROUP_CONFIRM_PENDING_LINE,
+  GroupCardData,
+  groupCardKeyboard,
+  groupCardText,
+} from './group-card';
 import { OrderCardSyncService } from './order-card-sync.service';
 import {
   CourierService,
@@ -107,6 +112,8 @@ function makeSync(
     groups?: Array<Partial<TelegramChat>>;
     send?: jest.Mock;
     card?: GroupCardData | null;
+    /** Ega 2026-12-09: `created` kartasi tasdiq tugmalari uchun. */
+    actions?: { create: jest.Mock };
   } = {},
 ) {
   const cards = new Map<string, Partial<TelegramOrderCard>>(
@@ -261,6 +268,7 @@ function makeSync(
     courier as never,
     activityLog as never,
     { get: () => 'https://admin.elchi.test' } as never,
+    options.actions as never,
   );
   return {
     service,
@@ -570,6 +578,106 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
         revoked: 0,
       },
     );
+  });
+});
+
+describe('ega 2026-12-09 — guruhda tasdiq (`created`)', () => {
+  const markup = (call: unknown) =>
+    (
+      call as {
+        reply_markup?: {
+          inline_keyboard: Array<
+            Array<{ text: string; callback_data?: string; url?: string }>
+          >;
+        };
+      }
+    ).reply_markup?.inline_keyboard ?? [];
+
+  it('⭐ karta matni: «Tasdiqlash kutilmoqda» faqat `created` da', () => {
+    expect(groupCardText(cardData({ status: 'created' }))).toContain(
+      GROUP_CONFIRM_PENDING_LINE,
+    );
+    expect(groupCardText(cardData({ status: 'new' }))).not.toContain(
+      'Tasdiqlash kutilmoqda',
+    );
+  });
+
+  it('⭐ `created` kartasi — «✅ Tasdiqlash» / «❌ Bekor qilish» (shu guruh, shu buyurtma, uzoq umr) + kabinet', async () => {
+    let seq = 0;
+    const actions = {
+      create: jest.fn(() => Promise.resolve(`a:${(seq += 1)}`)),
+    };
+    const env = makeSync({
+      groups: [group('-1001')],
+      card: cardData({ status: 'created' }),
+      actions,
+    });
+    await env.service.sync({
+      order_id: '81',
+      from_status: null,
+      to_status: 'created',
+      market_id: '5',
+    });
+    const rows = markup(env.outbox.send.mock.calls[0][0]);
+    expect(rows[0]).toEqual([
+      { text: '✅ Tasdiqlash', callback_data: 'a:1' },
+      { text: '❌ Bekor qilish', callback_data: 'a:2' },
+    ]);
+    expect(rows[1][0]).toEqual(
+      expect.objectContaining({ text: '🌐 Kabinetda ochish' }),
+    );
+    expect(actions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: '-1001',
+        action: 'grp.ok',
+        orderId: '81',
+        oneShot: false,
+      }),
+    );
+    expect(actions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'grp.no', orderId: '81' }),
+    );
+    // Hech kimga bog'lanmagan — kim bosganini handler tekshiradi.
+    for (const call of actions.create.mock.calls as unknown as Array<
+      [Record<string, unknown>]
+    >) {
+      expect(call[0].actorUserId).toBeUndefined();
+      expect(Number(call[0].ttlMs)).toBeGreaterThan(30 * 24 * 3600 * 1000);
+    }
+  });
+
+  it('⭐ tasdiqlangach (`created → new`) — karta tahrirlanadi, tasdiq tugmalari yo‘qoladi', async () => {
+    const actions = { create: jest.fn(() => Promise.resolve('a:1')) };
+    const env = makeSync({
+      groups: [group('-1001')],
+      cards: [
+        {
+          order_id: '81',
+          chat_id: '-1001',
+          message_id: '901',
+          kind: 'group',
+        },
+      ],
+      card: cardData({ status: 'new' }),
+      actions,
+    });
+    await env.service.sync({
+      order_id: '81',
+      from_status: 'created',
+      to_status: 'new',
+      market_id: '5',
+    });
+    expect(env.transport.editMessage).toHaveBeenCalledTimes(1);
+    const edit = (env.transport.editMessage.mock.calls[0] as unknown[])[2];
+    expect((edit as { text: string }).text).not.toContain(
+      'Tasdiqlash kutilmoqda',
+    );
+    expect(
+      markup(edit)
+        .flat()
+        .map((b) => b.text),
+    ).toEqual(['🌐 Kabinetda ochish']);
+    expect(actions.create).not.toHaveBeenCalled();
   });
 });
 

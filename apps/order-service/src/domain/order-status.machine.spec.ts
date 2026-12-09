@@ -58,6 +58,17 @@ describe('order status machine', () => {
       expect(
         isValidStatusTransition(Order_status.CREATED, Order_status.SOLD),
       ).toBe(false);
+      // Ega 2026-12-09: market tasdig'ini kutayotgan bot buyurtmasi —
+      // to'g'ridan-to'g'ri qabul qilinmaydi (avval `created → new`).
+      expect(
+        isValidStatusTransition(Order_status.CREATED, Order_status.RECEIVED),
+      ).toBe(false);
+      expect(
+        isValidStatusTransition(Order_status.CREATED, Order_status.NEW),
+      ).toBe(true);
+      expect(
+        isValidStatusTransition(Order_status.CREATED, Order_status.CANCELLED),
+      ).toBe(true);
       // RETURNED_TO_MARKET is terminal.
       expect(
         isValidStatusTransition(

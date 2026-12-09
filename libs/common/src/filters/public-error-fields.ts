@@ -7,7 +7,10 @@ import { SPECIAL_CATEGORIES_ERROR_CODES } from '../order/order-special-categorie
 import { ORDER_OPERATOR_ERROR_CODES } from '../order/order-operator-assign';
 import { ORDER_CREATE_ERROR_CODES } from '../order/order-create-error-codes';
 import { ORDER_ROLLBACK_ERROR_CODES } from '../order/order-rollback';
-import { PARTNER_MARKET_ERROR_CODES } from '../integration/partner-markets';
+import {
+  PARTNER_MARKET_ERROR_CODES,
+  PARTNER_SHIPMENT_CANCEL_ERROR_CODES,
+} from '../integration/partner-markets';
 import { IDEMPOTENCY_ERROR_CODES } from '../idempotency/idempotency-error-codes';
 import {
   ORDER_INTAKE_CLOSED,
@@ -190,6 +193,9 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   [PARTNER_MARKET_ERROR_CODES.MARKET_TAKEN]: [],
   // «Yangi market yaratish» — sotuvchi ilgari bog'langan edi: eski market id.
   [PARTNER_MARKET_ERROR_CODES.SELLER_DETACHED]: ['elchi_market_id'],
+  // qaytish-2 — hamkor bekor qilishi rad etildi (409); `status` — joriy holat.
+  [PARTNER_SHIPMENT_CANCEL_ERROR_CODES.DELIVERED]: ['status'],
+  [PARTNER_SHIPMENT_CANCEL_ERROR_CODES.NOT_CANCELLABLE]: ['status'],
   // (BE-B) avto-yopilgan ASOSIY kassa smenasiga karta rasmini keyin yuklash:
   // 400 MAIN_ONLY, 409 NOT_AUTO_CLOSED / EXPIRED (`deadline` — ISO, oyna
   // qachon tugagan), 404 CARD_NOT_IN_SHIFT.

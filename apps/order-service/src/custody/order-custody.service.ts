@@ -221,6 +221,12 @@ export class OrderCustodyService {
       description?: string | null;
       metadata?: Record<string, unknown> | null;
       note?: string | null;
+      /**
+       * Ega 2026-12-09: market tasdig'ini kutayotgan (`created`) bot
+       * buyurtmasi — «yaratildi» bildirishnomasi (logist ham oladi)
+       * tasdiqlanganda yuboriladi, yaratilganda emas.
+       */
+      skip_notification?: boolean;
     },
     repository?: Repository<OrderTracking>,
   ) {
@@ -250,14 +256,16 @@ export class OrderCustodyService {
 
     // (OA16fdSq) Bildirishnoma — kuzatuv qatori bilan BITTA tranzaksiyada
     // (`repo.manager` — chaqiruvchining queryRunner menejeri), faqat outbox.
-    await this.orderNotifications?.onStatusChange(
-      {
-        order_id: data.order_id,
-        from_status: data.from_status,
-        to_status: data.to_status,
-      },
-      repository?.manager,
-    );
+    if (data.skip_notification !== true) {
+      await this.orderNotifications?.onStatusChange(
+        {
+          order_id: data.order_id,
+          from_status: data.from_status,
+          to_status: data.to_status,
+        },
+        repository?.manager,
+      );
+    }
     await this.telegramCards?.onStatusChange(
       {
         order_id: data.order_id,

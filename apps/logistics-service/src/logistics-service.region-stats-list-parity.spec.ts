@@ -195,6 +195,8 @@ describe('aLx7Di99 — /regions raqamlari = /orders «Barchasi» so‘rovi', () 
       branch_id: '3',
       start_day: START,
       end_day: END,
+      // Ega 2026-12-09: tasdiqlanmagan bot buyurtmasi xodimga ko'rinmaydi.
+      exclude_statuses: ['created'],
     });
 
     const logistics = logisticsSetup({

@@ -14373,6 +14373,10 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     const rows = await this.findOrders({
       branch_id: branchId,
+      // Ega 2026-12-09: market guruhida tasdiqlanmagan bot buyurtmasi
+      // (`created`) xodimning `GET /orders` «Barchasi» dan chiqariladi —
+      // raqamlar ham o'sha doirada.
+      exclude_statuses: [Order_status.CREATED],
       ...dateRange,
       fetch_all: true,
       limit: 100,

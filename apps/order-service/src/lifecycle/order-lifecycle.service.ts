@@ -7193,15 +7193,32 @@ export class OrderLifecycleService {
     // `order` — rollbackdan OLDINGI snapshot; bu yerda faqat `external_id` kerak
     // (u o'zgarmaydi). `cod_collected` esa terminal bo'lmagan statusда baribir
     // 0'ga majburlanadi, shuning uchun eski `paid_amount` zarar qilmaydi.
+    //
+    // E3 / holat-12 (2026-12-09): hamkorga rollbackdan KEYINGI qator boradi.
+    // Eski snapshot bilan `extra_cost` (rollback uni 0 qiladi) va `total_price`
+    // (qisman sotuv birlashsa qaytadi) ESKI qiymatda ketardi; pul maydonlari
+    // (`collected_from_customer`, `elchi_fee`, `market_amount`) esa yangi
+    // holat bo'yicha `null` (`resolvePartnerMoneyFields`). O'qish muvaffaqiyatsiz
+    // bo'lsa — avvalgidek snapshot (holat darvozasi baribir yangi holatdan).
     try {
       const syncAction = this.resolveSyncAction(originalStatus, finalStatus);
       if (syncAction) {
-        void this.queueExternalStatusSync(
-          order,
-          syncAction,
-          originalStatus,
-          finalStatus,
-        );
+        void (async () => {
+          let after: Order | null = null;
+          try {
+            after = await this.orderRepo.findOne({
+              where: { id: String(order.id) },
+            });
+          } catch {
+            after = null;
+          }
+          await this.queueExternalStatusSync(
+            after ?? order,
+            syncAction,
+            originalStatus,
+            finalStatus,
+          );
+        })().catch(() => undefined);
       }
     } catch {
       // Tashqi sinxron best-effort — rollbackning o'zi allaqachon durable.
@@ -10740,6 +10757,15 @@ export class OrderLifecycleService {
       createdVia?: OrderCreatedVia | null;
       verifiedOperatorId?: string | null;
       /**
+       * Ega 2026-12-09 (BeePost kabi): Telegram botda yaratilgan, market bot
+       * guruhida tasdiqlanadigan buyurtma — `created` (Elchi xodimlari
+       * ko'rmaydi), tasdiqlangach `new` (`marketConfirmOrders`). Faqat
+       * controller oq ro'yxatidan (ai-confirm kaliti bilan) va faqat market
+       * tomoni (market / market operatori) yaratganda; ombor buyurtmasi —
+       * avvalgidek.
+       */
+      awaitMarketConfirm?: boolean;
+      /**
        * Rizo qopi (ega 2026-12-09): Partner API posilkasi skanergacha
        * yashirin (`orders.intake_hidden`). FAQAT controller hamkor yaratish
        * yo'li (`partner:<pid>:…` kaliti + o'sha hamkor so'rovchisi) beradi.
@@ -10804,11 +10830,19 @@ export class OrderLifecycleService {
       resolvedBranchId,
       dto.courier_id ?? null,
     );
+    const awaitsMarketConfirm =
+      opts?.awaitMarketConfirm === true &&
+      !warehousePlan &&
+      (this.hasRole(requester, Roles.MARKET) ||
+        this.hasRole(requester, Roles.MARKET_OPERATOR)) &&
+      !this.isSystemPrivilegedRequester(requester);
     const initialStatus = warehousePlan
       ? warehouseAwaitsReceive
         ? Order_status.NEW
         : Order_status.RECEIVED
-      : (dto.status ?? Order_status.NEW);
+      : awaitsMarketConfirm
+        ? Order_status.CREATED
+        : (dto.status ?? Order_status.NEW);
     /**
      * Rizo qopi (ega 2026-12-09): yashirin faqat qabulni KUTAYOTGAN (`new`)
      * posilka — ochiladigan yagona yo'l `receiveNewOrders` (NEW → RECEIVED).
@@ -10992,7 +11026,12 @@ export class OrderLifecycleService {
                 ? `Order created — markaziy ombordan (#${hqWarehousePlan.warehouse_id}), HQ'da qabul qilingan`
                 : warehousePlan
                   ? `Order created — ombordan (#${warehousePlan.warehouse_id}), viloyat filialida qabul qilingan`
-                  : 'Order created',
+                  : awaitsMarketConfirm
+                    ? "Order created — market tasdig'ini kutmoqda"
+                    : 'Order created',
+          // Tasdiq kutayotgan buyurtma — «yaratildi» bildirishnomasi
+          // tasdiqlanganda (`marketConfirmOrders`).
+          ...(awaitsMarketConfirm ? { skip_notification: true } : {}),
         },
         trackingRepo,
       );
@@ -11483,7 +11522,12 @@ export class OrderLifecycleService {
       collected_from_customer: collectedFromCustomer,
       elchi_fee: elchiFee,
       market_amount: marketAmount,
-    } = resolvePartnerMoneyFields(order);
+    } = resolvePartnerMoneyFields({
+      ...order,
+      // E3 / holat-12: darvoza YUBORILAYOTGAN holat bo'yicha — chaqiruvchi
+      // obyektni hali eski holat bilan uzatgan bo'lishi mumkin.
+      status: new_status || order.status,
+    });
 
     if (order.external_id) {
       await rmqSend(
@@ -11855,6 +11899,19 @@ export class OrderLifecycleService {
     }
 
     if (!orders.length && !alreadyReceived.length) {
+      // Ega 2026-12-09: market hali tasdiqlamagan bot buyurtmasi — aniq sabab.
+      const awaiting = await this.orderRepo.count({
+        where: {
+          id: In(missingIds),
+          isDeleted: false,
+          status: Order_status.CREATED,
+        },
+      });
+      if (awaiting > 0) {
+        this.badRequest(
+          'Buyurtmani market hali tasdiqlamagan — tasdiqlangach qabul qilinadi',
+        );
+      }
       this.notFound('Buyurtmalar topilmadi');
     }
     const alreadyReceivedIds = alreadyReceived.map((order) => String(order.id));
@@ -17916,6 +17973,180 @@ export class OrderLifecycleService {
       });
     }
     return updated;
+  }
+
+  /**
+   * Ega 2026-12-09 (BeePost kabi): Telegram botda yaratilib market bot
+   * guruhiga yuborilgan buyurtma `created` holatida turadi — Elchi xodimlari
+   * uni ko'rmaydi (qabul, kuryer va xodim ro'yxatlari `new` va undan keyingi
+   * holatlarni oladi). Market yoki uning operatori guruhdagi kartadan yoki
+   * kabinetdan:
+   *  - `confirm` — `created → new`: endi xodimlar ko'radi, «yaratildi»
+   *    bildirishnomasi shu yerda (yaratilganda yuborilmagan);
+   *  - `cancel` — soft-delete (BeePost kabi): buyurtma jismonan Elchiga
+   *    kelmagan, «bekor» oqimiga (bekorlarni topshirish) tushmaydi.
+   * Har buyurtma alohida: holat sharti UPDATE ichida — guruh va kabinet
+   * bir vaqtda bossa ham faqat bittasi o'tadi, qolgani `not_pending`.
+   * `market_ids` — gateway hal qilgan doira (market — o'zi, operator — faol
+   * marketlari); begona buyurtma `not_found` (mavjudligi oshkor qilinmaydi).
+   */
+  async marketConfirmOrders(input: {
+    order_ids: string[];
+    decision: 'confirm' | 'cancel';
+    market_ids: string[];
+    requester: { id: string; roles?: string[] };
+  }) {
+    const decision = input.decision === 'cancel' ? 'cancel' : 'confirm';
+    const marketIds = new Set(
+      (input.market_ids ?? [])
+        .map((id) => String(id ?? '').trim())
+        .filter((id) => /^\d{1,19}$/.test(id)),
+    );
+    const ids = [
+      ...new Set(
+        (input.order_ids ?? [])
+          .map((id) => String(id ?? '').trim())
+          .filter((id) => /^\d{1,19}$/.test(id)),
+      ),
+    ];
+    if (!ids.length) this.badRequest('Buyurtma tanlanmagan');
+    if (ids.length > 100) {
+      this.badRequest("Bir martada ko'pi bilan 100 ta buyurtma");
+    }
+    if (!marketIds.size) this.forbidden('Market aniqlanmadi');
+    const results: Array<{
+      order_id: string;
+      ok: boolean;
+      code?: 'not_found' | 'not_pending';
+      status?: Order_status;
+    }> = [];
+    for (const id of ids) {
+      results.push(
+        await this.marketConfirmOne(id, decision, marketIds, input.requester),
+      );
+    }
+    const done = results.filter((row) => row.ok).length;
+    return successRes(
+      { results },
+      200,
+      decision === 'confirm'
+        ? `${done} ta buyurtma tasdiqlandi`
+        : `${done} ta buyurtma bekor qilindi`,
+    );
+  }
+
+  private async marketConfirmOne(
+    id: string,
+    decision: 'confirm' | 'cancel',
+    marketIds: Set<string>,
+    requester: { id: string; roles?: string[] },
+  ): Promise<{
+    order_id: string;
+    ok: boolean;
+    code?: 'not_found' | 'not_pending';
+    status?: Order_status;
+  }> {
+    const order = await this.orderRepo.findOne({ where: { id } });
+    if (
+      !order ||
+      order.isDeleted ||
+      !marketIds.has(String(order.market_id ?? ''))
+    ) {
+      return { order_id: id, ok: false, code: 'not_found' };
+    }
+    if (order.status !== Order_status.CREATED) {
+      return {
+        order_id: id,
+        ok: false,
+        code: 'not_pending',
+        status: order.status,
+      };
+    }
+    const changedBy = String(requester?.id ?? 'system');
+    const changedByRole = requester?.id
+      ? this.custody.toTrackingRole(requester.roles)
+      : 'system';
+    const applied = await this.dataSource.transaction(async (tx) => {
+      if (decision === 'confirm') {
+        const rows = returnedRows<{ id: string }>(
+          await tx.query(
+            `UPDATE "order_schema"."orders"
+                SET "status" = 'new', "updatedAt" = NOW()
+              WHERE "id" = $1 AND "status" = 'created'
+                AND "is_deleted" = false
+            RETURNING "id"`,
+            [id],
+          ),
+        );
+        if (!rows.length) return false;
+        await this.custody.createTrackingEvent(
+          {
+            order_id: id,
+            from_status: Order_status.CREATED,
+            to_status: Order_status.NEW,
+            action: 'market_confirmed',
+            description: 'Market buyurtmani tasdiqladi',
+            changed_by: changedBy,
+            changed_by_role: changedByRole,
+            note: 'Market tasdiqladi — Elchi qabuliga tushdi',
+          },
+          tx.getRepository(OrderTracking),
+        );
+        // «Yaratildi» bildirishnomasi — buyurtma xodimlarga ko'ringanda.
+        await this.orderNotifications?.onStatusChange(
+          { order_id: id, from_status: null, to_status: Order_status.NEW },
+          tx,
+        );
+        order.status = Order_status.NEW;
+        await this.syncOrderToSearch(order, tx);
+        return true;
+      }
+      const rows = returnedRows<{ id: string }>(
+        await tx.query(
+          `UPDATE "order_schema"."orders"
+              SET "is_deleted" = true, "deleted_at" = NOW(), "updatedAt" = NOW()
+            WHERE "id" = $1 AND "status" = 'created'
+              AND "is_deleted" = false
+          RETURNING "id"`,
+          [id],
+        ),
+      );
+      if (!rows.length) return false;
+      order.isDeleted = true;
+      await this.orderWarehouse?.onOrderRemoved(order, requester, tx);
+      await this.removeOrderFromSearch(id, tx);
+      return true;
+    });
+    if (!applied) {
+      const fresh = await this.orderRepo.findOne({ where: { id } });
+      return fresh && !fresh.isDeleted
+        ? { order_id: id, ok: false, code: 'not_pending', status: fresh.status }
+        : { order_id: id, ok: false, code: 'not_found' };
+    }
+    await this.activityLog.log({
+      entity_type: 'Order',
+      entity_id: id,
+      action:
+        decision === 'confirm'
+          ? ActivityAction.STATUS_CHANGE
+          : ActivityAction.DELETED,
+      old_value: { status: Order_status.CREATED, market_id: order.market_id },
+      new_value:
+        decision === 'confirm'
+          ? { status: Order_status.NEW }
+          : { is_deleted: true },
+      ...this.custody.auditActor(requester),
+      metadata: { market_confirm: decision },
+      description:
+        decision === 'confirm'
+          ? `Buyurtma #${id} market tomonidan tasdiqlandi`
+          : `Buyurtma #${id} market tomonidan bekor qilindi (tasdiqlanmagan)`,
+    });
+    return {
+      order_id: id,
+      ok: true,
+      status: decision === 'confirm' ? Order_status.NEW : Order_status.CREATED,
+    };
   }
 
   async remove(id: string, requester?: { id?: string; roles?: string[] }) {
