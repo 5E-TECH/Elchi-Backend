@@ -1,7 +1,10 @@
 import { RpcException } from '@nestjs/microservices';
 import { of, throwError } from 'rxjs';
-import { ORDER_INTAKE_CLOSED } from '@app/common';
-import { IntegrationServiceService } from './integration-service.service';
+import { IDEMPOTENCY_ERROR_CODES, ORDER_INTAKE_CLOSED } from '@app/common';
+import {
+  IntegrationServiceService,
+  readPartnerOrderRejection,
+} from './integration-service.service';
 
 /**
  * BUGUNGI QABUL VAQTI (ega 2026-11-09) — hamkor API (`POST /partner/shipments`):
@@ -10,7 +13,10 @@ import { IntegrationServiceService } from './integration-service.service';
  *  • bog'lanish (ref) yozilmaydi — `reopens_at` dan keyin ayni
  *    `external_order_id` yangi buyurtma yaratadi;
  *  • takroriy so'rov (shipment allaqachon bor) — order-service'ga bormaydi;
- *  • boshqa xato — avvalgidek 502.
+ *  • biznes rad javobi (400/404/409/410/422) — ASL status va sabab matni
+ *    bilan (2026-12-09, Rizo: ilgari 502 edi, hamkor behuda qayta urinardi);
+ *  • boshqa xato (timeout, 5xx, 401/403/429, IDEMPOTENCY_IN_PROGRESS) —
+ *    avvalgidek 502.
  */
 
 const CLOSED_ERROR = {
@@ -22,7 +28,7 @@ const CLOSED_ERROR = {
 };
 
 function makeService(
-  orderCreate: 'closed' | 'ok' | 'broken',
+  orderCreate: 'closed' | 'ok' | 'broken' | { error: unknown },
   existing = false,
 ) {
   const ref = {
@@ -37,6 +43,9 @@ function makeService(
   const orderSend = jest.fn(() => {
     if (orderCreate === 'closed') return throwError(() => CLOSED_ERROR);
     if (orderCreate === 'broken') return throwError(() => new Error('down'));
+    if (typeof orderCreate === 'object') {
+      return throwError(() => orderCreate.error);
+    }
     return of({ id: '900', status: 'new', qr_code_token: 'qr-abc' });
   });
   const svc = Object.create(
@@ -113,5 +122,146 @@ describe('createPartnerShipment — bugungi qabul vaqti', () => {
     const body = await errorOf(svc.createPartnerShipment(dto));
     expect(body.statusCode).toBe(502);
     expect(body).not.toHaveProperty('code');
+  });
+});
+
+describe('createPartnerShipment — order.create rad javobi hamkorga sabab bilan', () => {
+  it('400 validatsiya — 400 + asl sabab, bog`lanish yozilmaydi', async () => {
+    const { svc, ref } = makeService({
+      error: { statusCode: 400, message: 'Tuman topilmadi' },
+    });
+    const body = await errorOf(svc.createPartnerShipment(dto));
+    expect(body).toMatchObject({ statusCode: 400, message: 'Tuman topilmadi' });
+    expect(body).not.toHaveProperty('code');
+    expect(ref.save).not.toHaveBeenCalled();
+  });
+
+  it('404 — 404 + sabab', async () => {
+    const { svc } = makeService({
+      error: { statusCode: 404, message: 'Market topilmadi' },
+    });
+    const body = await errorOf(svc.createPartnerShipment(dto));
+    expect(body).toMatchObject({
+      statusCode: 404,
+      message: 'Market topilmadi',
+    });
+  });
+
+  it('422 class-validator massivi — bitta matnga qo`shiladi', async () => {
+    const { svc } = makeService({
+      error: {
+        statusCode: 422,
+        message: ['phone noto`g`ri', 'total_price manfiy'],
+      },
+    });
+    const body = await errorOf(svc.createPartnerShipment(dto));
+    expect(body).toMatchObject({
+      statusCode: 422,
+      message: 'phone noto`g`ri; total_price manfiy',
+    });
+  });
+
+  it('409 ziddiyat (yopiq qabul EMAS) — 409 + o`z kodi bilan', async () => {
+    const { svc } = makeService({
+      error: { statusCode: 409, message: 'Ziddiyat', code: 'SOME_CONFLICT' },
+    });
+    const body = await errorOf(svc.createPartnerShipment(dto));
+    expect(body).toMatchObject({
+      statusCode: 409,
+      message: 'Ziddiyat',
+      code: 'SOME_CONFLICT',
+    });
+    expect(body).not.toHaveProperty('reopens_at');
+  });
+
+  it('RpcException ichidagi `{ error }` shakli ham o`qiladi', async () => {
+    const { svc } = makeService({
+      error: new RpcException({
+        error: { statusCode: 400, message: 'Narx noto`g`ri' },
+      }),
+    });
+    const body = await errorOf(svc.createPartnerShipment(dto));
+    expect(body).toMatchObject({ statusCode: 400, message: 'Narx noto`g`ri' });
+  });
+
+  it.each([
+    [
+      '401 — bizning ichki so`rovimiz rad etilgan',
+      { statusCode: 401, message: 'x' },
+    ],
+    ['403', { statusCode: 403, message: 'x' }],
+    ['429 — vaqtinchalik', { statusCode: 429, message: 'x' }],
+    ['503 — vaqtinchalik', { statusCode: 503, message: 'x' }],
+    [
+      '409 IDEMPOTENCY_IN_PROGRESS — vaqtinchalik',
+      {
+        statusCode: 409,
+        message: 'in progress',
+        code: IDEMPOTENCY_ERROR_CODES.IN_PROGRESS,
+      },
+    ],
+    [
+      'Nest sukut xatosi',
+      { status: 'error', message: 'Internal server error' },
+    ],
+  ])('%s — avvalgidek 502', async (_name, error) => {
+    const { svc } = makeService({ error });
+    const body = await errorOf(svc.createPartnerShipment(dto));
+    expect(body.statusCode).toBe(502);
+    expect(body).not.toHaveProperty('code');
+  });
+
+  it('yopiq qabul shartnomasi o`zgarmagan — inglizcha 409 + reopens_at', async () => {
+    const { svc } = makeService({ error: CLOSED_ERROR });
+    const body = await errorOf(svc.createPartnerShipment(dto));
+    expect(body).toMatchObject({
+      statusCode: 409,
+      code: ORDER_INTAKE_CLOSED,
+      reopens_at: CLOSED_ERROR.reopens_at,
+    });
+    expect(String(body.message)).toContain('Order intake is closed for today');
+  });
+});
+
+describe('readPartnerOrderRejection', () => {
+  it('bo`sh sabab — umumiy inglizcha matn', () => {
+    expect(
+      readPartnerOrderRejection({ statusCode: 400, message: '  ' }),
+    ).toEqual({
+      statusCode: 400,
+      message: 'Order rejected by Elchi',
+      code: null,
+    });
+  });
+
+  it('uzun sabab 500 belgigacha qisqartiriladi', () => {
+    const res = readPartnerOrderRejection({
+      statusCode: 400,
+      message: 'a'.repeat(2000),
+    });
+    expect(res?.message).toHaveLength(500);
+  });
+
+  it.each([
+    null,
+    undefined,
+    'xato',
+    42,
+    new Error('down'),
+    { statusCode: '400x' },
+  ])('rad javobi emas — null (%p)', (error) => {
+    expect(readPartnerOrderRejection(error)).toBeNull();
+  });
+
+  it('ORDER_INTAKE_CLOSED — bu yerda null (alohida ishlanadi)', () => {
+    expect(readPartnerOrderRejection(CLOSED_ERROR)).toBeNull();
+  });
+
+  it('`response` ichidagi shakl', () => {
+    expect(
+      readPartnerOrderRejection({
+        response: { statusCode: 410, message: 'Eskirgan' },
+      }),
+    ).toEqual({ statusCode: 410, message: 'Eskirgan', code: null });
   });
 });

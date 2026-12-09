@@ -290,6 +290,7 @@ jobs:
           apps/order-service/src/order-service.cancelled-handover-batches.pg.spec.ts
           apps/order-service/src/cancel-return/market-handover-admin-override.migration.pg.spec.ts
           apps/order-service/src/order-service.external-batches.Sm3LZ6EN.pg.spec.ts
+          apps/order-service/src/lifecycle/order-partner-lookup.pg.spec.ts
           apps/order-service/src/lifecycle/order-special-categories.T8.pg.spec.ts
           apps/finance-service/src/cashbox-receipt/cashbox-receipt.T3.pg.spec.ts
           apps/finance-service/src/cashbox-receipt/cashbox-receipt-link.T3.pg.spec.ts
@@ -325,6 +326,7 @@ jobs:
           apps/order-service/src/settlement/settlement-retreat.T6.pg.spec.ts
           apps/order-service/src/settlement/financial-balance-provider-held.pg.spec.ts
           apps/order-service/src/order-service.rollback-rules.D1D4.pg.spec.ts
+          apps/order-service/src/intake/partner-intake-exemption.pg.spec.ts
           apps/order-service/src/settlement/handover-coverage.pg.spec.ts
           apps/order-service/src/analytics/market-stat-operator.pg.spec.ts
           apps/order-service/src/analytics/sale-amounts.8Bn5CEjh.pg.spec.ts

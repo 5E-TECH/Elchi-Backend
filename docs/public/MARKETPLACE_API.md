@@ -1,6 +1,6 @@
 # Elchi Pochta — Hamkor API
 
-**Dasturchilar uchun qo'llanma** · Versiya 1 · Oxirgi yangilanish: 2026-12-03
+**Dasturchilar uchun qo'llanma** · Versiya 1 · Oxirgi yangilanish: 2026-12-09
 
 > Hamkor API ikki xil hamkorga xizmat qiladi: posilkani bizga topshiradigan
 > **yetkazish xizmatlari** (masalan Beepost) va ko'p sotuvchili
@@ -479,6 +479,13 @@ YARATILMAYDI**:
 > iboratlashi mumkin. Javob kelmasa ayni `external_order_id` bilan qayta
 > yuborish **xavfsiz** — dublikat bo'lmaydi.
 
+> **Rad javobi sababi bilan keladi.** Elchi posilkani biznes sababi bilan
+> rad etsa (tuman topilmadi, narx yoki telefon noto'g'ri…), javob `400` /
+> `404` / `409` / `422` va `message` da aniq sabab bo'ladi — qayta
+> urinmang, ma'lumotni tuzatib, **ayni `external_order_id`** bilan qayta
+> yuboring (rad etilgan urinish kalitni band qilmaydi). `502` faqat bizning
+> tomondagi vaqtinchalik nosozlikda — uni backoff bilan qayta yuboring.
+
 #### Bugungi qabul yopiq — `409 ORDER_INTAKE_CLOSED`
 
 Elchi qabulni har kuni belgilangan soatda yopishi mumkin (masalan 10:00).
@@ -499,6 +506,12 @@ Posilka **yaratilmagan**. `reopens_at` dan keyin ayni
 `external_order_id` bilan qayta yuboring — oldingi rad javobi kalitni band
 qilmaydi. Allaqachon yaratilgan posilkaning takroriy `POST` i yopiq paytda
 ham `200 idempotent: true` qaytaradi.
+
+> **Chegaradan ozod ulanish.** Elchi admini ulanishingizni «kunlik chegaraga
+> bo'ysunmaydi» deb belgilashi mumkin (masalan, barcha pochtasini Elchi'ga
+> topshiradigan hamkor). Shunda bu `409` umuman kelmaydi va qop o'sha kuni
+> qabul qilinadi. Belgi Elchi tomonida sozlanadi — siz hech narsa
+> yubormaysiz.
 
 ### 5.3 Statusni so'rash
 
