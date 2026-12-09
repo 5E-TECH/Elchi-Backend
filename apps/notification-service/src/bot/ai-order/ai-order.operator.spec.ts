@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import {
+  AI_LEGACY_LIST_ENV,
   callbackUpdate,
   makeRouter,
   shownTexts,
@@ -141,6 +142,8 @@ function setup(
     },
   );
   const ctx = makeRouter({
+    // Ko‘p buyurtmali eski ro‘yxat oqimi (kartalar — ai-order.cards.spec).
+    env: AI_LEGACY_LIST_ENV,
     actor: {
       user_id: '40',
       role: options.role ?? 'market',

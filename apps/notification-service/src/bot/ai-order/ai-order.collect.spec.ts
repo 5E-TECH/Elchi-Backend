@@ -156,8 +156,45 @@ describe('AI buyurtma — ketma-ket xabarlarni yig‘ish', () => {
     expect(draft.input.meta.parts).toHaveLength(3);
   });
 
-  it('⭐ bir nechta to‘liq buyurtma alohida forward qilinsa — bitta tahlil, bitta karta', async () => {
+  it('⭐ telefonli buyurtmalar alohida forward qilinsa — har biri alohida tahlil va karta (ega 2026-12-09)', async () => {
     const { ctx, calls } = setup();
+    for (const [i, name] of ['Ali', 'Vali', 'Gani', 'Soli'].entries()) {
+      await push(ctx, {
+        ...forwarded,
+        text: `${name} +99890123456${i} Toshkent Chilonzor, atir 1 ta 150000`,
+      });
+    }
+    await ctx.aiService!.idle();
+    const parses = parseCalls(calls);
+    expect(parses).toHaveLength(4);
+    expect(parses.map((p) => parsedText(p).split(' ')[0])).toEqual([
+      'Ali',
+      'Vali',
+      'Gani',
+      'Soli',
+    ]);
+    expect(shownTexts(ctx).filter((t) => t === AI_WORKING_TEXT)).toHaveLength(
+      4,
+    );
+  });
+
+  it('telefonli xabardan keyin telefonsiz bo‘lak — o‘sha buyurtmaga qo‘shiladi', async () => {
+    const { ctx, calls } = setup();
+    await push(ctx, { ...forwarded, text: 'Ali +998901234560, atir 1 ta' });
+    await push(ctx, { ...forwarded, text: 'Toshkent Chilonzor, 150 000' });
+    await push(ctx, { ...forwarded, text: 'Vali +998901234561, krem 2 ta' });
+    await ctx.aiService!.idle();
+    expect(parseCalls(calls).map(parsedText)).toEqual([
+      'Ali +998901234560, atir 1 ta\n\nToshkent Chilonzor, 150 000',
+      'Vali +998901234561, krem 2 ta',
+    ]);
+  });
+
+  it('BOT_AI_ORDER_CARDS=0 (eski) — telefonli buyurtmalar ham bitta tahlilga yig‘iladi', async () => {
+    const { ctx, calls } = setup({
+      BOT_AI_COLLECT_MS: WINDOW_MS,
+      BOT_AI_ORDER_CARDS: '0',
+    });
     for (const [i, name] of ['Ali', 'Vali', 'Gani', 'Soli'].entries()) {
       await push(ctx, {
         ...forwarded,
