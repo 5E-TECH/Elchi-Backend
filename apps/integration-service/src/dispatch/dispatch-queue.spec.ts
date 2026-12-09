@@ -950,6 +950,14 @@ describe('Q-B — sotilgan posilkaga «qaytdi»: kargo qarzi va qaytarish pochta
     expect(s.sendAdminNotification).not.toHaveBeenCalled();
   });
 
+  it('ko‘rib chiqish: qayta urinishgacha posilka sotuvchiga yetgan (`returned_to_market`) — tasdiq, qarz yopiladi', async () => {
+    const s = applier({
+      data: { status: 'returned_to_market', skipped: true },
+    });
+    await call(s);
+    expect(s.cancelProviderReceivable).toHaveBeenCalledWith('7', '58501');
+  });
+
   it('ko‘rib chiqish (3): bekor qilingan buyurtmaga «yetkazildi» rad etilsa — kargo qarzi YOZILMAYDI (qayta ochilmaydi)', async () => {
     const s = applier({
       data: {

@@ -15231,10 +15231,15 @@ export class OrderLifecycleService {
       Order_status.PAID,
       Order_status.PARTLY_PAID,
     ];
+    // `returned_to_market` — qaytarish zanjirining oxiri: kechikkan /
+    // takroriy «bekor» uni `cancelled` ga orqaga qaytarmaydi (Q-B ko'rib
+    // chiqish: javob yo'qolib qayta urinilganda posilka shu yerga yetgan
+    // bo'lishi mumkin).
     const cancelStates = [
       Order_status.CANCELLED,
       Order_status.CANCELLED_SENT,
       Order_status.CLOSED,
+      Order_status.RETURNED_TO_MARKET,
     ];
     const alreadyApplied =
       (input.action === 'sell' && soldStates.includes(oldStatus)) ||

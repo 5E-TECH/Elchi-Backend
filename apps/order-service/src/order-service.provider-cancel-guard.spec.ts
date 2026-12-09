@@ -139,12 +139,15 @@ describe("C5 → Q-B — kargo 'cancel' sotilgan buyurtmada isbotsiz BEKOR QILMA
     await expect(cancel(Order_status.SOLD)).resolves.toBeDefined();
   });
 
-  it('allaqachon bekor qilingan — avvalgidek idempotent', async () => {
-    const { res, outbox } = await cancel(Order_status.CANCELLED);
-    expect(res.data.skipped).toBe(true);
-    expect(res.data.refused).toBeUndefined();
-    expect(outbox).toHaveLength(0);
-  });
+  it.each([Order_status.CANCELLED, Order_status.RETURNED_TO_MARKET])(
+    'allaqachon bekor / sotuvchiga qaytgan (%s) — idempotent, holat orqaga qaytmaydi',
+    async (status) => {
+      const { res, outbox } = await cancel(status);
+      expect(res.data).toMatchObject({ status, skipped: true });
+      expect(res.data.refused).toBeUndefined();
+      expect(outbox).toHaveLength(0);
+    },
+  );
 
   it('⭐ WAITING holatida bekor qilish AVVALGIDEK ishlaydi (status-only)', async () => {
     const ctx = svc(Order_status.WAITING);

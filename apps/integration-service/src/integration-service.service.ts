@@ -251,6 +251,8 @@ const PROVIDER_SALE_EXIT_STATUSES: readonly string[] = [
   Order_status.CANCELLED,
   Order_status.CANCELLED_SENT,
   Order_status.CLOSED,
+  // Qayta urinishgacha posilka sotuvchiga yetib ulgurgan bo'lishi mumkin.
+  Order_status.RETURNED_TO_MARKET,
 ];
 
 /**
