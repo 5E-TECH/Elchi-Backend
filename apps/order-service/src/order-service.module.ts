@@ -55,6 +55,7 @@ import { MarketCancelledHandoverSession } from './entities/market-cancelled-hand
 import { OrderExtraCostApproval } from './entities/order-extra-cost-approval.entity';
 import { OrderSetting } from './entities/order-setting.entity';
 import { OrderIntakeService } from './intake/order-intake.service';
+import { PartnerIntakeExemptionService } from './intake/partner-intake-exemption.service';
 
 import { PostMembershipService } from './post-membership/post-membership.service';
 import { OpenCustodyByDistrictService } from './custody/open-custody-by-district.service';
@@ -184,6 +185,7 @@ import { IntegrationOrderViewsService } from './integration-views/integration-or
     OpenCustodyByDistrictService,
     // Bugungi qabul vaqti + kun almashish soati (order.intake.*, migratsiya 213).
     OrderIntakeService,
+    PartnerIntakeExemptionService,
     IntegrationOrderViewsService,
   ],
 })

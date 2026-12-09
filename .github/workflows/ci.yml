@@ -326,6 +326,7 @@ jobs:
           apps/order-service/src/settlement/settlement-retreat.T6.pg.spec.ts
           apps/order-service/src/settlement/financial-balance-provider-held.pg.spec.ts
           apps/order-service/src/order-service.rollback-rules.D1D4.pg.spec.ts
+          apps/order-service/src/intake/partner-intake-exemption.pg.spec.ts
           apps/order-service/src/settlement/handover-coverage.pg.spec.ts
           apps/order-service/src/analytics/market-stat-operator.pg.spec.ts
           apps/order-service/src/analytics/sale-amounts.8Bn5CEjh.pg.spec.ts

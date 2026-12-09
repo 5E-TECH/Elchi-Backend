@@ -891,10 +891,18 @@ export class IntegrationServiceService {
     sandbox_webhook_url?: string | null;
     sandbox_webhook_secret?: string | null;
     ip_allowlist?: string[] | null;
+    intake_cutoff_exempt?: boolean;
     requester?: { id?: string; roles?: string[] } | null;
   }) {
     if (!dto?.name?.trim()) {
       this.badRequest('name majburiy');
+    }
+    // P0-3: faqat aniq boolean (gateway ham `@IsBoolean`), sukut false.
+    if (
+      dto.intake_cutoff_exempt !== undefined &&
+      typeof dto.intake_cutoff_exempt !== 'boolean'
+    ) {
+      this.badRequest('intake_cutoff_exempt true yoki false bo‘lishi kerak');
     }
     const kind = this.resolvePartnerKind(dto.kind);
     // SSRF himoyasi: webhook_url ichki/loopback/metadata host'ga yo'naltirmasin —
@@ -957,6 +965,12 @@ export class IntegrationServiceService {
          */
         sandbox_enabled: false,
         ip_allowlist: dto.ip_allowlist ?? null,
+        /**
+         * P0-3 (ega 2026-12-09): ustada (Integratsiyalar → yangi ulanish)
+         * katak bor — yaratishda ham qabul qilinadi. Sandboxdan farqi:
+         * ma'lumot tashqariga oqmaydi, bu faqat operatorning aniq tanlovi.
+         */
+        intake_cutoff_exempt: dto.intake_cutoff_exempt === true,
         is_active: true,
       }),
     );
@@ -970,6 +984,7 @@ export class IntegrationServiceService {
         name: saved.name,
         kind: saved.kind ?? kind,
         is_active: saved.is_active,
+        intake_cutoff_exempt: Boolean(saved.intake_cutoff_exempt),
         // Sir QIYMATI emas — faqat avto yaratilgani.
         webhook_secret_generated: Boolean(generatedSecret),
       },
@@ -1021,6 +1036,7 @@ export class IntegrationServiceService {
       sandbox_webhook_url?: string | null;
       sandbox_webhook_secret?: string | null;
       sandbox_enabled?: boolean;
+      intake_cutoff_exempt?: boolean;
       ip_allowlist?: string[] | null;
       kind?: string;
       status_map?: Record<string, unknown> | null;
@@ -1171,6 +1187,19 @@ export class IntegrationServiceService {
       changed.sandbox_enabled = next;
     }
 
+    /**
+     * KUNLIK CHEGARADAN OZOD (ega 2026-12-09, P0-3). Faqat aniq `boolean` —
+     * `"false"` satri `Boolean()` bilan `true` bo'lib qolardi. O'zgarish
+     * order-service'da ≤60 s ichida kuchga kiradi (ozod marketlar keshi).
+     */
+    if (dto.intake_cutoff_exempt !== undefined) {
+      if (typeof dto.intake_cutoff_exempt !== 'boolean') {
+        this.badRequest('intake_cutoff_exempt true yoki false bo‘lishi kerak');
+      }
+      partner.intake_cutoff_exempt = dto.intake_cutoff_exempt;
+      changed.intake_cutoff_exempt = dto.intake_cutoff_exempt;
+    }
+
     if (dto.ip_allowlist !== undefined) {
       const list = Array.isArray(dto.ip_allowlist)
         ? dto.ip_allowlist.map((v) => String(v).trim()).filter(Boolean)
@@ -1292,6 +1321,7 @@ export class IntegrationServiceService {
         webhook_url: partner.webhook_url,
         sandbox_webhook_url: partner.sandbox_webhook_url,
         sandbox_enabled: partner.sandbox_enabled,
+        intake_cutoff_exempt: Boolean(partner.intake_cutoff_exempt),
         is_active: partner.is_active,
         status_map: partner.status_map ?? {},
         requeued_webhooks: requeued,
@@ -1331,6 +1361,7 @@ export class IntegrationServiceService {
         sandbox_webhook_url: partner.sandbox_webhook_url ?? null,
         sandbox_enabled: Boolean(partner.sandbox_enabled),
         has_sandbox_secret: Boolean(partner.sandbox_webhook_secret),
+        intake_cutoff_exempt: Boolean(partner.intake_cutoff_exempt),
         ip_allowlist: partner.ip_allowlist ?? null,
         status_map: partner.status_map ?? {},
         status_map_catalog: PARTNER_STATUS_MAP_CATALOG,
@@ -1412,6 +1443,35 @@ export class IntegrationServiceService {
    * "tirikmi yoki webhooklari jimgina yiqilyaptimi" degan savolga javob
    * bera olmasdi.
    */
+  /**
+   * Kunlik chegaradan ozod hamkorlarga (`intake_cutoff_exempt`) bog'langan
+   * Elchi marketlari (ega 2026-12-09, P0-3). order-service FAQAT darvoza
+   * yopiq paytda so'raydi va 60 s keshlaydi
+   * (`PartnerIntakeExemptionService`). Faol bo'lmagan (`is_active=false`)
+   * hamkor ham hisoblanadi: uning qopi jismonan kelgan bo'lishi mumkin, yangi
+   * posilka esa baribir yarata olmaydi (API kaliti rad etiladi).
+   */
+  async listIntakeExemptMarketIds() {
+    const partners = await this.partnerRepo.find({
+      where: { isDeleted: false, intake_cutoff_exempt: true },
+      select: { id: true },
+    });
+    if (!partners.length) {
+      return successRes({ market_ids: [] }, 200, 'intake exempt markets');
+    }
+    const refs = await this.partnerMarketRefRepo.find({
+      where: {
+        isDeleted: false,
+        partner_id: In(partners.map((partner) => String(partner.id))),
+      },
+      select: { elchi_market_id: true },
+    });
+    const marketIds = Array.from(
+      new Set(refs.map((ref) => String(ref.elchi_market_id))),
+    );
+    return successRes({ market_ids: marketIds }, 200, 'intake exempt markets');
+  }
+
   async listPartners(query?: { kind?: string | null }) {
     /**
      * `?kind=` — «Biz yetkazamiz» (`delivery_service`) va «Marketplace'lar»
@@ -1449,6 +1509,7 @@ export class IntegrationServiceService {
          * "sozlanganmi" degan javob kifoya (`has_webhook_secret` naqshi).
          */
         sandbox_webhook_secret: true,
+        intake_cutoff_exempt: true,
         is_active: true,
         createdAt: true,
       },

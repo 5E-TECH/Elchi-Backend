@@ -43400,6 +43400,11 @@
             "items": {
               "type": "string"
             }
+          },
+          "intake_cutoff_exempt": {
+            "type": "boolean",
+            "example": false,
+            "description": "«Kun tartibi» chegarasiga bo‘ysunmaydi (P0-3). Sukut `false`; keyin PATCH bilan ham o‘zgartiriladi."
           }
         },
         "required": [
@@ -43881,6 +43886,11 @@
             "type": "boolean",
             "example": false
           },
+          "intake_cutoff_exempt": {
+            "type": "boolean",
+            "example": false,
+            "description": "«Kun tartibi» chegarasiga bo‘ysunmaydi (P0-3)"
+          },
           "ip_allowlist": {
             "nullable": true,
             "type": "array",
@@ -43929,6 +43939,7 @@
           "sandbox_webhook_url",
           "sandbox_enabled",
           "has_sandbox_secret",
+          "intake_cutoff_exempt",
           "ip_allowlist",
           "status_map",
           "status_map_catalog",
@@ -44007,6 +44018,11 @@
           "sandbox_enabled": {
             "type": "boolean",
             "example": true
+          },
+          "intake_cutoff_exempt": {
+            "type": "boolean",
+            "example": true,
+            "description": "«Kun tartibi» chegarasiga bo‘ysunmaydi: shu hamkorga bog‘langan marketlar uchun `POST /partner/shipments` `ORDER_INTAKE_CLOSED` olmaydi, qop skani esa `ORDER_RECEIVE_CLOSED` dan ozod (skandagi HAMMA posilka shunday marketlarniki bo‘lsa). ≤60 s ichida kuchga kiradi."
           },
           "ip_allowlist": {
             "example": [

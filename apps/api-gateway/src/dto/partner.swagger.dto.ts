@@ -86,6 +86,16 @@ export class CreatePartnerRequestDto {
   @IsArray()
   @IsString({ each: true })
   ip_allowlist?: string[];
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      '«Kun tartibi» chegarasiga bo‘ysunmaydi (P0-3). Sukut `false`; ' +
+      'keyin PATCH bilan ham o‘zgartiriladi.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  intake_cutoff_exempt?: boolean;
 }
 
 /**
@@ -192,6 +202,21 @@ export class UpdatePartnerRequestDto {
   @IsBoolean()
   sandbox_enabled?: boolean;
 
+  /**
+   * KUNLIK CHEGARADAN OZOD (ega 2026-12-09, P0-3 — Rizo). Sukut `false`.
+   */
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      '«Kun tartibi» chegarasiga bo‘ysunmaydi: shu hamkorga bog‘langan ' +
+      'marketlar uchun `POST /partner/shipments` `ORDER_INTAKE_CLOSED` ' +
+      'olmaydi, qop skani esa `ORDER_RECEIVE_CLOSED` dan ozod (skandagi ' +
+      'HAMMA posilka shunday marketlarniki bo‘lsa). ≤60 s ichida kuchga kiradi.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  intake_cutoff_exempt?: boolean;
+
   @ApiPropertyOptional({ type: [String], example: ['203.0.113.10'] })
   @IsOptional()
   @IsArray()
@@ -274,6 +299,12 @@ export class PartnerDetailDto {
 
   @ApiProperty({ example: false })
   has_sandbox_secret!: boolean;
+
+  @ApiProperty({
+    example: false,
+    description: '«Kun tartibi» chegarasiga bo‘ysunmaydi (P0-3)',
+  })
+  intake_cutoff_exempt!: boolean;
 
   @ApiProperty({ type: [String], nullable: true })
   ip_allowlist!: string[] | null;

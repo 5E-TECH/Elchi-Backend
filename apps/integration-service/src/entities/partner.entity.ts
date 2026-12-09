@@ -102,4 +102,14 @@ export class Partner extends BaseEntity {
 
   @Column({ type: 'boolean', default: true })
   is_active!: boolean;
+
+  /**
+   * KUNLIK CHEGARADAN OZOD (ega 2026-12-09, P0-3 — Rizo). `true` bo'lsa shu
+   * hamkorga bog'langan marketlarning `partner:` kalitli posilka yaratishi
+   * `ORDER_INTAKE_CLOSED` ni, qop skani esa `ORDER_RECEIVE_CLOSED` ni
+   * chetlab o'tadi (order-service `PartnerIntakeExemptionService`).
+   * Sukut `false` — mavjud hamkorlar uchun hech narsa o'zgarmaydi.
+   */
+  @Column({ type: 'boolean', default: false })
+  intake_cutoff_exempt!: boolean;
 }
