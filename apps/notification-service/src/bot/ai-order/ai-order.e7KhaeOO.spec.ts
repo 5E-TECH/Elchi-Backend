@@ -5,6 +5,7 @@ import {
 } from '../bot-gateway.client';
 import { CHAT_QUEUE_FULL_TEXT } from '../bot-router.service';
 import {
+  AI_LEGACY_LIST_ENV,
   callbackUpdate,
   courierActor,
   makeRouter,
@@ -113,6 +114,8 @@ function setup(
     },
   );
   const ctx = makeRouter({
+    // Ko‘p buyurtmali eski ro‘yxat oqimi (kartalar — ai-order.cards.spec).
+    env: AI_LEGACY_LIST_ENV,
     actor:
       options.actor === undefined
         ? {

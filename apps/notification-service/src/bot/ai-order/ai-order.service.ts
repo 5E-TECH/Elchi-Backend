@@ -36,6 +36,9 @@ import {
   type ConfirmExtra,
   outcomeUnknown,
   AiAckEntry,
+  aiBatchCounts,
+  aiBatchSummaryText,
+  aiOrderCardText,
   aiPreviewCard,
   confirmAttempted,
   confirmSendable,
@@ -206,7 +209,20 @@ export const AI_ORDER_ACTIONS = {
   /** Tuman nomi yozildi — topilgan nomzodlardan biri (`{o, k, did}`). */
   placePick: 'ai.ppick',
   priceOk: 'ai.pok',
+  /** Xulosa: «✅ Hammasini yaratish» — guruhdagi hamma tayyor kartalar. */
+  confirmAll: 'ai.all',
+  /** Xulosa: «❌ Hammasini bekor qilish» — guruhdagi ochiq kartalar. */
+  cancelAll: 'ai.xall',
 } as const;
+
+/**
+ * Kartalar guruhi (ega 2026-12-09): yangi tahlil kartalari shu chatdagi
+ * oxirgi ochiq guruhga qo'shiladi (xulosa pastga ko'chadi), agar u shu
+ * vaqt ichida o'zgargan bo'lsa; aks holda yangi guruh.
+ */
+const AI_BATCH_JOIN_MS = 30 * 60_000;
+/** Xulosa hisobidagi kartalar chegarasi. */
+const AI_BATCH_MAX_CARDS = 100;
 
 /** Hamma tumanlar (`GET /district`) keshi — geografik ro'yxat, PII yo'q. */
 const AI_PLACES_TTL_MS = 10 * 60_000;
@@ -372,6 +388,19 @@ export const aiCollectedText = (parts: number) =>
 export const looksLikeOrder = (text: string) =>
   (text.match(/\d/g) ?? []).length >= 7;
 
+/**
+ * Matnda telefon raqami bor: ajratgichli raqamlar bo'lagi 9 ta raqam
+ * (90 123 45 67) yoki 998 bilan 12 ta. Narx («1 500 000») — telefon emas.
+ * Telefonli har xabar — alohida buyurtma, alohida tahlil (Beepost kabi).
+ */
+export const hasPhoneNumber = (text: string): boolean =>
+  (text.match(/\+?\d[\d\s\-()]{6,20}\d/g) ?? []).some((chunk) => {
+    const digits = chunk.replace(/\D/g, '');
+    return (
+      digits.length === 9 || (digits.length === 12 && digits.startsWith('998'))
+    );
+  });
+
 export const AI_HINT_TEXT =
   '📝 Buyurtma yaratish: mijoz ismi, telefoni, manzili, mahsulot va narxini yuboring — bitta xabarda yoki ketma-ket bir nechta xabarda (forward ham bo‘ladi), yoki rasm tashlang. Buyruqlar: /status <id>, /balans, /ai, /help.';
 
@@ -425,6 +454,18 @@ const PREVIEW_FROM_STATUSES: TelegramAiDraftStatus[] = [
 
 const str = (value: unknown): string =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+
+/** Karta chiqqan tahlildagi buyurtmalar soni («2/3»); bilinmasa 1. */
+const cardTotalOf = (draft: TelegramAiDraft): number => {
+  const of = Math.trunc(Number(metaOf(draft.input).of));
+  return Number.isFinite(of) && of > 1 ? of : 1;
+};
+
+/** Karta boshqa kartaning guruhiga qo'shilgan (guruhda yolg'iz emas). */
+const inForeignBatch = (draft: TelegramAiDraft): boolean => {
+  const batch = metaOf(draft.input).batch;
+  return Boolean(batch && batch !== draft.id);
+};
 
 const isUniqueViolation = (error: unknown): boolean => {
   const e = error as { code?: string; driverError?: { code?: string } };
@@ -518,6 +559,11 @@ export class AiOrderService implements OnModuleDestroy {
     { promise: Promise<void>; cancel: () => void }
   >();
   private collectWindowMs: number | null = null;
+  /**
+   * Kartalarni chiqarish chat bo'yicha ketma-ket (shu replikada): parallel
+   * tahlillar bitta guruhga qo'shilsin, xulosa ikki marta chiqmasin.
+   */
+  private readonly publishing = new Map<string, Promise<void>>();
   /** Hamma tumanlar (yozib tanlash uchun), `AI_PLACES_TTL_MS` keshlanadi. */
   private placesCache: { at: number; places: AiPlaceOption[] } | null = null;
   private ticking = false;
@@ -568,6 +614,17 @@ export class AiOrderService implements OnModuleDestroy {
     return this.collectWindowMs;
   }
 
+  /**
+   * Har buyurtma alohida karta (ega 2026-12-09). `BOT_AI_ORDER_CARDS=0` —
+   * eski ko'rinish (bitta ro'yxat, telefonli xabarlar ham bitta tahlilda).
+   */
+  get orderCards(): boolean {
+    const raw = this.config.get<string | number | boolean>(
+      'BOT_AI_ORDER_CARDS',
+    );
+    return !/^(0|false|off|no)$/i.test(String(raw ?? '').trim());
+  }
+
   get cabinetUrl(): string {
     return cabinetBaseUrl(this.config.get<string>('ELCHI_CABINET_URL'));
   }
@@ -606,6 +663,7 @@ export class AiOrderService implements OnModuleDestroy {
       u: Number(ctx.update?.update_id) || 0,
       m: Number(ctx.update?.message?.message_id) || 0,
       t: str(input.text).trim(),
+      ...(hasPhoneNumber(str(input.text)) ? { p: 1 as const } : {}),
     };
     // Forward / albom / bo'lib yuborilgan buyurtma: hali AI'ga ketmagan
     // ochiq qoralamaga qo'shiladi (bitta tahlil, bitta karta).
@@ -709,6 +767,10 @@ export class AiOrderService implements OnModuleDestroy {
     if (!newFiles.length && part.t && parts.some((p) => p.t === part.t)) {
       return true;
     }
+    // Telefonli ikkinchi xabar — boshqa buyurtma (ega 2026-12-09, Beepost
+    // kabi): o'z qoralamasi, o'z tahlili va kartasi. Telefonsiz bo'lak
+    // (manzil, mahsulot) va rasmlar ochiq qoralamaga qo'shilaveradi.
+    if (this.orderCards && part.p && parts.some((p) => p.p)) return false;
     const files = [...(current.files ?? []), ...newFiles];
     const nextParts = [...parts, part];
     const text = collectedText(nextParts);
@@ -825,8 +887,22 @@ export class AiOrderService implements OnModuleDestroy {
       return true;
     }
     await ctx.reply(AI_DUPLICATE_TEXT);
+    // Bir nechta buyurtmali tahlil — uning hamma ochiq kartalari pastga.
+    const siblings: TelegramAiDraft[] = [];
+    for (const id of (metaOf(recent.input).cards ?? []).filter(
+      (id) => id !== recent.id,
+    )) {
+      const row = await this.drafts.findOne({ where: { id } });
+      if (row?.status === 'preview') siblings.push(row);
+    }
     await this.dropCard(ctx, recent);
     await this.showPreview(ctx, recent);
+    for (const card of siblings) {
+      await this.dropCard(ctx, card);
+      await this.renderCard(ctx, card);
+    }
+    const batch = metaOf(recent.input).batch;
+    if (batch) await this.placeSummary(ctx, batch, true);
     return true;
   }
 
@@ -944,7 +1020,7 @@ export class AiOrderService implements OnModuleDestroy {
       return;
     }
     if (draft.status === 'preview') {
-      await this.showPreview(ctx, draft).catch((error: unknown) =>
+      await this.publishCards(ctx, draft).catch((error: unknown) =>
         this.logger.warn(
           `ai draft ${draft.id}: preview qayta ko'rsatilmadi — ${this.transport.describe(error)}`,
         ),
@@ -1205,7 +1281,10 @@ export class AiOrderService implements OnModuleDestroy {
     }
     draft.orders = orders;
     draft.input = input;
-    await this.showPreview(ctx, draft);
+    // Bo'linadigan kartalar ham shu AI natijasiga bog'lanadi (ai-confirm
+    // `draft_id` + `ai_item_index`).
+    draft.ai_draft_id = str(data.draft_id) || null;
+    await this.publishCards(ctx, draft);
   }
 
   /**
@@ -1252,14 +1331,7 @@ export class AiOrderService implements OnModuleDestroy {
       await this.explainState(ctx, draftId);
       return;
     }
-    const previews = (draft.orders ?? []) as AiPreviewOrder[];
-    await this.show(
-      ctx,
-      draft,
-      aiPreviewText(previews),
-      await this.previewRows(ctx, draft),
-      'HTML',
-    );
+    await this.renderCard(ctx, draft);
   }
 
   /** Bloklovchi tekshiruv bo'lsa qayta so'raydi (`true` — so'raldi). */
@@ -1368,6 +1440,7 @@ export class AiOrderService implements OnModuleDestroy {
     } as never);
     await this.show(ctx, draft, AI_CREATING_TEXT, []);
     this.schedule(draft.id, 'creating');
+    await this.refreshSummary(ctx, draft);
   }
 
   private async runConfirm(
@@ -1463,6 +1536,7 @@ export class AiOrderService implements OnModuleDestroy {
       text,
       skipped ? [[this.cabinetCreateButton()]] : [],
     );
+    await this.refreshSummary(ctx, draft);
   }
 
   /**
@@ -1484,7 +1558,12 @@ export class AiOrderService implements OnModuleDestroy {
       const n = (order?.index ?? result.index) + 1;
       if (!result.ok)
         return [`❌ ${n}) ${userReason(result.reason) || 'yaratilmadi'}`];
-      const line = `✅ ${n}) Buyurtma ${orderNumber(result.order_id)} ${result.idempotent_replay ? 'avval yaratilgan' : 'yaratildi'}`;
+      // Bitta buyurtma kartasi — qaysi mijozniki ekani ko'rinsin.
+      const who =
+        this.orderCards && previews.length === 1 && str(order?.customer_name)
+          ? ` — ${str(order?.customer_name).slice(0, 60)}`
+          : '';
+      const line = `✅ ${n}) Buyurtma ${orderNumber(result.order_id)} ${result.idempotent_replay ? 'avval yaratilgan' : 'yaratildi'}${who}`;
       // Takroriy javob — server birinchi urinish yukini qaytardi; undan
       // keyin qoralama o'zgargan bo'lsa tuzatishlar buyurtmada YO'Q.
       return result.idempotent_replay &&
@@ -1918,14 +1997,28 @@ export class AiOrderService implements OnModuleDestroy {
       await this.explainState(ctx, draftId);
       return;
     }
+    await this.showCancelled(ctx, draft);
+    await this.refreshSummary(ctx, draft);
+  }
+
+  /** Bekor qilingan karta: guruhdagi karta — qaysi buyurtma olib tashlangani. */
+  private async showCancelled(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+  ): Promise<void> {
     const orders = (draft.orders ?? []) as AiPreviewOrder[];
-    if (!orders.some(confirmAttempted)) {
-      await this.show(ctx, draft, AI_CANCELLED_TEXT, []);
+    if (orders.some(confirmAttempted)) {
+      await this.show(ctx, draft, this.cancelledText(orders), [
+        [this.cabinetCreateButton()],
+      ]);
       return;
     }
-    await this.show(ctx, draft, this.cancelledText(orders), [
-      [this.cabinetCreateButton()],
-    ]);
+    const total = cardTotalOf(draft);
+    const text =
+      orders.length === 1 && (total > 1 || inForeignBatch(draft))
+        ? `🗑 Buyurtma${total > 1 ? ` ${orders[0].index + 1}/${total}` : ''}${str(orders[0].customer_name) ? ` — ${str(orders[0].customer_name).slice(0, 60)}` : ''} olib tashlandi, yaratilmadi.`
+        : AI_CANCELLED_TEXT;
+    await this.show(ctx, draft, text, []);
   }
 
   /**
@@ -3680,16 +3773,372 @@ export class AiOrderService implements OnModuleDestroy {
     ctx: BotContext,
     draft: TelegramAiDraft,
   ): Promise<void> {
+    // Bir nechta buyurtmali (eski) qoralama — kartalarga bo'linadi.
+    if (this.splittable(draft)) {
+      await this.publishCards(ctx, draft);
+      return;
+    }
+    await this.renderCard(ctx, draft);
+    await this.refreshSummary(ctx, draft);
+  }
+
+  /** Karta (yoki eski ko'p buyurtmali ro'yxat) — matn va tugmalar. */
+  private async renderCard(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+    note?: string,
+  ): Promise<void> {
+    const text = this.previewText(draft);
     await this.show(
       ctx,
       draft,
-      this.withWalletLine(
-        draft,
-        aiPreviewText((draft.orders ?? []) as AiPreviewOrder[]),
-      ),
+      note ? `${text}\n\n${note}` : text,
       await this.previewRows(ctx, draft),
       'HTML',
     );
+  }
+
+  /**
+   * Bitta buyurtma — Beepost kabi karta (ega 2026-12-09); bo'linmagan eski
+   * qoralama — avvalgi ro'yxat. Hamyon qatori — faqat yakka kartada (guruhda
+   * u xulosada).
+   */
+  private previewText(draft: TelegramAiDraft): string {
+    const orders = (draft.orders ?? []) as AiPreviewOrder[];
+    if (orders.length !== 1 || !this.orderCards) {
+      return this.withWalletLine(draft, aiPreviewText(orders));
+    }
+    const total = cardTotalOf(draft);
+    const text = aiOrderCardText(orders[0], total);
+    return total > 1 ? text : this.withWalletLine(draft, text);
+  }
+
+  /** Bir nechta buyurtma, hali hech biri ai-confirm'ga yuborilmagan. */
+  private splittable(draft: TelegramAiDraft): boolean {
+    const orders = (draft.orders ?? []) as AiPreviewOrder[];
+    return (
+      this.orderCards &&
+      draft.status === 'preview' &&
+      orders.length > 1 &&
+      !orders.some(confirmAttempted)
+    );
+  }
+
+  /**
+   * Tahlil natijasi — har buyurtma alohida karta (ega 2026-12-09, Beepost
+   * kabi): bir nechta buyurtma bo'lsa qoralama bo'linadi (birinchisi shu
+   * qoralamada, qolganlari yangi qoralamalarda — har biri o'z tugmalari,
+   * ustasi va «✅ Yaratish» i bilan). Kartalar shu chatning ochiq guruhiga
+   * qo'shiladi; guruhda 2+ karta bo'lsa xulosa eng pastga ko'chadi.
+   * Chat bo'yicha ketma-ket (parallel tahlillar bitta guruhga).
+   */
+  private async publishCards(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+  ): Promise<void> {
+    if (!this.orderCards) {
+      await this.renderCard(ctx, draft);
+      return;
+    }
+    const key = String(draft.chat_id ?? ctx.chatId);
+    const run = (this.publishing.get(key) ?? Promise.resolve()).then(() =>
+      this.doPublishCards(ctx, draft),
+    );
+    const tail = run.catch(() => undefined);
+    this.publishing.set(key, tail);
+    try {
+      await run;
+    } finally {
+      if (this.publishing.get(key) === tail) this.publishing.delete(key);
+    }
+  }
+
+  private async doPublishCards(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+  ): Promise<void> {
+    const batch =
+      metaOf(draft.input).batch ?? (await this.activeBatch(draft)) ?? draft.id;
+    const cards = await this.splitCards(draft, batch);
+    if (!cards) {
+      // Orada holati o'zgardi (bekor / yaratilmoqda) — o'sha holat ko'rinadi.
+      return;
+    }
+    for (const card of cards) await this.renderCard(ctx, card);
+    await this.placeSummary(ctx, batch, true);
+  }
+
+  /**
+   * Qoralamani kartalarga bo'ladi va guruhni yozadi. Bo'linmaydigan
+   * (bitta buyurtma / yuborilgan) — o'zi; avval bo'lingan bo'lsa — o'zi va
+   * undan chiqqan kartalar. `null` — qoralama orada `preview` dan chiqdi.
+   * Bola kartalar id'si tahlil va buyurtma indeksidan deterministik
+   * (tiklashda takror qo'shilmaydi); `index` saqlanadi (ai-confirm kaliti).
+   */
+  private async splitCards(
+    draft: TelegramAiDraft,
+    batch: string,
+  ): Promise<TelegramAiDraft[] | null> {
+    const orders = (draft.orders ?? []) as AiPreviewOrder[];
+    const meta = metaOf(draft.input);
+    if (!this.splittable(draft)) {
+      if (meta.batch !== batch) {
+        await this.mergeMeta(draft.id, { batch });
+        draft.input = { ...(draft.input ?? {}), meta: { ...meta, batch } };
+      }
+      const siblings: TelegramAiDraft[] = [];
+      for (const id of (meta.cards ?? []).filter((id) => id !== draft.id)) {
+        const row = await this.drafts.findOne({ where: { id } });
+        if (row?.status === 'preview') siblings.push(row);
+      }
+      return [draft, ...siblings];
+    }
+    const cardMeta: TelegramAiDraftMeta = { ...meta };
+    delete cardMeta.parts;
+    delete cardMeta.collecting;
+    delete cardMeta.cards;
+    delete cardMeta.summary_id;
+    cardMeta.batch = batch;
+    cardMeta.of = orders.length;
+    const rest = orders.slice(1);
+    const ids = rest.map((order) =>
+      deterministicUuid(`telegram-ai-card:${draft.id}:${order.index}`),
+    );
+    for (const [k, order] of rest.entries()) {
+      try {
+        await this.drafts.insert({
+          id: ids[k],
+          chat_id: draft.chat_id,
+          actor_user_id: draft.actor_user_id,
+          status: 'preview',
+          ai_draft_id: draft.ai_draft_id,
+          orders: [order],
+          input: { meta: cardMeta },
+          expires_at: draft.expires_at,
+        } as never);
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+      }
+    }
+    const input: TelegramAiDraftInput = {
+      ...(draft.input ?? {}),
+      meta: { ...meta, batch, of: orders.length, cards: [draft.id, ...ids] },
+    };
+    const res = await this.drafts.update({ id: draft.id, status: 'preview' }, {
+      orders: [orders[0]],
+      input,
+      updated_at: new Date(),
+    } as never);
+    if (!res?.affected) {
+      for (const id of ids) {
+        await this.drafts
+          .update({ id, status: 'preview' }, { status: 'cancelled' } as never)
+          .catch(() => undefined);
+      }
+      return null;
+    }
+    draft.orders = [orders[0]];
+    draft.input = input;
+    const children: TelegramAiDraft[] = [];
+    for (const id of ids) {
+      const row = await this.drafts.findOne({ where: { id } });
+      if (row) children.push(row);
+    }
+    return [draft, ...children];
+  }
+
+  /** Shu chatdagi oxirgi ochiq guruh (`AI_BATCH_JOIN_MS` ichida o'zgargan). */
+  private async activeBatch(draft: TelegramAiDraft): Promise<string | null> {
+    try {
+      const row = rowsOf<{ batch: string | null }>(
+        await this.drafts.query(
+          `SELECT "input"->'meta'->>'batch' AS "batch"
+             FROM "notification_schema"."telegram_ai_drafts"
+            WHERE "chat_id" = $1 AND "actor_user_id" = $2 AND "id" <> $3
+              AND "status" IN ('preview', 'creating')
+              AND "expires_at" > now()
+              AND ("input"->'meta'->>'batch') IS NOT NULL
+              AND "updated_at" > now() - ($4::int * interval '1 millisecond')
+            ORDER BY "updated_at" DESC
+            LIMIT 1`,
+          [draft.chat_id, draft.actor_user_id, draft.id, AI_BATCH_JOIN_MS],
+        ),
+      )[0];
+      return row?.batch ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `ai draft ${draft.id}: ochiq guruh o'qilmadi — ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /** Guruh kartalari (yaratilish tartibida). */
+  private async batchCards(
+    chatId: string,
+    batch: string,
+  ): Promise<TelegramAiDraft[]> {
+    if (!/^[0-9a-f-]{36}$/i.test(batch)) return [];
+    return rowsOf<TelegramAiDraft>(
+      await this.drafts.query(
+        `SELECT * FROM "notification_schema"."telegram_ai_drafts"
+          WHERE "chat_id" = $1 AND ("input"->'meta'->>'batch') = $2
+            AND "expires_at" > now()
+          ORDER BY "created_at", "id"
+          LIMIT $3`,
+        [chatId, batch, AI_BATCH_MAX_CARDS],
+      ),
+    );
+  }
+
+  /** `input.meta` ga kalitlar qo'shadi (atomar, holatdan qat'i nazar). */
+  private async mergeMeta(
+    draftId: string,
+    patch: Partial<TelegramAiDraftMeta>,
+  ): Promise<void> {
+    await this.drafts.query(
+      `UPDATE "notification_schema"."telegram_ai_drafts"
+          SET "input" = COALESCE("input", '{}'::jsonb) || jsonb_build_object(
+                'meta', COALESCE("input"->'meta', '{}'::jsonb) || $2::jsonb)
+        WHERE "id" = $1`,
+      [draftId, JSON.stringify(patch)],
+    );
+  }
+
+  /** Karta holati o'zgardi — guruh xulosasi joyida yangilanadi. */
+  private async refreshSummary(
+    ctx: BotContext,
+    draft: TelegramAiDraft,
+  ): Promise<void> {
+    const batch = metaOf(draft.input).batch;
+    if (batch) await this.placeSummary(ctx, batch, false);
+  }
+
+  /**
+   * Guruh xulosasi (Beepost kabi): «📋 Jami / ✅ / 🟢 / 🟠» + «✅ Hammasini
+   * yaratish (N)» va «❌ Hammasini bekor qilish». Faqat 2+ karta bo'lsa.
+   * `relocate` — eski xulosa o'chiriladi, yangisi eng pastda (yangi kartalar
+   * qo'shilganda); aks holda joyida tahrirlanadi. Xato — jim (kartalar
+   * ishlayveradi).
+   */
+  private async placeSummary(
+    ctx: BotContext,
+    batch: string,
+    relocate: boolean,
+  ): Promise<void> {
+    try {
+      const head = await this.drafts.findOne({ where: { id: batch } });
+      if (!head) return;
+      const cards = await this.batchCards(String(head.chat_id), batch);
+      if (cards.length < 2) return;
+      const counts = aiBatchCounts(cards);
+      const wallet = walletPreviewLine(
+        walletInfoOf(metaOf(cards.at(-1)?.input).wallet),
+      );
+      const text = [
+        aiBatchSummaryText(counts),
+        ...(wallet ? [wallet] : []),
+      ].join('\n\n');
+      const rows: InlineKeyboardButton[][] = [];
+      if (counts.ready) {
+        rows.push([
+          await this.button(
+            ctx,
+            head,
+            `✅ Hammasini yaratish (${counts.ready})`,
+            AI_ORDER_ACTIONS.confirmAll,
+          ),
+        ]);
+      }
+      if (counts.ready + counts.fix) {
+        rows.push([
+          await this.button(
+            ctx,
+            head,
+            '❌ Hammasini bekor qilish',
+            AI_ORDER_ACTIONS.cancelAll,
+          ),
+        ]);
+      }
+      const markup = { inline_keyboard: rows };
+      const old = str(metaOf(head.input).summary_id);
+      let messageId = '';
+      if (old && !relocate) {
+        const edited = await this.transport
+          .editMessage(ctx.chatId, old, { text, reply_markup: markup })
+          .catch(() => false);
+        if (!edited) return;
+        messageId = old;
+      } else {
+        if (old) await this.removeMessage(ctx, old);
+        const sent = await ctx.reply(text, {
+          ...(rows.length ? { reply_markup: markup } : {}),
+        });
+        messageId = sent.result?.message_id
+          ? String(sent.result.message_id)
+          : '';
+        if (messageId) await this.mergeMeta(head.id, { summary_id: messageId });
+      }
+      const callbacks = rows
+        .flat()
+        .map((button) => button.callback_data)
+        .filter((data): data is string => Boolean(data));
+      if (callbacks.length && messageId) {
+        await this.actions.attachMessage(callbacks, messageId);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `ai guruh ${batch}: xulosa yangilanmadi — ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /** Xabarni o'chiradi; bo'lmasa (eski / huquq yo'q) — tugmalarini oladi. */
+  private async removeMessage(
+    ctx: BotContext,
+    messageId: string,
+  ): Promise<void> {
+    const deleted =
+      ctx.isPrivate &&
+      (await this.transport
+        .deleteMessage(ctx.chatId, messageId)
+        .catch(() => false));
+    if (deleted) return;
+    await this.transport
+      .editMessage(ctx.chatId, messageId, {
+        reply_markup: { inline_keyboard: [] },
+      })
+      .catch(() => false);
+  }
+
+  /** «✅ Hammasini yaratish» — guruhdagi hamma tayyor kartalar (har biri o'zicha). */
+  async confirmAll(ctx: BotContext, batch: string): Promise<void> {
+    await this.clearInput(ctx);
+    const cards = await this.batchCards(ctx.chatId, batch);
+    for (const card of cards) {
+      const orders = (card.orders ?? []) as AiPreviewOrder[];
+      if (
+        card.status === 'preview' &&
+        orders.length === 1 &&
+        isCreatable(orders[0]) &&
+        !confirmAttempted(orders[0])
+      ) {
+        await this.confirm(ctx, card.id);
+      }
+    }
+    await this.placeSummary(ctx, batch, false);
+  }
+
+  /** «❌ Hammasini bekor qilish» — guruhdagi hali ochiq kartalar. */
+  async cancelAll(ctx: BotContext, batch: string): Promise<void> {
+    await this.clearInput(ctx);
+    const cards = await this.batchCards(ctx.chatId, batch);
+    for (const card of cards) {
+      if (card.status !== 'preview') continue;
+      const claimed = await this.claim(card.id, ['preview'], 'cancelled');
+      if (claimed) await this.showCancelled(ctx, claimed);
+    }
+    await this.placeSummary(ctx, batch, false);
   }
 
   /** O'zgargan `orders` → saqlash → preview. `null` — o'zgarish yo'q. */
@@ -3865,15 +4314,8 @@ export class AiOrderService implements OnModuleDestroy {
     }
     if (!(await this.finish(draft, patch))) return false;
     if (patch.orders) draft.orders = patch.orders;
-    const rows = await this.previewRows(ctx, draft);
-    const previews = (draft.orders ?? []) as AiPreviewOrder[];
-    await this.show(
-      ctx,
-      draft,
-      `${this.withWalletLine(draft, aiPreviewText(previews))}\n\n${text}`,
-      rows,
-      'HTML',
-    );
+    await this.renderCard(ctx, draft, text);
+    await this.refreshSummary(ctx, draft);
     return true;
   }
 
@@ -3950,10 +4392,13 @@ export class AiOrderService implements OnModuleDestroy {
         ),
       ]);
     }
+    // Guruhdagi karta — faqat shu buyurtma olib tashlanadi.
     const cancel = await this.button(
       ctx,
       draft,
-      '❌ Bekor',
+      orders.length === 1 && (cardTotalOf(draft) > 1 || inForeignBatch(draft))
+        ? '🗑 Olib tashlash'
+        : '❌ Bekor',
       AI_ORDER_ACTIONS.cancel,
     );
     if (!locked) {

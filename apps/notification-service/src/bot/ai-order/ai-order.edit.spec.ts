@@ -429,7 +429,7 @@ describe('bot — ✏️ Tuzatish menyusi', () => {
     await press(ctx, buttons(ctx)['👤 Ism']);
     await press(ctx, buttons(ctx)['↩️ Orqaga']);
     expect(ctx.sessions.states.get('40')?.ai_input).toBeUndefined();
-    expect(lastShown(ctx)).toContain('AI 1 ta buyurtma topdi');
+    expect(lastShown(ctx)).toContain('📦 <b>Buyurtma</b> — Test Mijoz');
     await send(ctx, 'Boshqa ism');
     expect(draftOrder(ctx).customer_name).toBe('Test Mijoz');
   });

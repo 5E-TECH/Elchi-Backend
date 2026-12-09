@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import {
+  AI_LEGACY_LIST_ENV,
   callbackUpdate,
   makeRouter,
   shownTexts,
@@ -160,6 +161,8 @@ function setup(orders: AiPreviewOrder[]) {
     },
   );
   const ctx = makeRouter({
+    // Ko‘p buyurtmali eski ro‘yxat oqimi (kartalar — ai-order.cards.spec).
+    ...(orders.length > 1 ? { env: AI_LEGACY_LIST_ENV } : {}),
     actor: {
       user_id: '40',
       role: 'market',
@@ -318,7 +321,7 @@ describe('bot — «🛠» tuzatish ustasi', () => {
     const { ctx, calls } = setup([gappy()]);
     await send(ctx, ORDER_TEXT);
     expect(lastShown(ctx)).toContain('🟠');
-    expect(lastShown(ctx)).toContain('«✏️ Tuzatish» bilan');
+    expect(lastShown(ctx)).toContain('«✏️ Tuzatish» ni bosing');
 
     await press(ctx, '✏️ Tuzatish');
     expect(lastShown(ctx)).toContain('🛠 <b>1-buyurtma</b>');
@@ -359,7 +362,7 @@ describe('bot — «🛠» tuzatish ustasi', () => {
     await send(ctx, '150 ming');
 
     // Hammasi to'ldi — karta (🟢), «✅ Yaratish».
-    expect(lastShown(ctx)).toContain('🤖 <b>AI 1 ta buyurtma topdi</b>');
+    expect(lastShown(ctx)).toContain('📦 <b>Buyurtma</b> — Ali Valiyev');
     expect(lastShown(ctx)).toContain('🟢');
     expect(Object.keys(buttons(ctx))).toContain('✅ Yaratish');
     expect(orders(ctx)[0]).toMatchObject({
@@ -503,7 +506,7 @@ describe('bot — «🛠» tuzatish ustasi', () => {
     await send(ctx, ORDER_TEXT);
     await press(ctx, '✏️ Tuzatish');
     await press(ctx, '↩️ Orqaga');
-    expect(lastShown(ctx)).toContain('🤖 <b>AI 1 ta buyurtma topdi</b>');
+    expect(lastShown(ctx)).toContain('📦 <b>Buyurtma</b> — Birinchi');
     const session = await ctx.sessions.load('40', 'elchi');
     expect(session.state?.ai_input).toBeUndefined();
   });

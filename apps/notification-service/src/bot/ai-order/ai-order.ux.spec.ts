@@ -350,7 +350,7 @@ describe('bot — kabinetsiz tuzatish', () => {
     await send(ctx, ORDER_TEXT);
     expect(calls.filter((c) => c.path === '/orders/ai-parse')).toHaveLength(1);
     expect(shownTexts(ctx)).toContain(AI_DUPLICATE_TEXT);
-    expect(lastShown(ctx)).toContain('AI 1 ta buyurtma topdi');
+    expect(lastShown(ctx)).toContain('📦 <b>Buyurtma</b>');
     // Boshqa matn — odatdagidek AI.
     await send(ctx, `${ORDER_TEXT} yana`);
     expect(calls.filter((c) => c.path === '/orders/ai-parse')).toHaveLength(2);

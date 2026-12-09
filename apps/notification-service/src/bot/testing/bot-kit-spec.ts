@@ -353,6 +353,13 @@ export function makeSessionsStore() {
  * tashqi qaramliklar soxta. `inboundLimit` — xotiradagi hisoblagich (DB
  * semantikasi pg spec'da tekshirilgan). `gateway` — BotGatewayClient.request.
  */
+/**
+ * Eski ko'rinish (`BOT_AI_ORDER_CARDS=0`): bir nechta buyurtma bitta
+ * ro'yxatda. Ko'p buyurtmali eski oqim testlari shu rejimda; har buyurtma
+ * alohida karta — `ai-order.cards.spec.ts`.
+ */
+export const AI_LEGACY_LIST_ENV = { BOT_AI_ORDER_CARDS: '0' };
+
 export function makeRouter(
   options: {
     actor?: BotActor | null;
@@ -795,6 +802,64 @@ export function makeAiDraftsStore(now: () => number = Date.now) {
       Promise.resolve(rows.get(where.id) ? { ...rows.get(where.id) } : null),
     ),
     query: jest.fn((sql: string, params: unknown[]) => {
+      // Kartalar guruhi: shu chat + aktorning oxirgi ochiq kartasi guruhi.
+      if (/->>'batch' AS "batch"/.test(sql)) {
+        const [chatId, actorId, exclude, joinMs] = params as [
+          string,
+          string,
+          string,
+          number,
+        ];
+        const open = [...rows.values()]
+          .filter(
+            (r) =>
+              String(r.chat_id) === String(chatId) &&
+              String(r.actor_user_id) === String(actorId) &&
+              r.id !== exclude &&
+              ['preview', 'creating'].includes(r.status) &&
+              new Date(r.expires_at).getTime() > now() &&
+              Boolean(r.input?.meta?.batch) &&
+              new Date(r.updated_at ?? 0).getTime() > now() - joinMs,
+          )
+          .sort(
+            (a, b) =>
+              new Date(b.updated_at ?? 0).getTime() -
+              new Date(a.updated_at ?? 0).getTime(),
+          );
+        return Promise.resolve(
+          open.slice(0, 1).map((r) => ({ batch: r.input.meta.batch })),
+        );
+      }
+      // Guruh kartalari (yaratilish tartibida).
+      if (/\("input"->'meta'->>'batch'\) = \$2/.test(sql)) {
+        const [chatId, batch, limit] = params as [string, string, number];
+        return Promise.resolve(
+          [...rows.values()]
+            .filter(
+              (r) =>
+                String(r.chat_id) === String(chatId) &&
+                r.input?.meta?.batch === batch &&
+                new Date(r.expires_at).getTime() > now(),
+            )
+            .slice(0, limit)
+            .map((r) => ({ ...r })),
+        );
+      }
+      // `input.meta` ga kalitlar qo'shish (holatdan qat'i nazar).
+      if (/jsonb_build_object\(\s*'meta'/.test(sql)) {
+        const [id, patch] = params as [string, string];
+        const target = rows.get(id);
+        if (!target) return Promise.resolve([[], 0]);
+        const current = (target.input ?? {}) as Record<string, any>;
+        target.input = {
+          ...current,
+          meta: {
+            ...(current.meta ?? {}),
+            ...(JSON.parse(patch) as Record<string, unknown>),
+          },
+        };
+        return Promise.resolve([[], 1]);
+      }
       // Takroriy matn (`reuseRecentDraft`): shu chat + aktor, `parsing` /
       // `preview`, rasmsiz, ayni matn — eng yangisi.
       if (/btrim\("input"->>'text'\)/.test(sql)) {

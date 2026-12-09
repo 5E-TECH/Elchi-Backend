@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import {
+  AI_LEGACY_LIST_ENV,
   callbackUpdate,
   makeRouter,
   shownTexts,
@@ -108,6 +109,8 @@ function setup(
     },
   );
   const ctx = makeRouter({
+    // Ko‘p buyurtmali eski ro‘yxat oqimi (kartalar — ai-order.cards.spec).
+    ...(orders.length > 1 ? { env: AI_LEGACY_LIST_ENV } : {}),
     actor: {
       user_id: '40',
       role: 'market',
@@ -377,7 +380,7 @@ describe('bot — katalogda topilmagan mahsulotni tanlash', () => {
     await press(ctx, buttons(ctx)['🔎 Qidirish']);
     await press(ctx, buttons(ctx)['↩️ Orqaga']);
     expect(ctx.sessions.states.get('40')?.ai_input).toBeUndefined();
-    expect(lastShown(ctx)).toContain('AI 1 ta buyurtma topdi');
+    expect(lastShown(ctx)).toContain('📦 <b>Buyurtma</b> — Test Mijoz');
     await send(ctx, 'qidirilgan krem');
     expect(calls.filter((c) => c.path.startsWith('/product/'))).toEqual([]);
     expect(lastShown(ctx)).toBe(AI_HINT_TEXT);

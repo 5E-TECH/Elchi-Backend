@@ -239,6 +239,17 @@ export class AiOrderActions {
         expiredText: AI_EXPIRED_TEXT,
         handle: privateOnly((ctx, id) => this.ai.close(ctx, id)),
       },
+      // Kartalar guruhi xulosasi (id — guruh boshidagi karta).
+      {
+        action: AI_ORDER_ACTIONS.confirmAll,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: privateOnly((ctx, id) => this.ai.confirmAll(ctx, id)),
+      },
+      {
+        action: AI_ORDER_ACTIONS.cancelAll,
+        expiredText: AI_EXPIRED_TEXT,
+        handle: privateOnly((ctx, id) => this.ai.cancelAll(ctx, id)),
+      },
       // Tuzatish: payload — buyurtma indeksi, maydon kaliti, item / ro'yxat o'rni.
       {
         action: AI_ORDER_ACTIONS.edit,
