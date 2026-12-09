@@ -522,7 +522,13 @@ interface ConfirmResult {
   /** #722: mashina o'qiydigan sabab (`ORDER_CREATE_ERROR_CODES`, ok:false). */
   reason_code?: string;
   idempotent_replay?: boolean;
+  /** Ega 2026-12-09: buyurtma market guruhida tasdiqni kutadi (`created`). */
+  awaiting_market_confirm?: boolean;
 }
+
+/** Ega 2026-12-09: yaratilgan, lekin market guruhida tasdiq kutayotgan buyurtma. */
+export const AI_GROUP_CONFIRM_LINE =
+  '📨 Market guruhiga tasdiqlash uchun yuborildi — tasdiqlanmaguncha Elchi qabul qilmaydi.';
 
 /**
  * (e7KhaeOO) Bot — AI buyurtma oqimining faqat CHAQIRUVCHISI (transport + UX):
@@ -623,6 +629,46 @@ export class AiOrderService implements OnModuleDestroy {
       'BOT_AI_ORDER_CARDS',
     );
     return !/^(0|false|off|no)$/i.test(String(raw ?? '').trim());
+  }
+
+  /**
+   * Ega 2026-12-09 (BeePost kabi): market bot guruhi ulangan bo'lsa —
+   * buyurtmalar guruhda tasdiqlanguncha `created` (Elchi xodimlari
+   * ko'rmaydi). Kill switch: `BOT_AI_GROUP_CONFIRM=0`. Xato — tasdiqsiz
+   * (avvalgidek darhol Elchi qabuliga).
+   */
+  private async awaitsGroupConfirm(ctx: BotContext): Promise<boolean> {
+    const raw = this.config.get<string | number | boolean>(
+      'BOT_AI_GROUP_CONFIRM',
+    );
+    if (/^(0|false|off|no)$/i.test(String(raw ?? '').trim())) return false;
+    const actor = await Promise.resolve(ctx.actor?.()).catch(() => null);
+    const marketId =
+      actor?.role === 'market'
+        ? str(actor.user_id)
+        : actor?.role === 'market_operator'
+          ? str(actor.market_id)
+          : '';
+    if (!/^\d{1,20}$/.test(marketId)) return false;
+    try {
+      const rows = rowsOf<{ found: number }>(
+        await this.drafts.query(
+          `SELECT 1 AS "found"
+             FROM "notification_schema"."telegram_chats"
+            WHERE "owner_type" = 'market' AND "owner_id" = $1
+              AND "scope" = 'create' AND "is_active" = true
+              AND "chat_type" IN ('group', 'channel')
+            LIMIT 1`,
+          [marketId],
+        ),
+      );
+      return rows.length > 0;
+    } catch (error) {
+      this.logger.warn(
+        `market ${marketId} guruhi o'qilmadi — tasdiqsiz yaratiladi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
   }
 
   get cabinetUrl(): string {
@@ -1428,11 +1474,18 @@ export class AiOrderService implements OnModuleDestroy {
     // bo'lishi mumkin) — operator_id faqat hozir market bo'lsa yuboriladi.
     const actor = await Promise.resolve(ctx.actor?.()).catch(() => null);
     const meta = metaOf(draft.input);
-    if (actor?.role && actor.role !== meta.role) {
-      draft.input = {
-        ...(draft.input ?? {}),
-        meta: { ...meta, role: actor.role },
+    const groupConfirm = await this.awaitsGroupConfirm(ctx);
+    if (
+      (actor?.role && actor.role !== meta.role) ||
+      groupConfirm !== (meta.group_confirm === true)
+    ) {
+      const next: TelegramAiDraftMeta = {
+        ...meta,
+        ...(actor?.role ? { role: actor.role } : {}),
       };
+      if (groupConfirm) next.group_confirm = true;
+      else delete next.group_confirm;
+      draft.input = { ...(draft.input ?? {}), meta: next };
     }
     await this.drafts.update({ id: draft.id }, {
       orders: draft.orders,
@@ -1475,6 +1528,7 @@ export class AiOrderService implements OnModuleDestroy {
           orders: ready.map((order) =>
             toConfirmOrder(order, draft.ai_draft_id, extra),
           ),
+          ...(meta.group_confirm ? { await_group_confirm: true } : {}),
         },
         { timeoutMs: CONFIRM_TIMEOUT_MS },
       );
@@ -1580,6 +1634,9 @@ export class AiOrderService implements OnModuleDestroy {
       lines.push(
         `🟠 ${incomplete} ta buyurtma kamchilik bilan — kabinetda yarating.`,
       );
+    }
+    if (results.some((result) => result.ok && result.awaiting_market_confirm)) {
+      lines.push(AI_GROUP_CONFIRM_LINE);
     }
     return {
       text: lines.join('\n'),

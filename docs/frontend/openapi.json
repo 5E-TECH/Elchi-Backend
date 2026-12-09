@@ -3510,6 +3510,40 @@
         ]
       }
     },
+    "/orders/market-confirm": {
+      "post": {
+        "operationId": "OrderGatewayController_marketConfirmOrders",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketConfirmOrdersDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ statusCode: 200, message, data: { results: [{ order_id, ok, code?: 'not_found' | 'not_pending', status? }] } }"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Market: bot buyurtmasini tasdiqlash yoki bekor qilish",
+        "tags": [
+          "Orders"
+        ],
+        "x-roles": [
+          "market",
+          "market_operator"
+        ]
+      }
+    },
     "/orders/receive": {
       "post": {
         "operationId": "OrderGatewayController_receiveNewOrders",
@@ -35099,6 +35133,11 @@
             "example": "7c2e0f4a-1b3d-4e5f-8a9b-0c1d2e3f4a5b",
             "description": "Frontend har yuborishda yangi UUID beradi. Dublikat himoyasi unga TAYANMAYDI (server buyurtma imzosidan foydalanadi)."
           },
+          "await_group_confirm": {
+            "type": "boolean",
+            "example": true,
+            "description": "Ega 2026-12-09 (Telegram bot): market bot guruhi ulangan — buyurtmalar `created` holatida yaratiladi va market guruhda yoki kabinetda (`POST /orders/market-confirm`) tasdiqlaguncha Elchi xodimlariga ko'rinmaydi. Faqat market / market operatori uchun; boshqa rollarda e'tiborsiz. Ombor buyurtmasiga ta'sir qilmaydi."
+          },
           "orders": {
             "maxItems": 30,
             "type": "array",
@@ -35109,6 +35148,35 @@
         },
         "required": [
           "orders"
+        ]
+      },
+      "MarketConfirmOrdersDto": {
+        "type": "object",
+        "properties": {
+          "order_ids": {
+            "example": [
+              "1024",
+              "1025"
+            ],
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "confirm",
+              "cancel"
+            ],
+            "example": "confirm",
+            "description": "confirm — Elchi qabuliga yuborish (`created → new`); cancel — tasdiqlanmagan buyurtmani o'chirish."
+          }
+        },
+        "required": [
+          "order_ids",
+          "decision"
         ]
       },
       "OrdersArrayDto": {

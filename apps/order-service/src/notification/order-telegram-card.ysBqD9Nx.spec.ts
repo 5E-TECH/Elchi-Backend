@@ -139,6 +139,43 @@ describe('ysBqD9Nx / h9newLsd #5 — holat o‘zgarishi → karta sinxron hodisa
       manager,
     );
   });
+
+  it('⭐ ega 2026-12-09: `skip_notification` (market tasdig‘ini kutayotgan bot buyurtmasi) — bildirishnoma YO‘Q, guruh kartasi BOR', async () => {
+    const notifier = { onStatusChange: jest.fn().mockResolvedValue(undefined) };
+    const cards = { onStatusChange: jest.fn().mockResolvedValue(undefined) };
+    const manager = { id: 'tx' };
+    const repo = {
+      create: jest.fn((v: unknown) => v),
+      save: jest.fn(),
+      manager,
+    };
+    const custody = new OrderCustodyService(
+      repo as never,
+      {} as never,
+      notifier as never,
+      cards as never,
+    );
+    await custody.createTrackingEvent(
+      {
+        order_id: '81',
+        from_status: null,
+        to_status: Order_status.CREATED,
+        changed_by: '501',
+        changed_by_role: 'market',
+        skip_notification: true,
+      },
+      repo as never,
+    );
+    expect(notifier.onStatusChange).not.toHaveBeenCalled();
+    expect(cards.onStatusChange).toHaveBeenCalledWith(
+      { order_id: '81', from_status: null, to_status: Order_status.CREATED },
+      manager,
+    );
+    // Bayroq kuzatuv qatoriga yozilmaydi.
+    expect(repo.create.mock.calls[0][0]).not.toHaveProperty(
+      'skip_notification',
+    );
+  });
 });
 
 describe('ysBqD9Nx #3 — order.telegram_card (guruh kartasi ma’lumoti)', () => {

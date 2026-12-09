@@ -540,6 +540,15 @@ export class AiConfirmRequestDto {
   @IsUUID('all', { message: "request_id UUID bo'lishi kerak" })
   request_id?: string;
 
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      "Ega 2026-12-09 (Telegram bot): market bot guruhi ulangan — buyurtmalar `created` holatida yaratiladi va market guruhda yoki kabinetda (`POST /orders/market-confirm`) tasdiqlaguncha Elchi xodimlariga ko'rinmaydi. Faqat market / market operatori uchun; boshqa rollarda e'tiborsiz. Ombor buyurtmasiga ta'sir qilmaydi.",
+  })
+  @IsOptional()
+  @IsBoolean({ message: "await_group_confirm true/false bo'lishi kerak" })
+  await_group_confirm?: boolean;
+
   @ApiProperty({
     type: () => [AiConfirmOrderDto],
     maxItems: AI_MAX_ORDERS_PER_PARSE,

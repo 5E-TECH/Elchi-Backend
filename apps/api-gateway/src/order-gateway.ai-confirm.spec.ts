@@ -960,3 +960,73 @@ describe('OrderGatewayController — POST /orders/ai-confirm', () => {
     expect(orderCreateCalls(fx.order).length).toBeLessThan(12);
   });
 });
+
+describe('ega 2026-12-09 — ai-confirm `await_group_confirm` (bot, market guruhida tasdiq)', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  /** order-service: bayroq bo'lsa `created` qaytaradi (haqiqiy oq ro'yxat kabi). */
+  const heldController = () => {
+    const fx = makeController();
+    let nextId = 2000;
+    fx.order.send.mockImplementation((pattern, payload) => {
+      if (pattern.cmd === 'order.ai_confirm.completed') {
+        return of({ data: { items: [] } });
+      }
+      const held =
+        (payload as { await_market_confirm?: boolean }).await_market_confirm ===
+        true;
+      return of({
+        data: { id: String(nextId++), status: held ? 'created' : 'new' },
+      });
+    });
+    return fx;
+  };
+  const flagOf = (fx: ReturnType<typeof makeController>) =>
+    (orderCreatePayload(fx.order) as { await_market_confirm?: boolean })
+      .await_market_confirm;
+
+  it('⭐ market + bayroq → order.create `await_market_confirm`, natijada `awaiting_market_confirm`', async () => {
+    const fx = heldController();
+    const res = (await fx.controller.aiConfirm(
+      { orders: [confirmOrder(1)], await_group_confirm: true },
+      marketReq,
+    )) as { data: { results: Array<Record<string, unknown>> } };
+
+    expect(flagOf(fx)).toBe(true);
+    expect(res.data.results[0]).toEqual(
+      expect.objectContaining({ ok: true, awaiting_market_confirm: true }),
+    );
+  });
+
+  it('⭐ market operatori + bayroq → `await_market_confirm`', async () => {
+    const fx = heldController();
+    await fx.controller.aiConfirm(
+      { orders: [confirmOrder(1)], await_group_confirm: true },
+      operatorReq,
+    );
+    expect(flagOf(fx)).toBe(true);
+  });
+
+  it('admin bayroq yuborsa ham — e’tiborsiz (darhol Elchiga)', async () => {
+    const fx = heldController();
+    const res = (await fx.controller.aiConfirm(
+      {
+        orders: [confirmOrder(1)],
+        market_id: MARKET_ID,
+        await_group_confirm: true,
+      },
+      adminReq,
+    )) as { data: { results: Array<Record<string, unknown>> } };
+    expect(flagOf(fx)).toBeUndefined();
+    expect(res.data.results[0].awaiting_market_confirm).toBeUndefined();
+  });
+
+  it('bayroqsiz — avvalgidek', async () => {
+    const fx = heldController();
+    await fx.controller.aiConfirm({ orders: [confirmOrder(1)] }, marketReq);
+    expect(flagOf(fx)).toBeUndefined();
+  });
+});

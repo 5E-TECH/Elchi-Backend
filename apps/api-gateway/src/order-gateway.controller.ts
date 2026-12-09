@@ -137,6 +137,7 @@ import {
   CreateOrderRequestDto,
   HandoverCancelledOrdersToMarketRequestDto,
   OrdersArrayDto,
+  MarketConfirmOrdersDto,
   OrderListReceiptPageDto,
   OrderReceiptFieldsDto,
   ReceiveByScanDto,
@@ -467,6 +468,11 @@ type AiConfirmResult = {
    * draft bandi bilan) yaratilgan, bu chaqiruv uni qayta YARATMADI.
    */
   idempotent_replay?: boolean;
+  /**
+   * Ega 2026-12-09: faqat `ok:true` da — buyurtma `created` (market bot
+   * guruhida tasdiqlanguncha Elchi xodimlariga ko'rinmaydi).
+   */
+  awaiting_market_confirm?: boolean;
 };
 
 /**
@@ -2654,6 +2660,8 @@ export class OrderGatewayController {
       branchAssignment: BranchAssignment | null;
       /** 6kHnNH9j: so'rov darajasidagi manba tanlovi. */
       fulfillment?: OrderFulfillmentMode;
+      /** Ega 2026-12-09: bot — market guruhida tasdiqlanguncha `created`. */
+      awaitMarketConfirm?: boolean;
     },
   ): Promise<AiConfirmResult> {
     const { order, index } = item;
@@ -2746,13 +2754,19 @@ export class OrderGatewayController {
       strictCustomerId: true,
       // Partiya boshida tekshirilgan (`resolveAiChosenOperators`).
       ...(item.chosenOperator ? { chosenOperator: item.chosenOperator } : {}),
+      ...(ctx.awaitMarketConfirm ? { awaitMarketConfirm: true } : {}),
     });
     const body = (response ?? {}) as {
       id?: unknown;
-      data?: { id?: unknown } | null;
+      status?: unknown;
+      data?: { id?: unknown; status?: unknown } | null;
       idempotent_replay?: unknown;
     };
     const orderId = this.asStr(body.data?.id ?? body.id).trim();
+    const awaiting =
+      this.asStr(body.data?.status ?? body.status) === Order_status.CREATED
+        ? { awaiting_market_confirm: true }
+        : {};
 
     // Cp2v3ZJ7 TC2: AYNI draft bandi avval yaratilgan — o'sha buyurtma
     // qaytdi (yangisi yaratilmadi). Bu MUVAFFAQIYAT: UI kartani qulflaydi.
@@ -2762,6 +2776,7 @@ export class OrderGatewayController {
         ok: true,
         ...(orderId ? { order_id: orderId } : {}),
         idempotent_replay: true,
+        ...awaiting,
       };
     }
 
@@ -2783,6 +2798,7 @@ export class OrderGatewayController {
       ok: true,
       ...(orderId ? { order_id: orderId } : {}),
       idempotent_replay: false,
+      ...awaiting,
     };
   }
 
@@ -3555,6 +3571,11 @@ export class OrderGatewayController {
       /** Celz3rKJ: yaratish kanali (hozir faqat bot). */
       createdVia?: 'bot';
       /**
+       * Ega 2026-12-09: ai-confirm (bot, market tomoni) — buyurtma market
+       * guruhida tasdiqlanguncha `created` (order-service oq ro'yxati).
+       */
+      awaitMarketConfirm?: boolean;
+      /**
        * ai-confirm: tasdiqlanmagan `customer_id` `customer` obyekti bo'lsa
        * ham 403 (POST /orders da obyekt bo'lsa jimgina telefon yo'li —
        * AI'da obyekt DOIM bor, operator tanlagan mijoz yo'qolmasin);
@@ -3947,6 +3968,7 @@ export class OrderGatewayController {
             ...(opts?.aiSignature ? { ai_signature: opts.aiSignature } : {}),
             ...(opts?.aiAudit ? { ai_audit: opts.aiAudit } : {}),
             ...(opts?.createdVia ? { created_via: opts.createdVia } : {}),
+            ...(opts?.awaitMarketConfirm ? { await_market_confirm: true } : {}),
             // Tanlangan operator — YUQORI darajada: order-service admin
             // bo'lmagan so'rovchida DTO'dagi `operator_id` ni olib tashlaydi,
             // bu kalitni esa faqat gateway (tekshiruvdan keyin) qo'yadi.
@@ -4866,6 +4888,14 @@ export class OrderGatewayController {
       includeMarketId: !roles.includes(RoleEnum.MARKET),
       branchAssignment,
       fulfillment: dto?.fulfillment,
+      // Ega 2026-12-09: faqat market tomoni (bot) — guruhda tasdiqlanguncha
+      // `created`; xodim / admin so'rovida e'tiborsiz.
+      awaitMarketConfirm:
+        dto?.await_group_confirm === true &&
+        (roles.includes(RoleEnum.MARKET) ||
+          roles.includes(RoleEnum.MARKET_OPERATOR)) &&
+        !roles.includes(RoleEnum.SUPERADMIN) &&
+        !roles.includes(RoleEnum.ADMIN),
     };
     // AI hamyon (ega 2026-12-06): market/market operatori — har buyurtma
     // yaratishdan OLDIN pul band qilinadi, natijaga qarab capture/refund.
@@ -4921,6 +4951,56 @@ export class OrderGatewayController {
           },
       ),
     });
+  }
+
+  /**
+   * Ega 2026-12-09 (BeePost kabi): Telegram botda yaratilgan va market bot
+   * guruhiga yuborilgan buyurtma `created` holatida — Elchi xodimlari
+   * ko'rmaydi. Market yoki uning operatori guruhdagi kartadan (bot shu
+   * endpoint'ni bosgan odamning JWT'si bilan chaqiradi) yoki kabinetdan
+   * tasdiqlaydi / bekor qiladi. Doira — market: o'zi; operator: faol
+   * marketlari. Har buyurtmaga alohida natija (`not_found` — yo'q yoki
+   * begona, `not_pending` — allaqachon tasdiqlangan / boshqa holatda).
+   */
+  @Post('market-confirm')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.MARKET, RoleEnum.MARKET_OPERATOR)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Market: bot buyurtmasini tasdiqlash yoki bekor qilish',
+  })
+  @ApiBody({ type: MarketConfirmOrdersDto })
+  @ApiOkResponse({
+    description:
+      "{ statusCode: 200, message, data: { results: [{ order_id, ok, code?: 'not_found' | 'not_pending', status? }] } }",
+  })
+  async marketConfirmOrders(
+    @Body() dto: MarketConfirmOrdersDto,
+    @Req() req: { user: JwtUser },
+  ) {
+    const roles = this.normalizeRoles(req.user?.roles);
+    let marketIds: string[] = [];
+    if (roles.includes(RoleEnum.MARKET) && req.user?.sub) {
+      marketIds = [String(req.user.sub)];
+    } else if (roles.includes(RoleEnum.MARKET_OPERATOR)) {
+      marketIds = [...(await this.operatorMarketScope(req.user)).active];
+    }
+    if (!marketIds.length) {
+      throw new ForbiddenException(
+        'Operator hech qaysi marketga biriktirilmagan',
+      );
+    }
+    return this.sendOrderWithTimeout(
+      { cmd: 'order.market_confirm' },
+      {
+        order_ids: dto.order_ids,
+        decision: dto.decision,
+        market_ids: marketIds,
+        requester: { id: req.user.sub, roles },
+      },
+      30_000,
+    );
   }
 
   /**
@@ -6188,13 +6268,18 @@ export class OrderGatewayController {
         tabStatuses.includes(Order_status.CANCELLED) &&
         tabStatuses.includes(Order_status.CANCELLED_SENT);
       const tabQuery = stripListKeys(cancelledTab.query);
+      // Ega 2026-12-09: «Barchasi» dagi `exclude_statuses: [created]` (xodim)
+      // bekor holatlari bilan kesishmaydi — doira taqqoslashida hisobga
+      // olinmaydi.
+      const scopeKey = (query: Record<string, unknown>) => {
+        const rest = { ...query };
+        delete rest.exclude_statuses;
+        return JSON.stringify(rest);
+      };
       // Tab doirasi «Barchasi» bilan bir xil bo'lsa — GROUP BY dan olinadi;
       // aks holda (inventar: holder_type/pochtasiz, HQ registratori filialsiz)
       // tabning o'z so'rovi alohida sanaladi.
-      if (
-        !plainStatusFilter ||
-        JSON.stringify(tabQuery) !== JSON.stringify(baseQuery)
-      ) {
+      if (!plainStatusFilter || scopeKey(tabQuery) !== scopeKey(baseQuery)) {
         cancelledQuery = { ...tabQuery, status: cancelledTab.query.status };
       }
     }
@@ -6553,10 +6638,22 @@ export class OrderGatewayController {
     const isHqCancelledTab =
       (isSystemPrivilegedRequester || isHqRegistratorCancelledTab) &&
       isCancelledTab;
-    const resolvedStatuses =
+    // Ega 2026-12-09: `created` — market tasdig'ini kutayotgan bot buyurtmasi.
+    // Elchi xodimlari (admin ham) va mijoz ko'rmaydi; market va operator —
+    // o'z ro'yxatida («Tasdiqlanmagan»).
+    const hideAwaitingConfirm = !isMarket && !isMarketOperator;
+    const requestedStatuses =
       (isCourier || isBranchCancelledTab || isHqCancelledTab) && isCancelledTab
         ? [Order_status.CANCELLED]
         : statuses;
+    const resolvedStatuses =
+      hideAwaitingConfirm && requestedStatuses?.length
+        ? requestedStatuses.filter((value) => value !== Order_status.CREATED)
+        : requestedStatuses;
+    if (requestedStatuses?.length && !resolvedStatuses?.length) {
+      // Faqat `created` so'radi — xodimga bo'sh ro'yxat (filtrsiz HAMMASI emas).
+      return { kind: 'empty', roles, pagination };
+    }
     const resolvedCourierIds =
       isCourier && requesterId
         ? [String(requesterId)]
@@ -6602,6 +6699,10 @@ export class OrderGatewayController {
         ...(resolvedMarketIds ? { market_ids: resolvedMarketIds } : {}),
         customer_id: resolvedCustomerId,
         status: resolvedStatuses,
+        // `status` berilmasa — xodimga `created` chiqarilib tashlanadi.
+        ...(hideAwaitingConfirm && !resolvedStatuses?.length
+          ? { exclude_statuses: [Order_status.CREATED] }
+          : {}),
         where_deliver: normalizedWhereDeliver,
         search,
         start_day,

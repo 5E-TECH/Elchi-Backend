@@ -1,14 +1,28 @@
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ClientProxy } from '@nestjs/microservices';
 import { DataSource, In } from 'typeorm';
 import { ActivityLogService, rmqSend, cabinetBaseUrl } from '@app/common';
 import { TelegramChat } from '../../entities/telegram-chat.entity';
 import { TelegramOrderCard } from '../../entities/telegram-order-card.entity';
+import { BotActionsService } from '../bot-actions.service';
 import { BotOutboxService } from '../bot-outbox.service';
 import { BotTransportService } from '../bot-transport.service';
 import { CourierService } from '../courier/courier.service';
-import { GroupCardData, groupCardKeyboard, groupCardText } from './group-card';
+import type { InlineKeyboardButton } from '../telegram.types';
+import {
+  GROUP_CONFIRM_ACTIONS,
+  GROUP_CONFIRM_STATUS,
+  GroupCardData,
+  groupCardKeyboard,
+  groupCardText,
+} from './group-card';
 
 /** order-service outbox hodisasi (OrderNotificationService.onStatusChange). */
 export const TELEGRAM_ORDER_STATUS_PATTERN =
@@ -30,6 +44,11 @@ export interface CardSyncResult {
 /** pg_advisory_xact_lock nomlar fazosi (buyurtma kartasi sinxroni). */
 const CARD_LOCK_NS = 7421;
 const CREATION_STATUSES = new Set(['created', 'new']);
+/**
+ * Tasdiq tugmasi umri: tasdiqlanmagan buyurtma avtomatik bekor bo'lmaydi
+ * (ega 2026-12-09) — tugma uzoq yashaydi; muddati o'tsa kabinetdan.
+ */
+const GROUP_CONFIRM_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 /** Shundan eski, outbox'da navbati yo'q band qilish — yetim, qayta olinadi. */
 const CARD_CLAIM_STALE_MS = 5 * 60_000;
 
@@ -73,7 +92,45 @@ export class OrderCardSyncService implements OnModuleInit {
     private readonly courier: CourierService,
     private readonly activityLog: ActivityLogService,
     private readonly config: ConfigService,
+    @Optional() private readonly actions?: BotActionsService,
   ) {}
+
+  /**
+   * Guruh kartasi tugmalari: `created` (market tasdig'ini kutayotgan bot
+   * buyurtmasi) — «✅ Tasdiqlash» / «❌ Bekor qilish» (bosgan odam
+   * `GroupConfirmActions` da tekshiriladi), keyin «Kabinetda ochish».
+   */
+  private async keyboardFor(
+    chatId: string,
+    data: GroupCardData,
+  ): Promise<InlineKeyboardButton[][]> {
+    const base = groupCardKeyboard(this.cabinetUrl, data.id);
+    if (String(data.status) !== GROUP_CONFIRM_STATUS || !this.actions) {
+      return base;
+    }
+    const button = (action: string) =>
+      this.actions!.create({
+        chatId,
+        action,
+        orderId: data.id,
+        payload: { order_id: data.id },
+        oneShot: false,
+        ttlMs: GROUP_CONFIRM_TTL_MS,
+      });
+    return [
+      [
+        {
+          text: '✅ Tasdiqlash',
+          callback_data: await button(GROUP_CONFIRM_ACTIONS.confirm),
+        },
+        {
+          text: '❌ Bekor qilish',
+          callback_data: await button(GROUP_CONFIRM_ACTIONS.cancel),
+        },
+      ],
+      ...base,
+    ];
+  }
 
   private get cabinetUrl(): string {
     return cabinetBaseUrl(this.config.get<string>('ELCHI_CABINET_URL'));
@@ -264,7 +321,7 @@ export class OrderCardSyncService implements OnModuleInit {
               text: groupCardText(current),
               parse_mode: 'HTML',
               reply_markup: {
-                inline_keyboard: groupCardKeyboard(this.cabinetUrl, orderId),
+                inline_keyboard: await this.keyboardFor(row.chat_id, current),
               },
             },
           );
@@ -352,7 +409,7 @@ export class OrderCardSyncService implements OnModuleInit {
         text: groupCardText(data),
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: groupCardKeyboard(this.cabinetUrl, data.id),
+          inline_keyboard: await this.keyboardFor(group.chat_id, data),
         },
         source: 'bot.group_card',
         cardOrderId: data.id,
