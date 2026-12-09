@@ -44063,7 +44063,7 @@
               "cancelled": "7",
               "on_the_road": "2"
             },
-            "description": "Status lug'ati `{ \"<bizning status>\": \"<ularning qiymati>\" }`. Kalitlar: received, on the road, waiting, waiting_customer, sold, paid, partly_paid, cancelled, cancelled (sent), returned_to_market (slug ham bo'ladi: `on_the_road`, `cancelled_sent`). Qiymat 1..64 belgi (son ham), bo'sh qiymat — «sozlanmagan» (qator olib tashlanadi), qiymatlar takrorlanmasin. `null` yoki `{}` — lug'at o'chadi. Chiquvchi `shipment.status_changed` da `partner_status` maydoni bo‘lib ketadi (`status` o‘zgarmaydi)."
+            "description": "Status lug'ati `{ \"<bizning status>\": \"<ularning qiymati>\" }`. Kalitlar: received, on the road, waiting, waiting_customer, sold, paid, partly_paid, cancelled, cancelled (sent), returned_to_market, closed (slug ham bo'ladi: `on_the_road`, `cancelled_sent`). Qiymat 1..64 belgi (son ham), bo'sh qiymat — «sozlanmagan» (qator olib tashlanadi), qiymatlar takrorlanmasin. `null` yoki `{}` — lug'at o'chadi. Chiquvchi `shipment.status_changed` da `partner_status` maydoni bo‘lib ketadi (`status` o‘zgarmaydi)."
           },
           "webhook_url": {
             "type": "string",
