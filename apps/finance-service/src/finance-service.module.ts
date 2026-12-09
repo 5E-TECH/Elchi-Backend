@@ -182,6 +182,10 @@ import { OperatorPaymentController } from './operator-payment/operator-payment.c
     OperatorPaymentController,
     // BE-5 LhTIno57 — AI maslahatchi qoida ma'lumotlari (FAQAT o'qish).
     AdvisorInputsController,
+    // (2026-12-07) Maosh hisobi: ro'yxat, xodim hisobi, to'lash, qaytarish,
+    // tuzatish (`finance.salary.*`). Ro'yxatda yo'q edi — gateway
+    // `/finance/salaries*` 500 qaytarardi («no matching message handler»).
+    SalaryController,
   ],
   providers: [
     FinanceServiceService,
