@@ -42,6 +42,7 @@ import {
   resolvePartnerMoneyFields,
   tashkentDayRange,
   PARTNER_MARKET_ERROR_CODES,
+  PARTNER_SHIPMENT_CANCEL_ERROR_CODES,
   ORDER_INTAKE_CLOSED,
   IDEMPOTENCY_ERROR_CODES,
   orderIntakeClosedPartnerMessage,
@@ -3343,19 +3344,44 @@ export class IntegrationServiceService {
     }
 
     const status = this.pluck(order, 'status') as Order_status | undefined;
-    // Yetkazib bo'lingan posilkani bekor qilib bo'lmaydi.
-    if (status === Order_status.SOLD) {
-      this.conflict('Yetkazib bo‘lingan posilkani bekor qilib bo‘lmaydi');
+    /**
+     * qaytish-2 (Rizo qop auditi, 2026-12-09) — HAR HOLAT ANIQ JAVOB OLADI.
+     *
+     * `order.cancel` faqat `WAITING` (kuryerda) ni qabul qiladi. Ilgari qolgan
+     * holatlar ham unga yuborilardi va hamkor ichki 400 «not in waiting
+     * status» matnini olardi — nima qilishni bilmasdi (qayta urinish foydasiz,
+     * xato ham uniki emas). Endi:
+     *   • yetkazilgan (sold / paid / partly_paid) → 409 `SHIPMENT_DELIVERED`;
+     *   • bekor qilingan / sotuvchiga qaytgan → idempotent 200;
+     *   • Elchi qo'lidagi qolgan holatlar (received, on the road,
+     *     waiting_customer, closed) → 409 `SHIPMENT_NOT_CANCELLABLE`.
+     * Qabul qilingan posilkani hamkor bekor qila olishi — ega qarori (Q3);
+     * hozirgi xulq («yo'q») saqlanadi, faqat javob aniq.
+     */
+    if (
+      status === Order_status.SOLD ||
+      status === Order_status.PAID ||
+      status === Order_status.PARTLY_PAID
+    ) {
+      throw new RpcException({
+        ...errorRes('Yetkazib bo‘lingan posilkani bekor qilib bo‘lmaydi', 409),
+        code: PARTNER_SHIPMENT_CANCEL_ERROR_CODES.DELIVERED,
+        status,
+      });
     }
     // Allaqachon bekor qilingan — idempotent javob (qayta cancel emit qilmaymiz).
     if (
       status === Order_status.CANCELLED ||
-      status === Order_status.CANCELLED_SENT
+      status === Order_status.CANCELLED_SENT ||
+      status === Order_status.RETURNED_TO_MARKET
     ) {
       return successRes(
         {
           shipment_id: orderId,
-          status: Order_status.CANCELLED,
+          status:
+            status === Order_status.RETURNED_TO_MARKET
+              ? Order_status.RETURNED_TO_MARKET
+              : Order_status.CANCELLED,
           idempotent: true,
         },
         200,
@@ -3376,6 +3402,18 @@ export class IntegrationServiceService {
      */
     const preDelivery =
       status === Order_status.CREATED || status === Order_status.NEW;
+    if (!preDelivery && status !== Order_status.WAITING) {
+      throw new RpcException({
+        ...errorRes(
+          `Posilka Elchi'da «${String(status ?? '')}» holatida — hamkor uni ` +
+            "bekor qila olmaydi. Elchi operatori bilan bog'laning; " +
+            'yetkazilmasa posilka odatdagi qaytish bilan qaytadi.',
+          409,
+        ),
+        code: PARTNER_SHIPMENT_CANCEL_ERROR_CODES.NOT_CANCELLABLE,
+        status: status ?? null,
+      });
+    }
 
     const cancelled = await this.rmqRequestStrict<Record<string, any>>(
       this.orderClient,

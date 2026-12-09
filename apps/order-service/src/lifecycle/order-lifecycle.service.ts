@@ -7166,15 +7166,32 @@ export class OrderLifecycleService {
     // `order` — rollbackdan OLDINGI snapshot; bu yerda faqat `external_id` kerak
     // (u o'zgarmaydi). `cod_collected` esa terminal bo'lmagan statusда baribir
     // 0'ga majburlanadi, shuning uchun eski `paid_amount` zarar qilmaydi.
+    //
+    // E3 / holat-12 (2026-12-09): hamkorga rollbackdan KEYINGI qator boradi.
+    // Eski snapshot bilan `extra_cost` (rollback uni 0 qiladi) va `total_price`
+    // (qisman sotuv birlashsa qaytadi) ESKI qiymatda ketardi; pul maydonlari
+    // (`collected_from_customer`, `elchi_fee`, `market_amount`) esa yangi
+    // holat bo'yicha `null` (`resolvePartnerMoneyFields`). O'qish muvaffaqiyatsiz
+    // bo'lsa — avvalgidek snapshot (holat darvozasi baribir yangi holatdan).
     try {
       const syncAction = this.resolveSyncAction(originalStatus, finalStatus);
       if (syncAction) {
-        void this.queueExternalStatusSync(
-          order,
-          syncAction,
-          originalStatus,
-          finalStatus,
-        );
+        void (async () => {
+          let after: Order | null = null;
+          try {
+            after = await this.orderRepo.findOne({
+              where: { id: String(order.id) },
+            });
+          } catch {
+            after = null;
+          }
+          await this.queueExternalStatusSync(
+            after ?? order,
+            syncAction,
+            originalStatus,
+            finalStatus,
+          );
+        })().catch(() => undefined);
       }
     } catch {
       // Tashqi sinxron best-effort — rollbackning o'zi allaqachon durable.
@@ -11464,7 +11481,12 @@ export class OrderLifecycleService {
       collected_from_customer: collectedFromCustomer,
       elchi_fee: elchiFee,
       market_amount: marketAmount,
-    } = resolvePartnerMoneyFields(order);
+    } = resolvePartnerMoneyFields({
+      ...order,
+      // E3 / holat-12: darvoza YUBORILAYOTGAN holat bo'yicha — chaqiruvchi
+      // obyektni hali eski holat bilan uzatgan bo'lishi mumkin.
+      status: new_status || order.status,
+    });
 
     if (order.external_id) {
       await rmqSend(

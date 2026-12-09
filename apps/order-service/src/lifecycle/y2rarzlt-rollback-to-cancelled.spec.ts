@@ -371,3 +371,63 @@ describe('y2RarzlT — oddiy (rollbacksiz) yo`l sotilgan buyurtmani bekor qila o
     expect(h.saved).toEqual([]);
   });
 });
+
+describe('E3 / holat-12 — rollback webhooki rollbackdan KEYINGI qatorni yuboradi', () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  it('⭐ hamkorga yangi qator (extra_cost 0, holat cancelled) boradi', async () => {
+    const h = makeService();
+    // Snapshot'dagi (eski) qiymatlardan farqli — qaysi qator ketganini ajratadi.
+    const after = {
+      ...SOLD_ORDER,
+      status: Order_status.CANCELLED,
+      extra_cost: 0,
+      total_price: 111000,
+      sold_at: null,
+    };
+    const findOne = jest.fn().mockResolvedValue(after);
+    Object.assign(h.s, { orderRepo: { findOne } });
+
+    await h.s.rollbackOrderToWaiting(
+      SUPERADMIN,
+      '62',
+      { target_status: 'cancelled' },
+      'rb-62-e3',
+    );
+    await flush();
+
+    const sync = (h.s as unknown as { queueExternalStatusSync: jest.Mock })
+      .queueExternalStatusSync;
+    expect(findOne).toHaveBeenCalledWith({ where: { id: '62' } });
+    expect(sync).toHaveBeenCalledWith(
+      after,
+      'canceled',
+      Order_status.SOLD,
+      Order_status.CANCELLED,
+    );
+  });
+
+  it('qayta o`qish yiqilsa — avvalgidek snapshot bilan (hodisa yo`qolmaydi)', async () => {
+    const h = makeService();
+    Object.assign(h.s, {
+      orderRepo: { findOne: jest.fn().mockRejectedValue(new Error('db')) },
+    });
+
+    await h.s.rollbackOrderToWaiting(
+      SUPERADMIN,
+      '62',
+      { target_status: 'cancelled' },
+      'rb-62-e3b',
+    );
+    await flush();
+
+    const sync = (h.s as unknown as { queueExternalStatusSync: jest.Mock })
+      .queueExternalStatusSync;
+    expect(sync).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '62', status: Order_status.SOLD }),
+      'canceled',
+      Order_status.SOLD,
+      Order_status.CANCELLED,
+    );
+  });
+});
