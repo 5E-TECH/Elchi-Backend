@@ -344,3 +344,90 @@ describe('OrderServiceController — kunlik chegaradan ozod hamkor (P0-3)', () =
     expect(lifecycle.create).not.toHaveBeenCalled();
   });
 });
+
+describe('«Kiruvchi posilkalar» manbalari — intake_cutoff_exempt (qop-1)', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const sources = [
+    { market_id: '500', orders_count: 12, market: { id: '500', name: 'Rizo' } },
+    { market_id: '777', orders_count: 3, market: null },
+  ];
+
+  it('markSources — ozod market `true`, qolgani `false`, maydonlar saqlanadi', async () => {
+    const { service } = makeService(okMarkets(['500']));
+    await expect(service.markSources(sources)).resolves.toEqual([
+      { ...sources[0], intake_cutoff_exempt: true },
+      { ...sources[1], intake_cutoff_exempt: false },
+    ]);
+  });
+
+  it('⭐ markSources — integration-service xatosi — hammasi `false` (fail closed)', async () => {
+    const { service } = makeService(() => throwError(() => new Error('down')));
+    const marked = await service.markSources(sources);
+    expect(marked.map((row) => row.intake_cutoff_exempt)).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it('markSources — bo`sh ro`yxat — integration so`ralmaydi', async () => {
+    const { service, integration } = makeService();
+    await expect(service.markSources([])).resolves.toEqual([]);
+    expect(integration.send).not.toHaveBeenCalled();
+  });
+
+  function makeSourcesController(
+    exemption: Partial<PartnerIntakeExemptionService> | undefined,
+  ) {
+    const orderService = {
+      findExternalSourcesEnriched: jest.fn(() => Promise.resolve(sources)),
+    };
+    const controller = new OrderServiceController(
+      stub({ ack: jest.fn(), nack: jest.fn(), nackForError: jest.fn() }),
+      stub(orderService),
+      stub({}),
+      stub({}),
+      stub({}),
+      stub({}),
+      stub({}),
+      stub({}),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      exemption ? stub(exemption) : undefined,
+    );
+    return { controller, orderService };
+  }
+
+  it('⭐ order.find_external_sources — har manbaga belgi qo`shiladi (ekran tugmani ochadi)', async () => {
+    const exemption = new PartnerIntakeExemptionService(
+      stub({ find: jest.fn() }),
+      stub({ send: jest.fn(okMarkets(['500'])) }),
+    );
+    const { controller, orderService } = makeSourcesController(exemption);
+    const res = (await controller.findExternalSources(
+      { branch_id: '3' },
+      ctx,
+    )) as Array<Record<string, unknown>>;
+    expect(orderService.findExternalSourcesEnriched).toHaveBeenCalledWith('3');
+    expect(res.map((row) => [row.market_id, row.intake_cutoff_exempt])).toEqual(
+      [
+        ['500', true],
+        ['777', false],
+      ],
+    );
+  });
+
+  it('servis yo`q (eski spec) — ro`yxat o`zgarishsiz', async () => {
+    const { controller } = makeSourcesController(undefined);
+    await expect(controller.findExternalSources({}, ctx)).resolves.toEqual(
+      sources,
+    );
+  });
+});

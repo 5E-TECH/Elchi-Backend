@@ -33,8 +33,9 @@ const MARKET_ID_RE = /^\d{1,19}$/;
  * (`PARTNER_MARKET_TAKEN`).
  *
  * ⚠️ XATODA YOPIQ (fail closed). integration-service javob bermasa ozodlik
- * BERILMAYDI — darvoza avvalgidek ishlaydi. Faqat darvoza YOPIQ paytda
- * chaqiriladi, ya'ni oddiy kunduzgi oqimga qo'shimcha so'rov yo'q.
+ * BERILMAYDI — darvoza avvalgidek ishlaydi. Yaratish/skan yo'lida faqat
+ * darvoza YOPIQ paytda chaqiriladi; «Kiruvchi posilkalar» manbalari ro'yxati
+ * esa belgini har doim oladi (`markSources`, 60 s kesh).
  */
 @Injectable()
 export class PartnerIntakeExemptionService {
@@ -81,6 +82,35 @@ export class PartnerIntakeExemptionService {
       );
       return new Set();
     }
+  }
+
+  /**
+   * «Kiruvchi posilkalar» manbalari (`order.find_external_sources`) — har
+   * manbaga `intake_cutoff_exempt`.
+   *
+   * NEGA (qop-1, 2026-12-09): ekran «Qabul qilish» tugmasini umumiy «Kun
+   * tartibi» holati bo'yicha o'chirardi va manbani hisobga olmasdi — so'rov
+   * umuman ketmagani uchun yuqoridagi skan ozodligi ekrandan HECH QACHON
+   * ishlamasdi. Endi ekran ozod manbada tugmani ochiq qoldiradi.
+   *
+   * Belgi vaqtga bog'liq emas (qabul ochiq paytda ham to'g'ri) — aks holda
+   * chegara o'tgan zahoti oldin olingan ro'yxat tugmani noto'g'ri yopardi.
+   * Xatoda hammasi `false` (fail closed); yakuniy qaror baribir backend
+   * darvozasida (`isScanExempt`), bu faqat ekran uchun ishora.
+   */
+  async markSources<T extends { market_id?: unknown }>(
+    rows: T[],
+  ): Promise<Array<T & { intake_cutoff_exempt: boolean }>> {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    const exempt = await this.exemptMarketIds();
+    return rows.map((row) => ({
+      ...row,
+      intake_cutoff_exempt: exempt.has(
+        typeof row?.market_id === 'string' || typeof row?.market_id === 'number'
+          ? String(row.market_id).trim()
+          : '',
+      ),
+    }));
   }
 
   /** `partner:` kalitli yaratish — market ozod hamkorga bog'langanmi. */

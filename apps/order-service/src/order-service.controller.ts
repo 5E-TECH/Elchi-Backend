@@ -2212,9 +2212,16 @@ export class OrderServiceController {
     @Payload() data: { branch_id?: string } | undefined,
     @Ctx() context: RmqContext,
   ) {
-    return this.executeAndAck(context, () =>
-      this.orderService.findExternalSourcesEnriched(data?.branch_id),
-    );
+    const intakeExemption = this.intakeExemption;
+    return this.executeAndAck(context, async () => {
+      const rows = await this.orderService.findExternalSourcesEnriched(
+        data?.branch_id,
+      );
+      // qop-1: ekran ozod manbada «Qabul qilish»ni yopiq paytda ham ochadi.
+      return intakeExemption && Array.isArray(rows)
+        ? intakeExemption.markSources(rows)
+        : rows;
+    });
   }
 
   @MessagePattern({ cmd: 'order.find_new_markets_enriched' })

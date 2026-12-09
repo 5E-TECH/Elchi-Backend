@@ -175,6 +175,24 @@ describe('D5NxxpJW — order-gateway: ilgari proyeksiyasiz qaytgan javoblar', ()
     expectNoTariff(res[0]);
   });
 
+  it.each([['manager'], ['registrator'], ['superadmin']])(
+    'qop-1: %s — manbadagi `intake_cutoff_exempt` proyeksiyada saqlanadi',
+    async (role) => {
+      const controller = orderGateway({
+        'order.find_external_sources': [
+          {
+            market_id: '37',
+            count: 2,
+            intake_cutoff_exempt: true,
+            market: marketProfile(),
+          },
+        ],
+      });
+      const res: any = await controller.findExternalSources(user([role], '1'));
+      expect(res[0].intake_cutoff_exempt).toBe(true);
+    },
+  );
+
   it('⭐ menejer PATCH /orders/:id; superadmin — o`zgarmagan', async () => {
     const replies = {
       'order.find_by_id': full(),
