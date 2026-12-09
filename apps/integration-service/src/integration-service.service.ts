@@ -12042,7 +12042,8 @@ export class IntegrationServiceService {
      * kechikkan / tartibsiz oraliq status (masalan DELIVERED dan keyin
      * IN_TRANSIT) yakunlangan posilkani «tiriltirmaydi» — faqat kompaniya
      * statusi yoziladi. Yakuniy amal (sell/cancel) baribir o'tadi: uning
-     * order-service tomoni idempotent va sotilganni bekor qilmaydi.
+     * order-service tomoni idempotent, sotilganni esa faqat sotuvni to'liq
+     * teskari yozib bekor qiladi yoki to'xtatadi (Q-B, `reverseProviderSale`).
      */
     if (
       dispatchTemplateOf(integration.dispatch_config) !== 'custom' &&
