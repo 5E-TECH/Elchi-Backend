@@ -273,6 +273,40 @@ const nullableMoney = (value: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/**
+ * E2 (Rizo qop auditi, 2026-12-09) — hamkor bekor qilishining `order.cancel`
+ * idempotency kaliti: `partner-cancel:<pid>:<order_id>:v<updatedAt ms>`.
+ *
+ * MUAMMO. Ilgari kalit `partner-cancel:<pid>:<order_id>` — buyurtma uchun
+ * ABADIY bitta edi:
+ *  - birinchi bekor qilish 400 olsa, kalit `failed` da qotib, keyingi har
+ *    urinish o'sha xatoni olardi (bekor qilib bo'lmasdi);
+ *  - bekor qilingan buyurtma rollback bilan `waiting` ga qaytgach, hamkor
+ *    yana bekor qilsa ESKI `completed` javob qaytardi — hamkor 200
+ *    «bekor qilindi» olardi, buyurtma esa `waiting` da qolardi. Moliya dedup
+ *    davri (`req:<request_id>`) ham eski bo'lib, xarajat qayta yozilmasdi.
+ *
+ * YECHIM. Versiya — buyurtmaning `updatedAt` i. Bir bekor qilishning takrori
+ * (buyurtma o'zgarmagan) AYNI kalitni oladi; rollbackdan keyin `updatedAt`
+ * o'zgaradi → yangi kalit → haqiqiy bekor qilish. Yiqilgan urinishni
+ * order-service `reclaimFailed` bilan qayta bajaradi. `updatedAt` o'qilmasa —
+ * eski shakl (versiyasiz).
+ */
+export const partnerCancelRequestId = (
+  partnerId: string,
+  orderId: string,
+  updatedAt: unknown,
+): string => {
+  const base = `partner-cancel:${partnerId}:${orderId}`;
+  const ms =
+    updatedAt instanceof Date
+      ? updatedAt.getTime()
+      : typeof updatedAt === 'string' || typeof updatedAt === 'number'
+        ? new Date(updatedAt).getTime()
+        : NaN;
+  return Number.isFinite(ms) && ms > 0 ? `${base}:v${Math.trunc(ms)}` : base;
+};
+
 const PAID_STATUSES = new Set<string>([
   Order_status.SOLD,
   Order_status.PAID,
@@ -2681,7 +2715,22 @@ export class IntegrationServiceService {
         8000,
       );
       const clashId = this.pluckId(clash);
-      if (clashId) {
+      /**
+       * E1: token AYNAN shu posilkaning yetim buyurtmasida (shu market,
+       * shu `external_order_id`, `external` manba) — oldingi urinish
+       * buyurtmani yaratgan, lekin bog'lanish (ref) saqlanmagan (create
+       * javobi kelmagan / ref yozish yiqilgan). Bu to'qnashuv EMAS: davom
+       * etamiz — `order.create` kaliti keshdan yoki yetim-qidiruvdan
+       * (order-service `findActivePartnerOrderId`) O'SHA buyurtmani qaytaradi
+       * va bog'lanish yoziladi. Ilgari bu holat abadiy 409 edi.
+       */
+      const clashIsOwnOrphan =
+        !!clashId &&
+        toText(this.pluck(clash, 'external_id')) === externalOrderId &&
+        toText(this.pluck(clash, 'market_id')) ===
+          String(dto.elchi_market_id) &&
+        toText(this.pluck(clash, 'source')) === 'external';
+      if (clashId && !clashIsOwnOrphan) {
         /**
          * Ayni posilkani qayta yuborish — xato EMAS: idempotentlik
          * yuqorida allaqachon ishlangan, bu yerga faqat YANGI posilka
@@ -3195,7 +3244,11 @@ export class IntegrationServiceService {
               id: `partner:${partnerId}`,
               roles: [Roles.SUPERADMIN],
             },
-            request_id: `partner-cancel:${partnerId}:${orderId}`,
+            request_id: partnerCancelRequestId(
+              partnerId,
+              orderId,
+              this.pluck(order, 'updatedAt'),
+            ),
           },
       10000,
     );

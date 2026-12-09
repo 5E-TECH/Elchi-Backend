@@ -1127,6 +1127,37 @@ export class OrderLifecycleService {
   }
 
   /**
+   * E1 (2026-12-09): shu market + hamkor `external_id` bilan FAOL tashqi
+   * buyurtma bormi (id, eng eskisi). Hamkor yaratish kaliti qayta
+   * egallanganda (`reclaimFailed`) dublikatga qarshi tekshiruv: avvalgi
+   * urinish commit bo'lib keyin yiqilgan bo'lsa, buyurtma shu yerda topiladi.
+   * O'chirilgan buyurtma (yokjwjXG — pochtadan o'chirilgan) hisobga olinmaydi.
+   * Bo'sh qiymat — null (TypeORM bo'sh shartni tashlab IXTIYORIY qatorni
+   * qaytarmasin).
+   */
+  async findActivePartnerOrderId(
+    marketId: string | number | null | undefined,
+    externalId: string | null | undefined,
+  ): Promise<string | null> {
+    const market = String(marketId ?? '').trim();
+    const external = String(externalId ?? '').trim();
+    if (!/^\d{1,19}$/.test(market) || !external) {
+      return null;
+    }
+    const row = await this.orderRepo.findOne({
+      where: {
+        market_id: market,
+        external_id: external,
+        source: Order_source.EXTERNAL,
+        isDeleted: false,
+      },
+      select: { id: true },
+      order: { id: 'ASC' },
+    });
+    return row ? String(row.id) : null;
+  }
+
+  /**
    * `last_handover_by` uchun aktyor id'si — FAQAT raqamli bo'lsa.
    *
    * ⚠️ NEGA KERAK. Ustun `bigint`, lekin aktyor har doim ham haqiqiy
