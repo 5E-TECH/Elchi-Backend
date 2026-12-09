@@ -294,6 +294,27 @@ describe('M2 — market to`lovi javobi buyurtma sinxronini kutmaydi', () => {
       expect.objectContaining({ requestId: 'idem-key-1' }),
     );
 
+    // pul-4: hamkorga to'lov xabari ham SHU tranzaksiyada outbox'ga
+    // (best-effort RMQ emas) — barqaror payment_key bilan.
+    expect(env.outbox.enqueue).toHaveBeenCalledWith(
+      'INTEGRATION',
+      'integration.partner.settlement.enqueue',
+      expect.objectContaining({
+        market_id: '201',
+        amount: 2_000_000,
+        payment_key: expect.stringMatching(/^201:/),
+      }),
+      expect.objectContaining({ manager: env.queryRunner.manager }),
+    );
+    const settlementOrder = env.outbox.enqueue.mock.invocationCallOrder[
+      env.outbox.enqueue.mock.calls.findIndex(
+        (c: unknown[]) => c[1] === 'integration.partner.settlement.enqueue',
+      )
+    ];
+    expect(settlementOrder).toBeLessThan(
+      env.queryRunner.commitTransaction.mock.invocationCallOrder[0],
+    );
+
     gate.resolve();
     await env.service.onModuleDestroy();
   });
@@ -335,9 +356,6 @@ describe('M2 — market to`lovi javobi buyurtma sinxronini kutmaydi', () => {
         }
         order.push(`end:${marketId}:${amount}`);
       });
-    jest
-      .spyOn(service as any, 'emitSettlementPaymentSafely')
-      .mockResolvedValue(undefined);
 
     const a = (service as any).scheduleMarketPaymentFollowUp({
       market_id: '201',
@@ -681,6 +699,17 @@ describe('M12 — filial kassasi qo`lda chiqimda manfiyga tushmaydi', () => {
   );
 });
 
+/** Faqat ledger siljishlari (`order.settlement.advance`) — pul-4 hamkor xabari alohida. */
+const advanceCalls = (enqueue: jest.Mock) =>
+  enqueue.mock.calls.filter(
+    (call: any[]) => call[1] === 'order.settlement.advance',
+  );
+/** pul-4 — hamkorga to'lov xabari (outbox, to'lov tranzaksiyasida). */
+const settlementCalls = (enqueue: jest.Mock) =>
+  enqueue.mock.calls.filter(
+    (call: any[]) => call[1] === 'integration.partner.settlement.enqueue',
+  );
+
 describe('M4 — "Marketga o`tkazma" (click_to_market)', () => {
   const courierCashbox = () => ({
     id: 'cb-209',
@@ -744,8 +773,16 @@ describe('M4 — "Marketga o`tkazma" (click_to_market)', () => {
       balance_cash: 50_000,
       balance_card: 0,
     });
+    expect(settlementCalls(env.outbox.enqueue)).toEqual([
+      [
+        'INTEGRATION',
+        'integration.partner.settlement.enqueue',
+        expect.objectContaining({ market_id: '201', amount: 300_000 }),
+        expect.objectContaining({ manager: expect.anything() }),
+      ],
+    ]);
     expect(
-      env.outbox.enqueue.mock.calls.map((call: any[]) => [
+      advanceCalls(env.outbox.enqueue).map((call: any[]) => [
         call[2].level,
         call[2].match_value,
         call[2].amount,
@@ -803,11 +840,12 @@ describe('M4 — "Marketga o`tkazma" (click_to_market)', () => {
     });
     expect(branchCashbox.balance_cash).toBe(300_000);
     expect(
-      env.outbox.enqueue.mock.calls.map((call: any[]) => [
+      advanceCalls(env.outbox.enqueue).map((call: any[]) => [
         call[2].level,
         call[2].request_id,
       ]),
     ).toEqual([['branch_to_market', 'tok-9']]);
+    expect(settlementCalls(env.outbox.enqueue)).toHaveLength(1);
     // 63HO6cBU (PR-C) — bitta bo'g'in: faqat (filial, market) qatorlari.
     expect(env.outbox.enqueue.mock.calls[0][2]).toMatchObject({
       match_value: '15:201',
@@ -925,7 +963,9 @@ describe('M4 — "Marketga o`tkazma" (click_to_market)', () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(env.outbox.enqueue).toHaveBeenCalledTimes(2);
+    // 2 ta ledger siljishi + 1 ta hamkor to'lov xabari (pul-4, oxirida).
+    expect(env.outbox.enqueue).toHaveBeenCalledTimes(3);
+    expect(settlementCalls(env.outbox.enqueue)).toHaveLength(1);
     expect(env.outbox.enqueue).toHaveBeenNthCalledWith(
       1,
       'ORDER',
@@ -1553,9 +1593,6 @@ describe('onModuleDestroy — fondagi ishlar cheklangan muddat kutiladi', () => 
       jest
         .spyOn(service as any, 'syncMarketPaymentsSafely')
         .mockImplementation(() => new Promise(() => undefined));
-      jest
-        .spyOn(service as any, 'emitSettlementPaymentSafely')
-        .mockResolvedValue(undefined);
       void (service as any).scheduleMarketPaymentFollowUp({
         market_id: '201',
         amount: 1,

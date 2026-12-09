@@ -1552,14 +1552,9 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       }
     });
 
-    const emit = this.emitSettlementPaymentSafely({
-      market_id: marketId,
-      amount,
-      payment_date: input.payment_date,
-      dedup_key: input.dedup_key,
-    }).catch(() => undefined);
-
-    const followUp = Promise.all([sync, emit]).then(() => undefined);
+    // pul-4: hamkor xabari endi bu yerda EMAS — to'lov tranzaksiyasida
+    // outbox'ga yoziladi (`enqueueSettlementPaymentInTx`).
+    const followUp = sync.then(() => undefined);
     this.pendingFollowUps.add(followUp);
     void followUp.then(() => {
       this.pendingFollowUps.delete(followUp);
@@ -1568,55 +1563,55 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * HAMKORGA HISOB-KITOB TO'LOVI XABARI — best-effort.
+   * HAMKORGA HISOB-KITOB TO'LOVI XABARI — TO'LOV BILAN BIR TRANZAKSIYADA
+   * (pul-4, Rizo qop auditi 2026-12-09).
    *
-   * MARKET_PAYMENT durable yozilgandan KEYIN chaqiriladi. integration-service
-   * marketning hamkorniki ekanini tekshiradi; hamkorniki bo'lmasa no-op
-   * (marketlarning aksariyati shunday). Xato bo'lsa faqat `warn` — pul
-   * harakati allaqachon commit bo'lgan, uni QAYTA URISH kerak emas; hamkor
-   * daftari solishtirishda (reconcile) baribir tuziladi.
+   * ⚠️ ILGARI best-effort edi: MARKET_PAYMENT commit bo'lgach fonda
+   * `rmqSend` (2 retry); integration-service o'sha paytda ishlamasa xato
+   * faqat `warn` bo'lib qolardi va hamkor to'lovni HECH QACHON bilmasdi
+   * (Partner API'da to'lovlarni qayta tortib olish yo'li ham yo'q).
+   *
+   * Endi hodisa to'lov yozilgan tranzaksiyaning o'zida outbox'ga tushadi:
+   * to'lov commit bo'lsa — xabar ham albatta yetkaziladi (outbox qayta
+   * uradi), rollback bo'lsa — xabar ham yo'q. integration-service marketning
+   * hamkorniki ekanini tekshiradi; bo'lmasa no-op (marketlarning aksariyati).
    *
    * `payment_key` — hamkor daftarida DEDUP kaliti: bir to'lov ikki marta
    * yuborilsa (outbox retry / RMQ redelivery) ikkinchisi yozilmaydi. Barqaror
    * bo'lishi shart, shuning uchun to'lovning idempotentlik tokeniga (dedup)
-   * tayanadi; u bo'lmasa to'lov sanasiga.
+   * tayanadi; u bo'lmasa to'lov sanasiga (enqueue paytida bir marta
+   * hisoblanadi va payload bilan saqlanadi).
    */
-  private async emitSettlementPaymentSafely(input: {
-    market_id: string;
-    amount: number;
-    payment_date?: number | string | null;
-    dedup_key?: string | null;
-  }) {
-    try {
-      const pd = Number(input.payment_date);
-      const paidAt =
-        Number.isFinite(pd) && pd > 0
-          ? pd
-          : input.payment_date
-            ? Date.parse(String(input.payment_date)) || Date.now()
-            : Date.now();
-      const dedup = String(input.dedup_key ?? '').trim();
-      const paymentKey = `${input.market_id}:${dedup || paidAt}`;
+  private async enqueueSettlementPaymentInTx(
+    manager: EntityManager,
+    input: {
+      market_id: string;
+      amount: number;
+      payment_date?: number | string | null;
+      dedup_key?: string | null;
+    },
+  ): Promise<void> {
+    const pd = Number(input.payment_date);
+    const paidAt =
+      Number.isFinite(pd) && pd > 0
+        ? pd
+        : input.payment_date
+          ? Date.parse(String(input.payment_date)) || Date.now()
+          : Date.now();
+    const dedup = String(input.dedup_key ?? '').trim();
+    const paymentKey = `${input.market_id}:${dedup || paidAt}`;
 
-      await rmqSend(
-        this.integrationClient,
-        { cmd: 'integration.partner.settlement.enqueue' },
-        {
-          market_id: input.market_id,
-          amount: input.amount,
-          paid_at: paidAt,
-          payment_key: paymentKey,
-        },
-      );
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'unknown settlement emit error';
-      this.logger.warn(
-        `MARKET_PAYMENT committed, but partner settlement emit failed (market_id=${input.market_id}, amount=${input.amount}): ${message}`,
-      );
-    }
+    await this.outbox.enqueue(
+      'INTEGRATION',
+      'integration.partner.settlement.enqueue',
+      {
+        market_id: input.market_id,
+        amount: input.amount,
+        paid_at: paidAt,
+        payment_key: paymentKey,
+      },
+      { manager },
+    );
   }
 
   private extractResponseData<T>(response: any): T | null {
@@ -6114,6 +6109,17 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           })
         : undefined;
 
+      // pul-4: hamkor marketga bevosita o'tkazma ham hisob-kitob to'lovi —
+      // xabar shu tranzaksiyada outbox'ga.
+      if (clickMarketCashbox) {
+        await this.enqueueSettlementPaymentInTx(queryRunner.manager, {
+          market_id: String(data.market_id),
+          amount: Number(data.amount),
+          payment_date: data.payment_date,
+          dedup_key: dedupKey,
+        });
+      }
+
       await queryRunner.commitTransaction();
       // Immediate best-effort publish to close the outbox-poll lag (Faza 2c).
       await this.tryPublishAdvanceNow(advancePayload);
@@ -7450,6 +7456,13 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         },
         manager,
       );
+      // pul-4: hamkorga to'lov xabari — shu tranzaksiyada outbox'ga.
+      await this.enqueueSettlementPaymentInTx(manager, {
+        market_id: marketId,
+        amount,
+        payment_date: data.payment_date,
+        dedup_key: dedupKey,
+      });
 
       await queryRunner.commitTransaction();
       await this.tryPublishAdvanceNow(branchAdvancePayload);
@@ -7537,6 +7550,13 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         dedupKey,
         pickupFifoAmount,
       } = applied;
+      // pul-4: hamkorga to'lov xabari — shu tranzaksiyada outbox'ga.
+      await this.enqueueSettlementPaymentInTx(queryRunner.manager, {
+        market_id: String(data.market_id),
+        amount: Number(data.amount),
+        payment_date: data.payment_date,
+        dedup_key: dedupKey,
+      });
 
       await queryRunner.commitTransaction();
       // Immediate best-effort publish to close the outbox-poll lag (Faza 2c).
