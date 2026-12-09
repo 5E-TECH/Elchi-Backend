@@ -321,6 +321,18 @@ const nullableMoney = (value: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/**
+ * Hamkor ochgan marketning texnik paroli — hech kim u bilan kirmaydi.
+ *
+ * ⚠️ Ilgari `randomBytes(16).toString('hex')` edi: faqat [0-9a-f], KATTA
+ * HARF YO'Q. 2026-11-02 dagi parol siyosati (`passwordPolicyError`) katta
+ * harf talab qiladi — identity har bir yangi market'ni 400 bilan rad etardi,
+ * hamkor esa 502 «identity javob bermadi» ko'rardi. `P` + `m` + `7` katta,
+ * kichik harf va raqamni kafolatlaydi (51 belgi < 72 bayt).
+ */
+export const partnerMarketTechnicalPassword = (): string =>
+  `Pm${randomBytes(24).toString('hex')}7`;
+
 /** qop-3: hamkor POST'idagi qop maydonlari (order ustunlari nomi bilan). */
 type PartnerSentBatch = {
   external_batch_ref: string | null;
@@ -1920,7 +1932,13 @@ export class IntegrationServiceService {
     // Elchi'da market yaratamiz (createMarket ichida cashbox AVTOMAT ochiladi).
     // Username deterministik — poyga holatida ikkinchi market yaratilmaydi.
     const username = this.buildMarketUsername(partnerId, externalSellerId);
-    const marketRes = await this.rmqRequest<{
+    /**
+     * `rmqRequestStrict`: identity'ning 4xx javobi (masalan 409 «telefon
+     * band», 400 parol siyosati) hamkorga ASL status va xabar bilan boradi.
+     * Ilgari `rmqRequest` har qanday xatoni yutib `null` qaytarardi — hamkor
+     * 502 ko'rib, foydasiz qayta urinardi. `null` endi faqat TIMEOUT.
+     */
+    const marketRes = await this.rmqRequestStrict<{
       data?: { id?: string | number };
     }>(
       this.identityClient,
@@ -1930,7 +1948,9 @@ export class IntegrationServiceService {
           name: dto.name.trim(),
           phone_number: dto.phone.trim(),
           username,
-          password: randomBytes(16).toString('hex'),
+          // Parolni BIZ beramiz (SMS ketmasin): `generate_sms` sukutiga tushmaydi.
+          password_mode: 'manual',
+          password: partnerMarketTechnicalPassword(),
           tariff_home: Number(dto.tariff_home ?? 0),
           tariff_center: Number(dto.tariff_center ?? 0),
           default_tariff: Where_deliver.CENTER,
@@ -12463,7 +12483,9 @@ export class IntegrationServiceService {
               (saleReturnRefused
                 ? `sotuv bekor qilinmadi (${String(markResult?.data?.reason ?? 'refused')})`
                 : "order-service javobi o'qilmadi") +
-              ' — kargo qarzi ochiq qoldi.',
+              (receivableSettled
+                ? " — kargo qarzi allaqachon yopilgan (pul Elchi'da), tegilmadi."
+                : ' — kargo qarzi yopilmadi.'),
           );
         }
       } catch (err) {
@@ -12478,6 +12500,7 @@ export class IntegrationServiceService {
           shipment,
           providerStatus,
           orderAction,
+          receivableSettled,
         );
       }
     }
@@ -12581,13 +12604,21 @@ export class IntegrationServiceService {
    * ochiq qolardi (soxta qarz, keyingi umumiy kargo to'lovi unga ketardi).
    * Endi ichki holat ESKISIGA qaytariladi — kargo statusni qayta yuborsa
    * (yoki solishtiruv) amal to'liq qayta yuritiladi; admin ogohlantiriladi.
+   *
+   * Xabar kargo qarzini HAQIQIY holatiga qarab aytadi: qarz allaqachon
+   * SETTLED bo'lsa (kargo pulni topshirgan) «ochiq qoldi» deyish noto'g'ri
+   * (staging, 2026-12-10).
    */
   private async reportProviderMarkUnknown(
     integration: ExternalIntegration,
     shipment: ProviderShipment,
     providerStatus: string,
     orderAction: string,
+    receivableSettled = false,
   ): Promise<void> {
+    const receivableState = receivableSettled
+      ? "Kargo qarzi allaqachon yopilgan (pul Elchi'da)"
+      : 'Kargo qarzi yopilmadi';
     const previous = shipment.internal_status ?? null;
     try {
       await this.upsertShipment({
@@ -12614,15 +12645,19 @@ export class IntegrationServiceService {
     }
     this.logger.warn(
       `order.provider.mark javobi o'qilmadi (order=${String(shipment.order_id)}, ` +
-        `action=${orderAction}) — kargo qarzi ochiq, posilka holati qayta ` +
-        'yuritish uchun eskisiga qaytarildi.',
+        `action=${orderAction}) — ` +
+        (receivableSettled
+          ? "kargo qarzi allaqachon yopilgan (pul Elchi'da)"
+          : 'kargo qarzi yopilmadi') +
+        ', posilka ' +
+        'holati qayta yuritish uchun eskisiga qaytarildi.',
     );
     await this.sendAdminNotification(
       `Kargo holati: buyurtma javob bermadi\n` +
         `kargo: ${integration.slug}\n` +
         `buyurtma: ${String(shipment.order_id)}\n` +
         `kargo statusi: ${providerStatus}\n` +
-        `Kargo qarzi ochiq qoldi, qaytarish pochtasi ochilmadi. Kargo statusni ` +
+        `${receivableState}, qaytarish pochtasi ochilmadi. Kargo statusni ` +
         `qayta yuborsa avtomatik qayta yuritiladi. Buyurtma holatini tekshiring.`,
     );
   }
