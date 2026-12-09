@@ -858,6 +858,30 @@ describePg('2026-12-07 maosh hisobi — haqiqiy Postgres', () => {
       );
     });
 
+    it('ro`yxatdagi «Oxirgi to`lov» — qaytarilgan to`lov emas, undan oldingi amaldagisi', async () => {
+      const lastOf102 = async () =>
+        (await service.list({ scope: 'main', requester: SA })).data.rows.find(
+          (row) => row.user_id === '102',
+        )?.last_payment;
+      // Eng oxirgisi — bank 100 000 (b1).
+      expect(await lastOf102()).toEqual(
+        expect.objectContaining({ amount: 100_000, method: 'bank' }),
+      );
+      const [{ id: bankId }] = await db.query<Row[]>(
+        `SELECT id::text AS id FROM finance_schema.salary_entries WHERE dedup_key = 'payment:1:b1'`,
+      );
+      const reply = await service.reverse({
+        entry_id: bankId,
+        comment: 'Bank xato',
+        requester: SA,
+      });
+      expect(reply.statusCode).toBe(201);
+      // b1 va k1 qaytarilgan — amaldagi oxirgisi k2 (naqd 1 000 000).
+      expect(await lastOf102()).toEqual(
+        expect.objectContaining({ amount: 1_000_000, method: 'cash' }),
+      );
+    });
+
     it('hisobni ko`rish: o`zi, menejer — o`z filiali, boshqalar — 403', async () => {
       expect(
         (
