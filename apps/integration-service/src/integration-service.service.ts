@@ -43,6 +43,7 @@ import {
   tashkentDayRange,
   PARTNER_MARKET_ERROR_CODES,
   ORDER_INTAKE_CLOSED,
+  IDEMPOTENCY_ERROR_CODES,
   orderIntakeClosedPartnerMessage,
   readOrderIntakeClosed,
   SsrfRedirectBlockedError,
@@ -305,6 +306,85 @@ export const partnerCancelRequestId = (
         ? new Date(updatedAt).getTime()
         : NaN;
   return Number.isFinite(ms) && ms > 0 ? `${base}:v${Math.trunc(ms)}` : base;
+};
+
+/**
+ * HAMKORGA SABAB BILAN UZATILADIGAN `order.create` RAD JAVOBLARI (E1 davomi,
+ * Rizo so'rovi 2026-12-09).
+ *
+ * MUAMMO. `requestPartnerOrderCreate` faqat `ORDER_INTAKE_CLOSED` ni
+ * uzatardi, qolgan har qanday xato `null` → 502 «Buyurtma yaratib
+ * bo'lmadi» bo'lardi. Validatsiya xatosi (tuman topilmadi, narx, telefon…)
+ * ham 502 edi: hamkor uni server xatosi deb 6 marta behuda qayta yuborardi,
+ * admini esa faqat «502» ni ko'rib, nimani tuzatishni bilmasdi. Hujjat
+ * (MARKETPLACE_API §xatolar) esa 400/404/409 «qayta urinmang, so'rovni
+ * tuzating» deydi.
+ *
+ * QOIDA. Faqat hamkor TUZATA OLADIGAN biznes rad javoblari uzatiladi:
+ * 400, 404, 409, 410, 422. Qolganlari avvalgidek 502 (hamkor qayta urinadi):
+ *  • 401/403 — bizning ichki so'rovimiz (requester SUPERADMIN) rad etilgan,
+ *    ya'ni bizdagi nosozlik — hamkor tuzata olmaydi;
+ *  • 408/425/429/5xx, timeout, oddiy `Error` — vaqtinchalik;
+ *  • `IDEMPOTENCY_IN_PROGRESS` (409) — ayni kalitli so'rov hali bajarilmoqda,
+ *    ya'ni vaqtinchalik — uzatilsa hamkor uni doimiy ziddiyat deb to'xtardi.
+ * `ORDER_INTAKE_CLOSED` bu yerga kelmaydi — undan oldin alohida ishlanadi,
+ * shartnomasi (inglizcha matn, `reopens_at`) o'zgarmaydi.
+ *
+ * Xato shakllari `readOrderIntakeClosed` dagidek: RMQ'dan kelgan oddiy
+ * obyekt, `RpcException`, yoki `{ error }` / `{ response }` ichida.
+ */
+const PARTNER_ORDER_REJECTION_STATUSES = new Set<number>([
+  400, 404, 409, 410, 422,
+]);
+const PARTNER_ORDER_REJECTION_MESSAGE_MAX = 500;
+
+export const readPartnerOrderRejection = (
+  error: unknown,
+): { statusCode: number; message: string; code: string | null } | null => {
+  if (!error || typeof error !== 'object') return null;
+  const source: unknown =
+    error instanceof RpcException ? error.getError() : error;
+  if (!source || typeof source !== 'object') return null;
+  const candidates: unknown[] = [
+    source,
+    (source as { error?: unknown }).error,
+    (source as { response?: unknown }).response,
+  ];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    const record = candidate as Record<string, unknown>;
+    const statusCode = Number(record.statusCode);
+    if (!PARTNER_ORDER_REJECTION_STATUSES.has(statusCode)) continue;
+    const code =
+      typeof record.code === 'string' && record.code.trim()
+        ? record.code.trim()
+        : null;
+    if (
+      code === IDEMPOTENCY_ERROR_CODES.IN_PROGRESS ||
+      code === ORDER_INTAKE_CLOSED
+    ) {
+      return null;
+    }
+    // class-validator `message` massiv bo'lishi mumkin.
+    const rawMessage = record.message;
+    const message = (
+      Array.isArray(rawMessage)
+        ? rawMessage
+            .filter((part): part is string => typeof part === 'string')
+            .join('; ')
+        : typeof rawMessage === 'string'
+          ? rawMessage
+          : ''
+    )
+      .trim()
+      .slice(0, PARTNER_ORDER_REJECTION_MESSAGE_MAX);
+    return {
+      statusCode,
+      message: message || 'Order rejected by Elchi',
+      code,
+    };
+  }
+  return null;
 };
 
 const PAID_STATUSES = new Set<string>([
@@ -5897,6 +5977,11 @@ export class IntegrationServiceService {
    * `reopens_at` (qachon qayta urinish mumkin) va `cutoff_time` bilan
    * o'tkaziladi. order-service darvozasi idempotency'dan OLDIN — kalit band
    * qilinmaydi, `reopens_at` dan keyin ayni `external_order_id` ishlaydi.
+   *
+   * Ikkinchi istisno (2026-12-09): biznes rad javobi (400/404/409/410/422)
+   * hamkorga ASL status va sabab matni bilan uzatiladi — qoida va sabablari
+   * `readPartnerOrderRejection` da. Hamkor kaliti `reclaimFailed` bilan
+   * ishlaydi (E1), ya'ni so'rov tuzatilgach ayni `external_order_id` o'tadi.
    */
   private async requestPartnerOrderCreate<T>(
     client: ClientProxy,
@@ -5910,7 +5995,21 @@ export class IntegrationServiceService {
       );
     } catch (error) {
       const closed = readOrderIntakeClosed(error);
-      if (!closed) return null;
+      if (!closed) {
+        const rejection = readPartnerOrderRejection(error);
+        if (!rejection) return null;
+        this.logger?.warn(
+          `partner order.create rad etildi (${rejection.statusCode}${
+            rejection.code ? ` ${rejection.code}` : ''
+          }): ${rejection.message}`,
+        );
+        throw new RpcException({
+          statusCode: rejection.statusCode,
+          message: rejection.message,
+          ...(rejection.code ? { code: rejection.code } : {}),
+          data: null,
+        });
+      }
       throw new RpcException({
         statusCode: 409,
         message: orderIntakeClosedPartnerMessage(closed),
