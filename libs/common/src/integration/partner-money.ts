@@ -75,19 +75,27 @@ const nullableMoney = (value: unknown): number | null => {
  *
  * 3) Sotilmagan (yoki `sold_at` siz — RBAC-05: kassa oyoqlari umuman
  *    yozilmagan) buyurtma — `null`.
+ *
+ * 0) E3 / holat-12 (2026-12-09): holat SOTUV oilasida bo'lmasa — snapshot
+ *    bo'lsa ham `null`. Rollback (sold/paid/partly_paid → waiting yoki
+ *    cancelled) hamma yo'lda ham snapshotni tozalamaydi (masalan superadmin
+ *    paid → waiting), shuning uchun eski sotuv puli hamkorga rollback
+ *    hodisasida va GET'da "yig'ildi" bo'lib borardi.
  */
 export function resolvePartnerCollectedFromCustomer(
   order: PartnerMoneySource | null | undefined,
 ): number | null {
+  const status = typeof order?.status === 'string' ? order.status : '';
+  if (!PARTNER_SOLD_STATUSES.has(status)) return null;
+
   const snapshot = nullableMoney(order?.sale_collectible_amount);
   if (snapshot != null) return snapshot;
 
-  const status = typeof order?.status === 'string' ? order.status : '';
   const soldAt =
     typeof order?.sold_at === 'string' || typeof order?.sold_at === 'number'
       ? String(order.sold_at).trim()
       : '';
-  if (!PARTNER_SOLD_STATUSES.has(status) || !soldAt) return null;
+  if (!soldAt) return null;
 
   const total = nullableMoney(order?.total_price);
   if (total == null) return null;
@@ -96,9 +104,23 @@ export function resolvePartnerCollectedFromCustomer(
   return Math.round(Math.max(total - online, 0) * 100) / 100;
 }
 
+/**
+ * E3 / holat-12 (2026-12-09): uchala maydon FAQAT sotuv holatida (`sold`,
+ * `paid`, `partly_paid`) raqam. Boshqa har holatda — rollbackdan keyingi
+ * `waiting` / `cancelled` ham — uchalasi `null`: `market_tariff` rollbackda
+ * tozalanmaydi, ilgari `elchi_fee` eski sotuv tarifini yuborib turardi.
+ */
 export function resolvePartnerMoneyFields(
   order: PartnerMoneySource | null | undefined,
 ): PartnerMoneyFields {
+  const status = typeof order?.status === 'string' ? order.status : '';
+  if (!PARTNER_SOLD_STATUSES.has(status)) {
+    return {
+      collected_from_customer: null,
+      elchi_fee: null,
+      market_amount: null,
+    };
+  }
   const collected = resolvePartnerCollectedFromCustomer(order);
   const fee = nullableMoney(order?.market_tariff);
   return {

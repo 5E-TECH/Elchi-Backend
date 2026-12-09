@@ -739,9 +739,12 @@ export function makeCashierDraftsStore(now: () => number = Date.now) {
  */
 export function makeAiDraftsStore(now: () => number = Date.now) {
   const rows = new Map<string, Record<string, any>>();
+  /** Ega 2026-12-09: bot guruhi (`scope='create'`) ulangan marketlar. */
+  const groupMarkets = new Set<string>();
   let tokenSeq = 0;
   return {
     rows,
+    groupMarkets,
     insert: jest.fn((row: Record<string, any>) => {
       // (BOT-3b) id update'dan deterministik — takror update unique xatosi.
       if (rows.has(row.id)) {
@@ -802,6 +805,13 @@ export function makeAiDraftsStore(now: () => number = Date.now) {
       Promise.resolve(rows.get(where.id) ? { ...rows.get(where.id) } : null),
     ),
     query: jest.fn((sql: string, params: unknown[]) => {
+      // Market bot guruhi ulanganmi (guruhda tasdiq).
+      if (/"telegram_chats"/.test(sql)) {
+        const [marketId] = params as [string];
+        return Promise.resolve(
+          groupMarkets.has(String(marketId)) ? [{ found: 1 }] : [],
+        );
+      }
       // Kartalar guruhi: shu chat + aktorning oxirgi ochiq kartasi guruhi.
       if (/->>'batch' AS "batch"/.test(sql)) {
         const [chatId, actorId, exclude, joinMs] = params as [

@@ -439,6 +439,12 @@ export class OrderServiceController {
        * `operator_id` admin bo'lmagan so'rovchida olib tashlanadi.
        */
       verified_operator_id?: string;
+      /**
+       * Ega 2026-12-09: bot buyurtmasi market guruhida tasdiqlanguncha
+       * `created` (gateway ai-confirm, faqat market tomoni). Faqat ai-confirm
+       * kaliti bilan qabul qilinadi — oddiy `POST /orders` bera olmaydi.
+       */
+      await_market_confirm?: boolean;
     },
     @Ctx() context: RmqContext,
   ) {
@@ -469,10 +475,40 @@ export class OrderServiceController {
       /^\d{1,19}$/.test(data.verified_operator_id)
         ? data.verified_operator_id
         : null;
+    /**
+     * P0-3 (ega 2026-12-09): kunlik chegaradan ozod hamkor. Faqat hamkor
+     * kaliti VA so'rovchi aynan o'sha hamkor (`partner:<pid>` —
+     * integration-service shunday yuboradi) bo'lsa; qaror — market ozod
+     * hamkorga bog'langanmi (`PartnerIntakeExemptionService`).
+     */
+    const intakeExemption = this.intakeExemption;
+    const partnerKeyId =
+      isPartnerKey && typeof requestId === 'string'
+        ? requestId.split(':')[1]
+        : null;
+    const requesterId =
+      typeof data.requester?.id === 'string' ? data.requester.id : '';
+    /** Hamkor kaliti VA so'rovchi aynan o'sha hamkor (`partner:<pid>`). */
+    const isOwnPartnerCreate =
+      Boolean(partnerKeyId) && requesterId === `partner:${partnerKeyId}`;
+    const intakeExempt =
+      isOwnPartnerCreate && intakeExemption
+        ? () => intakeExemption.isPartnerCreateExempt(data.dto?.market_id)
+        : undefined;
     const lifecycleOpts = {
       ...(auditMetadata ? { auditMetadata } : {}),
       ...(createdVia ? { createdVia } : {}),
       ...(verifiedOperatorId ? { verifiedOperatorId } : {}),
+      /**
+       * Rizo qopi (ega 2026-12-09): Partner API posilkasi xodim SKANERLAGUNCHA
+       * yashirin (`orders.intake_hidden`). HAMMA hamkor uchun (hamkor bo'yicha
+       * bayroq yo'q). Faqat shu yo'l — oddiy POST /orders, bot, AI, sayt
+       * importi bu opsiyani HECH QACHON bermaydi.
+       */
+      ...(isOwnPartnerCreate ? { intakeHidden: true } : {}),
+      ...(isAiRequest && data.await_market_confirm === true
+        ? { awaitMarketConfirm: true }
+        : {}),
     };
     // opts bo'sh bo'lsa umuman uzatilmaydi — oddiy yo'l o'zgarmaydi.
     const create = () =>
@@ -493,25 +529,6 @@ export class OrderServiceController {
       if (orphanId) return this.lifecycleService.findById(orphanId);
       return create();
     };
-    /**
-     * P0-3 (ega 2026-12-09): kunlik chegaradan ozod hamkor. Faqat hamkor
-     * kaliti VA so'rovchi aynan o'sha hamkor (`partner:<pid>` —
-     * integration-service shunday yuboradi) bo'lsa; qaror — market ozod
-     * hamkorga bog'langanmi (`PartnerIntakeExemptionService`).
-     */
-    const intakeExemption = this.intakeExemption;
-    const partnerKeyId =
-      isPartnerKey && typeof requestId === 'string'
-        ? requestId.split(':')[1]
-        : null;
-    const requesterId =
-      typeof data.requester?.id === 'string' ? data.requester.id : '';
-    const intakeExempt =
-      partnerKeyId &&
-      intakeExemption &&
-      requesterId === `partner:${partnerKeyId}`
-        ? () => intakeExemption.isPartnerCreateExempt(data.dto?.market_id)
-        : undefined;
     // Bugungi qabul yopiq — idempotency kaliti egallanmasdan 409.
     return this.guardOrderIntake(
       context,
@@ -2135,6 +2152,27 @@ export class OrderServiceController {
       this.executeAndAck(context, () =>
         this.lifecycleService.createExternalOrder(data.dto, data.requester),
       ),
+    );
+  }
+
+  /**
+   * Ega 2026-12-09: market bot buyurtmasini tasdiqlaydi (`created → new`)
+   * yoki bekor qiladi — gateway `POST /orders/market-confirm` (market_ids
+   * gateway hal qilgan doira).
+   */
+  @MessagePattern({ cmd: 'order.market_confirm' })
+  marketConfirm(
+    @Payload()
+    data: {
+      order_ids: string[];
+      decision: 'confirm' | 'cancel';
+      market_ids: string[];
+      requester: { id: string; roles?: string[] };
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.lifecycleService.marketConfirmOrders(data),
     );
   }
 

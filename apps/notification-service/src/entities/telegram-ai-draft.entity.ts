@@ -75,6 +75,12 @@ export interface TelegramAiDraftMeta {
   of?: number;
   /** Bir nechta buyurtmali tahlil boshi: undan chiqqan kartalar (o'zi birinchi). */
   cards?: string[];
+  /**
+   * Ega 2026-12-09: market bot guruhi ulangan — buyurtmalar guruhda
+   * tasdiqlanguncha `created` (ai-confirm `await_group_confirm`).
+   * «✅ Yaratish» paytida aniqlanadi.
+   */
+  group_confirm?: boolean;
 }
 
 /** Yig'ilgan bitta xabar (`TelegramAiDraftMeta.parts`). */

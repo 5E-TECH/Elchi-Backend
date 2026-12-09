@@ -5,7 +5,12 @@ import {
   shownTexts,
   textUpdate,
 } from '../testing/bot-kit-spec';
-import { AI_WORKING_TEXT, hasPhoneNumber } from './ai-order.service';
+import type { BotActor } from '../bot-actor.service';
+import {
+  AI_GROUP_CONFIRM_LINE,
+  AI_WORKING_TEXT,
+  hasPhoneNumber,
+} from './ai-order.service';
 import {
   aiBatchCounts,
   aiBatchSummaryText,
@@ -67,7 +72,7 @@ const gappy = (index: number, name: string) =>
 
 type GatewayCall = { path: string; body: any };
 
-function setup(env: Record<string, unknown> = {}) {
+function setup(env: Record<string, unknown> = {}, actor?: BotActor) {
   const calls: GatewayCall[] = [];
   let created = 80;
   const gateway = jest.fn((_tg: string, _m: string, path: string, body) => {
@@ -93,7 +98,10 @@ function setup(env: Record<string, unknown> = {}) {
       });
     }
     if (path === '/orders/ai-confirm') {
-      const sent = (body as { orders: unknown[] }).orders;
+      const { orders: sent, await_group_confirm: held } = body as {
+        orders: unknown[];
+        await_group_confirm?: boolean;
+      };
       return Promise.resolve({
         status: 200,
         body: {
@@ -102,6 +110,7 @@ function setup(env: Record<string, unknown> = {}) {
               index: k,
               ok: true,
               order_id: String((created += 1)),
+              ...(held ? { awaiting_market_confirm: true } : {}),
             })),
           },
         },
@@ -110,7 +119,7 @@ function setup(env: Record<string, unknown> = {}) {
     return Promise.resolve({ status: 404, body: null });
   });
   const ctx = makeRouter({
-    actor: {
+    actor: actor ?? {
       user_id: '40',
       role: 'market',
       status: 'active',
@@ -403,6 +412,58 @@ describe('har buyurtma alohida karta', () => {
     expect(cards(ctx)).toHaveLength(1);
     expect((cards(ctx)[0].orders as AiPreviewOrder[]).length).toBe(3);
     expect(shownTexts(ctx).at(-1)).toContain('AI 3 ta buyurtma topdi');
+  });
+});
+
+describe('ega 2026-12-09 — market bot guruhida tasdiq', () => {
+  it('⭐ market guruhi ulangan — `await_group_confirm`, kartada «guruhga tasdiqlash uchun yuborildi»', async () => {
+    const { ctx, calls } = setup();
+    ctx.aiDrafts.groupMarkets.add('40');
+    await send(ctx, TEXT_1);
+    await pressOn(ctx, Number(cards(ctx)[0].message_id), '✅ Yaratish');
+
+    expect(confirms(calls)).toHaveLength(1);
+    expect(confirms(calls)[0].body.await_group_confirm).toBe(true);
+    const card = messages(ctx).get(Number(cards(ctx)[0].message_id))!;
+    expect(card.text).toMatch(/✅ 1\) Buyurtma .* yaratildi — Soli/);
+    expect(card.text).toContain(AI_GROUP_CONFIRM_LINE);
+  });
+
+  it('⭐ market operatori — operator marketining guruhi tekshiriladi', async () => {
+    const { ctx, calls } = setup(
+      {},
+      {
+        user_id: '77',
+        role: 'market_operator',
+        status: 'active',
+        market_id: '40',
+        region_id: null,
+      },
+    );
+    ctx.aiDrafts.groupMarkets.add('40');
+    await send(ctx, TEXT_1);
+    await pressOn(ctx, Number(cards(ctx)[0].message_id), '✅ Yaratish');
+
+    expect(confirms(calls)[0].body.await_group_confirm).toBe(true);
+  });
+
+  it('guruh ulanmagan — avvalgidek: bayroqsiz, darhol Elchiga', async () => {
+    const { ctx, calls } = setup();
+    await send(ctx, TEXT_1);
+    await pressOn(ctx, Number(cards(ctx)[0].message_id), '✅ Yaratish');
+
+    expect(confirms(calls)[0].body.await_group_confirm).toBeUndefined();
+    const card = messages(ctx).get(Number(cards(ctx)[0].message_id))!;
+    expect(card.text).not.toContain(AI_GROUP_CONFIRM_LINE);
+  });
+
+  it('BOT_AI_GROUP_CONFIRM=0 — guruh ulangan bo‘lsa ham bayroqsiz (kill switch)', async () => {
+    const { ctx, calls } = setup({ BOT_AI_GROUP_CONFIRM: '0' });
+    ctx.aiDrafts.groupMarkets.add('40');
+    await send(ctx, TEXT_1);
+    await pressOn(ctx, Number(cards(ctx)[0].message_id), '✅ Yaratish');
+
+    expect(confirms(calls)[0].body.await_group_confirm).toBeUndefined();
   });
 });
 

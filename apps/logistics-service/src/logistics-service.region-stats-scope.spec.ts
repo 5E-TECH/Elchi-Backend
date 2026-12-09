@@ -670,7 +670,7 @@ describe('aLx7Di99 — my/district-stats = /orders ro‘yxati to‘plami', () =>
     expect(res.data.districts).toHaveLength(2);
   });
 
-  it('⭐ menejer → GET /orders doirasi (faqat branch_id, holat filtrisiz); scope.branch_id', async () => {
+  it('⭐ menejer → GET /orders doirasi (branch_id; holat filtri yo‘q, faqat tasdiqlanmagan `created` chiqariladi); scope.branch_id', async () => {
     const { service, findOrders } = setup({ branchByUser });
     findOrders.mockResolvedValue(SCOPED_ORDERS as never);
     const res: any = await service.getMyRegionDistrictStats(
@@ -680,6 +680,8 @@ describe('aLx7Di99 — my/district-stats = /orders ro‘yxati to‘plami', () =>
     );
     expect(findOrders.mock.calls[0][0]).toEqual({
       branch_id: '7',
+      // Ega 2026-12-09: xodimning «Barchasi» kabi.
+      exclude_statuses: ['created'],
       start_day: undefined,
       end_day: undefined,
       fetch_all: true,

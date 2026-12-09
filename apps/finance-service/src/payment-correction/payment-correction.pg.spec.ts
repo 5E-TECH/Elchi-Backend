@@ -46,7 +46,8 @@ describePg('T6 payment correction — haqiqiy Postgres', () => {
   const activityLog = { log: jest.fn().mockResolvedValue(undefined) };
   const languages = new Map<string, string>();
   const orderCalls: Array<{ cmd: string; payload: any }> = [];
-  // Hamkor xabari (`emitSettlementPaymentSafely`) shu client orqali ketadi.
+  // To'g'ridan-to'g'ri RMQ hamkor xabari — endi bo'lmasligi kerak (pul-4:
+  // xabar outbox orqali, `enqueued('integration.partner.settlement.enqueue')`).
   const integrationClient = { send: jest.fn(() => of({})) };
   const partnerCalls = () =>
     (integrationClient.send.mock.calls as unknown as Array<[{ cmd: string }]>)
@@ -1117,15 +1118,15 @@ describePg('T6 payment correction — haqiqiy Postgres', () => {
       expect(call.payload).toMatchObject({ suppress_external_sync: true });
     }
     expect(partnerCalls()).toEqual([]);
-    // Ijobiy nazorat: hamkor xabari haqiqatan shu client orqali ketadi.
-    await (
-      finance as unknown as {
-        emitSettlementPaymentSafely: (
-          i: Record<string, unknown>,
-        ) => Promise<void>;
-      }
-    ).emitSettlementPaymentSafely({ market_id: '501', amount: 1 });
-    expect(partnerCalls()).toHaveLength(1);
+    // Ijobiy nazorat (pul-4): hamkor xabari endi to'lov tranzaksiyasida
+    // outbox'ga yoziladi — asl to'lovdan BITTA, tahrir yangisini qo'shmaydi.
+    expect(enqueued('integration.partner.settlement.enqueue')).toEqual([
+      expect.objectContaining({
+        market_id: '501',
+        amount: 300_000,
+        payment_key: expect.stringMatching(/^501:/),
+      }),
+    ]);
     expect(await box('0', Cashbox_type.MAIN)).toMatchObject({ cash: 800_000 });
   });
 

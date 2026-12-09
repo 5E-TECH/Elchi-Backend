@@ -109,3 +109,39 @@ describe('resolvePartnerMoneyFields (Lx5oONlP)', () => {
     });
   });
 });
+
+describe('E3 / holat-12 — rollbackdan keyin pul maydonlari null', () => {
+  it.each([
+    ['sold → waiting (superadmin, snapshot qolgan)', Order_status.WAITING],
+    ['sold → cancelled', Order_status.CANCELLED],
+    ['CLOSED', Order_status.CLOSED],
+    ['cancelled (sent)', Order_status.CANCELLED_SENT],
+  ])('%s -> uchalasi null (snapshot va tarif bo`lsa ham)', (_l, status) => {
+    const order = sold({
+      status,
+      sale_collectible_amount: '450000.00',
+      market_tariff: 15000,
+    });
+    expect(resolvePartnerMoneyFields(order)).toEqual({
+      collected_from_customer: null,
+      elchi_fee: null,
+      market_amount: null,
+    });
+    expect(resolvePartnerCollectedFromCustomer(order)).toBeNull();
+  });
+
+  it.each([Order_status.SOLD, Order_status.PAID, Order_status.PARTLY_PAID])(
+    '%s — snapshot ustun, avvalgidek',
+    (status) => {
+      expect(
+        resolvePartnerMoneyFields(
+          sold({ status, sale_collectible_amount: '450000.00' }),
+        ),
+      ).toEqual({
+        collected_from_customer: 450000,
+        elchi_fee: 15000,
+        market_amount: 435000,
+      });
+    },
+  );
+});

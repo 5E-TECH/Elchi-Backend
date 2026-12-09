@@ -117,6 +117,7 @@ loglardan aniq so'rovni topamiz.
 | `404` | Topilmadi (market, posilka) | ❌ yo'q |
 | `409` | Ziddiyat — masalan yetkazilgan posilkani bekor qilish | ❌ yo'q |
 | `409` `ORDER_INTAKE_CLOSED` | Elchi bugungi qabulni yopgan (§5.2) | ✅ ha — `reopens_at` dan keyin |
+| `409` `SHIPMENT_DELIVERED` / `SHIPMENT_NOT_CANCELLABLE` | Posilkani hozirgi holatida bekor qilib bo'lmaydi (§5.4) | ❌ yo'q |
 | `429` | Rate limitdan oshdi | ✅ ha, kutib |
 | `5xx` | Bizning tomonimizdagi xato | ✅ ha, backoff bilan |
 
@@ -561,9 +562,30 @@ POST /partner/shipments/124/cancel
 X-Api-Key: elp_...
 ```
 
-- Yetkazilgan posilka **bekor qilinmaydi** → **409**.
-- Muvaffaqiyatli bekor qilishda webhook `status: "cancelled"` keladi (§6.5).
-- Allaqachon bekor qilingan bo'lsa **200** va `idempotent: true`.
+Javob posilkaning joriy Elchi holatiga bog'liq:
+
+| Joriy `status` | Javob |
+|---|---|
+| `new` (hali qabul qilinmagan) | **200** — bekor qilindi |
+| `waiting` (kuryerda) | **200** — bekor qilindi, posilka odatdagi qaytish bilan qaytadi |
+| `cancelled`, `cancelled (sent)`, `returned_to_market` | **200** va `idempotent: true` |
+| `sold`, `paid`, `partly_paid` | **409** `SHIPMENT_DELIVERED` — yetkazilgan |
+| `received`, `on the road`, `waiting_customer`, `closed` | **409** `SHIPMENT_NOT_CANCELLABLE` — Elchi qo'lida, hamkor bekor qila olmaydi |
+
+409 javobida `code` va `status` (joriy holat) bor; qayta urinmang.
+`SHIPMENT_NOT_CANCELLABLE` da Elchi operatori bilan bog'laning — posilka
+yetkazilmasa odatdagi qaytish zanjiri bilan qaytadi.
+
+```json
+{
+  "statusCode": 409,
+  "message": "Posilka Elchi'da «received» holatida — hamkor uni bekor qila olmaydi. …",
+  "code": "SHIPMENT_NOT_CANCELLABLE",
+  "status": "received"
+}
+```
+
+Muvaffaqiyatli bekor qilishda webhook `status: "cancelled"` keladi (§6.5).
 
 ### 5.5 Yangilash
 
@@ -660,8 +682,9 @@ X-Elchi-Signature: 5d41402abc4b2a76b9719d911017c592...
 
 `collected_from_customer` (kuryer mijozdan yig'gan naqd), `elchi_fee` (Elchi
 ushlagan tarif) va `market_amount` (Elchi sizga qarz) — sotuvdan keyin
-(`sold`, `paid`, `partly_paid`) raqam; sotuvgacha (`received`, `on the road`,
-`waiting` …) **`null`** — "hali hisoblanmagan", 0 emas. `cod_collected` /
+(`sold`, `paid`, `partly_paid`) raqam; boshqa har holatda — sotuvgacha
+(`received`, `on the road`, `waiting` …) va sotuv orqaga qaytarilgandan
+keyin ham (§6.5.2) — **`null`** — "hisoblanmagan", 0 emas. `cod_collected` /
 `market_paid_amount` — sotuv holatlaridan boshqasida 0.
 
 `partner_status` — **faqat status lug'ati sozlangan bo'lsa** va shu status
@@ -774,15 +797,15 @@ Busiz bitta sotuv ikki marta hisoblanib, **pul xatosi** bo'ladi.
 `shipment.status_changed` hodisasida **haqiqatan yuboriladigan** `status`
 qiymatlari:
 
-| `status` | Ma'nosi | Terminalmi |
+| `status` | Ma'nosi | Yakuniymi |
 |---|---|---|
 | `received` | Elchi posilkani **qabul qildi** (HQ / punktga keldi, skanerlandi) | yo'q |
 | `on the road` | Posilka **pochta bilan yo'lda** — filial / viloyat punktiga ketmoqda (kuryer qo'lida mijozga ketayotgani **emas**) | yo'q |
-| `waiting` | Yetkazish jarayonida (kuryerda / yetkazib bo'lmadi, qayta uriniladi; bekor yoki sotuvdan qaytarilganda ham shu) | yo'q |
+| `waiting` | Yetkazish jarayonida (kuryerda / yetkazib bo'lmadi, qayta uriniladi; bekor yoki sotuvdan qaytarilganda ham shu — §6.5.2) | yo'q |
 | `waiting_customer` | Kuryer mijozga yetkaza olmadi (javob bermadi / keyinga qoldirdi) — hali terminal emas | yo'q |
-| `sold` | **Yetkazildi**, pul yig'ildi | ✅ ha |
-| `paid` / `partly_paid` | Yetkazildi va hisob-kitob qilindi | ✅ ha |
-| `cancelled` | Bekor qilindi | ✅ ha |
+| `sold` | **Yetkazildi**, pul yig'ildi | ⚠️ yo'q — orqaga qaytishi mumkin (§6.5.2) |
+| `paid` / `partly_paid` | Yetkazildi va hisob-kitob qilindi | ⚠️ yo'q — orqaga qaytishi mumkin (§6.5.2) |
+| `cancelled` | Bekor qilindi | ⚠️ yo'q — orqaga qaytishi mumkin (§6.5.2) |
 | `cancelled (sent)` | Bekor qilindi va posilka sotuvchiga qaytarish pochtasiga qo'shildi | ✅ ha |
 | `returned_to_market` | Sotuvchiga qaytarildi | ✅ ha |
 
@@ -790,8 +813,46 @@ qiymatlari:
 /partner/shipments` javobidagi `order_status` va `GET /partner/shipments/:id`
 da ko'rinadi; webhook sifatida **kelmaydi**.
 
+`closed` — posilka Elchi'dan tashqi yetkazib beruvchiga berilgan va u
+posilkani sotuvchiga **qaytarganini** aytgan: yakuniy qaytish
+(`returned_to_market` ga o'xshash, posilka Elchi omboriga qaytmaydi). Hozircha
+webhook bilan **kelmaydi**, faqat `GET /partner/shipments/:id` da ko'rinadi;
+pul maydonlari `null`. Elchi administratori uni `waiting` ga qaytarsa, sizga
+`waiting` keladi (§6.5.2).
+
 Ro'yxatda yo'q statusni **xato deb hisoblamang** — yozib qo'ying va
 e'tiborsiz qoldiring. Biz yangi oraliq status qo'shishimiz mumkin.
+
+#### 6.5.2 Orqaga qaytarish — `sold` va `cancelled` yakuniy EMAS
+
+Elchi xodimi xatoni tuzatishda posilkani orqaga qaytarishi mumkin: kuryer
+yoki menejer — `sold` / `cancelled` ni, Elchi administratori — `paid` /
+`partly_paid` ni ham. Har qaytarishda **odatdagi `shipment.status_changed`**
+keladi (alohida hodisa turi yo'q). Yangi `status` avvalgisidan "orqaga"
+bo'lgani orqaga qaytarish belgisi:
+
+| Avvalgi `status` | Yangi `status` | Ma'nosi |
+|---|---|---|
+| `sold` / `paid` / `partly_paid` | `cancelled` | Sotuv bekor qilindi — posilka bekor qilingan, sotuvchiga qaytadi |
+| `sold` / `paid` / `partly_paid` | `waiting` | Sotuv bekor qilindi — posilka yana yetkazishda |
+| `cancelled` | `waiting` | Bekor qilish bekor qilindi — posilka yana yetkazishda |
+
+Qaytarish hodisasida:
+
+- `collected_from_customer`, `elchi_fee`, `market_amount` — **`null`**
+  (sotuv yo'q). Eski sotuv summalari **kelmaydi**: o'z tomoningizdagi
+  sotuv yozuvini (sotuvchiga qarz, Elchi tarifi) bekor qiling.
+- `cod_collected` / `market_paid_amount` — `0`.
+- `extra_cost` — qaytarishdan **keyingi** qiymat: Elchi qo'shimcha
+  xarajatni sotuvchiga qaytargan bo'lsa `0` (avvalgi qiymatdan kamayadi —
+  farqni sotuvchiga qaytaring).
+- `total_price` — qaytarishdan keyingi narx (qisman sotuv bekor qilinsa
+  asl narx tiklanadi).
+- Posilka keyin yana sotilishi mumkin — yangi `sold` hodisasi **yangi
+  `event_id`** bilan keladi (§6.4: takrorni `status` bo'yicha emas,
+  `event_id` bo'yicha ajrating).
+- Hodisa yo'qolsa ham `GET /partner/shipments/:id` shu qiymatlarni beradi:
+  sotuv holatidan boshqa har holatda pul maydonlari `null`.
 
 #### 6.5.1 Status lug'ati — o'z qiymatlaringiz
 

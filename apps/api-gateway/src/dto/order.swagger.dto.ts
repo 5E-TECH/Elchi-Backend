@@ -788,6 +788,34 @@ export class OrdersArrayDto {
 }
 
 /**
+ * Ega 2026-12-09: market Telegram botda yaratilgan (`created`) buyurtmani
+ * tasdiqlaydi yoki bekor qiladi (`POST /orders/market-confirm`).
+ */
+export class MarketConfirmOrdersDto {
+  @ApiProperty({ type: [String], example: ['1024', '1025'], maxItems: 100 })
+  @IsArray({ message: "order_ids massiv bo'lishi kerak" })
+  @ArrayNotEmpty({ message: 'Kamida bitta buyurtma tanlang' })
+  @ArrayMaxSize(100, { message: "Bir martada ko'pi bilan 100 ta buyurtma" })
+  @IsString({ each: true })
+  @Matches(/^\d{1,19}$/, {
+    each: true,
+    message: "order_ids faqat raqamli id'lardan iborat bo'lishi kerak",
+  })
+  order_ids!: string[];
+
+  @ApiProperty({
+    enum: ['confirm', 'cancel'],
+    example: 'confirm',
+    description:
+      "confirm — Elchi qabuliga yuborish (`created → new`); cancel — tasdiqlanmagan buyurtmani o'chirish.",
+  })
+  @IsIn(['confirm', 'cancel'], {
+    message: "decision faqat 'confirm' yoki 'cancel' bo'lishi mumkin",
+  })
+  decision!: 'confirm' | 'cancel';
+}
+
+/**
  * Skanerlangan yorliq tokenlari.
  *
  * ⚠️ `order_ids` EMAS va bu ataylab: server skanerlash DALILINI o'zi

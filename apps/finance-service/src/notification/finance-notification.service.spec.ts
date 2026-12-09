@@ -390,6 +390,9 @@ describe('paymentsToMarket → finance.payment_received (outbox, pul tranzaksiya
     expect(env.committed.map((row) => [row.target, row.pattern])).toEqual([
       ['ORDER', 'order.settlement.advance'],
       [NOTIFICATION_OUTBOX_TARGET, NOTIFICATION_DISPATCH_PATTERN],
+      // pul-4 — hamkorga to'lov xabari ham shu tranzaksiyada (market hamkor
+      // bo'lmasa integration-service no-op qiladi).
+      ['INTEGRATION', 'integration.partner.settlement.enqueue'],
     ]);
     const [row] = env.notifications();
     expect(row).toEqual(
@@ -669,10 +672,11 @@ describe('fail-open (ePpLHPX2 TC3)', () => {
     });
     await legacy.onModuleDestroy();
     expect(res.statusCode).toBe(200);
-    expect(outboxOnly.enqueue).toHaveBeenCalledTimes(1);
-    expect(outboxOnly.enqueue.mock.calls[0][1]).toBe(
+    // Bildirishnoma YO'Q; settlement advance + hamkor to'lov xabari (pul-4).
+    expect(outboxOnly.enqueue.mock.calls.map((call) => call[1])).toEqual([
       'order.settlement.advance',
-    );
+      'integration.partner.settlement.enqueue',
+    ]);
   });
 
   it('TC3: notification-service o‘chiq — OutboxPublisher bildirishnomani kutmaydi, settlement advance (pul) o‘sha tick’da ketadi', async () => {
@@ -751,7 +755,7 @@ describe('modul ulanishi va TC5 analogi', () => {
     );
     // (rWdLuoP3) + `GATEWAY` / `realtime.notify` — smena / karta realtime hodisalari.
     expect(src).toMatch(
-      /targets:\s*\[\s*'ORDER',\s*'NOTIFICATION',\s*'GATEWAY'\s*\]/,
+      /targets:\s*\[\s*'ORDER',\s*'NOTIFICATION',\s*'GATEWAY',\s*'INTEGRATION'\s*\]/,
     );
     expect(src).toMatch(
       /fireAndForgetPatterns:\s*\[\s*'notification\.dispatch',\s*'realtime\.notify'\s*\]/,
