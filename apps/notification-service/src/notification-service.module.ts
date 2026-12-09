@@ -62,6 +62,7 @@ import { TelegramCashierDraft } from './entities/telegram-cashier-draft.entity';
 import { CashierService } from './bot/cashier/cashier.service';
 import { CashierActions, CashierHandler } from './bot/cashier/cashier.handler';
 import { OrderCardSyncService } from './bot/cards/order-card-sync.service';
+import { GroupConfirmActions } from './bot/cards/group-confirm.actions';
 import { OrderCardSyncController } from './bot/cards/order-card-sync.controller';
 import { TelegramLinkToken } from './entities/telegram-link-token.entity';
 import { TelegramSession } from './entities/telegram-session.entity';
@@ -240,6 +241,7 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
     ExtraCostActions,
     PaymentAckActions,
     OrderCardSyncService,
+    GroupConfirmActions,
     AiOrderService,
     AiOrderHandler,
     AiOrderActions,
@@ -254,12 +256,14 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
         paymentAck: PaymentAckActions,
         aiOrder: AiOrderActions,
         cashier: CashierActions,
+        groupConfirm: GroupConfirmActions,
       ) => [
         ...courier.handlers,
         ...extraCost.handlers,
         ...paymentAck.handlers,
         ...aiOrder.handlers,
         ...cashier.handlers,
+        ...groupConfirm.handlers,
       ],
       inject: [
         CourierActions,
@@ -267,6 +271,7 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
         PaymentAckActions,
         AiOrderActions,
         CashierActions,
+        GroupConfirmActions,
       ],
     },
     BotRouterService,

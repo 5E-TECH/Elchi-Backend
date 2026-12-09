@@ -12,11 +12,9 @@ import { Order_status } from '@app/common';
  * same-status transition is always allowed (idempotent status writes).
  */
 export const ORDER_STATUS_TRANSITIONS: Record<Order_status, Order_status[]> = {
-  [Order_status.CREATED]: [
-    Order_status.NEW,
-    Order_status.RECEIVED,
-    Order_status.CANCELLED,
-  ],
+  // Ega 2026-12-09: `created` — market tasdig'ini kutayotgan bot buyurtmasi.
+  // Tasdiqsiz qabul yo'q (`created → received` yopildi): avval `new`.
+  [Order_status.CREATED]: [Order_status.NEW, Order_status.CANCELLED],
   [Order_status.NEW]: [Order_status.RECEIVED, Order_status.CANCELLED],
   [Order_status.RECEIVED]: [
     Order_status.ON_THE_ROAD,

@@ -439,6 +439,12 @@ export class OrderServiceController {
        * `operator_id` admin bo'lmagan so'rovchida olib tashlanadi.
        */
       verified_operator_id?: string;
+      /**
+       * Ega 2026-12-09: bot buyurtmasi market guruhida tasdiqlanguncha
+       * `created` (gateway ai-confirm, faqat market tomoni). Faqat ai-confirm
+       * kaliti bilan qabul qilinadi — oddiy `POST /orders` bera olmaydi.
+       */
+      await_market_confirm?: boolean;
     },
     @Ctx() context: RmqContext,
   ) {
@@ -473,6 +479,9 @@ export class OrderServiceController {
       ...(auditMetadata ? { auditMetadata } : {}),
       ...(createdVia ? { createdVia } : {}),
       ...(verifiedOperatorId ? { verifiedOperatorId } : {}),
+      ...(isAiRequest && data.await_market_confirm === true
+        ? { awaitMarketConfirm: true }
+        : {}),
     };
     // opts bo'sh bo'lsa umuman uzatilmaydi — oddiy yo'l o'zgarmaydi.
     const create = () =>
@@ -2135,6 +2144,27 @@ export class OrderServiceController {
       this.executeAndAck(context, () =>
         this.lifecycleService.createExternalOrder(data.dto, data.requester),
       ),
+    );
+  }
+
+  /**
+   * Ega 2026-12-09: market bot buyurtmasini tasdiqlaydi (`created → new`)
+   * yoki bekor qiladi — gateway `POST /orders/market-confirm` (market_ids
+   * gateway hal qilgan doira).
+   */
+  @MessagePattern({ cmd: 'order.market_confirm' })
+  marketConfirm(
+    @Payload()
+    data: {
+      order_ids: string[];
+      decision: 'confirm' | 'cancel';
+      market_ids: string[];
+      requester: { id: string; roles?: string[] };
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.lifecycleService.marketConfirmOrders(data),
     );
   }
 

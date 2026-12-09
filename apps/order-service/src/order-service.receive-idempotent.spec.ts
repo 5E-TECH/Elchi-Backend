@@ -93,6 +93,19 @@ function makeSvc(
     );
   });
 
+  // `count` — xuddi shu filtr (`id IN`, `status`, `isDeleted`).
+  const count = jest.fn(({ where }: { where: Row }) => {
+    const ids: string[] = (where.id?._value ?? []).map(String);
+    return Promise.resolve(
+      [...store.values()].filter(
+        (row) =>
+          ids.includes(String(row.id)) &&
+          (!where.status || row.status === where.status) &&
+          (where.isDeleted === undefined || row.isDeleted === where.isDeleted),
+      ).length,
+    );
+  });
+
   let pendingSet: Row = {};
   let whereParams: Row = {};
   const qb: Row = {
@@ -137,7 +150,7 @@ function makeSvc(
   const queueExternalStatusSync = jest.fn().mockResolvedValue(undefined);
   const s = Object.create(OrderLifecycleService.prototype) as Row;
   Object.assign(s, {
-    orderRepo: { find },
+    orderRepo: { find, count },
     identityClient: {},
     logisticsClient: {},
     dataSource: { createQueryRunner: jest.fn(() => queryRunner) },
@@ -214,6 +227,17 @@ describe('receiveNewOrders — qayta qabul idempotent (skan auditi 2026-11-23)',
     ).toEqual(['31']);
     expect(h.qb.execute).toHaveBeenCalledTimes(1);
     expect(h.store.get('31')?.status).toBe(Order_status.RECEIVED);
+  });
+
+  it('⭐ ega 2026-12-09: market tasdiqlamagan bot buyurtmasi (`created`) — qabul qilinmaydi, aniq sabab', async () => {
+    const h = makeSvc([order({ status: Order_status.CREATED })]);
+
+    const error = await rpcError(h.receive(['31']));
+
+    expect(error.statusCode).toBe(400);
+    expect(error.message).toContain('market hali tasdiqlamagan');
+    expect(h.logisticsCalls()).toHaveLength(0);
+    expect(h.store.get('31')!.status).toBe(Order_status.CREATED);
   });
 
   it('qabuldan o‘tib ketgan holat (`on_the_road`) «qabul qilindi» deb QAYTMAYDI', async () => {
