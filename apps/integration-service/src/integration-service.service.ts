@@ -548,12 +548,22 @@ export class PartnerWebhookPermanentError extends Error {
 
 /**
  * 4xx ichidagi ISTISNOLAR — bular vaqtinchalik va qayta urinishga arziydi:
- *   408 Request Timeout · 425 Too Early · 429 Too Many Requests
+ *   408 Request Timeout · 409 Conflict · 423 Locked · 425 Too Early ·
+ *   429 Too Many Requests
  *
  * 429 ni doimiy deb belgilash ayniqsa xato bo'lardi: hamkor "hozir emas,
  * keyinroq" deyapti, biz esa hodisani butunlay tashlab yuborardik.
+ *
+ * E5 (Rizo qop auditi, 2026-12-09): 409 va 423 qo'shildi. Qabul qiluvchilar
+ * ularni odatda «hozir shu yozuv band / parallel yangilanish» uchun
+ * qaytaradi (optimistik qulf, buyurtma boshqa tranzaksiyada) — bir necha
+ * daqiqadan keyin ayni tana qabul qilinadi. Doimiy deb belgilash hodisani
+ * (masalan `sold` ni) birinchi to'qnashuvdayoq yo'qotardi. Takrorni hamkor
+ * `event_id` bo'yicha ajratadi (MARKETPLACE_API §6.4), shuning uchun qayta
+ * yuborish xavfsiz. Qolgan 4xx (400/401/403/404/410/413/422…) — DOIMIY.
+ * Hujjat: docs/public/MARKETPLACE_API.md §6.3.
  */
-const RETRYABLE_4XX = new Set<number>([408, 425, 429]);
+const RETRYABLE_4XX = new Set<number>([408, 409, 423, 425, 429]);
 
 @Injectable()
 export class IntegrationServiceService {
@@ -3400,8 +3410,10 @@ export class IntegrationServiceService {
    * Order statusi o'zgarganda hamkor webhook'ini navbatga qo'yadi. order-service
    * `queueExternalStatusSync` ichidan (external_id bo'lgan har order uchun)
    * chaqiriladi; partner order EMAS bo'lsa (partner_shipment_ref yo'q) — no-op.
-   * Dedup: `(partner_id, order_id, new_status)` UNIQUE cheklovi — bir status bir
-   * marta navbatga tushadi. `sold`da yig'ilgan pul (`cod_collected`) uzatiladi.
+   * Dedup: `(partner_id, order_id, new_status, dedup_after_id)` qisman UNIQUE —
+   * ayni o'tishning takroriy emiti bir marta navbatga tushadi; status boshqa
+   * status orqali qayta yuz bersa yangi davr bilan o'tadi (E7).
+   * `sold`da yig'ilgan pul (`cod_collected`) uzatiladi.
    */
   async enqueuePartnerWebhook(dto: {
     order_id?: string;
@@ -3540,6 +3552,13 @@ export class IntegrationServiceService {
      * `partner_shipment_ref` tuzatilgach "retry" bilan yuboriladi.
      */
     const idRejection = externalOrderIdRejection(ref.external_order_id);
+    // E7: dedup davri — ayni o'tishning takrori to'siladi, status boshqa
+    // status orqali QAYTA yuz bersa o'tadi (`dedup_after_id` izohi).
+    const dedupAfterId = await this.partnerWebhookDedupAfterId(
+      String(ref.partner_id),
+      orderId,
+      newStatus,
+    );
 
     try {
       const saved = await this.partnerWebhookOutboxRepo.save(
@@ -3549,6 +3568,7 @@ export class IntegrationServiceService {
           external_order_id: ref.external_order_id,
           event_type: 'shipment.status_changed',
           new_status: newStatus,
+          dedup_after_id: dedupAfterId,
           payload,
           status: idRejection ? 'permanently_failed' : 'pending',
           attempts: 0,
@@ -3582,14 +3602,53 @@ export class IntegrationServiceService {
         'partner webhook enqueued',
       );
     } catch (error) {
-      // DEDUP: qisman unique (partner_id, order_id, new_status) buzilsa — shu
-      // status uchun UCHUVCHI qator bor (pending/processing), ya'ni bu takroriy
-      // EMIT; qayta navbatga qo'ymaymiz. Yetkazib bo'lingan status esa indeksdan
-      // chiqadi, shuning uchun status QAYTA yuz bersa o'tadi (G2).
+      // DEDUP: qisman unique (partner_id, order_id, new_status, dedup_after_id)
+      // buzilsa — AYNI davrdagi shu status uchun UCHUVCHI qator bor
+      // (pending/processing), ya'ni bu takroriy EMIT; qayta navbatga
+      // qo'ymaymiz. Yetkazib bo'lingan status indeksdan chiqadi (G2), boshqa
+      // status orqali qayta yuz bergan status esa yangi davr oladi (E7).
       if (this.isUniqueViolation(error)) {
         return successRes({ skipped: 'duplicate' }, 200, 'dedup');
       }
       throw new RpcException(errorRes('Webhook navbatga qo‘yib bo‘lmadi', 500));
+    }
+  }
+
+  /**
+   * E7 (Rizo qop auditi, 2026-12-09) — webhook dedup DAVRI: ayni buyurtmaning
+   * `newStatus` dan BOSHQA statusli oxirgi outbox qatori id'si ('0' — yo'q).
+   *
+   * Ilgari dedup kaliti `(partner, order, status)` edi: `waiting` hali
+   * uchuvchi (masalan hamkor serveri vaqtincha javob bermayapti) bo'lsa,
+   * `sold` → rollback → `waiting` dagi OXIRGI `waiting` tashlanardi va hamkor
+   * buyurtmani sotilgan deb qolardi. Endi u yangi davr oladi (oldida `sold`),
+   * ayni o'tishning takroriy emiti esa ayni davrni — hamon to'siladi.
+   *
+   * Fail-soft: o'qib bo'lmasa '0' (G2 dagi eski xulq) — hodisa baribir
+   * navbatga tushadi, faqat E7 himoyasi shu bitta qatorda ishlamaydi.
+   */
+  private async partnerWebhookDedupAfterId(
+    partnerId: string,
+    orderId: string,
+    newStatus: string,
+  ): Promise<string> {
+    try {
+      const previous = await this.partnerWebhookOutboxRepo.findOne({
+        where: {
+          partner_id: partnerId,
+          order_id: orderId,
+          new_status: Not(newStatus),
+        },
+        select: { id: true },
+        order: { id: 'DESC' },
+      });
+      return previous ? String(previous.id) : '0';
+    } catch (error) {
+      this.logger?.warn(
+        `partner webhook dedup davri o'qilmadi (partner=${partnerId} ` +
+          `order=${orderId}) — '0': ${(error as Error)?.message ?? error}`,
+      );
+      return '0';
     }
   }
 

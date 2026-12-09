@@ -167,6 +167,27 @@ export function isPartnerProvisionedMarket(
   return username.startsWith(`mp${id}_`);
 }
 
+/**
+ * E4 (Rizo qop auditi, 2026-12-09) — hamkorga faqat FAOL viloyat/tuman.
+ *
+ * `logistics.*.find_all` ichki ekranlar uchun `is_deleted` ni filtrlamaydi.
+ * Hamkor esa tumanlarni SOATO bo'yicha avtomatik moslaydi: bir kod ikki
+ * qatorda (biri o'chirilgan) kelsa, o'chirilgan `district_id` ga moslanib
+ * qolishi va posilkasi rad etilishi mumkin edi. Hozirgi o'chirish qattiq
+ * (`remove`), lekin bazada eski yumshoq o'chirilgan qatorlar bo'lishi
+ * mumkin (`UQ_DISTRICT_SATO_CODE_LIVE` ham ularni hisobga oladi).
+ */
+export function isLiveGeoRow(
+  row:
+    | {
+        isDeleted?: boolean | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  return !!row && row.isDeleted !== true;
+}
+
 @ApiTags('Partner')
 @ApiHeader({
   name: 'X-Api-Key',
@@ -240,13 +261,14 @@ export class PartnerGatewayController {
             id: string | number;
             name: string;
             sato_code?: string | null;
+            isDeleted?: boolean | null;
           }>;
         }>({ cmd: 'logistics.region.find_all' }, {})
         .pipe(timeout(8000)),
     );
-    // Qobiq birxil (ping izohiga qara).
+    // Qobiq birxil (ping izohiga qara). E4: o'chirilgan qator — yo'q.
     return successRes(
-      (res?.data ?? []).map((r) => ({
+      (res?.data ?? []).filter(isLiveGeoRow).map((r) => ({
         id: String(r.id),
         name: r.name,
         sato_code: r.sato_code ?? null,
@@ -289,12 +311,14 @@ export class PartnerGatewayController {
             name: string;
             region_id: string | number;
             sato_code?: string | null;
+            isDeleted?: boolean | null;
           }>;
         }>({ cmd: 'logistics.district.find_all' }, { region_id: regionId })
         .pipe(timeout(8000)),
     );
+    // E4: o'chirilgan tuman hamkorga berilmaydi (SOATO moslash izohi).
     return successRes(
-      (res?.data ?? []).map((d) => ({
+      (res?.data ?? []).filter(isLiveGeoRow).map((d) => ({
         id: String(d.id),
         name: d.name,
         region_id: String(d.region_id),
