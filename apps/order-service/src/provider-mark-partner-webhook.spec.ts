@@ -12,7 +12,9 @@
  *   2. provayder sotuvida pul maydonlari SON (sotuv snapshotidan) — `GET`
  *      ishlatadigan `resolvePartnerMoneyFields` bilan bir xil;
  *   3. `cancel` / `closed` da pul maydonlari `null`;
- *   4. idempotent takror va rad etilgan bekor — webhook YO'Q;
+ *   4. idempotent takror va to'xtatilgan bekor — webhook YO'Q;
+ *   4a. Q-B: kargo sotgan posilkaga «qaytdi»/«bekor» — sotuv teskari yoziladi
+ *       va `closed` / `cancelled` (pul null) ketadi;
  *   5. commit yiqilsa — webhook YO'Q.
  */
 import { of } from 'rxjs';
@@ -67,15 +69,21 @@ function parcel(status: Order_status, extra: Row = {}): Row {
   };
 }
 
-function harness(order: Row, opts: { commitFails?: boolean } = {}) {
+function harness(
+  order: Row,
+  opts: { commitFails?: boolean; saleRows?: Row[] } = {},
+) {
   const saved: Row[] = [];
   const settlementRepo = {
     findOne: jest.fn().mockResolvedValue(null),
+    // Q-B: qulf ostidagi sotuv qatorlari (`reverseProviderSale`).
+    find: jest.fn().mockResolvedValue(opts.saleRows ?? []),
     create: jest.fn((row: Row) => row),
     save: jest.fn((row: Row) => Promise.resolve(row)),
     update: jest.fn(),
   };
   const queryRunner = {
+    isTransactionActive: true,
     connect: jest.fn(),
     startTransaction: jest.fn(),
     commitTransaction: opts.commitFails
@@ -85,9 +93,20 @@ function harness(order: Row, opts: { commitFails?: boolean } = {}) {
     release: jest.fn(),
     manager: {
       getRepository: jest.fn((entity: unknown) => {
-        if (entity === OrderExtraCostApproval) return extraCostApprovalTable();
+        if (entity === OrderExtraCostApproval) {
+          // Q-B: ochiq / tasdiqlangan xarajat so'rovlari soni.
+          return Object.assign(extraCostApprovalTable(), {
+            count: jest.fn().mockResolvedValue(0),
+          });
+        }
         if (entity === Order) {
           return {
+            // Q-B: qulf ostidagi buyurtma va qisman sotuv bolalari.
+            findOne: jest.fn(() => Promise.resolve({ ...order })),
+            count: jest.fn().mockResolvedValue(0),
+            merge: jest.fn((target: Row, patch: Row) =>
+              Object.assign(target, patch),
+            ),
             save: jest.fn((value: Row) => {
               saved.push({ ...value });
               return Promise.resolve(value);
@@ -116,6 +135,8 @@ function harness(order: Row, opts: { commitFails?: boolean } = {}) {
     ),
     syncOrderToSearch: jest.fn().mockResolvedValue(undefined),
     updateCashboxBalance,
+    // Q-B: sotuv qatorini o'chirish — haqiqiy SQL pg spec'da.
+    resetSettlementOnRollback: jest.fn().mockResolvedValue(undefined),
     handleDbError: (e: unknown) => {
       throw e;
     },
@@ -215,20 +236,75 @@ describe('markByProvider — hamkor webhooki (Rizo, 2026-12-09)', () => {
     });
   });
 
-  it('SOLD → return: `closed` old_status `sold` bilan ketadi (kassa tegilmaydi — ega qarori kutilmoqda)', async () => {
-    const h = harness(
-      parcel(Order_status.SOLD, {
-        sold_at: '1789203601000',
-        sale_collectible_amount: 300000,
-        market_tariff: MARKET_TARIFF,
+  /** Kargo sotuvi yozgan qator (kuryersiz, filialsiz, PENDING). */
+  const providerSaleRow = (): Row => ({
+    id: '1',
+    order_id: '8101',
+    kind: 'sale',
+    status: 'pending',
+    courier_id: null,
+    branch_id: null,
+    courier_amount: 0,
+    branch_amount: 300000,
+    market_amount: 300000 - MARKET_TARIFF,
+    market_paid_by_branch_amount: 0,
+    market_paid_by_branch_at: null,
+  });
+  const soldParcel = (status: Order_status = Order_status.SOLD) =>
+    parcel(status, {
+      sold_at: '1789203601000',
+      sale_collectible_amount: 300000,
+      market_tariff: MARKET_TARIFF,
+      courier_share: 0,
+      branch_share: 0,
+      branch_cashbox_amount: 0,
+      to_be_paid: 300000 - MARKET_TARIFF,
+    });
+
+  it('Q-B: SOLD → return — sotuv teskari yoziladi, `closed` old_status `sold`, pul null', async () => {
+    const h = harness(soldParcel(), { saleRows: [providerSaleRow()] });
+    const res = await mark(h, 'return');
+    expect(res.data).toMatchObject({
+      status: Order_status.CLOSED,
+      sale_reversed: true,
+    });
+    expect(h.updateCashboxBalance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: '501',
+        cashbox_type: 'markets',
+        operation_type: 'expense',
+        amount: 300000 - MARKET_TARIFF,
+        source_type: 'correction',
       }),
+      expect.anything(),
     );
-    await mark(h, 'return');
-    expect(h.updateCashboxBalance).not.toHaveBeenCalled();
     expect(h.partnerCalls()).toEqual([
       expect.objectContaining({
         old_status: Order_status.SOLD,
         new_status: 'closed',
+        collected_from_customer: null,
+        elchi_fee: null,
+        market_amount: null,
+      }),
+    ]);
+  });
+
+  it('Q-B: PAID → cancel — `cancelled` webhooki, pul maydonlari null', async () => {
+    const h = harness(
+      { ...soldParcel(Order_status.PAID), paid_amount: 300000 - MARKET_TARIFF },
+      { saleRows: [providerSaleRow()] },
+    );
+    const res = await mark(h, 'cancel');
+    expect(res.data).toMatchObject({
+      status: Order_status.CANCELLED,
+      sale_reversed: true,
+      seller_debt: 300000 - MARKET_TARIFF,
+    });
+    expect(h.partnerCalls()).toEqual([
+      expect.objectContaining({
+        action: 'canceled',
+        old_status: Order_status.PAID,
+        new_status: Order_status.CANCELLED,
         collected_from_customer: null,
       }),
     ]);
@@ -250,10 +326,11 @@ describe('markByProvider — hamkor webhooki (Rizo, 2026-12-09)', () => {
     },
   );
 
-  it('rad etilgan bekor (sotilgan posilka) — webhook YO`Q', async () => {
+  it('to`xtatilgan bekor (sotilgan posilka, sotuv qaydi yo`q) — webhook YO`Q', async () => {
     const h = harness(parcel(Order_status.SOLD));
     const res = await mark(h, 'cancel');
     expect(res.data.refused).toBe(true);
+    expect(h.updateCashboxBalance).not.toHaveBeenCalled();
     expect(h.integrationSend).not.toHaveBeenCalled();
   });
 

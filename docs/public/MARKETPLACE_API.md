@@ -925,9 +925,17 @@ to'g'ridan-to'g'ri emas: posilkani omboringizda skanerlab qabul qiling va
 sotuvchiga o'zingiz bering.
 
 **`sold` dan keyin «qaytdi».** Yetkazib beruvchi posilkani «yetkazildi»
-degandan keyin «qaytdi» desa, Elchi holatni **avtomatik o'zgartirmaydi** —
-posilka `sold` (yoki `paid` / `partly_paid`) bo'lib qoladi, Elchi operatori
-ko'rib chiqadi. Sotuv bekor qilinsa, odatdagi hodisalar keladi (§6.5.2).
+degandan keyin «qaytdi» desa, Elchi sotuvni **avtomatik bekor qiladi** va
+posilka yuqoridagi zanjir bilan qaytadi: `cancelled` (pul maydonlari `null`)
+→ `cancelled (sent)` → `returned_to_market`. Sotuvchiga bu posilka uchun pul
+oldin to'langan bo'lsa, summa sotuvchining keyingi to'lovidan ayiriladi
+(`settlement.payment` da shunchalik kam keladi).
+
+Ba'zi holatlarda Elchi sotuvni avtomatik bekor qilmaydi — masalan,
+yetkazib beruvchi bu posilka pulini Elchi'ga allaqachon topshirgan bo'lsa.
+Unda posilka `sold` (yoki `paid` / `partly_paid`) bo'lib qoladi va Elchi
+operatori ko'rib chiqadi. Sotuv keyin bekor qilinsa, odatdagi hodisalar
+keladi (§6.5.2).
 
 ### 6.6 `settlement.payment` — sotuvchiga to'lov
 
