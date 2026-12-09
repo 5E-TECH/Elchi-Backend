@@ -925,6 +925,24 @@ export class OrderServiceController {
     );
   }
 
+  // qop-3 — hamkor posilkani yangi qop bilan qayta yuborganda qop
+  // maydonlari (faqat `new`, integration-service idempotent POST'i chaqiradi).
+  @MessagePattern({ cmd: 'order.partner_batch.update' })
+  updatePartnerBatch(
+    @Payload()
+    data: {
+      id: string;
+      external_batch_ref: string | null;
+      external_batch_token: string | null;
+      external_batch_size: number | null;
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderService.updatePartnerBatch(data),
+    );
+  }
+
   @MessagePattern({ cmd: 'order.tracking' })
   tracking(
     @Payload()

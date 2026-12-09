@@ -2891,6 +2891,86 @@ export class OrderServiceService {
   }
 
   /**
+   * qop-3 (Rizo, 2026-12-09) — hamkor posilkani YANGI QOP bilan qayta
+   * yuborganda (`POST /partner/shipments` idempotent) qop maydonlarini
+   * yangilash.
+   *
+   * ⚠️ NEGA KERAK. Rizo pochtani bekor qilib yoki qayta yig'ib, ayni
+   * buyurtmani boshqa qopga soladi va qayta POST qiladi. Idempotent javob
+   * eski posilkani qaytarardi, yangi `batch_ref`/qop QR'i/soni esa
+   * QO'LLANMASDI: posilka jismonan yangi qopda, Elchi'da eski qopda —
+   * yangi qop skanida chiqmasdi va qop «11/12» kamomad ko'rinardi.
+   *
+   * ⚠️ FAQAT `new` (Elchi hali qabul qilmagan) VA `external` posilka. Shart
+   * BITTA `UPDATE ... WHERE status = 'new'` ichida — qop skani bilan poyga
+   * bo'lsa ham qabul qilingan posilkaning qopi o'zgarmaydi. Qabul qilingan
+   * bo'lsa `applied: false` va JORIY qop qaytadi (hamkor nomuvofiqlik
+   * chiqaradi).
+   */
+  async updatePartnerBatch(data: {
+    id: string;
+    external_batch_ref: string | null;
+    external_batch_token: string | null;
+    external_batch_size: number | null;
+  }) {
+    const id = String(data?.id ?? '').trim();
+    if (!id) this.badRequest('id majburiy');
+    const next = {
+      external_batch_ref: data.external_batch_ref ?? null,
+      external_batch_token: data.external_batch_token ?? null,
+      external_batch_size: data.external_batch_size ?? null,
+    };
+    let affected = 0;
+    let current: Order | null = null;
+    try {
+      const res = await this.orderRepo.update(
+        {
+          id,
+          isDeleted: false,
+          status: Order_status.NEW,
+          source: Order_source.EXTERNAL,
+        },
+        next,
+      );
+      affected = Number(res?.affected ?? 0);
+      if (!affected) {
+        current = await this.orderRepo.findOne({
+          where: { id, isDeleted: false },
+          select: [
+            'id',
+            'status',
+            'external_batch_ref',
+            'external_batch_token',
+            'external_batch_size',
+          ],
+        });
+      }
+    } catch (error) {
+      this.handleDbError(error);
+    }
+    if (affected) {
+      return successRes(
+        { id, applied: true, status: Order_status.NEW, ...next },
+        200,
+        'Partner batch updated',
+      );
+    }
+    if (!current) this.notFound('Buyurtma topilmadi');
+    return successRes(
+      {
+        id,
+        applied: false,
+        status: current.status,
+        external_batch_ref: current.external_batch_ref ?? null,
+        external_batch_token: current.external_batch_token ?? null,
+        external_batch_size: current.external_batch_size ?? null,
+      },
+      200,
+      'Partner batch not applied',
+    );
+  }
+
+  /**
    * QOP (`external_batch_token`) bo'yicha a'zo posilkalarni qaytaradi (CyCV4XHR).
    *
    * NEGA KERAK. BeePost qopni BITTA yorliq bilan chiqaradi, lekin qop yorlig'i
