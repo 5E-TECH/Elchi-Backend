@@ -726,9 +726,21 @@ def webhook():
 ### 6.3 Javob va qayta urinish
 
 - **2xx** qaytarsangiz — yetkazilgan hisoblanadi.
-- 2xx bo'lmasa yoki javob kelmasa — biz **qayta urinamiz**: `1 daqiqa`,
-  `5 daqiqa`, `15 daqiqa`. Undan keyin to'xtatiladi va operator panelida
-  "yetkazilmadi" bo'lib ko'rinadi (qo'lda qayta yuborish mumkin).
+- **Vaqtinchalik xato** — biz **qayta urinamiz**: `1 daqiqa`, `5 daqiqa`,
+  `15 daqiqa`. Undan keyin to'xtatiladi va operator panelida "yetkazilmadi"
+  bo'lib ko'rinadi (qo'lda qayta yuborish mumkin). Vaqtinchalik hisoblanadi:
+  - javob kelmadi (tarmoq xatosi, 10 s timeout);
+  - `5xx`;
+  - `408`, `409`, `423`, `425`, `429` — «hozir emas, keyinroq»: so'rov
+    vaqti tugadi, yozuv band yoki parallel yangilanmoqda, juda ko'p so'rov.
+- **Boshqa `4xx`** (`400`, `401`, `403`, `404`, `410`, `413`, `422` …) —
+  **doimiy xato**: ayni tana ayni javobni oladi, shuning uchun **qayta
+  urinilmaydi**. Hodisa darhol "yetkazilmadi" bo'ladi, operatorga xabar
+  boradi; sabab tuzatilgach (masalan imzo siri moslangach) operator uni
+  qo'lda qayta yuboradi. Shuning uchun:
+  - imzo xato — `401` (sirni tekshiring);
+  - **«keyinroq urinib ko'ring»** demoqchi bo'lsangiz — `409`/`423`/`429`
+    yoki `5xx` qaytaring, `400` emas.
 - **Tez javob bering** (< 10 s). Og'ir ishni navbatga qo'yib, darhol 2xx
   qaytaring.
 
@@ -871,7 +883,10 @@ narsa qilmang.
 - [ ] Sinov buyurtmasini `POST /partner/shipments` bilan yuboring
 - [ ] Statusni webhook orqali olganingizni tekshiring
 - [ ] Pul maydonlarini o'z daftaringiz bilan solishtirib ko'ring (§5.3)
-- [ ] `429` va `5xx` uchun backoff bilan qayta urinish yozing
+- [ ] `429` va `5xx` uchun backoff bilan qayta urinish yozing (sizning
+      so'rovlaringiz uchun)
+- [ ] Webhookda vaqtinchalik muammoda `4xx` emas, `409`/`423`/`429` yoki
+      `5xx` qaytaring — boshqa `4xx` qayta urinilmaydi (§6.3)
 - [ ] `trace_id` ni loglaringizda saqlang
 
 ---

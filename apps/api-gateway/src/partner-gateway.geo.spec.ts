@@ -59,6 +59,59 @@ describe('PartnerGatewayController — geo passthrough (C1.4)', () => {
     expect(regions[0]).toEqual({ id: '9', name: 'Yangi', sato_code: null });
   });
 
+  /**
+   * E4 (Rizo qop auditi, 2026-12-09): o'chirilgan qator hamkorga BERILMAYDI —
+   * bir SOATO kodi faol va o'chirilgan tumanda bo'lsa, hamkor o'chirilganiga
+   * moslanib qolmasin.
+   */
+  it('⭐ E4: regions — o`chirilgan viloyat qaytarilmaydi', async () => {
+    const logistics = jest.fn(() =>
+      of({
+        data: [
+          { id: 1, name: 'Toshkent', sato_code: '17', isDeleted: false },
+          { id: 5, name: 'Eski Toshkent', sato_code: '17', isDeleted: true },
+          { id: 2, name: 'Andijon', sato_code: '03' },
+        ],
+      }),
+    );
+    const ctrl = makeController(logistics, jest.fn());
+
+    const { data: regions } = await ctrl.getRegions();
+
+    expect(regions.map((r) => r.id)).toEqual(['1', '2']);
+    expect(Object.keys(regions[0])).toEqual(['id', 'name', 'sato_code']);
+  });
+
+  it('⭐ E4: districts — o`chirilgan tuman (takroriy SOATO) qaytarilmaydi', async () => {
+    const logistics = jest.fn(() =>
+      of({
+        data: [
+          {
+            id: 187,
+            name: 'Bektemir (eski)',
+            region_id: 1,
+            sato_code: '1726262',
+            isDeleted: true,
+          },
+          {
+            id: 188,
+            name: 'Bektemir',
+            region_id: 1,
+            sato_code: '1726262',
+            isDeleted: false,
+          },
+        ],
+      }),
+    );
+    const ctrl = makeController(logistics, jest.fn());
+
+    const { data: districts } = await ctrl.getDistricts('1');
+
+    expect(districts).toEqual([
+      { id: '188', name: 'Bektemir', region_id: '1', sato_code: '1726262' },
+    ]);
+  });
+
   it('TC2: districts?region_id -> region_id filtri bilan uzatiladi', async () => {
     const logistics = jest.fn(() =>
       of({ data: [{ id: 10, name: 'Chilonzor', region_id: 5 }] }),
