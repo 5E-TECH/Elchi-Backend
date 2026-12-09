@@ -234,6 +234,39 @@ const PARTNER_PROVIDER_RETURN_MAPPING: Readonly<{
   action: 'return_to_sender',
 });
 
+/** `order.provider.mark` javobi (order-service `markByProvider`). */
+type ProviderMarkReply = {
+  status?: string;
+  total_price?: number;
+  cod_collected?: number;
+  where_deliver?: string;
+  skipped?: boolean;
+  /** Q-B: sotilgan buyurtmani bekor qilish to'xtatildi. */
+  refused?: boolean;
+  reason?: string;
+  sale_reversed?: boolean;
+};
+
+const PROVIDER_SALE_EXIT_STATUSES: readonly string[] = [
+  Order_status.CANCELLED,
+  Order_status.CANCELLED_SENT,
+  Order_status.CLOSED,
+  // Qayta urinishgacha posilka sotuvchiga yetib ulgurgan bo'lishi mumkin.
+  Order_status.RETURNED_TO_MARKET,
+];
+
+/**
+ * Q-B — kargo «bekor» / «qaytdi» dan keyin buyurtma haqiqatan sotuvdan
+ * chiqdimi (kargo qarzini yopish mumkinmi). Javob yo'q, rad etilgan yoki
+ * holat hali sotilgan — yo'q.
+ */
+export function isProviderSaleExitConfirmed(
+  reply: ProviderMarkReply | null | undefined,
+): boolean {
+  if (!reply || reply.refused === true) return false;
+  return PROVIDER_SALE_EXIT_STATUSES.includes(String(reply.status ?? ''));
+}
+
 /** Navbat qatorini «band qilish» muddati (jarayon yiqilsa qayta olinadi). */
 const DISPATCH_CLAIM_LEASE_MS = 5 * 60_000;
 
@@ -12099,6 +12132,13 @@ export class IntegrationServiceService {
     internal_status?: string;
     action?: string;
     order_id?: string;
+    /** Qaytarish pochtasi natijasi (`return_to_sender`); ochilmasa ko'rinadi. */
+    return_post?:
+      | 'ok'
+      | 'skipped'
+      | 'failed'
+      | 'not_opened_sale_kept'
+      | 'deferred_order_unknown';
   }> {
     let mapped = this.mapProviderStatus(integration, providerStatus);
     if (!mapped?.status) {
@@ -12145,7 +12185,8 @@ export class IntegrationServiceService {
      * kechikkan / tartibsiz oraliq status (masalan DELIVERED dan keyin
      * IN_TRANSIT) yakunlangan posilkani «tiriltirmaydi» — faqat kompaniya
      * statusi yoziladi. Yakuniy amal (sell/cancel) baribir o'tadi: uning
-     * order-service tomoni idempotent va sotilganni bekor qilmaydi.
+     * order-service tomoni idempotent, sotilganni esa faqat sotuvni to'liq
+     * teskari yozib bekor qiladi yoki to'xtatadi (Q-B, `reverseProviderSale`).
      */
     if (
       dispatchTemplateOf(integration.dispatch_config) !== 'custom' &&
@@ -12240,42 +12281,91 @@ export class IntegrationServiceService {
     // order side is status-only (no cashbox) and idempotent, so a best-effort
     // call is safe: if it fails, the shipment status is already recorded and a
     // later webhook / reconcile re-drives it. Never let it fail the webhook.
+    let saleReturnRefused = false;
+    let markReplyUnknown = false;
     if (orderAction && ['sell', 'cancel', 'return'].includes(orderAction)) {
-      let markResult: {
-        data?: {
-          total_price?: number;
-          cod_collected?: number;
-          where_deliver?: string;
-        };
-      } | null = null;
-      try {
-        markResult = await this.rmqRequest<{
-          data?: {
-            total_price?: number;
-            cod_collected?: number;
-            where_deliver?: string;
-          };
-        }>(
-          this.orderClient,
-          { cmd: 'order.provider.mark' },
-          {
-            order_id: shipment.order_id,
-            action: orderAction,
-            provider_slug: integration.slug,
-            external_ref: shipment.external_ref,
-          },
-        );
-      } catch (err) {
-        this.logger.warn(
-          `order.provider.mark failed for order ${shipment.order_id}: ${(err as Error).message}`,
-        );
+      let markResult: { data?: ProviderMarkReply } | null = null;
+      /**
+       * Q-B (ega 2026-12-09): kargo pulni allaqachon topshirgan bo'lsa
+       * (qarz SETTLED), order-service sotilgan buyurtmani avtomatik bekor
+       * QILMAYDI — superadmin ko'rib chiqadi. Settlement qatori remittance'da
+       * best-effort o'tkaziladi, shuning uchun manba — shu qarz jadvali.
+       */
+      const receivableSettled =
+        orderAction === 'sell'
+          ? false
+          : await this.isProviderReceivableSettled(
+              String(integration.id),
+              String(shipment.order_id),
+            );
+      const markPayload = {
+        order_id: shipment.order_id,
+        action: orderAction,
+        provider_slug: integration.slug,
+        external_ref: shipment.external_ref,
+        ...(receivableSettled ? { receivable_settled: true } : {}),
+      };
+      /**
+       * Q-B ko'rib chiqish (1): bekor / qaytdi javobi o'qilmasa (5 s
+       * timeout — order-service qulf kutib sekin commit qilgan bo'lishi
+       * mumkin) BIR MARTA qayta so'raladi. Amal idempotent: allaqachon
+       * bajarilgan bo'lsa holatni qaytaradi, parallel urinish esa qulfda
+       * kutib haqiqiy natijani beradi.
+       */
+      const markAttempts = orderAction === 'sell' ? 1 : 2;
+      for (
+        let attempt = 0;
+        attempt < markAttempts && !markResult?.data;
+        attempt += 1
+      ) {
+        try {
+          const pattern = { cmd: 'order.provider.mark' };
+          // Qayta urinishda kutish uzunroq: birinchisi qulfni ushlab turgan
+          // bo'lishi mumkin.
+          markResult =
+            attempt === 0
+              ? await this.rmqRequest<{ data?: ProviderMarkReply }>(
+                  this.orderClient,
+                  pattern,
+                  markPayload,
+                )
+              : await this.rmqRequest<{ data?: ProviderMarkReply }>(
+                  this.orderClient,
+                  pattern,
+                  markPayload,
+                  10000,
+                );
+        } catch (err) {
+          this.logger.warn(
+            `order.provider.mark failed for order ${shipment.order_id}: ${(err as Error).message}`,
+          );
+        }
       }
+      markReplyUnknown = orderAction !== 'sell' && !markResult?.data;
 
       // COD reconciliation: a provider 'sell' creates a receivable (the COD it
       // collected is owed back to Elchi); a 'cancel'/'return' voids any pending
       // receivable. Best-effort — never fail the webhook over it.
       try {
-        if (orderAction === 'sell') {
+        if (orderAction === 'sell' && markResult?.data?.refused === true) {
+          /**
+           * Q-B ko'rib chiqish (3): order-service sotuvni RAD ETDI (buyurtma
+           * bekor / qaytarish zanjirida). Kargo qarzi yozilmaydi va bekor
+           * qilingani qayta OCHILMAYDI — superadmin bildirishnomasi
+           * order-service'dan ketgan.
+           */
+          this.logger.warn(
+            `provider receivable SKIPPED for order ${shipment.order_id}: ` +
+              `sotuv rad etildi (${String(markResult.data.reason ?? 'refused')}).`,
+          );
+          await this.activityLog.log({
+            entity_type: 'ProviderShipment',
+            entity_id: String(shipment.order_id),
+            action: ActivityAction.EXTERNAL_SYNC,
+            new_value: { receivable: 'skipped', reason: 'sell_refused' },
+            metadata: { provider: integration.slug },
+          });
+        } else if (orderAction === 'sell') {
           /**
            * ⚠️ NOL SUMMALI QARZ YOZILMAYDI.
            *
@@ -12354,15 +12444,40 @@ export class IntegrationServiceService {
               fee_source: fee.source,
             });
           }
-        } else {
+        } else if (isProviderSaleExitConfirmed(markResult?.data)) {
+          /**
+           * Q-B — QARZ FAQAT SOTUV HAQIQATAN BEKOR BO'LGANDA YOPILADI.
+           * Ilgari bu shartsiz edi: order-service sotilgan buyurtmani bekor
+           * qilishni rad etsa ham (buyurtma `sold`, sotuvchiga to'lov
+           * navbatda) kargo qarzi CANCELLED bo'lardi — Elchi zarar ko'rardi.
+           * Endi: javob o'qilmasa yoki rad etilsa qarz ochiq qoladi.
+           */
           await this.cancelProviderReceivable(
             String(integration.id),
             shipment.order_id,
+          );
+        } else {
+          saleReturnRefused = markResult?.data?.refused === true;
+          this.logger.warn(
+            `provider receivable KEPT for order ${shipment.order_id}: ` +
+              (saleReturnRefused
+                ? `sotuv bekor qilinmadi (${String(markResult?.data?.reason ?? 'refused')})`
+                : "order-service javobi o'qilmadi") +
+              ' — kargo qarzi ochiq qoldi.',
           );
         }
       } catch (err) {
         this.logger.warn(
           `provider receivable update failed for order ${shipment.order_id}: ${(err as Error).message}`,
+        );
+      }
+
+      if (markReplyUnknown) {
+        await this.reportProviderMarkUnknown(
+          integration,
+          shipment,
+          providerStatus,
+          orderAction,
         );
       }
     }
@@ -12372,12 +12487,38 @@ export class IntegrationServiceService {
      * pochtasi (Carrier API `returns` kabi) → `cancelled (sent)`; HQ uni
      * odatdagidek qabul qiladi. CLOSED faqat skanerdan.
      */
+    let returnPost:
+      | 'ok'
+      | 'skipped'
+      | 'failed'
+      | 'not_opened_sale_kept'
+      | 'deferred_order_unknown'
+      | undefined;
     if (mapped.action === 'return_to_sender') {
-      await this.actAsLinkedCourier(
-        integration,
-        'return_post',
-        shipment.order_id,
-      );
+      if (saleReturnRefused) {
+        // Q-B: sotuv bekor qilinmagan (to'xtatilgan) — buyurtma hali
+        // sotilgan, qaytarish pochtasi ochilmaydi; superadmin qaror qiladi
+        // (order-service bildirishnomasi).
+        returnPost = 'not_opened_sale_kept';
+      } else if (markReplyUnknown) {
+        // Q-B ko'rib chiqish (5): buyurtma bekor bo'lgani noma'lum (hali
+        // sotilgan bo'lishi mumkin) — pochta ochilmaydi; qayta yuritishda
+        // (posilka holati eski holatga qaytarildi) ochiladi.
+        returnPost = 'deferred_order_unknown';
+      } else {
+        returnPost = await this.actAsLinkedCourier(
+          integration,
+          'return_post',
+          shipment.order_id,
+        );
+        if (returnPost !== 'ok') {
+          await this.reportReturnPostNotOpened(
+            integration,
+            shipment,
+            returnPost,
+          );
+        }
+      }
     }
 
     return {
@@ -12385,7 +12526,105 @@ export class IntegrationServiceService {
       internal_status: mapped.status,
       action: mapped.action,
       order_id: shipment.order_id,
+      ...(returnPost ? { return_post: returnPost } : {}),
     };
+  }
+
+  /**
+   * #903 ko'rib chiqish izohi: «qaytdi» dan keyin qaytarish pochtasi
+   * ochilmasa (bog'langan kuryer yo'q — `skipped`, logistika rad etdi yoki
+   * javob bermadi — `failed`) buyurtma `cancelled` da qoladi, `cancelled
+   * (sent)` bo'lmaydi. Ilgari faqat warn log edi — hech kim bilmasdi. Endi
+   * jurnalda (buyurtma tarixi) va admin Telegram guruhida ko'rinadi:
+   * operator qaytarish pochtasini qo'lda ochadi.
+   */
+  private async reportReturnPostNotOpened(
+    integration: ExternalIntegration,
+    shipment: ProviderShipment,
+    result: 'skipped' | 'failed',
+  ): Promise<void> {
+    const reason =
+      result === 'skipped'
+        ? "integratsiyaga kuryer bog'lanmagan"
+        : 'logistika qaytarish pochtasini ochmadi';
+    try {
+      await this.activityLog.log({
+        entity_type: 'ProviderShipment',
+        entity_id: String(shipment.order_id),
+        action: ActivityAction.EXTERNAL_SYNC,
+        new_value: { return_post: result },
+        metadata: {
+          provider: integration.slug,
+          external_ref: shipment.external_ref ?? null,
+          reason,
+        },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `return_post ${result} jurnalga yozilmadi (order=${String(shipment.order_id)}): ${(err as Error).message}`,
+      );
+    }
+    await this.sendAdminNotification(
+      `Kargo «qaytdi»: qaytarish pochtasi ochilmadi\n` +
+        `kargo: ${integration.slug}\n` +
+        `buyurtma: ${String(shipment.order_id)}\n` +
+        `sabab: ${reason}\n` +
+        `Buyurtma «bekor qilingan» holatida — qaytarish pochtasini qo'lda oching.`,
+    );
+  }
+
+  /**
+   * Q-B ko'rib chiqish (1): bekor / qaytdi uchun order-service javobi ikki
+   * urinishda ham o'qilmadi. Ilgari posilkaning ichki holati javobdan OLDIN
+   * saqlanardi: keyingi har webhook / solishtiruv «o'zgarmagan» deb
+   * to'xtardi — order-service bekor qilgan bo'lsa ham kargo qarzi abadiy
+   * ochiq qolardi (soxta qarz, keyingi umumiy kargo to'lovi unga ketardi).
+   * Endi ichki holat ESKISIGA qaytariladi — kargo statusni qayta yuborsa
+   * (yoki solishtiruv) amal to'liq qayta yuritiladi; admin ogohlantiriladi.
+   */
+  private async reportProviderMarkUnknown(
+    integration: ExternalIntegration,
+    shipment: ProviderShipment,
+    providerStatus: string,
+    orderAction: string,
+  ): Promise<void> {
+    const previous = shipment.internal_status ?? null;
+    try {
+      await this.upsertShipment({
+        order_id: shipment.order_id,
+        integration_id: String(integration.id),
+        internal_status: previous,
+      });
+      await this.activityLog.log({
+        entity_type: 'ProviderShipment',
+        entity_id: String(shipment.order_id),
+        action: ActivityAction.EXTERNAL_SYNC,
+        new_value: { internal_status: previous, order_reply: 'unknown' },
+        metadata: {
+          provider: integration.slug,
+          external_ref: shipment.external_ref ?? null,
+          action: orderAction,
+          provider_status: providerStatus,
+        },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `provider mark unknown: holat tiklanmadi (order=${String(shipment.order_id)}): ${(err as Error).message}`,
+      );
+    }
+    this.logger.warn(
+      `order.provider.mark javobi o'qilmadi (order=${String(shipment.order_id)}, ` +
+        `action=${orderAction}) — kargo qarzi ochiq, posilka holati qayta ` +
+        'yuritish uchun eskisiga qaytarildi.',
+    );
+    await this.sendAdminNotification(
+      `Kargo holati: buyurtma javob bermadi\n` +
+        `kargo: ${integration.slug}\n` +
+        `buyurtma: ${String(shipment.order_id)}\n` +
+        `kargo statusi: ${providerStatus}\n` +
+        `Kargo qarzi ochiq qoldi, qaytarish pochtasi ochilmadi. Kargo statusni ` +
+        `qayta yuborsa avtomatik qayta yuritiladi. Buyurtma holatini tekshiring.`,
+    );
   }
 
   /**
@@ -15575,21 +15814,82 @@ export class IntegrationServiceService {
         isDeleted: false,
       },
     });
-    if (row) {
-      row.status = ReceivableStatus.CANCELLED;
-      const saved = await this.receivableRepo.save(row);
+    /**
+     * Q-B ko'rib chiqish (4): o'qib-keyin-saqlash emas — shartli UPDATE.
+     * Remittance shu orada qarzni SETTLED qilgan bo'lsa (sotuv bekor, kargo
+     * esa pulni topshirgan) uni CANCELLED ustidan yozib yubormaydi va
+     * adminga aytadi.
+     */
+    const moved = row
+      ? await this.receivableRepo.update(
+          { id: row.id, status: ReceivableStatus.PENDING },
+          { status: ReceivableStatus.CANCELLED },
+        )
+      : null;
+    if (!row || !moved?.affected) {
+      // O'qish xatosi bu yerda «topshirgan» deb olinmaydi (soxta ogohlantirish).
+      const settled = await this.receivableRepo
+        .findOne({
+          where: {
+            integration_id: String(integration_id),
+            order_id: String(order_id),
+            status: ReceivableStatus.SETTLED,
+            isDeleted: false,
+          },
+        })
+        .catch(() => null);
+      if (settled) {
+        this.logger.warn(
+          `provider receivable for order ${order_id} SETTLED — sotuv bekor ` +
+            "bo'ldi, lekin kargo pulni topshirgan; qarz bekor qilinmadi.",
+        );
+        await this.sendAdminNotification(
+          `Kargo qarzi: sotuv bekor bo'ldi, lekin kargo pulni topshirgan\n` +
+            `buyurtma: ${String(order_id)}\n` +
+            `Kargo bu posilka pulini Elchi'ga bergan — hisob-kitobni qo'lda tuzating.`,
+        );
+      }
+      return;
+    }
 
-      await this.activityLog.log({
-        entity_type: 'ProviderReceivable',
-        entity_id: String(saved.id ?? order_id),
-        action: ActivityAction.STATUS_CHANGE,
-        old_value: { status: ReceivableStatus.PENDING },
-        new_value: { status: ReceivableStatus.CANCELLED },
-        metadata: {
+    await this.activityLog.log({
+      entity_type: 'ProviderReceivable',
+      entity_id: String(row.id ?? order_id),
+      action: ActivityAction.STATUS_CHANGE,
+      old_value: { status: ReceivableStatus.PENDING },
+      new_value: { status: ReceivableStatus.CANCELLED },
+      metadata: {
+        integration_id: String(integration_id),
+        order_id: String(order_id),
+      },
+    });
+  }
+
+  /**
+   * Q-B — shu buyurtma bo'yicha kargo qarzi allaqachon SETTLED (kargo pulni
+   * Elchi'ga topshirgan). O'qish xatosi — «topshirgan» deb olinadi: sotuv
+   * avtomatik bekor qilinmaydi (xavfsiz tomon), superadmin ko'radi.
+   */
+  private async isProviderReceivableSettled(
+    integration_id: string,
+    order_id: string,
+  ): Promise<boolean> {
+    try {
+      const row = await this.receivableRepo.findOne({
+        where: {
           integration_id: String(integration_id),
           order_id: String(order_id),
+          status: ReceivableStatus.SETTLED,
+          isDeleted: false,
         },
       });
+      return Boolean(row);
+    } catch (err) {
+      this.logger.warn(
+        `provider receivable read failed for order ${order_id}: ` +
+          `${(err as Error).message} — settled deb olinadi`,
+      );
+      return true;
     }
   }
 

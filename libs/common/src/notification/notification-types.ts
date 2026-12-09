@@ -291,6 +291,24 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
         NotificationChannel.TELEGRAM,
       ],
     }),
+    // Q-B (ega 2026-12-09): kargo SOTILGAN posilkani «qaytdi» dedi — sotuv
+    // avtomatik bekor qilinmadi (to'xtatildi) yoki bekor bo'ldi, lekin
+    // sotuvchiga oldin to'langan (qarz). Superadminlarga; buyurtma boshiga
+    // bitta qator (takroriy webhook yangi xabar ochmaydi).
+    def({
+      key: 'order.provider_return_review',
+      category: NotificationCategory.ORDER,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: 'order:{{order_id}}:provider_return',
+      label_uz: 'Kargo sotilgan posilkani qaytardi',
+      default_audience: [Roles.SUPERADMIN],
+      user_can_mute: false,
+      default_channels: [
+        NotificationChannel.IN_APP,
+        NotificationChannel.REALTIME,
+        NotificationChannel.TELEGRAM,
+      ],
+    }),
 
     // ---- Moliya ----
     // (VICfJuoi / 2crjWf7v) HQ → market to'lovi (marketga) va kuryerdan pul

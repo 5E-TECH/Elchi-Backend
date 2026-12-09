@@ -600,19 +600,30 @@ describe('Kompaniya statusi → buyurtma (amallar va haq)', () => {
       actAsLinkedCourier: jest.fn().mockResolvedValue('ok'),
       recordProviderReceivable: jest.fn().mockResolvedValue({}),
       cancelProviderReceivable: jest.fn().mockResolvedValue(undefined),
-      rmqRequest: jest.fn((_client: unknown, { cmd }: { cmd: string }) => {
-        if (cmd === 'order.provider.mark') {
-          return Promise.resolve({
-            data: { cod_collected: 450000, where_deliver: 'center' },
-          });
-        }
-        if (cmd === 'identity.courier.find_by_ids') {
-          return Promise.resolve({
-            data: [{ id: '604', tariff_home: 28000, tariff_center: 22000 }],
-          });
-        }
-        return Promise.resolve(null);
-      }),
+      // Q-B: kargo qarzi hali SETTLED emas.
+      receivableRepo: { findOne: jest.fn().mockResolvedValue(null) },
+      rmqRequest: jest.fn(
+        (_client: unknown, { cmd }: { cmd: string }, payload: Row) => {
+          if (cmd === 'order.provider.mark') {
+            return Promise.resolve({
+              data:
+                payload?.action === 'sell'
+                  ? {
+                      status: 'sold',
+                      cod_collected: 450000,
+                      where_deliver: 'center',
+                    }
+                  : { status: 'cancelled' },
+            });
+          }
+          if (cmd === 'identity.courier.find_by_ids') {
+            return Promise.resolve({
+              data: [{ id: '604', tariff_home: 28000, tariff_center: 22000 }],
+            });
+          }
+          return Promise.resolve(null);
+        },
+      ),
       ...over,
     });
   }
@@ -714,7 +725,10 @@ describe('Q-A — hamkor posilkasida kompaniya «qaytdi» (return) → Elchi orq
       actAsLinkedCourier: jest.fn().mockResolvedValue('ok'),
       recordProviderReceivable: jest.fn().mockResolvedValue({}),
       cancelProviderReceivable: jest.fn().mockResolvedValue(undefined),
-      rmqRequest: jest.fn().mockResolvedValue({ data: {} }),
+      receivableRepo: { findOne: jest.fn().mockResolvedValue(null) },
+      rmqRequest: jest
+        .fn()
+        .mockResolvedValue({ data: { status: 'cancelled' } }),
     });
   }
   const call = (s: any) =>
@@ -776,6 +790,295 @@ describe('Q-A — hamkor posilkasida kompaniya «qaytdi» (return) → Elchi orq
     await s.applyProviderStatusToShipment(CUSTOM, shipment, 'DELIVERED', null);
     expect(s.partnerShipmentRefRepo.findOne).not.toHaveBeenCalled();
     expect(markActions(s)).toEqual(['sell']);
+  });
+});
+
+/**
+ * Q-B (ega 2026-12-09, «hamma kargoga»): kargo SOTILGAN posilkani «qaytdi»
+ * desa — order-service sotuvni teskari yozadi yoki to'xtatadi. Kargo qarzi
+ * FAQAT sotuv haqiqatan bekor bo'lganda yopiladi (ilgari shartsiz yopilardi:
+ * buyurtma `sold` qolib, kargodan pul kutilmasdi).
+ */
+describe('Q-B — sotilgan posilkaga «qaytdi»: kargo qarzi va qaytarish pochtasi', () => {
+  const shipment = {
+    id: 's1',
+    order_id: '58501',
+    integration_id: '7',
+    external_ref: '29',
+    internal_status: 'sold',
+    dispatch_state: 'sent',
+  };
+
+  function applier(
+    reply: Row | null,
+    opts: { settled?: boolean; returnPost?: string } = {},
+  ) {
+    return svc({
+      upsertShipment: jest.fn().mockResolvedValue({}),
+      actAsLinkedCourier: jest.fn().mockResolvedValue(opts.returnPost ?? 'ok'),
+      recordProviderReceivable: jest.fn().mockResolvedValue({}),
+      cancelProviderReceivable: jest.fn().mockResolvedValue(undefined),
+      receivableRepo: {
+        findOne: jest
+          .fn()
+          .mockResolvedValue(
+            opts.settled ? { id: 'rcv1', status: 'settled' } : null,
+          ),
+      },
+      rmqRequest: jest.fn((_client: unknown, { cmd }: { cmd: string }) =>
+        Promise.resolve(cmd === 'order.provider.mark' ? reply : null),
+      ),
+    });
+  }
+  const call = (s: any) =>
+    s.applyProviderStatusToShipment(LDG, shipment, 'RETURNED', null);
+  const markPayload = (s: any) =>
+    s.rmqRequest.mock.calls.find(
+      (c: any[]) => c[1].cmd === 'order.provider.mark',
+    )?.[2];
+
+  it('⭐ sotuv teskari yozildi — qarz yopiladi, qaytarish pochtasi ochiladi', async () => {
+    const s = applier({
+      data: { status: 'cancelled', sale_reversed: true },
+    });
+    const res = await call(s);
+    expect(markPayload(s)).toMatchObject({ action: 'cancel' });
+    expect(markPayload(s).receivable_settled).toBeUndefined();
+    expect(s.cancelProviderReceivable).toHaveBeenCalledWith('7', '58501');
+    expect(s.actAsLinkedCourier).toHaveBeenCalledWith(
+      LDG,
+      'return_post',
+      '58501',
+    );
+    expect(res.return_post).toBe('ok');
+  });
+
+  it('⭐ sotuv bekor qilinmadi (to‘xtatildi) — qarz OCHIQ, qaytarish pochtasi YO‘Q', async () => {
+    const s = applier({
+      data: {
+        status: 'sold',
+        refused: true,
+        reason: 'provider_remitted',
+        skipped: true,
+      },
+    });
+    const res = await call(s);
+    expect(s.cancelProviderReceivable).not.toHaveBeenCalled();
+    expect(s.actAsLinkedCourier).not.toHaveBeenCalled();
+    expect(res.return_post).toBe('not_opened_sale_kept');
+    expect(s.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('provider receivable KEPT'),
+    );
+  });
+
+  it('⭐ kargo qarzi SETTLED — order-service ga `receivable_settled: true`', async () => {
+    const s = applier(
+      { data: { status: 'sold', refused: true, reason: 'provider_remitted' } },
+      { settled: true },
+    );
+    await call(s);
+    expect(s.receivableRepo.findOne).toHaveBeenCalledWith({
+      where: {
+        integration_id: '7',
+        order_id: '58501',
+        status: 'settled',
+        isDeleted: false,
+      },
+    });
+    expect(markPayload(s)).toMatchObject({
+      action: 'cancel',
+      receivable_settled: true,
+    });
+    expect(s.cancelProviderReceivable).not.toHaveBeenCalled();
+  });
+
+  it('qarz jadvali o‘qilmasa — «topshirgan» deb olinadi (avtomatik bekor yo‘q)', async () => {
+    const s = applier({ data: { status: 'sold', refused: true } });
+    s.receivableRepo.findOne.mockRejectedValue(new Error('db down'));
+    await call(s);
+    expect(markPayload(s).receivable_settled).toBe(true);
+  });
+
+  it('⭐ ko‘rib chiqish (1): javob ikki urinishda ham o‘qilmasa — qarz ochiq, posilka holati ESKISIGA qaytadi, pochta ochilmaydi, admin xabari', async () => {
+    const s = applier(null);
+    const res = await call(s);
+    const markCalls = s.rmqRequest.mock.calls.filter(
+      (c: any[]) => c[1].cmd === 'order.provider.mark',
+    );
+    expect(markCalls).toHaveLength(2);
+    expect(markCalls[0]).toHaveLength(3); // birinchisi — odatiy 5 s
+    expect(markCalls[1][3]).toBe(10000);
+    expect(s.cancelProviderReceivable).not.toHaveBeenCalled();
+    // Keyingi webhook / solishtiruv amalni to'liq qayta yuritsin.
+    expect(s.upsertShipment).toHaveBeenLastCalledWith({
+      order_id: '58501',
+      integration_id: '7',
+      internal_status: 'sold',
+    });
+    expect(s.actAsLinkedCourier).not.toHaveBeenCalled();
+    expect(res.return_post).toBe('deferred_order_unknown');
+    expect(s.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity_type: 'ProviderShipment',
+        new_value: { internal_status: 'sold', order_reply: 'unknown' },
+      }),
+    );
+    expect(s.sendAdminNotification).toHaveBeenCalledWith(
+      expect.stringContaining('buyurtma javob bermadi'),
+    );
+  });
+
+  it('⭐ ko‘rib chiqish (1): birinchi javob kechiksa qayta so‘raladi — qarz yopiladi, holat tiklanmaydi', async () => {
+    const s = applier(null);
+    let calls = 0;
+    s.rmqRequest.mockImplementation(
+      (_client: unknown, { cmd }: { cmd: string }) => {
+        if (cmd !== 'order.provider.mark') return Promise.resolve(null);
+        calls += 1;
+        return Promise.resolve(
+          calls === 1 ? null : { data: { status: 'cancelled', skipped: true } },
+        );
+      },
+    );
+    const res = await call(s);
+    expect(calls).toBe(2);
+    expect(s.cancelProviderReceivable).toHaveBeenCalledWith('7', '58501');
+    expect(s.upsertShipment).not.toHaveBeenCalledWith(
+      expect.objectContaining({ internal_status: 'sold' }),
+    );
+    expect(res.return_post).toBe('ok');
+    expect(s.sendAdminNotification).not.toHaveBeenCalled();
+  });
+
+  it('ko‘rib chiqish: qayta urinishgacha posilka sotuvchiga yetgan (`returned_to_market`) — tasdiq, qarz yopiladi', async () => {
+    const s = applier({
+      data: { status: 'returned_to_market', skipped: true },
+    });
+    await call(s);
+    expect(s.cancelProviderReceivable).toHaveBeenCalledWith('7', '58501');
+  });
+
+  it('ko‘rib chiqish (3): bekor qilingan buyurtmaga «yetkazildi» rad etilsa — kargo qarzi YOZILMAYDI (qayta ochilmaydi)', async () => {
+    const s = applier({
+      data: {
+        status: 'cancelled',
+        skipped: true,
+        refused: true,
+        reason: 'order_cancelled',
+      },
+    });
+    await s.applyProviderStatusToShipment(
+      LDG,
+      { ...shipment, internal_status: 'cancelled' },
+      'DELIVERED',
+      null,
+    );
+    expect(markPayload(s)).toMatchObject({ action: 'sell' });
+    expect(s.recordProviderReceivable).not.toHaveBeenCalled();
+    expect(s.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        new_value: { receivable: 'skipped', reason: 'sell_refused' },
+      }),
+    );
+    // Sotuvda qayta urinish yo'q (javob bor).
+    expect(
+      s.rmqRequest.mock.calls.filter(
+        (c: any[]) => c[1].cmd === 'order.provider.mark',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('sotuvda (sell) qarz jadvali so‘ralmaydi', async () => {
+    const s = applier({ data: { status: 'sold', cod_collected: 1000 } });
+    await s.applyProviderStatusToShipment(
+      LDG,
+      { ...shipment, internal_status: 'waiting' },
+      'DELIVERED',
+      null,
+    );
+    expect(s.receivableRepo.findOne).not.toHaveBeenCalled();
+    expect(markPayload(s).receivable_settled).toBeUndefined();
+  });
+
+  it.each(['skipped', 'failed'])(
+    '#903 izohi: qaytarish pochtasi ochilmasa (%s) — jurnal + admin xabari',
+    async (result) => {
+      const s = applier(
+        { data: { status: 'cancelled' } },
+        { returnPost: result },
+      );
+      const res = await call(s);
+      expect(res.return_post).toBe(result);
+      expect(s.activityLog.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entity_type: 'ProviderShipment',
+          entity_id: '58501',
+          new_value: { return_post: result },
+        }),
+      );
+      expect(s.sendAdminNotification).toHaveBeenCalledWith(
+        expect.stringContaining('qaytarish pochtasi ochilmadi'),
+      );
+    },
+  );
+});
+
+describe('Q-B ko‘rib chiqish (4): kargo qarzini bekor qilish — shartli UPDATE', () => {
+  function receivables(opts: {
+    pending?: boolean;
+    affected?: number;
+    settled?: boolean;
+  }) {
+    const findOne = jest.fn(({ where }: { where: Row }) => {
+      if (where.status === 'pending') {
+        return Promise.resolve(
+          opts.pending ? { id: 'rcv1', status: 'pending' } : null,
+        );
+      }
+      return Promise.resolve(
+        opts.settled ? { id: 'rcv1', status: 'settled' } : null,
+      );
+    });
+    return svc({
+      receivableRepo: {
+        findOne,
+        update: jest.fn().mockResolvedValue({ affected: opts.affected ?? 1 }),
+        save: jest.fn(),
+      },
+    });
+  }
+
+  it('PENDING — faqat PENDING sharti bilan CANCELLED, jurnal yoziladi', async () => {
+    const s = receivables({ pending: true });
+    await s.cancelProviderReceivable('7', '58501');
+    expect(s.receivableRepo.update).toHaveBeenCalledWith(
+      { id: 'rcv1', status: 'pending' },
+      { status: 'cancelled' },
+    );
+    expect(s.receivableRepo.save).not.toHaveBeenCalled();
+    expect(s.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity_type: 'ProviderReceivable',
+        new_value: { status: 'cancelled' },
+      }),
+    );
+    expect(s.sendAdminNotification).not.toHaveBeenCalled();
+  });
+
+  it('⭐ remittance bilan poyga: shu orada SETTLED — bekor qilinmaydi, admin xabari', async () => {
+    const s = receivables({ pending: true, affected: 0, settled: true });
+    await s.cancelProviderReceivable('7', '58501');
+    expect(s.activityLog.log).not.toHaveBeenCalled();
+    expect(s.sendAdminNotification).toHaveBeenCalledWith(
+      expect.stringContaining('kargo pulni topshirgan'),
+    );
+  });
+
+  it('qarz yo‘q (prepaid / allaqachon bekor) — jim', async () => {
+    const s = receivables({});
+    await s.cancelProviderReceivable('7', '58501');
+    expect(s.receivableRepo.update).not.toHaveBeenCalled();
+    expect(s.sendAdminNotification).not.toHaveBeenCalled();
   });
 });
 
