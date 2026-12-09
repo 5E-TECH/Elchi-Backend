@@ -633,6 +633,18 @@ export class SalaryService {
       .where('e.user_id IN (:...userIds)', { userIds })
       .andWhere('e.kind = :kind', { kind: SalaryEntryKind.PAYMENT })
       .andWhere('e.is_deleted = false')
+      // Qaytarilgan to'lov «Oxirgi to'lov» emas — undan oldingi amaldagisi
+      // ko'rsatiladi (hisob sahifasidagi «Qaytarilgan» belgisi bilan bir xil:
+      // `reverses_entry_id` shu to'lovga ishora qiladigan yozuv bor-yo'qligi).
+      .andWhere((qb) => {
+        const reversal = qb
+          .subQuery()
+          .select('1')
+          .from(SalaryEntry, 'r')
+          .where('r.reverses_entry_id = e.id')
+          .getQuery();
+        return `NOT EXISTS ${reversal}`;
+      })
       .orderBy('e.user_id')
       .addOrderBy('e.id', 'DESC')
       .getRawMany<{
