@@ -813,22 +813,23 @@ qiymatlari:
 /partner/shipments` javobidagi `order_status` va `GET /partner/shipments/:id`
 da ko'rinadi; webhook sifatida **kelmaydi**.
 
-`closed` — bekor qilingan posilkaning ichki yakuniy holati (masalan, tashqi
-tashuvchi qaytargan). U ham webhook bilan **kelmaydi**, lekin `GET
-/partner/shipments/:id` da ko'rinishi mumkin — uni `cancelled` deb
-hisoblang (pul maydonlari `null`). Elchi administratori uni `waiting` ga
-qaytarsa, sizga `waiting` keladi (§6.5.2, `cancelled → waiting` qatori).
+`closed` — posilka Elchi'dan tashqi yetkazib beruvchiga berilgan va u
+posilkani sotuvchiga **qaytarganini** aytgan: yakuniy qaytish
+(`returned_to_market` ga o'xshash, posilka Elchi omboriga qaytmaydi). Hozircha
+webhook bilan **kelmaydi**, faqat `GET /partner/shipments/:id` da ko'rinadi;
+pul maydonlari `null`. Elchi administratori uni `waiting` ga qaytarsa, sizga
+`waiting` keladi (§6.5.2).
 
 Ro'yxatda yo'q statusni **xato deb hisoblamang** — yozib qo'ying va
 e'tiborsiz qoldiring. Biz yangi oraliq status qo'shishimiz mumkin.
 
-#### 6.5.2 Orqaga qaytarish (rollback) — `sold` va `cancelled` yakuniy EMAS
+#### 6.5.2 Orqaga qaytarish — `sold` va `cancelled` yakuniy EMAS
 
 Elchi xodimi xatoni tuzatishda posilkani orqaga qaytarishi mumkin: kuryer
 yoki menejer — `sold` / `cancelled` ni, Elchi administratori — `paid` /
 `partly_paid` ni ham. Har qaytarishda **odatdagi `shipment.status_changed`**
 keladi (alohida hodisa turi yo'q). Yangi `status` avvalgisidan "orqaga"
-bo'lgani rollback belgisi:
+bo'lgani orqaga qaytarish belgisi:
 
 | Avvalgi `status` | Yangi `status` | Ma'nosi |
 |---|---|---|
