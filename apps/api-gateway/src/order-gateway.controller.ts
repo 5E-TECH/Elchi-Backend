@@ -8176,7 +8176,11 @@ export class OrderGatewayController {
       '`last_handover_at` and tracking. VkKDSNNn: a Central-warehouse order (`fulfillment_source=WAREHOUSE`, home branch = HQ) is ' +
       'never handed to the market — 409 `{ code: "WAREHOUSE_ORDER_RETURNS_TO_STOCK", data: { details: { order_ids: ' +
       '[...] } } }` lists the offending ids (deselect them and retry). HQ branch id unknown while the selection ' +
-      'contains a WAREHOUSE order — 503.',
+      'contains a WAREHOUSE order — 503. ' +
+      'Selection (2026-12-08): staff may also tick orders in the list and send them in one call with `selected: true` ' +
+      '(same QR/PIN authorization, trace only). SUPERADMIN may hand over WITHOUT a market QR/PIN by sending ' +
+      '`admin_override: { reason, comment? }` (closed list; `other` needs a comment ≥5 chars) — method `admin`; ' +
+      'other roles get 403.',
   })
   @ApiParam({ name: 'marketId', description: 'Market ID (id)' })
   @ApiBody({ type: HandoverCancelledOrdersToMarketRequestDto })
@@ -8192,6 +8196,15 @@ export class OrderGatewayController {
         order_ids: dto.order_ids,
         authorization_token: dto.authorization_token,
         manual_overrides: dto.manual_overrides,
+        ...(dto.selected === true ? { selected: true } : {}),
+        ...(dto.admin_override
+          ? {
+              admin_override: {
+                reason: dto.admin_override.reason,
+                comment: dto.admin_override.comment,
+              },
+            }
+          : {}),
         requester: {
           id: req.user.sub,
           roles: this.normalizeRoles(req.user.roles),

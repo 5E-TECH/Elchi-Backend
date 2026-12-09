@@ -532,6 +532,8 @@ describe('OrderServiceController — qabul darvozasi', () => {
     };
     const lifecycle = {
       create: jest.fn(() => Promise.resolve({ id: '55' })),
+      // E1: `partner:` kaliti bilan create avval yetim buyurtmani qidiradi.
+      findActivePartnerOrderId: jest.fn(() => Promise.resolve(null)),
       createExternalOrder: jest.fn(() => Promise.resolve({ id: '56' })),
       receiveExternalOrders: jest.fn(() => Promise.resolve({ created: [] })),
       receiveNewOrders: jest.fn(() => Promise.resolve({ received: 1 })),

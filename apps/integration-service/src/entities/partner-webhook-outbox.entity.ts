@@ -53,11 +53,16 @@ export type PartnerWebhookStatus =
 
 @Entity({ name: 'partner_webhook_outbox' })
 @Index('IDX_PWO_STATUS_RETRY', ['status', 'next_retry_at'])
-@Index('IDX_PWO_DEDUP', ['partner_id', 'order_id', 'new_status'], {
-  unique: true,
-  // Faqat uchuvchi qatorlar ustida — sababi yuqorida (G2).
-  where: `status IN ('pending', 'processing')`,
-})
+@Index(
+  'IDX_PWO_DEDUP',
+  ['partner_id', 'order_id', 'new_status', 'dedup_after_id'],
+  {
+    unique: true,
+    // Faqat uchuvchi qatorlar ustida — sababi yuqorida (G2).
+    // `dedup_after_id` — E7 (migratsiya 288), ustun izohiga qarang.
+    where: `status IN ('pending', 'processing')`,
+  },
+)
 export class PartnerWebhookOutbox extends BaseEntity {
   /** Qaysi hamkorga yuboriladi (partners.id). */
   @Column({ type: 'bigint' })
@@ -78,6 +83,21 @@ export class PartnerWebhookOutbox extends BaseEntity {
   /** Elchi Order_status (sold | cancelled | ...) — dedup kaliti qismi. */
   @Column({ type: 'varchar', nullable: true })
   new_status!: string | null;
+
+  /**
+   * E7 (2026-12-09, migratsiya 288) — DEDUP DAVRI: qator yozilgan paytda
+   * AYNI buyurtmaning BOSHQA statusli oxirgi outbox qatori id'si (yo'q bo'lsa
+   * '0'). Dedup kalitining to'rtinchi qismi.
+   *
+   * Busiz `waiting` (pending) → `sold` → rollback → `waiting` ketma-ketligida
+   * oxirgi `waiting` «dublikat» deb tashlanardi: birinchi `waiting` hali
+   * uchuvchi edi. Endi u boshqa davrga tegishli (oldida `sold` bor) — o'tadi;
+   * ayni o'tishning takroriy emiti esa ayni davrni oladi va hamon to'siladi.
+   * `enqueuePartnerWebhook` dan boshqa yozuvchilar (to'lov webhooki) '0'
+   * qoldiradi — ular uchun xulq avvalgidek.
+   */
+  @Column({ type: 'bigint', default: 0 })
+  dedup_after_id!: string;
 
   /** Yuboriladigan JSON tanasi (imzo aynan shu ustidan hisoblanadi). */
   @Column({ type: 'jsonb' })

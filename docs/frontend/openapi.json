@@ -5242,7 +5242,7 @@
     },
     "/orders/markets/{marketId}/cancelled/handover": {
       "post": {
-        "description": "All-or-nothing. Scan = handover (2026-11-15): one market QR/PIN authorization (`MHA-…`, lifetime by order count: 10 min + 20 s per order, min 10 min, max 1 h) may be used MANY times — the staff page sends `order_ids: [id]` for each scanned parcel; parallel calls queue on the session row lock. Every call of one session is written with the session's FIRST handover time (`market_handover_at`), so all of them form ONE «Topshirilgan» batch; the real time is in `last_handover_at` and tracking. VkKDSNNn: a Central-warehouse order (`fulfillment_source=WAREHOUSE`, home branch = HQ) is never handed to the market — 409 `{ code: \"WAREHOUSE_ORDER_RETURNS_TO_STOCK\", data: { details: { order_ids: [...] } } }` lists the offending ids (deselect them and retry). HQ branch id unknown while the selection contains a WAREHOUSE order — 503.",
+        "description": "All-or-nothing. Scan = handover (2026-11-15): one market QR/PIN authorization (`MHA-…`, lifetime by order count: 10 min + 20 s per order, min 10 min, max 1 h) may be used MANY times — the staff page sends `order_ids: [id]` for each scanned parcel; parallel calls queue on the session row lock. Every call of one session is written with the session's FIRST handover time (`market_handover_at`), so all of them form ONE «Topshirilgan» batch; the real time is in `last_handover_at` and tracking. VkKDSNNn: a Central-warehouse order (`fulfillment_source=WAREHOUSE`, home branch = HQ) is never handed to the market — 409 `{ code: \"WAREHOUSE_ORDER_RETURNS_TO_STOCK\", data: { details: { order_ids: [...] } } }` lists the offending ids (deselect them and retry). HQ branch id unknown while the selection contains a WAREHOUSE order — 503. Selection (2026-12-08): staff may also tick orders in the list and send them in one call with `selected: true` (same QR/PIN authorization, trace only). SUPERADMIN may hand over WITHOUT a market QR/PIN by sending `admin_override: { reason, comment? }` (closed list; `other` needs a comment ≥5 chars) — method `admin`; other roles get 403.",
         "operationId": "OrderGatewayController_handoverCancelledOrdersToMarket",
         "parameters": [
           {
@@ -35589,6 +35589,30 @@
           "reason"
         ]
       },
+      "CancelledHandoverAdminOverrideDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "backfill",
+              "picked_up_no_qr",
+              "agreement",
+              "other"
+            ],
+            "example": "picked_up_no_qr",
+            "description": "backfill — avval qaytarilgan, tizimga yozilmagan; picked_up_no_qr — market vakili olib ketdi, QR/PIN yo'q; agreement — market bilan kelishuv (dalolatnoma); other — boshqa sabab (izoh majburiy, kamida 5 belgi)."
+          },
+          "comment": {
+            "type": "string",
+            "example": "Dalolatnoma №12",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
       "HandoverCancelledOrdersToMarketRequestDto": {
         "type": "object",
         "properties": {
@@ -35619,6 +35643,19 @@
             "items": {
               "$ref": "#/components/schemas/CancelledManualOverrideDto"
             }
+          },
+          "selected": {
+            "type": "boolean",
+            "example": true,
+            "description": "Buyurtmalar ro‘yxatdan BELGILAB topshirildi (skan emas) — faqat iz (tracking `metadata.selected`); ruxsat qoidalari o‘zgarmaydi."
+          },
+          "admin_override": {
+            "description": "Faqat SUPERADMIN: market QR/PIN’isiz topshirish (usul `admin`). `authorization_token` va `manual_overrides` bilan birga yuborilmaydi.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CancelledHandoverAdminOverrideDto"
+              }
+            ]
           }
         },
         "required": [

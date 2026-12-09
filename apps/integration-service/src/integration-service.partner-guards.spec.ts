@@ -1,4 +1,7 @@
-import { IntegrationServiceService } from './integration-service.service';
+import {
+  IntegrationServiceService,
+  partnerCancelRequestId,
+} from './integration-service.service';
 import { Order_status } from '@app/common';
 
 /**
@@ -312,5 +315,172 @@ describe('K3 — yorliq tokeni', () => {
       (c: unknown[]) => (c[1] as { cmd: string }).cmd === 'order.find_by_qr',
     );
     expect(qrCall).toBeUndefined();
+  });
+});
+
+/**
+ * E1 (Rizo qop auditi, 2026-12-09) — oldingi urinish buyurtmani yaratgan,
+ * lekin bog'lanish (ref) saqlanmagan bo'lsa, qayta yuborishda yorliq tokeni
+ * O'SHA yetim buyurtmada topiladi. Ilgari bu abadiy 409 edi (posilka Elchi'da
+ * bor, hamkorda esa «yuborilmadi»). Endi: aynan shu posilka (market +
+ * external_order_id + external manba) bo'lsa — davom etiladi va bog'lanish
+ * yoziladi; boshqa buyurtma bo'lsa — avvalgidek 409.
+ */
+describe("E1 — o'z yetim posilkasi yorliq to'qnashuvi EMAS", () => {
+  const orphanSvc = (clash: Record<string, unknown>) => {
+    const save = jest.fn((x: unknown) => Promise.resolve(x));
+    const rmqRequest = jest.fn((_c: unknown, pattern: { cmd: string }) => {
+      if (pattern.cmd === 'order.find_by_qr') {
+        return Promise.resolve({ data: clash });
+      }
+      if (pattern.cmd === 'identity.customer.create') {
+        return Promise.resolve({ data: { id: 'c1' } });
+      }
+      if (pattern.cmd === 'order.create') {
+        // order-service: kalit keshi / yetim-qidiruv O'SHA buyurtmani qaytaradi
+        return Promise.resolve({ data: { id: '1001', status: 'new' } });
+      }
+      return Promise.resolve(null);
+    });
+    const svc = svcWith({
+      partnerMarketRefRepo: {
+        findOne: jest.fn().mockResolvedValue({ id: '1' }),
+      },
+      partnerShipmentRefRepo: {
+        findOne: jest.fn().mockResolvedValue(null),
+        create: (x: unknown) => x,
+        save,
+      },
+      resolvePartnerOrderItems: jest.fn().mockResolvedValue([]),
+      shipmentItemsComment: () => null,
+      rmqRequest,
+    });
+    return { svc, rmqRequest, save };
+  };
+  const createCalls = (rmqRequest: jest.Mock) =>
+    rmqRequest.mock.calls.filter(
+      (c: unknown[]) => (c[1] as { cmd: string }).cmd === 'order.create',
+    );
+
+  it("⭐ token shu posilkaning yetim buyurtmasida — 409 EMAS, bog'lanish yoziladi", async () => {
+    const { svc, rmqRequest, save } = orphanSvc({
+      id: '1001',
+      external_id: 'EXT-1',
+      market_id: '500',
+      source: 'external',
+    });
+
+    const res = (await (svc as any).createPartnerShipment({
+      ...baseShipment,
+      label_token: 'rizo-label-1',
+    })) as { statusCode: number; data: { shipment_id: string } };
+
+    expect(res.statusCode).toBe(201);
+    expect(res.data.shipment_id).toBe('1001');
+    expect(createCalls(rmqRequest)).toHaveLength(1);
+    const createPayload = createCalls(rmqRequest)[0][2] as {
+      request_id?: string;
+    };
+    expect(createPayload.request_id).toBe('partner:7:EXT-1');
+    expect(save).toHaveBeenCalledWith({
+      partner_id: '7',
+      external_order_id: 'EXT-1',
+      order_id: '1001',
+    });
+  });
+
+  it.each([
+    ['boshqa external_order_id', { external_id: 'EXT-2', market_id: '500' }],
+    ['boshqa market', { external_id: 'EXT-1', market_id: '501' }],
+    [
+      'ichki (external emas) buyurtma',
+      { external_id: 'EXT-1', market_id: '500', source: 'internal' },
+    ],
+  ])('%s — avvalgidek 409, buyurtma yaratilmaydi', async (_name, fields) => {
+    const { svc, rmqRequest } = orphanSvc({
+      id: '777',
+      source: 'external',
+      ...fields,
+    });
+
+    await expect(
+      (svc as any).createPartnerShipment({
+        ...baseShipment,
+        label_token: 'rizo-label-1',
+      }),
+    ).rejects.toMatchObject({ error: { statusCode: 409 } });
+    expect(createCalls(rmqRequest)).toHaveLength(0);
+  });
+});
+
+/**
+ * E2 — bekor qilish kaliti buyurtma versiyasi (`updatedAt`) bilan: rollbackdan
+ * keyingi bekor qilish YANGI kalit oladi (eski «bekor qilindi» keshi yolg'on
+ * 200 qaytarmaydi), bir urinishning takrori esa AYNI kalitni.
+ */
+describe('E2 — hamkor bekor qilish kaliti versiyali', () => {
+  const waitingSvc = (updatedAt: unknown) =>
+    svcWith({
+      partnerShipmentRefRepo: {
+        findOne: jest.fn().mockResolvedValue({
+          order_id: '1001',
+          partner_id: '7',
+        }),
+      },
+      rmqRequest: jest.fn().mockResolvedValue({
+        data: { status: Order_status.WAITING, updatedAt },
+      }),
+      rmqRequestStrict: jest.fn().mockResolvedValue({ data: { id: '1001' } }),
+    });
+  const sentKey = (svc: any) =>
+    (svc.rmqRequestStrict as jest.Mock).mock.calls[0][2].request_id;
+
+  it('⭐ `order.cancel` kaliti `updatedAt` versiyasini oladi', async () => {
+    const svc = waitingSvc('2026-12-09T10:00:00.000Z');
+    await (svc as any).cancelPartnerShipment({
+      partner_id: '7',
+      shipment_id: '1001',
+    });
+    expect(sentKey(svc)).toBe(
+      `partner-cancel:7:1001:v${Date.parse('2026-12-09T10:00:00.000Z')}`,
+    );
+  });
+
+  it('⭐ rollbackdan keyin (updatedAt o`zgardi) — BOSHQA kalit', async () => {
+    const before = waitingSvc('2026-12-09T10:00:00.000Z');
+    const after = waitingSvc('2026-12-09T10:05:00.000Z');
+    for (const svc of [before, after]) {
+      await (svc as any).cancelPartnerShipment({
+        partner_id: '7',
+        shipment_id: '1001',
+      });
+    }
+    expect(sentKey(before)).not.toBe(sentKey(after));
+  });
+
+  it('ayni holatdagi takror — AYNI kalit', async () => {
+    const a = waitingSvc('2026-12-09T10:00:00.000Z');
+    const b = waitingSvc('2026-12-09T10:00:00.000Z');
+    for (const svc of [a, b]) {
+      await (svc as any).cancelPartnerShipment({
+        partner_id: '7',
+        shipment_id: '1001',
+      });
+    }
+    expect(sentKey(a)).toBe(sentKey(b));
+  });
+
+  it.each([
+    ['Date', new Date(1733738400000), 'partner-cancel:7:1001:v1733738400000'],
+    [
+      'ISO satr',
+      '2024-12-09T10:00:00.000Z',
+      'partner-cancel:7:1001:v1733738400000',
+    ],
+    ['yo`q', undefined, 'partner-cancel:7:1001'],
+    ['yaroqsiz satr', 'not-a-date', 'partner-cancel:7:1001'],
+    ['null', null, 'partner-cancel:7:1001'],
+  ])('partnerCancelRequestId — %s', (_name, updatedAt, expected) => {
+    expect(partnerCancelRequestId('7', '1001', updatedAt)).toBe(expected);
   });
 });

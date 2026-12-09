@@ -13,7 +13,8 @@ import { IntegrationServiceService } from './integration-service.service';
  * Qulflanadigan invariantlar:
  *   - shakl buzilgan bo'lsa hodisa YUBORILMAYDI (urinish ham qilinmaydi);
  *   - lekin JIMGINA tashlanmaydi — qator monitorda aniq sababi bilan turadi;
- *   - 4xx = doimiy (qayta urinish yo'q), 5xx va 408/425/429 = vaqtinchalik.
+ *   - 4xx = doimiy (qayta urinish yo'q), 5xx va 408/409/423/425/429 =
+ *     vaqtinchalik (409/423 — E5, 2026-12-09).
  */
 type Row = Record<string, any>;
 
@@ -240,7 +241,7 @@ describe('IntegrationServiceService — 4xx va 5xx ajratiladi (F5)', () => {
     return patches[patches.length - 1];
   }
 
-  it.each([400, 401, 403, 404, 422])(
+  it.each([400, 401, 403, 404, 410, 413, 422])(
     'HTTP %i -> DOIMIY xato, qayta urinilmaydi',
     async (status) => {
       const last = await deliver(status);
@@ -250,11 +251,12 @@ describe('IntegrationServiceService — 4xx va 5xx ajratiladi (F5)', () => {
     },
   );
 
-  it.each([408, 425, 429])(
+  it.each([408, 409, 423, 425, 429])(
     'HTTP %i -> ISTISNO: vaqtinchalik, backoff bilan qayta uriladi',
     async (status) => {
       const last = await deliver(status);
-      // 429 ni doimiy deb yopish hodisani butunlay yo'qotardi.
+      // 429 ni doimiy deb yopish hodisani butunlay yo'qotardi. 409/423 (E5) —
+      // qabul qiluvchida yozuv band / parallel yangilanish: keyinroq o'tadi.
       expect(last.status).toBe('pending');
       expect(last.next_retry_at).toBeInstanceOf(Date);
     },
