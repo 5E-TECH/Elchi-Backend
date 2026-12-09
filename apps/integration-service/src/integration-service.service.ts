@@ -12463,7 +12463,9 @@ export class IntegrationServiceService {
               (saleReturnRefused
                 ? `sotuv bekor qilinmadi (${String(markResult?.data?.reason ?? 'refused')})`
                 : "order-service javobi o'qilmadi") +
-              ' — kargo qarzi ochiq qoldi.',
+              (receivableSettled
+                ? " — kargo qarzi allaqachon yopilgan (pul Elchi'da), tegilmadi."
+                : ' — kargo qarzi yopilmadi.'),
           );
         }
       } catch (err) {
@@ -12478,6 +12480,7 @@ export class IntegrationServiceService {
           shipment,
           providerStatus,
           orderAction,
+          receivableSettled,
         );
       }
     }
@@ -12581,13 +12584,21 @@ export class IntegrationServiceService {
    * ochiq qolardi (soxta qarz, keyingi umumiy kargo to'lovi unga ketardi).
    * Endi ichki holat ESKISIGA qaytariladi — kargo statusni qayta yuborsa
    * (yoki solishtiruv) amal to'liq qayta yuritiladi; admin ogohlantiriladi.
+   *
+   * Xabar kargo qarzini HAQIQIY holatiga qarab aytadi: qarz allaqachon
+   * SETTLED bo'lsa (kargo pulni topshirgan) «ochiq qoldi» deyish noto'g'ri
+   * (staging, 2026-12-10).
    */
   private async reportProviderMarkUnknown(
     integration: ExternalIntegration,
     shipment: ProviderShipment,
     providerStatus: string,
     orderAction: string,
+    receivableSettled = false,
   ): Promise<void> {
+    const receivableState = receivableSettled
+      ? "Kargo qarzi allaqachon yopilgan (pul Elchi'da)"
+      : 'Kargo qarzi yopilmadi';
     const previous = shipment.internal_status ?? null;
     try {
       await this.upsertShipment({
@@ -12614,15 +12625,19 @@ export class IntegrationServiceService {
     }
     this.logger.warn(
       `order.provider.mark javobi o'qilmadi (order=${String(shipment.order_id)}, ` +
-        `action=${orderAction}) — kargo qarzi ochiq, posilka holati qayta ` +
-        'yuritish uchun eskisiga qaytarildi.',
+        `action=${orderAction}) — ` +
+        (receivableSettled
+          ? "kargo qarzi allaqachon yopilgan (pul Elchi'da)"
+          : 'kargo qarzi yopilmadi') +
+        ', posilka ' +
+        'holati qayta yuritish uchun eskisiga qaytarildi.',
     );
     await this.sendAdminNotification(
       `Kargo holati: buyurtma javob bermadi\n` +
         `kargo: ${integration.slug}\n` +
         `buyurtma: ${String(shipment.order_id)}\n` +
         `kargo statusi: ${providerStatus}\n` +
-        `Kargo qarzi ochiq qoldi, qaytarish pochtasi ochilmadi. Kargo statusni ` +
+        `${receivableState}, qaytarish pochtasi ochilmadi. Kargo statusni ` +
         `qayta yuborsa avtomatik qayta yuritiladi. Buyurtma holatini tekshiring.`,
     );
   }

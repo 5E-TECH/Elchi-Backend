@@ -3,8 +3,10 @@ import {
   buildProviderReturnBlockedNotice,
   buildProviderReturnSellerDebtNotice,
   buildProviderSellRefusedNotice,
+  PROVIDER_SALE_REVERSAL_BLOCK_MESSAGES,
   PROVIDER_SELL_REFUSED_STATUSES,
   evaluateProviderSaleReversal,
+  type ProviderSaleReversalBlock,
   type ProviderSaleReversalInput,
 } from './provider-sale-reversal';
 
@@ -187,9 +189,49 @@ describe('Q-B superadmin bildirishnomalari matni', () => {
       body:
         "fcargo-ldg EL-108101 posilkasini «qaytdi» deb xabar berdi, lekin buyurtma sotuvchiga to'langan. " +
         "Kargo bu posilka pulini Elchi'ga allaqachon topshirgan — sotuvni avtomatik bekor qilib bo'lmaydi (kargo bilan hisob-kitobni tuzatish kerak). " +
-        "Buyurtma «sotuvchiga to'langan» holatida qoldi, kargo qarzi ochiq. Ko'rib chiqing.",
+        "Buyurtma «sotuvchiga to'langan» holatida qoldi, kargo qarzi yopilgan — pul Elchi'da. Ko'rib chiqing.",
     });
   });
+
+  /**
+   * Staging 2026-12-10: `provider_remitted` xabari «kargo qarzi ochiq» der
+   * edi, aslida qarz yopilgan (pul Elchi'da). Har to'xtatish sababi o'z
+   * jumlasini oladi — integration-service rad etilgan amalda qarzga tegmaydi.
+   */
+  const RECEIVABLE_CLAUSE: Record<ProviderSaleReversalBlock, string> = {
+    provider_remitted: "kargo qarzi yopilgan — pul Elchi'da.",
+    no_sale_record: 'kargo qarzi yopilmadi — kargo pulni hali topshirmagan.',
+    not_provider_sale: "kargo qarzi o'zgarmadi.",
+    partial_sale: 'kargo qarzi yopilmadi — kargo pulni hali topshirmagan.',
+    extra_money: 'kargo qarzi yopilmadi — kargo pulni hali topshirmagan.',
+    ledger_mismatch: 'kargo qarzi yopilmadi — kargo pulni hali topshirmagan.',
+  };
+
+  it('har to‘xtatish sababi uchun jumla bor (yangi sabab qo‘shilsa — shu yerga ham)', () => {
+    expect(Object.keys(RECEIVABLE_CLAUSE).sort()).toEqual(
+      Object.keys(PROVIDER_SALE_REVERSAL_BLOCK_MESSAGES).sort(),
+    );
+  });
+
+  it.each(Object.entries(RECEIVABLE_CLAUSE))(
+    '%s — kargo qarzi holati to‘g‘ri aytiladi',
+    (reason, clause) => {
+      const { body } = buildProviderReturnBlockedNotice({
+        orderId: '8101',
+        status: Order_status.SOLD,
+        providerSlug: 'fcargo-ldg',
+        reason: reason as ProviderSaleReversalBlock,
+      });
+      expect(body).toContain(
+        PROVIDER_SALE_REVERSAL_BLOCK_MESSAGES[
+          reason as ProviderSaleReversalBlock
+        ],
+      );
+      const tail = `Buyurtma «sotilgan» holatida qoldi, ${clause} Ko'rib chiqing.`;
+      expect(body.slice(-tail.length)).toBe(tail);
+      expect(body).not.toContain('kargo qarzi ochiq');
+    },
+  );
 
   it('sotuvchi qarzdor bo‘lgan holat', () => {
     expect(
