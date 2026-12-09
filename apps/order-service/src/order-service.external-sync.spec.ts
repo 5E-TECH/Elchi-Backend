@@ -69,6 +69,15 @@ describe('resolveSyncAction — qaysi o‘zgarish signal chiqaradi', () => {
     );
   });
 
+  // Rizo 2026-12-09: tashqi yetkazib beruvchi «qaytdi» (`markByProvider`
+  // return). Avval null -> `closed` hamkorga faqat GET orqali yetardi.
+  it.each([Order_status.WAITING, Order_status.SOLD])(
+    '%s -> CLOSED = "canceled" (avval signal chiqmasdi)',
+    (from) => {
+      expect(resolve(from, Order_status.CLOSED)).toBe('canceled');
+    },
+  );
+
   // G4: kuryer yetkaza olmadi -> TERMINAL EMAS, buyurtma hamon kutmoqda.
   // Avval signal chiqmasdi va hamkor tomonda buyurtma "yo'lda"da qotib qolardi.
   it('WAITING_CUSTOMER -> "waiting" (terminal emas)', () => {

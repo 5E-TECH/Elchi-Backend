@@ -476,6 +476,24 @@ YARATILMAYDI**:
 > farq qilgan maydonlar (`mismatched_fields`) qaytadi — bo'sh bo'lmasa,
 > o'zgarishni `PATCH /partner/shipments/:id` bilan yuboring (§5.5).
 
+> **Istisno — qop.** Posilkani **boshqa qopga** solib qayta `POST` qilsangiz
+> (`batch_ref` yoki `batch_label_token` berilgan va Elchi'dagidan farq
+> qiladi), qop maydonlari **qo'llanadi** — lekin faqat posilka hali Elchi'da
+> qabul qilinmagan bo'lsa (`order_status: "new"`). Javobda doim Elchi'dagi
+> **joriy** qop keladi:
+>
+> | Maydon | Ma'nosi |
+> |---|---|
+> | `batch_ref`, `batch_label_token`, `batch_size` | Posilka Elchi'da hozir turgan qop |
+> | `batch_updated: true` | Yangi qop qo'llandi — posilka yangi qop QR skanida chiqadi, eski qopdan chiqib ketdi |
+> | `batch_mismatch: true` | Qop **qo'llanmadi**: posilka Elchi'da allaqachon qabul qilingan (yoki Elchi vaqtincha javob bermadi — qayta `POST` qilsangiz yana urinadi). Elchi'dagi qop yuborganingizdan farq qiladi — tizimingizda nomuvofiqlik sifatida ko'rsating |
+>
+> Bu maydonlar faqat `POST` da qop berilganda qaytadi. Qop berilmasa
+> (`batch_ref` ham, `batch_label_token` ham yo'q) mavjud qopga tegilmaydi.
+> `batch_size` berilmasa: qop o'sha bo'lsa joriy hajm saqlanadi, yangi qop
+> bo'lsa bu posilka uchun hajm noma'lum qoladi — **yangi qopda hajmni doim
+> yuboring**.
+
 > **Timeout bo'lsa qayta yuboring.** Posilka yaratish bir necha bosqichdan
 > iboratlashi mumkin. Javob kelmasa ayni `external_order_id` bilan qayta
 > yuborish **xavfsiz** — dublikat bo'lmaydi.
@@ -808,17 +826,18 @@ qiymatlari:
 | `cancelled` | Bekor qilindi | ⚠️ yo'q — orqaga qaytishi mumkin (§6.5.2) |
 | `cancelled (sent)` | Bekor qilindi va posilka sotuvchiga qaytarish pochtasiga qo'shildi | ✅ ha |
 | `returned_to_market` | Sotuvchiga qaytarildi | ✅ ha |
+| `closed` | Posilka tashqi yetkazib beruvchiga berilgan edi va u posilkani «qaytdi» deb yopdi (§6.5.3) | ⚠️ yo'q — orqaga qaytishi mumkin (§6.5.2) |
 
 `new` (posilka Elchi'da **yaratildi**, hali qabul qilinmagan) — `POST
 /partner/shipments` javobidagi `order_status` va `GET /partner/shipments/:id`
 da ko'rinadi; webhook sifatida **kelmaydi**.
 
 `closed` — posilka Elchi'dan tashqi yetkazib beruvchiga berilgan va u
-posilkani sotuvchiga **qaytarganini** aytgan: yakuniy qaytish
-(`returned_to_market` ga o'xshash, posilka Elchi omboriga qaytmaydi). Hozircha
-webhook bilan **kelmaydi**, faqat `GET /partner/shipments/:id` da ko'rinadi;
-pul maydonlari `null`. Elchi administratori uni `waiting` ga qaytarsa, sizga
-`waiting` keladi (§6.5.2).
+posilkani «qaytdi» deb yopgan. **Webhook bilan keladi** — `status: "closed"`,
+boshqa hodisalardagi maydonlar bilan, qo'shimcha maydonsiz; pul maydonlari
+`null`. Posilka jismonan qayerda ekani va `sold` dan keyin kelgan `closed` —
+§6.5.3. Elchi administratori uni `waiting` ga qaytarsa, sizga `waiting`
+keladi (§6.5.2).
 
 Ro'yxatda yo'q statusni **xato deb hisoblamang** — yozib qo'ying va
 e'tiborsiz qoldiring. Biz yangi oraliq status qo'shishimiz mumkin.
@@ -827,7 +846,7 @@ e'tiborsiz qoldiring. Biz yangi oraliq status qo'shishimiz mumkin.
 
 Elchi xodimi xatoni tuzatishda posilkani orqaga qaytarishi mumkin: kuryer
 yoki menejer — `sold` / `cancelled` ni, Elchi administratori — `paid` /
-`partly_paid` ni ham. Har qaytarishda **odatdagi `shipment.status_changed`**
+`partly_paid` va `closed` ni ham. Har qaytarishda **odatdagi `shipment.status_changed`**
 keladi (alohida hodisa turi yo'q). Yangi `status` avvalgisidan "orqaga"
 bo'lgani orqaga qaytarish belgisi:
 
@@ -836,6 +855,8 @@ bo'lgani orqaga qaytarish belgisi:
 | `sold` / `paid` / `partly_paid` | `cancelled` | Sotuv bekor qilindi — posilka bekor qilingan, sotuvchiga qaytadi |
 | `sold` / `paid` / `partly_paid` | `waiting` | Sotuv bekor qilindi — posilka yana yetkazishda |
 | `cancelled` | `waiting` | Bekor qilish bekor qilindi — posilka yana yetkazishda |
+| `closed` | `waiting` | Yetkazib beruvchining «qaytdi» yopilishi bekor qilindi — posilka yana yetkazishda |
+| `closed` | `cancelled` | Yopilish bekor qilindi — posilka bekor, Elchi orqali sotuvchiga qaytadi |
 
 Qaytarish hodisasida:
 
@@ -877,6 +898,60 @@ har biri boshqalaridan farqli).
   bilan ishlaydi. Hozirgi Hamkor API'da status qiymatini **qabul
   qiladigan** endpoint yo'q; kelajakda qo'shilsa, sizning qiymatingiz
   ham, Elchi kodi ham qabul qilinadi.
+
+#### 6.5.3 Posilka tashqi yetkazib beruvchi orqali yetkazilganda
+
+Elchi posilkangizni mijozga o'z kuryeri o'rniga **tashqi yetkazib beruvchi**
+(kargo kompaniya) orqali yetkazishi mumkin. Siz uchun Hamkor API o'zgarmaydi:
+holatlar odatdagi `shipment.status_changed` webhooki bilan keladi,
+`GET /partner/shipments/:id` ham aynan shu qiymatlarni beradi.
+
+| Yetkazib beruvchi aytdi | Sizga keladigan `status` | Pul maydonlari |
+|---|---|---|
+| Yetkazildi | `sold` | son (pastda) |
+| Bekor (posilka hali yetkazib beruvchida) | `cancelled` | `null` |
+| Qaytarildi — posilka Elchi'ga qaytmoqda | `cancelled` → `cancelled (sent)` → Elchi sizga topshirganda `returned_to_market` | `null` |
+| «Qaytdi» deb yopildi (faqat shunday sozlangan ulanishlarda) | `closed` | `null` |
+
+**Pul (`sold`).** Qoida Elchi kuryeri sotgandagi bilan bir xil:
+
+- `collected_from_customer` — yetkazib beruvchi mijozdan yig'adigan naqd:
+  `total_price` minus oldindan to'langan qism (§5.2);
+- `elchi_fee` — Elchi tarifi;
+- `market_amount` — ularning farqi (to'liq oldindan to'langan posilkada
+  manfiy: tarifni sotuvchi Elchi'ga qarz).
+
+**Sotuvchiga to'lov qachon.** Elchi sotuvchiga qarzni (`market_amount`)
+yetkazib beruvchi «yetkazildi» degan paytda yozadi — yetkazib beruvchi
+naqdni Elchi'ga o'tkazishini **kutmaydi**. Ya'ni bunday posilka Elchi'ning
+sotuvchiga **navbatdagi** to'loviga kiradi (ichki kuryer sotgan posilka
+bilan bir xil): to'lov posilkalarni eng eskisidan boshlab yopadi — har biri
+uchun `paid` / `partly_paid` keladi — va to'lovning o'zi `settlement.payment`
+bo'lib keladi (§6.6). Yetkazib beruvchi bilan hisob-kitob Elchi'ning ichki
+ishi, bu haqda sizga alohida hodisa kelmaydi.
+
+**Posilka jismonan qayerga qaytadi.** Elchi yetkazib beruvchiga jo'natuvchi
+sifatida **Elchi'ning o'z manzilini** beradi (ulanish sozlamasidagi bitta
+manzil) — sizning omboringiz yoki sotuvchi manzili unga berilmaydi.
+Shuning uchun qaytarilgan posilka avval Elchi'ga keladi
+(`cancelled (sent)`), keyin Elchi uni bekor qilingan boshqa posilkalar kabi
+qaytaradi (`returned_to_market`).
+
+Yetkazish xizmati (masalan Beepost) uchun `returned_to_market` — posilka
+**sizga (omboringizga) topshirildi** degani, so'nggi sotuvchiga
+to'g'ridan-to'g'ri emas: posilkani omboringizda skanerlab qabul qiling va
+sotuvchiga o'zingiz bering.
+
+**`closed` haqida.** `closed` da Elchi posilkani yakunlangan deb belgilaydi va
+uni qaytarish zanjiriga qo'ymaydi — undan keyin `returned_to_market`
+**kelmaydi**. Posilka sizga yetib kelmasa, uning qayerdaligini Elchi
+operatoridan so'rang.
+
+**`sold` dan keyin `closed`.** Yetkazib beruvchi posilkani «yetkazildi»
+degandan keyin «qaytdi» desa, `sold` (yoki `paid` / `partly_paid`) dan keyin
+`closed` keladi. Elchi bunda sotuvni **avtomatik bekor qilmaydi**: sotuvchiga
+yozilgan qarz o'z holicha qoladi, hodisadagi pul maydonlari esa `null`.
+Buni nomuvofiqlik deb hisoblang va Elchi operatori bilan aniqlang.
 
 ### 6.6 `settlement.payment` — sotuvchiga to'lov
 

@@ -275,6 +275,19 @@ const nullableMoney = (value: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** qop-3: hamkor POST'idagi qop maydonlari (order ustunlari nomi bilan). */
+type PartnerSentBatch = {
+  external_batch_ref: string | null;
+  external_batch_token: string | null;
+  external_batch_size: number | null;
+};
+
+/**
+ * qop-3: POST'dan olingan qop. `size_given: false` — `batch_size` umuman
+ * berilmagan (hajm aytilmagan; `null` yozish EMAS, pastga qara).
+ */
+type PartnerSentBatchInput = PartnerSentBatch & { size_given: boolean };
+
 /**
  * E2 (Rizo qop auditi, 2026-12-09) — hamkor bekor qilishining `order.cancel`
  * idempotency kaliti: `partner-cancel:<pid>:<order_id>:v<updatedAt ms>`.
@@ -2795,10 +2808,17 @@ export class IntegrationServiceService {
         isDeleted: false,
       },
     });
+    /**
+     * qop-3: shu POST'dagi qop (berilmagan bo'lsa `null` — qop haqida hech
+     * narsa aytilmagan, mavjud qopga TEGILMAYDI). Yaratishdagi normallashtirish
+     * bilan AYNI (`nullableText`/`nullableMoney`).
+     */
+    const sentBatch = this.partnerSentBatch(dto);
     if (existing) {
       return this.idempotentShipmentRes(String(existing.order_id), {
         cod_amount: cod,
         subtotal: dto.subtotal,
+        batch: sentBatch,
       });
     }
 
@@ -3002,6 +3022,7 @@ export class IntegrationServiceService {
         return this.idempotentShipmentRes(String(raced.order_id), {
           cod_amount: cod,
           subtotal: dto.subtotal,
+          batch: sentBatch,
         });
       }
       throw new RpcException(
@@ -3062,7 +3083,11 @@ export class IntegrationServiceService {
    */
   private async idempotentShipmentRes(
     orderId: string,
-    sent?: { cod_amount?: number; subtotal?: number },
+    sent?: {
+      cod_amount?: number;
+      subtotal?: number;
+      batch?: PartnerSentBatchInput | null;
+    },
   ) {
     const order = await this.rmqRequest<Record<string, any>>(
       this.orderClient,
@@ -3092,6 +3117,9 @@ export class IntegrationServiceService {
         mismatchedFields.push('subtotal');
       }
     }
+    const batch = sent?.batch
+      ? await this.applyPartnerResendBatch(orderId, order, sent.batch)
+      : null;
     return successRes(
       {
         shipment_id: String(orderId),
@@ -3102,12 +3130,120 @@ export class IntegrationServiceService {
         total_price: totalPrice,
         idempotent: true,
         ...(sent ? { mismatched_fields: mismatchedFields } : {}),
+        ...(batch ?? {}),
       },
       200,
       mismatchedFields.length
         ? 'shipment already exists — yuborilgan qiymatlar QO‘LLANMADI, PATCH /partner/shipments/:id ishlating'
         : 'shipment already exists',
     );
+  }
+
+  /** qop-3: POST'dagi qop maydonlari; qop aytilmagan bo'lsa `null`. */
+  private partnerSentBatch(dto: {
+    batch_ref?: string | null;
+    batch_label_token?: string | null;
+    batch_size?: number | null;
+  }): PartnerSentBatchInput | null {
+    const ref = nullableText(dto?.batch_ref);
+    const token = nullableText(dto?.batch_label_token);
+    if (!ref && !token) return null;
+    const size = nullableMoney(dto?.batch_size);
+    return {
+      external_batch_ref: ref,
+      external_batch_token: token,
+      external_batch_size: size,
+      size_given: size !== null,
+    };
+  }
+
+  /**
+   * qop-3 (Rizo, 2026-12-09) — QAYTA YUBORILGAN POSILKA YANGI QOPDA.
+   *
+   * Rizo pochtani bekor qilib yoki qayta yig'ib, ayni buyurtmani boshqa
+   * qopga soladi va `POST /partner/shipments` ni qayta yuboradi. Ilgari
+   * idempotent javob yangi qopni JIMGINA tashlab yuborardi: posilka jismonan
+   * yangi qopda, Elchi'da eski qopda — yangi qop QR skanida chiqmasdi.
+   *
+   *   • posilka hali `new` (Elchi qabul qilmagan) → qop yangilanadi,
+   *     `batch_updated: true`;
+   *   • qabul qilingan → hech narsa o'zgarmaydi, `batch_mismatch: true` va
+   *     JORIY qop (`batch_ref`/`batch_label_token`/`batch_size`) —
+   *     hamkor nomuvofiqlik chiqaradi;
+   *   • qop bir xil → hech narsa yozilmaydi, ikkala belgi `false`.
+   *
+   * ⚠️ `batch_size` BERILMASA (hajm aytilmagan):
+   *   • qop o'sha (ref + QR bir xil) → joriy hajm saqlanadi, yozuv yo'q —
+   *     aks holda `null` yozilib «11/12» sanog'i buzilardi;
+   *   • qop yangi → `null` (bu posilka uchun noma'lum). Eski qop hajmi
+   *     ko'chirilMAYDI: qop sanog'i a'zolarning `MAX(external_batch_size)`
+   *     dan olinadi, eski qopning kattaroq hajmi yangi qopda soxta kamomad
+   *     ko'rsatardi; yangi qopning boshqa a'zolari o'z hajmini beradi.
+   *
+   * `new` sharti order-service'da BITTA shartli UPDATE ichida — qop skani
+   * bilan poyga bo'lsa ham qabul qilingan posilkaning qopi o'zgarmaydi.
+   * order-service javob bermasa (timeout) — `batch_mismatch: true`:
+   * qo'llangani isbotlanmagan; takroriy POST yana urinadi.
+   */
+  private async applyPartnerResendBatch(
+    orderId: string,
+    order: unknown,
+    sentInput: PartnerSentBatchInput,
+  ) {
+    const current: PartnerSentBatch = {
+      external_batch_ref: nullableText(this.pluck(order, 'external_batch_ref')),
+      external_batch_token: nullableText(
+        this.pluck(order, 'external_batch_token'),
+      ),
+      external_batch_size: nullableMoney(
+        this.pluck(order, 'external_batch_size'),
+      ),
+    };
+    const view = (
+      b: PartnerSentBatch,
+      updated: boolean,
+      mismatch: boolean,
+    ) => ({
+      batch_ref: b.external_batch_ref,
+      batch_label_token: b.external_batch_token,
+      batch_size: b.external_batch_size,
+      batch_updated: updated,
+      batch_mismatch: mismatch,
+    });
+    const sameBag =
+      current.external_batch_ref === sentInput.external_batch_ref &&
+      current.external_batch_token === sentInput.external_batch_token;
+    const sent: PartnerSentBatch = {
+      external_batch_ref: sentInput.external_batch_ref,
+      external_batch_token: sentInput.external_batch_token,
+      external_batch_size: sentInput.size_given
+        ? sentInput.external_batch_size
+        : sameBag
+          ? current.external_batch_size
+          : null,
+    };
+    const same =
+      sameBag && current.external_batch_size === sent.external_batch_size;
+    if (same) return view(current, false, false);
+
+    const res = await this.rmqRequest<Record<string, any>>(
+      this.orderClient,
+      { cmd: 'order.partner_batch.update' },
+      { id: String(orderId), ...sent },
+      8000,
+    );
+    if (!res) return view(current, false, true);
+    const applied = this.pluck(res, 'applied') === true;
+    const after: PartnerSentBatch = {
+      external_batch_ref: nullableText(this.pluck(res, 'external_batch_ref')),
+      external_batch_token: nullableText(
+        this.pluck(res, 'external_batch_token'),
+      ),
+      external_batch_size: nullableMoney(
+        this.pluck(res, 'external_batch_size'),
+      ),
+    };
+    return view(after, applied, !applied);
   }
 
   private async findPartnerShipmentRef(

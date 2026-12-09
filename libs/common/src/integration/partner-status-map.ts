@@ -31,8 +31,10 @@ export const isPartnerKind = (value: unknown): value is PartnerKind =>
  * `status` qiymatlari (order-service `resolveSyncAction` → shu kodlar;
  * docs/public/MARKETPLACE_API.md §6.5). Lug'at kalitlari FAQAT shulardan.
  *
- * `new`, `created`, `closed` ATAYLAB YO'Q: ular webhook bo'lib ketmaydi —
- * lug'atda turishi operatorni «sozladim» deb chalg'itardi.
+ * `new`, `created` ATAYLAB YO'Q: ular webhook bo'lib ketmaydi — lug'atda
+ * turishi operatorni «sozladim» deb chalg'itardi. `closed` 2026-12-09 dan
+ * webhook bo'lib ketadi (tashqi yetkazib beruvchi «qaytdi» dedi —
+ * order-service `markByProvider`), shu bois ro'yxatda.
  */
 export const PARTNER_STATUS_MAP_CODES: readonly Order_status[] = Object.freeze([
   Order_status.RECEIVED,
@@ -45,6 +47,7 @@ export const PARTNER_STATUS_MAP_CODES: readonly Order_status[] = Object.freeze([
   Order_status.CANCELLED,
   Order_status.CANCELLED_SENT,
   Order_status.RETURNED_TO_MARKET,
+  Order_status.CLOSED,
 ]);
 
 /** Admin ekrani uchun: kod, slug (`on_the_road`) va o'zbekcha ma'no. */

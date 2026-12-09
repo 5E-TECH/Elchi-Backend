@@ -257,6 +257,216 @@ describe('IntegrationServiceService.createPartnerShipment (C2.1)', () => {
     );
   });
 
+  describe('qop-3 — qayta yuborilgan posilka YANGI QOPDA', () => {
+    const existingOrder = (over: Record<string, unknown> = {}) => ({
+      id: '900',
+      status: 'new',
+      qr_code_token: 'qr-abc',
+      total_price: 30000,
+      paid_online_amount: 0,
+      to_be_paid: 30000,
+      external_batch_ref: 'QOP-A',
+      external_batch_token: 'QR-A',
+      external_batch_size: 12,
+      ...over,
+    });
+    const make = (order: Record<string, unknown>, batchRes: unknown) => {
+      const orderSend = jest.fn((pattern: { cmd: string }) => {
+        if (pattern.cmd === 'order.find_by_id') return of({ data: order });
+        if (pattern.cmd === 'order.partner_batch.update') {
+          return typeof batchRes === 'function'
+            ? (batchRes as () => unknown)()
+            : of(batchRes);
+        }
+        return of(null);
+      });
+      const made = makeService({
+        refFindOne: jest.fn(() => Promise.resolve({ order_id: '900' })),
+        orderSend,
+      });
+      return { ...made, orderSend };
+    };
+    const resend = {
+      ...baseDto,
+      cod_amount: 30000,
+      subtotal: 30000,
+      batch_ref: 'QOP-B',
+      batch_label_token: 'QR-B',
+      batch_size: 11,
+    };
+
+    it('`new` posilka — yangi qop qo`llanadi (batch_updated)', async () => {
+      const { svc, orderSend } = make(existingOrder(), {
+        data: {
+          id: '900',
+          applied: true,
+          external_batch_ref: 'QOP-B',
+          external_batch_token: 'QR-B',
+          external_batch_size: 11,
+        },
+      });
+
+      const res: any = await svc.createPartnerShipment(resend);
+
+      expect(orderSend).toHaveBeenCalledWith(
+        { cmd: 'order.partner_batch.update' },
+        {
+          id: '900',
+          external_batch_ref: 'QOP-B',
+          external_batch_token: 'QR-B',
+          external_batch_size: 11,
+        },
+      );
+      expect(res.statusCode).toBe(200);
+      expect(res.data).toMatchObject({
+        idempotent: true,
+        batch_ref: 'QOP-B',
+        batch_label_token: 'QR-B',
+        batch_size: 11,
+        batch_updated: true,
+        batch_mismatch: false,
+      });
+      expect(orderSend).not.toHaveBeenCalledWith(
+        { cmd: 'order.create' },
+        expect.anything(),
+      );
+    });
+
+    it('qabul qilingan posilka — o`zgarmaydi, batch_mismatch + JORIY qop', async () => {
+      const { svc } = make(existingOrder({ status: 'received' }), {
+        data: {
+          id: '900',
+          applied: false,
+          status: 'received',
+          external_batch_ref: 'QOP-A',
+          external_batch_token: 'QR-A',
+          external_batch_size: 12,
+        },
+      });
+
+      const res: any = await svc.createPartnerShipment(resend);
+
+      expect(res.data).toMatchObject({
+        order_status: 'received',
+        batch_ref: 'QOP-A',
+        batch_label_token: 'QR-A',
+        batch_size: 12,
+        batch_updated: false,
+        batch_mismatch: true,
+      });
+    });
+
+    it('qop bir xil — hech narsa yozilmaydi', async () => {
+      const { svc, orderSend } = make(existingOrder(), null);
+
+      const res: any = await svc.createPartnerShipment({
+        ...resend,
+        batch_ref: 'QOP-A',
+        batch_label_token: 'QR-A',
+        batch_size: 12,
+      });
+
+      expect(orderSend).not.toHaveBeenCalledWith(
+        { cmd: 'order.partner_batch.update' },
+        expect.anything(),
+      );
+      expect(res.data).toMatchObject({
+        batch_ref: 'QOP-A',
+        batch_updated: false,
+        batch_mismatch: false,
+      });
+    });
+
+    it('hajm berilmagan, qop o`sha — joriy hajm saqlanadi, yozuv yo`q', async () => {
+      const { svc, orderSend } = make(existingOrder(), null);
+
+      const res: any = await svc.createPartnerShipment({
+        ...baseDto,
+        cod_amount: 30000,
+        subtotal: 30000,
+        batch_ref: 'QOP-A',
+        batch_label_token: 'QR-A',
+      });
+
+      expect(orderSend).not.toHaveBeenCalledWith(
+        { cmd: 'order.partner_batch.update' },
+        expect.anything(),
+      );
+      expect(res.data).toMatchObject({
+        batch_ref: 'QOP-A',
+        batch_size: 12,
+        batch_updated: false,
+        batch_mismatch: false,
+      });
+    });
+
+    it('hajm berilmagan, qop yangi — hajm null (eski qop hajmi ko`chirilmaydi)', async () => {
+      const { svc, orderSend } = make(existingOrder(), {
+        data: {
+          id: '900',
+          applied: true,
+          external_batch_ref: 'QOP-B',
+          external_batch_token: 'QR-B',
+          external_batch_size: null,
+        },
+      });
+
+      const res: any = await svc.createPartnerShipment({
+        ...baseDto,
+        cod_amount: 30000,
+        subtotal: 30000,
+        batch_ref: 'QOP-B',
+        batch_label_token: 'QR-B',
+      });
+
+      expect(orderSend).toHaveBeenCalledWith(
+        { cmd: 'order.partner_batch.update' },
+        {
+          id: '900',
+          external_batch_ref: 'QOP-B',
+          external_batch_token: 'QR-B',
+          external_batch_size: null,
+        },
+      );
+      expect(res.data).toMatchObject({
+        batch_ref: 'QOP-B',
+        batch_size: null,
+        batch_updated: true,
+      });
+    });
+
+    it('qop aytilmagan POST — mavjud qopga tegilmaydi, batch_* maydonlari yo`q', async () => {
+      const { svc, orderSend } = make(existingOrder(), null);
+
+      const res: any = await svc.createPartnerShipment({
+        ...baseDto,
+        cod_amount: 30000,
+        subtotal: 30000,
+      });
+
+      expect(orderSend).not.toHaveBeenCalledWith(
+        { cmd: 'order.partner_batch.update' },
+        expect.anything(),
+      );
+      expect(res.data.batch_mismatch).toBeUndefined();
+      expect(res.data.batch_ref).toBeUndefined();
+    });
+
+    it('order-service javob bermasa — batch_mismatch (qo`llangani isbotlanmagan)', async () => {
+      const { svc } = make(existingOrder(), () =>
+        throwError(() => new Error('timeout')),
+      );
+
+      const res: any = await svc.createPartnerShipment(resend);
+
+      expect(res.data).toMatchObject({
+        batch_ref: 'QOP-A',
+        batch_updated: false,
+        batch_mismatch: true,
+      });
+    });
+  });
+
   it('TC(xJAdfqtX): identity 409 (telefon boshqa rolda) -> hamkorga 409 uzatiladi, 502 EMAS', async () => {
     // identity.customer.create RMQ orqali RpcException(errorRes(msg, 409))
     // tashlaganda transport getError() payload'ini (statusCode+message) yetkazadi.

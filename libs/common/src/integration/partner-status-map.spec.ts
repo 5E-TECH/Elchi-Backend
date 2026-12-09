@@ -13,7 +13,7 @@ import {
  * tarjima. Bo'sh lug'at = bugungi xatti-harakat (Beepost).
  */
 describe('partner-status-map — kalitlar va tur', () => {
-  it("lug'at kalitlari — webhookda haqiqatan ketadigan 10 ta kod", () => {
+  it("lug'at kalitlari — webhookda haqiqatan ketadigan 11 ta kod", () => {
     expect([...PARTNER_STATUS_MAP_CODES]).toEqual([
       'received',
       'on the road',
@@ -25,9 +25,11 @@ describe('partner-status-map — kalitlar va tur', () => {
       'cancelled',
       'cancelled (sent)',
       'returned_to_market',
+      // 2026-12-09: tashqi yetkazib beruvchi «qaytdi» — webhook bo'lib ketadi.
+      'closed',
     ]);
-    // `new` / `created` / `closed` webhook bo'lib ketmaydi.
-    for (const code of ['new', 'created', 'closed']) {
+    // `new` / `created` webhook bo'lib ketmaydi.
+    for (const code of ['new', 'created']) {
       expect(PARTNER_STATUS_MAP_CODES).not.toContain(code);
     }
     expect(PARTNER_STATUS_MAP_CATALOG.map((e) => e.key)).toContain(
