@@ -117,6 +117,7 @@ loglardan aniq so'rovni topamiz.
 | `404` | Topilmadi (market, posilka) | ❌ yo'q |
 | `409` | Ziddiyat — masalan yetkazilgan posilkani bekor qilish | ❌ yo'q |
 | `409` `ORDER_INTAKE_CLOSED` | Elchi bugungi qabulni yopgan (§5.2) | ✅ ha — `reopens_at` dan keyin |
+| `409` `SHIPMENT_DELIVERED` / `SHIPMENT_NOT_CANCELLABLE` | Posilkani hozirgi holatida bekor qilib bo'lmaydi (§5.4) | ❌ yo'q |
 | `429` | Rate limitdan oshdi | ✅ ha, kutib |
 | `5xx` | Bizning tomonimizdagi xato | ✅ ha, backoff bilan |
 
@@ -561,9 +562,30 @@ POST /partner/shipments/124/cancel
 X-Api-Key: elp_...
 ```
 
-- Yetkazilgan posilka **bekor qilinmaydi** → **409**.
-- Muvaffaqiyatli bekor qilishda webhook `status: "cancelled"` keladi (§6.5).
-- Allaqachon bekor qilingan bo'lsa **200** va `idempotent: true`.
+Javob posilkaning joriy Elchi holatiga bog'liq:
+
+| Joriy `status` | Javob |
+|---|---|
+| `new` (hali qabul qilinmagan) | **200** — bekor qilindi |
+| `waiting` (kuryerda) | **200** — bekor qilindi, posilka odatdagi qaytish bilan qaytadi |
+| `cancelled`, `cancelled (sent)`, `returned_to_market` | **200** va `idempotent: true` |
+| `sold`, `paid`, `partly_paid` | **409** `SHIPMENT_DELIVERED` — yetkazilgan |
+| `received`, `on the road`, `waiting_customer`, `closed` | **409** `SHIPMENT_NOT_CANCELLABLE` — Elchi qo'lida, hamkor bekor qila olmaydi |
+
+409 javobida `code` va `status` (joriy holat) bor; qayta urinmang.
+`SHIPMENT_NOT_CANCELLABLE` da Elchi operatori bilan bog'laning — posilka
+yetkazilmasa odatdagi qaytish zanjiri bilan qaytadi.
+
+```json
+{
+  "statusCode": 409,
+  "message": "Posilka Elchi'da «received» holatida — hamkor uni bekor qila olmaydi. …",
+  "code": "SHIPMENT_NOT_CANCELLABLE",
+  "status": "received"
+}
+```
+
+Muvaffaqiyatli bekor qilishda webhook `status: "cancelled"` keladi (§6.5).
 
 ### 5.5 Yangilash
 
