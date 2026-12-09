@@ -138,6 +138,39 @@ const CLIENT_KEY_CREATE_OPTIONS = {
   markReplay: true,
 } as const;
 
+/**
+ * E1 (Rizo qop auditi, 2026-12-09) — hamkor posilkasi yaratish kaliti.
+ *
+ * integration-service `partnerShipmentCreateRequestId` uni
+ * `partner:<partner_id>:<external_order_id>` (yopilgan bog'lanishdan keyin
+ * `…:after-ref-<n>`) ko'rinishida yuboradi. Gateway bu prefiksni HECH QACHON
+ * yubormaydi (UUID / `idem:` / `ai-dedupe:` / `ai:`).
+ *
+ * MUAMMO. Ilgari opsiyasiz edi: `order.create` bir marta yiqilsa (timeout,
+ * 400, RMQ uzilishi) kalit `failed` da ABADIY qolardi va hamkorning har qayta
+ * yuborishi o'sha eski xatoni (→ 502) olardi. Qop oqimida bu «posilka qopda
+ * bor, Elchi'da yo'q» degani edi.
+ *
+ * YECHIM. `reclaimFailed` — yiqilgan urinish qayta egallanadi va create
+ * qayta bajariladi (`ORDER_INTAKE_CLOSED` kalitni umuman band qilmagani
+ * kabi). Muvaffaqiyatli kalit avvalgidek MUDDATSIZ keshda: takror yangi
+ * buyurtma YARATMAYDI. Dublikatga qarshi qo'shimcha qatlam —
+ * `findActivePartnerOrderId` (create handleriga qarang).
+ */
+const PARTNER_CREATE_REQUEST_ID_RE = /^partner:\d{1,19}:\S/;
+const PARTNER_CREATE_OPTIONS = { reclaimFailed: true } as const;
+
+/**
+ * E2 — hamkor bekor qilish kaliti
+ * (`partner-cancel:<partner_id>:<order_id>[:v<updatedAt ms>]`). Yiqilgan
+ * bekor qilish (masalan 400) kalitni zaharlamaydi — keyingi urinish qayta
+ * bajariladi. Versiya qismi (buyurtmaning `updatedAt` i) rollbackdan keyingi
+ * bekor qilishga YANGI kalit beradi — eski `completed` javob («bekor
+ * qilindi») yolg'on qaytmaydi va moliya dedup davri ham yangi bo'ladi.
+ */
+const PARTNER_CANCEL_REQUEST_ID_RE =
+  /^partner-cancel:\d{1,19}:\d{1,19}(?::v\d{1,16})?$/;
+
 @Controller()
 export class OrderServiceController {
   constructor(
@@ -378,6 +411,10 @@ export class OrderServiceController {
     // gpCIsGjH: mijozning `Idempotency-Key` i (gateway `idem:` kaliti).
     const isClientKey =
       typeof requestId === 'string' && CLIENT_KEY_REQUEST_ID_RE.test(requestId);
+    // E1: hamkor posilkasi (integration-service `partner:` kaliti).
+    const isPartnerKey =
+      typeof requestId === 'string' &&
+      PARTNER_CREATE_REQUEST_ID_RE.test(requestId);
     // ⚠️ AI belgisi FAQAT ai-confirm kalitlari bilan qabul qilinadi — oddiy
     // POST /orders yo'li (tasodifiy UUID) uni bera olmaydi.
     const auditMetadata = isAiRequest
@@ -402,6 +439,20 @@ export class OrderServiceController {
       Object.keys(lifecycleOpts).length > 0
         ? this.lifecycleService.create(data.dto, data.requester, lifecycleOpts)
         : this.lifecycleService.create(data.dto, data.requester);
+    /**
+     * E1: hamkor kaliti qayta egallanganda dublikatga qarshi qatlam. Create
+     * tranzaksiyasi commit bo'lib, KEYIN xato chiqsa (masalan javobni o'qish)
+     * kalit `failed` bo'ladi, buyurtma esa bazada turadi. Qayta urinish shu
+     * yetim buyurtmani qaytaradi — ikkinchisini yaratmaydi.
+     */
+    const createPartner = async () => {
+      const orphanId = await this.lifecycleService.findActivePartnerOrderId(
+        data.dto?.market_id,
+        data.dto?.external_id,
+      );
+      if (orphanId) return this.lifecycleService.findById(orphanId);
+      return create();
+    };
     // Bugungi qabul yopiq — idempotency kaliti egallanmasdan 409.
     return this.guardOrderIntake(context, () =>
       executeIdempotent(
@@ -417,7 +468,9 @@ export class OrderServiceController {
               ? AI_DEDUPE_CREATE_OPTIONS
               : isClientKey
                 ? CLIENT_KEY_CREATE_OPTIONS
-                : {}),
+                : isPartnerKey
+                  ? PARTNER_CREATE_OPTIONS
+                  : {}),
         },
         isStable
           ? () =>
@@ -426,7 +479,9 @@ export class OrderServiceController {
                 data.ai_signature,
                 create,
               )
-          : create,
+          : isPartnerKey
+            ? createPartner
+            : create,
       ),
     );
   }
@@ -1057,22 +1112,36 @@ export class OrderServiceController {
     },
     @Ctx() context: RmqContext,
   ) {
+    const handler = () =>
+      // (ZDweRm02) Hamkor yo'lida xato matni — tashqi shartnoma, o'zgarmaydi.
+      keepPartnerCancelMessage(data.requester, () =>
+        this.lifecycleService.cancelOrder(
+          data.requester,
+          data.id,
+          data.dto ?? {},
+          data.request_id,
+        ),
+      );
+    // E2: hamkor bekor qilishi — yiqilgan urinish kalitni zaharlamaydi.
+    if (
+      typeof data.request_id === 'string' &&
+      PARTNER_CANCEL_REQUEST_ID_RE.test(data.request_id)
+    ) {
+      return this.runIdempotent(
+        context,
+        'order.cancel',
+        data.request_id,
+        handler,
+        { reclaimFailed: true },
+      );
+    }
     return this.runIdempotentCourierOp(
       context,
       'order.cancel',
       data.id,
       data.request_id,
       data.dto,
-      () =>
-        // (ZDweRm02) Hamkor yo'lida xato matni — tashqi shartnoma, o'zgarmaydi.
-        keepPartnerCancelMessage(data.requester, () =>
-          this.lifecycleService.cancelOrder(
-            data.requester,
-            data.id,
-            data.dto ?? {},
-            data.request_id,
-          ),
-        ),
+      handler,
     );
   }
 
