@@ -1257,6 +1257,22 @@ export class OrderGatewayController {
   }
 
   /**
+   * Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi
+   * (`intake_hidden`) GET /orders/:id va /:id/tracking da HECH KIMGA
+   * (superadmin ham) ko'rinmaydi — «topilmadi» (mavjudligi ham oshkor emas).
+   * Skan yo'llari (`qr-code/:token`, `/scan/:token`, `receive-by-scan`)
+   * bunga tegmaydi; qabuldan keyin bayroq tushadi va buyurtma odatdagidek.
+   */
+  private assertOrderNotIntakeHidden(
+    id: string,
+    order: Record<string, any> | null | undefined,
+  ): void {
+    if (order && typeof order === 'object' && order.intake_hidden === true) {
+      throw new NotFoundException(`Buyurtma #${id} topilmadi`);
+    }
+  }
+
+  /**
    * Object-level authorization for reading a SINGLE order (find_by_id, tracking).
    * Order ids are sequential bigints, so without this any authenticated account
    * could enumerate every order's financials + customer PII (IDOR). Mirrors the
@@ -5014,7 +5030,8 @@ export class OrderGatewayController {
   @ApiOperation({
     summary: 'Receive external parcels by scanned label tokens',
     description:
-      "Sm3LZ6EN: qop QR'i skanerlansa javobda `data.batch` `{external_batch_token, size, received_count, pending_count, scanned_count}` (qabuldan keyingi holat; `scanned_count` — shu so'rovda qabul qilinganlari, `received_count` ichida) va `data.batches` (shu shakl, har qop uchun). Bir so'rovda bir necha qop bo'lsa `batch: null`. Qop skanlanmagan yoki son olinmagan bo'lsa `batch: null`, `batches: []`. Filial doirasi — so'rovchi filiali. Keldi = `received_count + pending_count`.",
+      "Sm3LZ6EN: qop QR'i skanerlansa javobda `data.batch` `{external_batch_token, external_batch_ref, size, received_count, pending_count, scanned_count}` (qabuldan keyingi holat; `scanned_count` — shu so'rovda qabul qilinganlari, `received_count` ichida; `external_batch_ref` — hamkor tomonidagi qop id'si yoki `null`) va `data.batches` (shu shakl, har qop uchun). Bir so'rovda bir necha qop bo'lsa `batch: null`. Qop skanlanmagan yoki son olinmagan bo'lsa `batch: null`, `batches: []`. Filial doirasi — so'rovchi filiali. Keldi = `received_count + pending_count`. " +
+      "Rizo qopi (2026-12-09): Partner API posilkasi skanergacha yashirin (ro'yxat, son, qidiruvda yo'q); `data.received_orders` — shu so'rovda HAQIQATAN qabul qilingan posilkalar `[{id, token, order_number, customer_name, district_name, total_price}]` (≤ 200; `token` — `qr_code_token`, `order_number` — «EL-…»). Qabulda yashirin posilka ochiladi va uning sanasi (`created_at`) skan vaqtiga o'tadi.",
   })
   @ApiBody({ type: ReceiveByScanDto })
   receiveExternalByScan(
@@ -8748,6 +8765,7 @@ export class OrderGatewayController {
       { id },
     );
     const row = this.unwrapOrderRow(response);
+    this.assertOrderNotIntakeHidden(id, row);
     await this.assertCanViewOrder(req?.user, row);
     // kH2zZsz3: kuryer — market tarifi/filial ulushisiz, market — kuryer
     // tarifi/ulushi va filial ulushisiz (auth/order-role-projection).
@@ -9091,6 +9109,7 @@ export class OrderGatewayController {
       { cmd: 'order.find_by_id' },
       { id },
     );
+    this.assertOrderNotIntakeHidden(id, this.unwrapOrderRow(order));
     await this.assertCanViewOrderTracking(
       req?.user,
       this.unwrapOrderRow(order),

@@ -29,6 +29,7 @@ type OrderRow = {
   id: string;
   parent_order_id: string | null;
   isDeleted: boolean;
+  intake_hidden?: boolean;
   createdAt: Date;
   status: Order_status;
   sold_at: string | null;
@@ -156,6 +157,9 @@ function compileOrderPredicate(sql: string, p: Params): Predicate<OrderRow> {
   switch (s) {
     case 'isDeleted = :isDeleted':
       return (r) => r.isDeleted === p.isDeleted;
+    // Rizo qopi: skanergacha yashirin hamkor posilkasi ikkalasida ham yo'q.
+    case 'intake_hidden = false':
+      return (r) => r.intake_hidden !== true;
     case 'createdAt >= :startDate':
       return (r) => r.createdAt.getTime() >= p.startDate.getTime();
     case 'createdAt <= :endDate':
@@ -200,6 +204,8 @@ function compileTrackingPredicate(
   switch (normalizeSql(sql)) {
     case 'o.isDeleted = :isDeleted':
       return ({ o }) => o.isDeleted === p.isDeleted;
+    case 'o.intake_hidden = false':
+      return ({ o }) => o.intake_hidden !== true;
     case 't.to_status IN (:...statuses)':
       return ({ t }) => (p.statuses as Order_status[]).includes(t.to_status);
     case '(t.action IS NULL OR t.action != :cancelledPostReceived)':
@@ -374,6 +380,11 @@ function fixture() {
     order('30', '2026-10-08T02:30'),
     // O'chirilgan — ikkalasida ham sanalmaydi.
     order('31', '2026-10-08T12:00', { isDeleted: true }),
+    // Rizo qopi: skanergacha yashirin hamkor posilkasi — ikkalasida ham yo'q.
+    order('33', '2026-10-08T13:00', {
+      status: Order_status.NEW,
+      intake_hidden: true,
+    }),
     // Kunlararo: #32 08.10 da yaratilgan, 09.10 da qisman sotilgan (#40).
     order('32', '2026-10-08T20:00', {
       status: Order_status.SOLD,

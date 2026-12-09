@@ -582,6 +582,30 @@ export class Order extends BaseEntity {
   @Column({ type: 'int', nullable: true })
   external_batch_size!: number | null;
 
+  /**
+   * HAMKOR POSILKASI SKANERGACHA YASHIRIN (ega 2026-12-09, Rizo qopi).
+   *
+   * `true` — Partner API oldindan yuklagan, Elchi xodimi hali jismonan
+   * SKANERLAMAGAN posilka. Faqat hamkor yaratish yo'li (`order.create` +
+   * `partner:<pid>:…` kaliti, so'rovchi aynan o'sha hamkor) yozadi; oddiy
+   * POST /orders, bot, AI, sayt importi HECH QACHON yozmaydi.
+   *
+   * Yashirin posilka xodim/market ro'yxatlari, sonlari, qidiruvi, eksporti,
+   * dashboard va hisobotlariga KIRMAYDI (`intakeVisibleSql`), qidiruv
+   * indeksiga yozilmaydi, «yangi buyurtma» bildirishnomasi va Telegram
+   * kartasi yuborilmaydi. Skan yo'llari (`receive-by-scan`, `/scan/:token`,
+   * QR lookup), Partner API o'qishlari va hamkor bekor qilishi uni
+   * BARIBIR topadi.
+   *
+   * `false` ga faqat qabul (`receiveNewOrders`, NEW → RECEIVED shartli
+   * UPDATE'i) o'tkazadi — o'sha UPDATE `createdAt` ni ham skan vaqtiga
+   * suradi (ega: ro'yxat va hisobotdagi sana — skan kuni). Hamkor qabul
+   * qilinmagan posilkani bekor qilsa — yashirin QOLADI. Migratsiya
+   * 1716000000290 (backfill yo'q).
+   */
+  @Column({ type: 'boolean', default: false })
+  intake_hidden!: boolean;
+
   @Column({ type: 'enum', enum: Order_source, default: Order_source.INTERNAL })
   source!: Order_source;
 

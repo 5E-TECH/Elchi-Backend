@@ -379,6 +379,8 @@ type BatchRow = {
         expect(data.count).toBe(2);
         expect(data.batch).toEqual({
           external_batch_token: 'QOP-SCAN',
+          // Rizo qopi: hamkor qop id'si (bu yerda berilmagan).
+          external_batch_ref: null,
           size: 3,
           received_count: 1,
           pending_count: 1,

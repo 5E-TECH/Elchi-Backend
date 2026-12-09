@@ -3,6 +3,7 @@ import { RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Order_status } from '@app/common';
+import { intakeVisibleSql } from '../intake/intake-hidden';
 import { successRes } from '../../../../libs/common/helpers/response';
 import { Order } from '../entities/order.entity';
 
@@ -80,6 +81,9 @@ export class CustomerSegmentService {
       .addSelect('COUNT(*)::int', 'orders')
       .addSelect('MAX(o.createdAt)', 'last_order_at')
       .where('o.customer_id IS NOT NULL')
+      // Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi
+      // mijoz segmentiga (reklama) kirmaydi.
+      .andWhere(intakeVisibleSql('o'))
       .groupBy('o.customer_id');
 
     for (const key of ['market_id', 'region_id', 'district_id'] as const) {
@@ -179,6 +183,8 @@ export class CustomerSegmentService {
       .where('o.market_id = :marketId', { marketId })
       .andWhere('o.customer_id IN (:...ids)', { ids })
       .andWhere('o.isDeleted = :isDeleted', { isDeleted: false })
+      // Rizo qopi: yashirin posilka «yangi buyurtmasi bor» taklifida ko'rinmaydi.
+      .andWhere(intakeVisibleSql('o'))
       .setParameter('newStatuses', NEW_ORDER_STATUSES)
       .groupBy('o.customer_id')
       .getRawMany();

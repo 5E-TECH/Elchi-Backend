@@ -3557,7 +3557,7 @@
     },
     "/orders/external/receive-by-scan": {
       "post": {
-        "description": "Sm3LZ6EN: qop QR'i skanerlansa javobda `data.batch` `{external_batch_token, size, received_count, pending_count, scanned_count}` (qabuldan keyingi holat; `scanned_count` — shu so'rovda qabul qilinganlari, `received_count` ichida) va `data.batches` (shu shakl, har qop uchun). Bir so'rovda bir necha qop bo'lsa `batch: null`. Qop skanlanmagan yoki son olinmagan bo'lsa `batch: null`, `batches: []`. Filial doirasi — so'rovchi filiali. Keldi = `received_count + pending_count`.",
+        "description": "Sm3LZ6EN: qop QR'i skanerlansa javobda `data.batch` `{external_batch_token, external_batch_ref, size, received_count, pending_count, scanned_count}` (qabuldan keyingi holat; `scanned_count` — shu so'rovda qabul qilinganlari, `received_count` ichida; `external_batch_ref` — hamkor tomonidagi qop id'si yoki `null`) va `data.batches` (shu shakl, har qop uchun). Bir so'rovda bir necha qop bo'lsa `batch: null`. Qop skanlanmagan yoki son olinmagan bo'lsa `batch: null`, `batches: []`. Filial doirasi — so'rovchi filiali. Keldi = `received_count + pending_count`. Rizo qopi (2026-12-09): Partner API posilkasi skanergacha yashirin (ro'yxat, son, qidiruvda yo'q); `data.received_orders` — shu so'rovda HAQIQATAN qabul qilingan posilkalar `[{id, token, order_number, customer_name, district_name, total_price}]` (≤ 200; `token` — `qr_code_token`, `order_number` — «EL-…»). Qabulda yashirin posilka ochiladi va uning sanasi (`created_at`) skan vaqtiga o'tadi.",
         "operationId": "OrderGatewayController_receiveExternalByScan",
         "parameters": [],
         "requestBody": {

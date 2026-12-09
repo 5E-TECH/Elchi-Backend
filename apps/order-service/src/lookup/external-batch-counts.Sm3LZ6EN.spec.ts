@@ -157,6 +157,7 @@ describe('toScannedBatch (Sm3LZ6EN)', () => {
       ),
     ).toEqual({
       external_batch_token: 'A',
+      external_batch_ref: 'BP-1',
       size: 3,
       received_count: 2,
       pending_count: 0,
@@ -288,6 +289,7 @@ describe('receiveExternalByScan — `batch` (Sm3LZ6EN)', () => {
     expect(res.data.ok).toBe(true);
     expect(res.data.batch).toEqual({
       external_batch_token: 'QOP-1',
+      external_batch_ref: 'BP-1',
       size: 3,
       received_count: 2,
       pending_count: 0,

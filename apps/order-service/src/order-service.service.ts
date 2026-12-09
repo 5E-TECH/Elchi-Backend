@@ -82,6 +82,7 @@ import {
   uniqueBatchTokens,
 } from './lookup/external-batch-counts';
 import { OrderLookupService } from './lookup/order-lookup.service';
+import { intakeVisibleSql } from './intake/intake-hidden';
 import {
   courierHoldRange,
   courierHoldSql,
@@ -1462,7 +1463,11 @@ export class OrderServiceService {
      */
     const qb = this.orderRepo
       .createQueryBuilder('order')
-      .where('order.isDeleted = :isDeleted', { isDeleted: false });
+      .where('order.isDeleted = :isDeleted', { isDeleted: false })
+      // Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi
+      // HECH BIR ro'yxat/son/eksportga kirmaydi (find_all, status-counts,
+      // market sahifalari, GET /orders/external — hammasi shu qurilmadan).
+      .andWhere(intakeVisibleSql('order'));
 
     if (market_id) {
       qb.andWhere('order.market_id = :market_id', { market_id });
@@ -1961,6 +1966,8 @@ export class OrderServiceService {
       .where('order.isDeleted = :isDeleted', { isDeleted: false })
       .andWhere('order.status = :status', { status: Order_status.NEW })
       .andWhere('order.current_batch_id IS NULL')
+      // Rizo qopi: skanergacha yashirin hamkor posilkasi sanalmaydi.
+      .andWhere(intakeVisibleSql('order'))
       .groupBy('order.market_id')
       .orderBy('orders_count', 'DESC');
 
@@ -2050,6 +2057,8 @@ export class OrderServiceService {
         .where('order.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere('order.status = :status', { status: Order_status.NEW })
         .andWhere('order.current_batch_id IS NULL')
+        // Rizo qopi: `findNewMarkets` bilan AYNI — yashirin posilka kutmaydi.
+        .andWhere(intakeVisibleSql('order'))
         .groupBy('order.market_id'),
     );
 
@@ -2140,6 +2149,9 @@ export class OrderServiceService {
         statuses: [Order_status.CANCELLED],
       })
       .andWhere('order.canceled_post_id IS NULL')
+      // Rizo qopi: qabul qilinmagan hamkor posilkasini hamkor bekor qilsa ham
+      // u yashirin qoladi — topshirishga tayyor bekorlarda sanalmaydi.
+      .andWhere(intakeVisibleSql('order'))
       .groupBy('order.market_id')
       .orderBy('orders_count', 'DESC');
 
@@ -2266,6 +2278,8 @@ export class OrderServiceService {
         this.orderRepo,
         uniqueBatchTokens(result.data),
         { market_id: query.market_id, branch_id: query.branch_id },
+        // Rizo qopi: son ro'yxat bilan AYNI doirada — yashirin a'zo sanalmaydi.
+        { visibleOnly: true },
       );
     } catch (error) {
       this.handleDbError(error);
@@ -2412,7 +2426,9 @@ export class OrderServiceService {
             .createQueryBuilder('order')
             .where('order.isDeleted = :isDeleted', { isDeleted: false })
             .andWhere('order.status = :status', { status: Order_status.NEW })
-            .andWhere('order.current_batch_id IS NULL');
+            .andWhere('order.current_batch_id IS NULL')
+            // Rizo qopi: `findNewMarkets` bilan AYNI.
+            .andWhere(intakeVisibleSql('order'));
           if (scope.branch_id) {
             qb.andWhere('order.branch_id = :branch_id', {
               branch_id: scope.branch_id,
@@ -2480,7 +2496,15 @@ export class OrderServiceService {
     }
     // (3ZfiXuaW #3 / 5i3UZjiF #4) `requester` berilsa doira SERVER tomonda:
     // doiradan tashqari buyurtma "topilmadi" (mavjudligi ham oshkor emas).
-    if (!order || (requester && !orderVisibleTo(order, requester))) {
+    // Rizo qopi (ega 2026-12-09): so'rovchili (bot / foydalanuvchi) o'qishda
+    // skanergacha yashirin hamkor posilkasi «topilmadi». So'rovchisiz ichki
+    // chaqiruvlar (Partner API o'qishi, hamkor bekor qilishi, skan) uni
+    // BARIBIR oladi.
+    if (
+      !order ||
+      (requester &&
+        (order.intake_hidden === true || !orderVisibleTo(order, requester)))
+    ) {
       this.notFound(`Buyurtma #${id} topilmadi`);
     }
     return order;
@@ -4276,6 +4300,9 @@ export class OrderServiceService {
       // Pochtaga qo'shilgan posilka qabul qilishni kutmaydi — `findNewMarkets`
       // bilan ayni shart, aks holda ikki ekran boshqa son ko'rsatardi.
       .andWhere('order.current_batch_id IS NULL')
+      // Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi
+      // manba sonida ham ko'rinmaydi (`findNewMarkets` bilan AYNI).
+      .andWhere(intakeVisibleSql('order'))
       .groupBy('order.market_id')
       .orderBy('orders_count', 'DESC');
 
