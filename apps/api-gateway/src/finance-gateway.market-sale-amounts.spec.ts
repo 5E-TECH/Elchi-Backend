@@ -7,7 +7,8 @@ import { FinanceGatewayController } from './finance-gateway.controller';
  * ochganda `GET finance/cashbox/user/:id` javobida `sale_amounts` — market
  * dashboard'idagi summalar bilan AYNI hisob (order-service
  * `order.analytics.market_amounts`): marketga berilgan pul ayrilgan «Sotilgan»
- * va «Tasdiqlangan» (48 soat).
+ * va «Tasdiqlangan» (sotgan filial muddati — 2026-12-11; `confirm_enabled` —
+ * market toggle'i).
  *  • `cashbox_type=markets` (frontend shunday so'raydi) va turisiz so'rov
  *    (identity'da market roli) — ikkalasida ham bor;
  *  • order-service javob bermasa — `sale_amounts: null`, kassa javobi qaytadi;
@@ -21,7 +22,10 @@ describe('HQ «Marketga to`lov» kartasi — sale_amounts', () => {
     sold_net: 66_111,
     sold_count: 1,
     confirmed: 66_111,
-    confirm_hours: 48,
+    confirm_hours: 72,
+    confirm_hours_min: 24,
+    confirm_hours_max: 72,
+    confirm_enabled: true,
   };
   const financeReply = () => ({
     statusCode: 200,
@@ -90,7 +94,10 @@ describe('HQ «Marketga to`lov» kartasi — sale_amounts', () => {
         sold_net: 66_111,
         sold_count: 1,
         confirmed: 66_111,
-        confirm_hours: 48,
+        confirm_hours: 72,
+        confirm_hours_min: 24,
+        confirm_hours_max: 72,
+        confirm_enabled: true,
       });
       // Kassa javobi o'zgarmagan.
       expect(response.data.cashbox.balance).toBe(66_111);
@@ -112,6 +119,40 @@ describe('HQ «Marketga to`lov» kartasi — sale_amounts', () => {
     expect(response.data.sale_amounts).toMatchObject({
       sold_net: 66_111,
       confirmed: 66_111,
+    });
+  });
+
+  it('toggle o`chiq / eski order-service javobi (yangi maydonlarsiz)', async () => {
+    const off = make({
+      order: () => of({ ...AMOUNTS, confirm_enabled: false }),
+    });
+    const offResponse = await off.controller.findCashboxByUser(
+      '14',
+      { cashbox_type: 'markets' } as never,
+      user(['admin']),
+    );
+    expect(offResponse.data.sale_amounts).toMatchObject({
+      confirm_enabled: false,
+      confirmed: 66_111,
+    });
+
+    const legacy = make({
+      order: () =>
+        of({ sold_net: 10, sold_count: 1, confirmed: 5, confirm_hours: 48 }),
+    });
+    const legacyResponse = await legacy.controller.findCashboxByUser(
+      '14',
+      { cashbox_type: 'markets' } as never,
+      user(['admin']),
+    );
+    expect(legacyResponse.data.sale_amounts).toEqual({
+      sold_net: 10,
+      sold_count: 1,
+      confirmed: 5,
+      confirm_hours: 48,
+      confirm_hours_min: 48,
+      confirm_hours_max: 48,
+      confirm_enabled: true,
     });
   });
 

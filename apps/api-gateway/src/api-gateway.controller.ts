@@ -2594,6 +2594,8 @@ export class ApiGatewayController {
    * migratsiya 207); finance marketga ortiqcha to'lovda shuni o'qiydi.
    * `problem_phone_enabled` / `problem_phone` (2026-11-12, migratsiya 220) —
    * «Qo'shimcha raqam»: yoqiq bo'lsa chekda «Muammo bo'lsa» o'rniga shu raqam.
+   * `sale_confirm_enabled` (2026-12-11, migratsiya 291) — «Tasdiqlangan
+   * summa» ko'rinadimi (sukut yoqiq).
    */
   @Patch('admin/markets/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -2601,7 +2603,7 @@ export class ApiGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      "Market sozlamasi: qo'shimcha xarajat (extra_cost_enabled, extra_cost_requires_approval), kassa qarzi (cashbox_debt_enabled) va «Qo'shimcha raqam» (problem_phone_enabled, problem_phone)",
+      "Market sozlamasi: qo'shimcha xarajat (extra_cost_enabled, extra_cost_requires_approval), kassa qarzi (cashbox_debt_enabled), «Tasdiqlangan summa» (sale_confirm_enabled) va «Qo'shimcha raqam» (problem_phone_enabled, problem_phone)",
   })
   @ApiParam({ name: 'id', description: 'Market user ID' })
   @ApiBody({ type: UpdateMarketExtraCostRequestDto })
@@ -2617,11 +2619,12 @@ export class ApiGatewayController {
       dto.extra_cost_enabled === undefined &&
       dto.extra_cost_requires_approval === undefined &&
       dto.cashbox_debt_enabled === undefined &&
+      dto.sale_confirm_enabled === undefined &&
       dto.problem_phone_enabled === undefined &&
       dto.problem_phone === undefined
     ) {
       throw new BadRequestException(
-        'extra_cost_enabled, extra_cost_requires_approval, cashbox_debt_enabled, problem_phone_enabled yoki problem_phone dan kamida bittasi kerak',
+        'extra_cost_enabled, extra_cost_requires_approval, cashbox_debt_enabled, sale_confirm_enabled, problem_phone_enabled yoki problem_phone dan kamida bittasi kerak',
       );
     }
     const touchesProblemPhone =
@@ -2644,6 +2647,9 @@ export class ApiGatewayController {
               : {}),
             ...(dto.cashbox_debt_enabled !== undefined
               ? { cashbox_debt_enabled: dto.cashbox_debt_enabled }
+              : {}),
+            ...(dto.sale_confirm_enabled !== undefined
+              ? { sale_confirm_enabled: dto.sale_confirm_enabled }
               : {}),
             ...(dto.problem_phone_enabled !== undefined
               ? { problem_phone_enabled: dto.problem_phone_enabled }

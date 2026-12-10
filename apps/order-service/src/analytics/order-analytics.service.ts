@@ -3016,6 +3016,11 @@ export class OrderAnalyticsService {
    * Sotilmagan buyurtmaning pochta puli marketning hozirgi tarifidan (identity,
    * `tariff_center` / `tariff_home`); tarifni o'qib bo'lmasa `in_process_net`
    * — `null` (qolgan summalar tarifga bog'liq emas, ular chiqadi).
+   *
+   * «Tasdiqlangan» — har sotuv uni sotgan filial muddatidan
+   * (`branches.sale_confirm_hours`, bo'sh — 48) keyin (ega 2026-12-11).
+   * `confirm_enabled` — market toggle'i (identity `sale_confirm_enabled`,
+   * o'qib bo'lmasa TRUE).
    */
   async getMarketSaleAmounts(marketId: string): Promise<MarketSaleAmounts> {
     const tariffOf = (value: unknown): number => {
@@ -3044,13 +3049,19 @@ export class OrderAnalyticsService {
       .setParameter('amountSoldStatuses', this.soldStatuses())
       .setParameter('centerTariff', tariffOf(market?.tariff_center))
       .setParameter('homeTariff', tariffOf(market?.tariff_home))
-      .setParameter(
-        'confirmCutoffMs',
-        saleConfirmCutoffMs(new Date(), MARKET_SALE_CONFIRM_HOURS),
-      )
+      .setParameter('confirmNowMs', String(Date.now()))
+      .setParameter('defaultConfirmHours', MARKET_SALE_CONFIRM_HOURS)
       .getRawOne<Record<string, string>>();
 
     const otherExtraCost = toAmount(raw?.other_extra_cost);
+    const hoursOf = (value: unknown): number => {
+      const number = Number(value);
+      return value != null && Number.isInteger(number) && number >= 0
+        ? number
+        : MARKET_SALE_CONFIRM_HOURS;
+    };
+    const confirmHoursMin = hoursOf(raw?.confirm_hours_min);
+    const confirmHoursMax = hoursOf(raw?.confirm_hours_max);
     return {
       in_process: toAmount(raw?.in_process),
       in_process_net: market ? toAmount(raw?.in_process_net) : null,
@@ -3058,7 +3069,10 @@ export class OrderAnalyticsService {
       sold_net: toAmount(toAmount(raw?.sold_unpaid) - otherExtraCost),
       sold_count: toCount(raw?.sold_count),
       confirmed: toAmount(toAmount(raw?.confirmed_unpaid) - otherExtraCost),
-      confirm_hours: MARKET_SALE_CONFIRM_HOURS,
+      confirm_hours: confirmHoursMax,
+      confirm_hours_min: confirmHoursMin,
+      confirm_hours_max: confirmHoursMax,
+      confirm_enabled: market?.sale_confirm_enabled !== false,
     };
   }
 

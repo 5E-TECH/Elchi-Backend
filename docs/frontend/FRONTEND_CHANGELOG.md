@@ -23,6 +23,23 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-11 — «Tasdiqlangan summa»: filial bo'yicha muddat va market toggle'i
+
+Deploy: **migration 1716000000291**, **branch-service**, **identity-service**, **order-service**, **api-gateway**.
+Env / backfill yo'q. Hamma mavjud filial — muddat bo'sh (48 soat), hamma market — toggle yoqiq (avvalgidek).
+
+- 🆕 [gateway] `PATCH /branches/:id` — `sale_confirm_hours` (0..720 butun soat; `null` yoki `''` — sukut 48; faqat
+  SA/admin, HQ ham). `GET /branches/:id` va ro'yxatda qaytadi. Shu filial SOTGAN buyurtma (`orders.branch_id`) puli
+  market bosh sahifasida va HQ market kartasida shuncha soatdan keyin «Tasdiqlangan». O'zgartirilsa — allaqachon
+  sotilganlarga ham darhol. Menejer panelidagi filialning o'z 24 soati o'zgarmaydi.
+  → FE: filial tafsilotida «Market pulini tasdiqlash muddati» (soat) maydoni.
+- 🆕 [gateway] `PATCH /admin/markets/:id` — `sale_confirm_enabled` (boolean, sukut `true`, faqat SA/admin). Market
+  ob'ektida qaytadi. → FE: market tafsilotida «Tasdiqlangan summa» switch'i.
+- ✏️ [gateway] Market `myStat.amounts` va HQ kartasi `sale_amounts`: yangi `confirm_hours_min`, `confirm_hours_max`
+  (puli berilmagan sotuvlardagi filial muddatlari; sotuv yo'q — 48), `confirm_enabled`. `confirm_hours` endi = max
+  (avval doim 48). → FE: `confirm_enabled === false` bo'lsa «Tasdiqlangan» kartasi yashiriladi (HQ kartasida katta son
+  — «Sotilgan»); matnda min ≠ max bo'lsa oraliq (masalan «24–72 soat»).
+
 ### 2026-12-07 — «Pul holati» (topshirish) va kassa tarkibi; kuryer / filial xodimiga market to'lovi ko'rinmaydi
 
 Deploy: **order-service**, **api-gateway**, **logistics-service** (matn), **notification-service** (bot tugmasi).

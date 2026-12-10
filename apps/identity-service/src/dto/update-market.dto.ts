@@ -79,6 +79,11 @@ export class UpdateMarketDto {
   @IsBoolean()
   cashbox_debt_enabled?: boolean;
 
+  /** (2026-12-11) «Tasdiqlangan summa» ko'rinadimi: faqat admin/superadmin. */
+  @IsOptional()
+  @IsBoolean()
+  sale_confirm_enabled?: boolean;
+
   /** (ysBqD9Nx) guruh kartasida mijoz PII: market o'zi (gateway — o'z id'si) yoki admin. */
   @IsOptional()
   @IsBoolean()

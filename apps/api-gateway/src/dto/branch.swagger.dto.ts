@@ -6,10 +6,13 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsInt,
   IsNumberString,
   IsOptional,
   IsString,
   Matches,
+  Max,
+  Min,
   MinLength,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
@@ -210,6 +213,28 @@ export class UpdateBranchRequestDto {
   @IsOptional()
   @IsBoolean()
   cashbox_debt_enabled?: boolean;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: 72,
+    minimum: 0,
+    maximum: 720,
+    description:
+      "(2026-12-11) «Market pulini tasdiqlash muddati», soat (faqat admin/superadmin, HQ ham). Shu filial SOTGAN buyurtma (`orders.branch_id`) puli market bosh sahifasida va HQ market kartasida shuncha soatdan keyin «Tasdiqlangan»ga o'tadi. `null` yoki bo'sh satr — sukut 48 soat. O'zgartirilsa, allaqachon sotilganlarga ham darhol qo'llanadi. Menejer panelidagi filialning o'z 24 soatiga ta'sir qilmaydi.",
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === '' || value === null) return null;
+    if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+      return Number(value.trim());
+    }
+    return value;
+  })
+  @IsInt({ message: "sale_confirm_hours butun son (soat) bo'lishi kerak" })
+  @Min(0, { message: "sale_confirm_hours 0 dan kichik bo'lmaydi" })
+  @Max(720, { message: 'sale_confirm_hours 720 soatdan (30 kun) oshmaydi' })
+  sale_confirm_hours?: number | null;
 }
 
 export class AssignBranchUserRequestDto {

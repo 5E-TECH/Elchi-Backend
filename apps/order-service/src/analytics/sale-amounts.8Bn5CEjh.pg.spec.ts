@@ -22,11 +22,15 @@ import { OrderAnalyticsService } from './order-analytics.service';
  *   • «Sotuvdan sof tushum» — sotilganlarning berilmagan qoldig'i: narx −
  *     `market_tariff` − qo'shimcha xarajat − `paid_amount` (`paid` da narx −
  *     tarif − `paid_amount`), minus sotilmaganlarning qo'shimcha xarajati;
- *   • «Tasdiqlangan summa» — shundan `sold_at` ≤ hozir − 48 soat;
+ *   • «Tasdiqlangan summa» — shundan `sold_at` ≤ hozir − SOTGAN FILIAL
+ *     muddati (`branches.sale_confirm_hours`, bo'sh — 48; ega 2026-12-11:
+ *     «Xorazm 72, Andijon 48, Toshkent 24»), o'zgartirilsa darhol qo'llanadi;
+ *   • `confirm_enabled` — market toggle'i (identity `sale_confirm_enabled`);
  *   • market operatori javobida `amounts` yo'q.
  *  Filial (`getBranchDashboardStats` → `amounts`): sof tushum = narx −
  *  (`courier_share` ?? `courier_tariff`) − `branch_share`, tasdiq — 24 soat,
- *  panel davriga bog'liq emas.
+ *  panel davriga bog'liq emas; filialning market muddati (72) unga ta'sir
+ *  qilmaydi.
  *
  * Spec o'z VAQTINCHALIK BAZASINI yaratadi va oxirida o'chiradi
  * (ORDER_MARKET_STAT_PG_TEST_URI bo'lmasa skip).
@@ -48,6 +52,10 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
   const OTHER_MARKET = '11';
   /** Dilshod misoli (2026-12-10): to'lov va otkaz topshirish ketma-ketligi. */
   const PAY_MARKET = '12';
+  /** Filial bo'yicha muddat (2026-12-11) va market toggle'i. */
+  const HOURS_MARKET = '13';
+  const MARKET_SETTINGS: Record<string, { sale_confirm_enabled?: boolean }> =
+    {};
   /** Market tariflari (identity) — sotilmaganlarning pochta puli. */
   const TARIFFS: Record<
     string,
@@ -55,11 +63,14 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
   > = {
     [MARKET]: { tariff_center: 15, tariff_home: 25 },
     [PAY_MARKET]: { tariff_center: 25_000, tariff_home: 30_000 },
+    [HOURS_MARKET]: { tariff_center: 10, tariff_home: 10 },
   };
   const marketsLookup = {
     getMarketsByIds: jest.fn((ids: string[]) =>
       Promise.resolve(
-        ids.filter((id) => TARIFFS[id]).map((id) => ({ id, ...TARIFFS[id] })),
+        ids
+          .filter((id) => TARIFFS[id])
+          .map((id) => ({ id, ...TARIFFS[id], ...MARKET_SETTINGS[id] })),
       ),
     ),
     getCouriersByIds: jest.fn().mockResolvedValue([]),
@@ -67,6 +78,10 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
   const payIds: Record<string, string> = {};
   const OPERATOR = '501';
   const BRANCH = '5';
+  /** Filiallar (`branch_schema.branches`) va market muddatlari. */
+  const HQ_BRANCH = '1';
+  const ANDIJON = '2';
+  const XORAZM = '3';
 
   type Row = {
     market?: string;
@@ -158,6 +173,13 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       {} as never,
       {} as never,
       marketsLookup as never,
+    );
+
+    await db.query(
+      `INSERT INTO branch_schema.branches (id, name, sale_confirm_hours)
+       VALUES ($1, 'HQ Toshkent', 24), ($2, 'Andijon', NULL),
+              ($3, 'Xorazm', 72), ($4, 'Filial 5', 72)`,
+      [HQ_BRANCH, ANDIJON, XORAZM, BRANCH],
     );
 
     const rows: Row[] = [
@@ -331,6 +353,46 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       total: 100_000,
       createdDaysAgo: 1,
     });
+
+    // Filial bo'yicha muddat: HQ 24, Andijon bo'sh (48), Xorazm 72.
+    const hoursRows: Row[] = [
+      // HQ kuryeri sotgan, 30 soat — tasdiqlangan (24).
+      {
+        market: HOURS_MARKET,
+        status: 'sold',
+        total: 1_000,
+        tariff: 100,
+        soldHoursAgo: 30,
+        branch: HQ_BRANCH,
+      },
+      // Andijon, 30 soat — kutmoqda (48).
+      {
+        market: HOURS_MARKET,
+        status: 'sold',
+        total: 2_000,
+        tariff: 0,
+        soldHoursAgo: 30,
+        branch: ANDIJON,
+      },
+      // Xorazm, 50 soat — kutmoqda (72); 73 soat — tasdiqlangan.
+      {
+        market: HOURS_MARKET,
+        status: 'sold',
+        total: 3_000,
+        tariff: 0,
+        soldHoursAgo: 50,
+        branch: XORAZM,
+      },
+      {
+        market: HOURS_MARKET,
+        status: 'sold',
+        total: 4_000,
+        tariff: 0,
+        soldHoursAgo: 73,
+        branch: XORAZM,
+      },
+    ];
+    for (const row of hoursRows) await insert(row);
   }, 60_000);
 
   afterAll(async () => {
@@ -357,7 +419,11 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     sold_count: 8,
     // 47 va 1 soatlik sotuvlar kirmaydi: 470 + 360 + 0 + 20 + 4900 + 50 − 20
     confirmed: 5_780 - 50,
+    // Filialsiz buyurtmalar — sukut 48.
     confirm_hours: 48,
+    confirm_hours_min: 48,
+    confirm_hours_max: 48,
+    confirm_enabled: true,
   };
   // (1000−100−50) + (2000−200) + (4000−300−0) + (3000−0)
   const BRANCH_AMOUNTS = {
@@ -435,6 +501,67 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     marketsLookup.getMarketsByIds.mockResolvedValueOnce([]);
     const amounts = await analytics.getMarketSaleAmounts(MARKET);
     expect(amounts).toEqual({ ...MARKET_AMOUNTS, in_process_net: null });
+  });
+
+  it('⭐ filial muddati: HQ 24 / Andijon bo`sh (48) / Xorazm 72 — sotgan filialniki', async () => {
+    const amounts = await analytics.getMarketSaleAmounts(HOURS_MARKET);
+    expect(amounts).toMatchObject({
+      sold_net: 900 + 2_000 + 3_000 + 4_000,
+      sold_count: 4,
+      // HQ 30 soat (≥24) + Xorazm 73 soat (≥72); Andijon 30 < 48, Xorazm 50 < 72.
+      confirmed: 900 + 4_000,
+      confirm_hours: 72,
+      confirm_hours_min: 24,
+      confirm_hours_max: 72,
+      confirm_enabled: true,
+    });
+    // Market dashboardi — xuddi shu hisob.
+    const stat = await analytics.getMarketStat(
+      HOURS_MARKET,
+      undefined,
+      undefined,
+      true,
+    );
+    expect(stat.amounts).toEqual(amounts);
+  });
+
+  it('⭐ filial muddati o`zgartirilsa — allaqachon sotilganlarga darhol qo`llanadi', async () => {
+    await db.query(
+      `UPDATE branch_schema.branches SET sale_confirm_hours = 48 WHERE id = $1`,
+      [XORAZM],
+    );
+    try {
+      const amounts = await analytics.getMarketSaleAmounts(HOURS_MARKET);
+      // Xorazmning 50 soatlik sotuvi ham endi tasdiqlangan.
+      expect(amounts.confirmed).toBe(900 + 3_000 + 4_000);
+      expect(amounts.confirm_hours_max).toBe(48);
+      // Bo'shatilsa — sukut 48 (Andijon kabi).
+      await db.query(
+        `UPDATE branch_schema.branches SET sale_confirm_hours = NULL WHERE id = $1`,
+        [HQ_BRANCH],
+      );
+      const after = await analytics.getMarketSaleAmounts(HOURS_MARKET);
+      expect(after.confirmed).toBe(3_000 + 4_000);
+      expect(after.confirm_hours_min).toBe(48);
+      expect(after.confirm_hours).toBe(48);
+    } finally {
+      await db.query(
+        `UPDATE branch_schema.branches SET sale_confirm_hours = CASE id
+           WHEN $1 THEN 24 WHEN $2 THEN 72 ELSE sale_confirm_hours END`,
+        [HQ_BRANCH, XORAZM],
+      );
+    }
+  });
+
+  it('market toggle o`chiq — `confirm_enabled: false`, summalar o`sha', async () => {
+    MARKET_SETTINGS[HOURS_MARKET] = { sale_confirm_enabled: false };
+    try {
+      const amounts = await analytics.getMarketSaleAmounts(HOURS_MARKET);
+      expect(amounts.confirm_enabled).toBe(false);
+      expect(amounts.confirmed).toBe(900 + 4_000);
+    } finally {
+      delete MARKET_SETTINGS[HOURS_MARKET];
+    }
   });
 
   it('⭐ Dilshod misoli: marketga to`lov uchala summadan, otkaz topshirish — jarayondagidan ayriladi', async () => {

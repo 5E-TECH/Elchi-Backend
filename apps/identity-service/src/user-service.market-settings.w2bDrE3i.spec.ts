@@ -281,3 +281,76 @@ describe('market kassasi qarz toggle — cashbox_debt_enabled (identity)', () =>
     expect(users.save).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * (2026-12-11) «Tasdiqlangan summa» toggle'i (`sale_confirm_enabled`, mig
+ * 291): sukut yoqiq (eski market qatorida ustun yo'q — ham yoqiq deb
+ * jurnalga yoziladi), faqat admin/superadmin o'zgartiradi.
+ */
+describe('market «Tasdiqlangan summa» toggle — sale_confirm_enabled (identity)', () => {
+  it.each([
+    ['superadmin', SUPERADMIN],
+    ['admin', ADMIN],
+  ])('⭐ %s o`chiradi va yoqadi; jurnalda oldin/keyin', async (_label, who) => {
+    const { service, saved } = makeService(existingMarket());
+
+    await service.updateMarket('37', { sale_confirm_enabled: false }, who);
+    expect(saved.at(-1)).toMatchObject({ sale_confirm_enabled: false });
+    expect(
+      (service as unknown as { activityLog: { logChange: jest.Mock } })
+        .activityLog.logChange,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        old_value: expect.objectContaining({ sale_confirm_enabled: true }),
+        new_value: expect.objectContaining({ sale_confirm_enabled: false }),
+      }),
+    );
+
+    const on = makeService({
+      ...existingMarket(),
+      sale_confirm_enabled: false,
+    });
+    await on.service.updateMarket('37', { sale_confirm_enabled: true }, who);
+    expect(on.saved.at(-1)).toMatchObject({ sale_confirm_enabled: true });
+  });
+
+  it('boshqa maydon o`zgarsa toggle tegilmaydi', async () => {
+    const { service, saved } = makeService({
+      ...existingMarket(),
+      sale_confirm_enabled: false,
+    });
+    await service.updateMarket('37', { extra_cost_enabled: false }, ADMIN);
+    expect(saved.at(-1)).toMatchObject({ sale_confirm_enabled: false });
+  });
+
+  it.each([
+    ['market o`zi', MARKET],
+    ['menejer', { id: '22', roles: [Roles.MANAGER] }],
+  ])('%s — 403, saqlanmaydi', async (_label, who) => {
+    const { service, users } = makeService(existingMarket());
+    expect(
+      await rpcError(
+        service.updateMarket(
+          '37',
+          { sale_confirm_enabled: false },
+          who as never,
+        ),
+      ),
+    ).toMatchObject({ statusCode: 403 });
+    expect(users.save).not.toHaveBeenCalled();
+  });
+
+  it('boolean bo`lmagan qiymat — 400', async () => {
+    const { service, users } = makeService(existingMarket());
+    expect(
+      await rpcError(
+        service.updateMarket(
+          '37',
+          { sale_confirm_enabled: 'yo`q' as never },
+          ADMIN as never,
+        ),
+      ),
+    ).toMatchObject({ statusCode: 400 });
+    expect(users.save).not.toHaveBeenCalled();
+  });
+});

@@ -247,6 +247,16 @@ export class User extends BaseEntity {
   cashbox_debt_enabled: boolean;
 
   /**
+   * (2026-12-11) Market «Tasdiqlangan summa» ko'rinadimi. TRUE (sukut, hamma
+   * market — migratsiya 1716000000291): sotilgan pul sotgan filial muddatidan
+   * (`branches.sale_confirm_hours`, bo'sh — 48 soat) keyin «tasdiqlangan»
+   * bo'ladi. FALSE — market bosh sahifasida va HQ market kartasida
+   * «Tasdiqlangan» yashiriladi. Faqat admin/superadmin o'zgartiradi.
+   */
+  @Column({ type: 'boolean', default: true })
+  sale_confirm_enabled: boolean;
+
+  /**
    * (Bot kassir yordamchisi, ega 2026-12-07) Admin/superadmin Telegram
    * botida AI kassir yordamchisidan foydalana oladimi. Sukut FALSE
    * (migratsiya 1716000000275); faqat SUPERADMIN yoqadi va faqat
