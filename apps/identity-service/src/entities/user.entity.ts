@@ -16,7 +16,17 @@ export class User extends BaseEntity {
   @Column({ type: 'varchar', length: 100 })
   name: string;
 
-  @Column({ type: 'varchar', length: 20, unique: true })
+  /**
+   * Telefon raqam — MIJOZ va XODIM uchun ALOHIDA noyob (migratsiya
+   * 1716000000291, BeePost bilan bir xil): bitta raqam bir vaqtda kuryer /
+   * market / xodimda ham, mijozda ham bo'la oladi (alohida qatorlar).
+   *  - `UQ_admins_phone_customer` — `role = 'customer'` va o'chirilmagan;
+   *  - `UQ_admins_phone_staff` — `role <> 'customer'` va o'chirilmagan;
+   *  - `IDX_admins_phone_number` — oddiy (noyob emas) qidiruv indeksi.
+   * Raqam bo'yicha qidiruv DOIM rol guruhini aytadi: mijoz — `createCustomer`
+   * / OTP, xodim — login / `ensurePhoneUnique`.
+   */
+  @Column({ type: 'varchar', length: 20 })
   phone_number: string;
 
   @Column({ type: 'varchar', length: 20, nullable: true })

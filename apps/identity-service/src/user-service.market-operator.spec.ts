@@ -24,6 +24,9 @@ type Row = Record<string, any>;
 function matches(row: Row, clause: Record<string, unknown>): boolean {
   return Object.entries(clause).every(([key, expected]) => {
     if (expected instanceof FindOperator) {
+      if (expected.type === 'not') {
+        return String(row[key] ?? '') !== String(expected.value);
+      }
       if (expected.type !== 'ilike') {
         throw new Error(`unsupported operator ${expected.type}`);
       }
@@ -87,8 +90,17 @@ function makeRepo(seed: Row[]) {
     create: jest.fn((value: Row) => ({ ...value })),
     save: jest.fn((entity: Row) => {
       if (!entity.id) {
-        // DB unique(phone_number) ni taqlid qiladi.
-        if (rows.some((row) => row.phone_number === entity.phone_number)) {
+        // DB partial unique'larni taqlid qiladi (1716000000291): telefon
+        // o'chirilmagan qatorlar ichida — mijozlar va xodimlar ALOHIDA.
+        const isCustomer = (row: Row) => row.role === Roles.CUSTOMER;
+        if (
+          rows.some(
+            (row) =>
+              !row.isDeleted &&
+              row.phone_number === entity.phone_number &&
+              isCustomer(row) === isCustomer(entity),
+          )
+        ) {
           return Promise.reject(
             new QueryFailedError(
               'INSERT',
@@ -335,18 +347,38 @@ describe('UserServiceService — market operatorlari (i76gGjyq)', () => {
       ).toBe(404);
     });
 
-    it('telefon unikal: band raqam (boshqa rol/format) → 409', async () => {
+    it('telefon unikal: XODIMDA band raqam (boshqa rol/format) → 409', async () => {
       const { service } = makeService();
-      // Mijozda '+998901110000' bor — '998901110000' formatida ham ushlanadi.
+      // B marketida '+998900000020' bor — '998900000020' formatida ham ushlanadi.
       expect(
         await statusOf(
           service.createMarketOperator(
             MARKET_A,
-            { ...dto, phone_number: '998901110000' } as never,
+            { ...dto, phone_number: '998900000020' } as never,
             marketReq(MARKET_A),
           ),
         ),
       ).toBe(409);
+    });
+
+    it('1716000000291: MIJOZDAGI raqam takror emas → operator yaratiladi (201), mijozga tegilmaydi', async () => {
+      const { service, repo } = makeService();
+      // Mijozda '+998901110000' bor — xodim (operator) shu raqam bilan ochiladi.
+      const res: any = await service.createMarketOperator(
+        MARKET_A,
+        { ...dto, phone_number: '998901110000' } as never,
+        marketReq(MARKET_A),
+      );
+      expect(res.statusCode).toBe(201);
+      const sameNumber = repo.rows.filter(
+        (row) => row.phone_number === '+998901110000',
+      );
+      expect(sameNumber.map((row) => row.role).sort()).toEqual(
+        [Roles.CUSTOMER, Roles.MARKET_OPERATOR].sort(),
+      );
+      expect(sameNumber.find((row) => row.id === '40')).toEqual(
+        expect.objectContaining({ role: Roles.CUSTOMER, name: 'Mijoz' }),
+      );
     });
 
     it('bir vaqtdagi takroriy yaratish (DB 23505) → 409, 500 emas', async () => {

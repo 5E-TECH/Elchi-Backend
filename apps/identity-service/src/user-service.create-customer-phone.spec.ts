@@ -116,6 +116,7 @@ describe('createCustomer — mavjud mijoz bitta (dublikat yo`q) (zfPNDCCr)', () 
       expect(svc.users.create).not.toHaveBeenCalled();
       expect(svc.users.findOne.mock.calls[0][0].where).toEqual({
         phone_number: '+998887009150',
+        role: Roles.CUSTOMER,
         isDeleted: false,
       });
     },
@@ -149,12 +150,71 @@ describe('createCustomer — mavjud mijoz bitta (dublikat yo`q) (zfPNDCCr)', () 
     );
   });
 
-  it('kanonik raqam boshqa rolda band → 409 (avvalgi xulq)', async () => {
+  it.each([Roles.COURIER, Roles.MARKET, Roles.REGISTRATOR, Roles.ADMIN])(
+    '⭐ 1716000000291: kanonik raqam %s da band → 409 EMAS, alohida mijoz yaratiladi (201)',
+    async (staffRole) => {
+      const staff = CUSTOMER({
+        id: '7',
+        role: staffRole,
+        name: 'Kuryer Ali',
+        phone_number: '+998900000011',
+      });
+      const svc = buildSvc([staff]);
+      const res = await svc.createCustomer(dto('900000011'));
+      expect(res.statusCode).toBe(201);
+      expect(svc.users.create).toHaveBeenCalledTimes(1);
+      expect(svc.users.create.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          role: Roles.CUSTOMER,
+          phone_number: '+998900000011',
+        }),
+      );
+      // Xodim yozuviga tegilmadi (saqlangan yagona qator — yangi mijoz).
+      expect(svc.users.save).toHaveBeenCalledTimes(1);
+      expect(svc.users.save.mock.calls[0][0].role).toBe(Roles.CUSTOMER);
+      expect(staff).toEqual(
+        expect.objectContaining({
+          id: '7',
+          role: staffRole,
+          name: 'Kuryer Ali',
+        }),
+      );
+      // Ikkala qidiruv ham FAQAT mijoz roli bo'yicha.
+      for (const [arg] of svc.users.findOne.mock.calls) {
+        expect(arg.where.role).toBe(Roles.CUSTOMER);
+      }
+    },
+  );
+
+  it('1716000000291: raqam ham xodimda, ham mijozda bo`lsa — mavjud MIJOZ qaytadi (yangi qator yo`q)', async () => {
     const svc = buildSvc([
-      CUSTOMER({ id: '7', role: Roles.COURIER, phone_number: '+998900000001' }),
+      CUSTOMER({ id: '7', role: Roles.COURIER, phone_number: '+998900000011' }),
+      CUSTOMER({ id: '55', phone_number: '+998900000011' }),
     ]);
-    expect(await rpcStatus(svc.createCustomer(dto('900000001')))).toBe(409);
-    expect(svc.users.save).not.toHaveBeenCalled();
+    const res = await svc.createCustomer(dto('+998900000011'));
+    expect(res.data.id).toBe('55');
+    expect(svc.users.create).not.toHaveBeenCalled();
+  });
+
+  it('1716000000291: bir vaqtdagi ikki so`rov — 23505 (UQ_admins_phone_customer) → birinchisi yaratgan mijoz, 500 emas', async () => {
+    const { QueryFailedError } = jest.requireActual('typeorm');
+    const svc = buildSvc();
+    const winner = CUSTOMER({ id: '77', phone_number: '+998900000011' });
+    let lookups = 0;
+    svc.users.findOne = jest.fn(async () => {
+      lookups += 1;
+      // 1–2: «mijoz yo'q» (poyga); 3: qayta o'qishda birinchisi topiladi.
+      return lookups >= 3 ? winner : null;
+    });
+    svc.users.save = jest.fn(async () => {
+      const error = new QueryFailedError('INSERT', [], new Error('dup'));
+      (error as { code?: string }).code = '23505';
+      throw error;
+    });
+    const res = await svc.createCustomer(dto('900000011'));
+    expect(res.statusCode).toBe(200);
+    expect(res.data.id).toBe('77');
+    expect(svc.activityLog.log).not.toHaveBeenCalled();
   });
 
   it('eski shakllar ro`yxati: hammasi AYNI kanonik raqamga qaytadi (begona raqam yo`q)', async () => {
