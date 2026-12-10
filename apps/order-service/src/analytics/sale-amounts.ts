@@ -45,12 +45,44 @@ import { cancelReturnStageSql } from '../cancel-return/cancel-return';
  * (`paid_amount` + `paid` / `partly_paid`). Dashboard ham, HQ'ning «Marketga
  * to'lov» kartasi ham shu bitta so'rovdan (`getMarketSaleAmounts`) o'qiydi.
  * Menejer (filial) summalari o'zgarmagan.
+ *
+ * FILIAL BO'YICHA TASDIQLASH MUDDATI (ega 2026-12-11: «Xorazm 72, Andijon 48,
+ * Toshkent 24 soat»). Market «Tasdiqlangan summa»sida har buyurtmaning
+ * muddati — uni SOTGAN filialniki (`orders.branch_id`: HQ kuryeri — HQ,
+ * filial kuryeri/menejeri — o'sha filial): `branches.sale_confirm_hours`,
+ * bo'sh bo'lsa sukut 48. Muddat o'zgartirilsa, allaqachon sotilganlarga ham
+ * darhol qo'llanadi (alohida «tasdiq» yozuvi yo'q). Menejer panelining 24
+ * soati o'zgarmagan. Market toggle'i (`sale_confirm_enabled`, identity)
+ * hisobni o'zgartirmaydi — faqat FE kartani yashiradi (`confirm_enabled`).
  */
 
 export const MARKET_SALE_CONFIRM_HOURS = 48;
 export const BRANCH_SALE_CONFIRM_HOURS = 24;
 
 const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * Market sotuvi necha soatda «tasdiqlangan» bo'ladi — sotgan filial
+ * sozlamasi (`branch_schema.branches.sale_confirm_hours`), bo'sh / filialsiz
+ * buyurtma — `:defaultConfirmHours` (48). PK bo'yicha korrelyatsiyali so'rov.
+ */
+export function marketConfirmHoursSql(alias = 'o'): string {
+  return (
+    `COALESCE((SELECT scb.sale_confirm_hours FROM branch_schema.branches scb ` +
+    `WHERE scb.id = ${alias}.branch_id), CAST(:defaultConfirmHours AS integer))`
+  );
+}
+
+/**
+ * Market sotuvi «tasdiqlangan»mi: `sold_at` ≤ hozir − sotgan filial muddati
+ * (parametrlar `:confirmNowMs` — epoch ms, `:defaultConfirmHours`).
+ */
+export function marketSaleConfirmedSql(alias = 'o'): string {
+  return (
+    `${alias}.sold_at <= CAST(:confirmNowMs AS bigint) - ` +
+    `CAST(${marketConfirmHoursSql(alias)} AS bigint) * ${HOUR_MS}`
+  );
+}
 
 /**
  * «Tasdiqlangan» chegarasi: `sold_at` (epoch ms, bigint) shu qiymatdan katta
@@ -205,11 +237,13 @@ export function marketSaleUnpaidSql(alias = 'o'): string {
 /**
  * Market summalari uchun ustunlar (parametrlar: `:notInProcessStatuses`,
  * `:unpaidSoldStatuses`, `:refusedStatuses`, `:centerTariff`, `:homeTariff`,
- * `:amountSoldStatuses`, `:confirmCutoffMs`).
+ * `:amountSoldStatuses`, `:confirmNowMs`, `:defaultConfirmHours`).
  *   - `in_process`, `in_process_net`, `in_process_count` — «Jarayondagi»;
  *   - `sold_unpaid`, `confirmed_unpaid` — sotilganlarning berilmagan qoldig'i
- *     (hammasi / 48 soatdan oshgani);
+ *     (hammasi / sotgan filial muddatidan oshgani);
  *   - `sold_count` — puli hali to'liq berilmagan sotilgan buyurtmalar soni;
+ *   - `confirm_hours_min`, `confirm_hours_max` — shu buyurtmalardagi filial
+ *     muddatlari (yo'q bo'lsa NULL);
  *   - `other_extra_cost` — sotilmagan buyurtmalarning (bekor/qaytgan)
  *     marketdan yechilgan qo'shimcha xarajati.
  */
@@ -230,12 +264,20 @@ export function marketAmountSelects(alias = 'o'): Array<[string, string]> {
     [`COALESCE(SUM(${unpaid}) FILTER (WHERE ${isSold}), 0)`, 'sold_unpaid'],
     [
       `COALESCE(SUM(${unpaid}) FILTER (WHERE ${isSold} ` +
-        `AND ${alias}.sold_at <= :confirmCutoffMs), 0)`,
+        `AND ${marketSaleConfirmedSql(alias)}), 0)`,
       'confirmed_unpaid',
     ],
     [
       `COUNT(*) FILTER (WHERE ${alias}.status IN (:...unpaidSoldStatuses))`,
       'sold_count',
+    ],
+    [
+      `MIN(${marketConfirmHoursSql(alias)}) FILTER (WHERE ${alias}.status IN (:...unpaidSoldStatuses))`,
+      'confirm_hours_min',
+    ],
+    [
+      `MAX(${marketConfirmHoursSql(alias)}) FILTER (WHERE ${alias}.status IN (:...unpaidSoldStatuses))`,
+      'confirm_hours_max',
     ],
     [
       `COALESCE(SUM(COALESCE(${alias}.extra_cost, 0)) FILTER (WHERE NOT (${isSold})), 0)`,
@@ -263,9 +305,26 @@ export interface MarketSaleAmounts {
   sold_net: number;
   /** Puli hali to'liq berilmagan sotilgan buyurtmalar soni. */
   sold_count: number;
-  /** Shundan sotilganiga `confirm_hours` soatdan ko'p bo'lgani. */
+  /**
+   * Shundan sotilganiga sotgan filial muddatidan (`confirm_hours_min` …
+   * `confirm_hours_max`) ko'p soat o'tgani.
+   */
   confirmed: number;
+  /**
+   * Bitta muddat: hamma kutilayotgan sotuv bir xil muddatda bo'lsa — o'sha,
+   * turlicha bo'lsa — eng uzuni (`confirm_hours_max`). Sotuv yo'q — 48.
+   */
   confirm_hours: number;
+  /** Puli berilmagan sotuvlardagi eng qisqa filial muddati (sotuv yo'q — 48). */
+  confirm_hours_min: number;
+  /** … eng uzuni (sotuv yo'q — 48). */
+  confirm_hours_max: number;
+  /**
+   * Market toggle'i (`sale_confirm_enabled`): FALSE — «Tasdiqlangan summa»
+   * market bosh sahifasida va HQ kartasida yashiriladi (summa baribir hisoblanadi).
+   * Identity javob bermasa — TRUE.
+   */
+  confirm_enabled: boolean;
 }
 
 export interface BranchSaleAmounts {

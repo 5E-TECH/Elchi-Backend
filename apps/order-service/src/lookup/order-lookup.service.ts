@@ -130,6 +130,8 @@ export class OrderLookupService implements OnModuleInit {
         weight_volume_pricing?: boolean | null;
         region_id?: string | null;
         district_id?: string | null;
+        /** (2026-12-11) «Tasdiqlangan summa» toggle'i (sukut TRUE). */
+        sale_confirm_enabled?: boolean | null;
       }>;
     }>(this.identityClient, { cmd: 'identity.market.find_by_ids' }, { ids });
     // `strict` (rollback, RX-3) — transport xatosi «market yo'q» (404) emas.

@@ -560,6 +560,29 @@ export class BranchServiceService implements OnModuleInit {
     return roles.includes('superadmin') || roles.includes('admin');
   }
 
+  /**
+   * «Market pulini tasdiqlash muddati» (mig 291): NULL / '' — sukut (48 soat);
+   * aks holda 0..720 butun soat. RMQ'da ValidationPipe yo'q — shu yerda 400.
+   */
+  private parseSaleConfirmHours(value: unknown): number | null {
+    if (value === null || value === '') {
+      return null;
+    }
+    const raw = typeof value === 'string' ? value.trim() : value;
+    const hours =
+      typeof raw === 'number'
+        ? raw
+        : typeof raw === 'string' && /^\d+$/.test(raw)
+          ? Number(raw)
+          : NaN;
+    if (!Number.isInteger(hours) || hours < 0 || hours > 720) {
+      this.badRequest(
+        "sale_confirm_hours 0 dan 720 gacha butun soat (yoki bo'sh — 48) bo'lishi kerak",
+      );
+    }
+    return hours;
+  }
+
   /** Z3pUOxou — sof logist (boshqa doirali rolsiz) so'rovchi. */
   private isLogistRequester(requester?: RequesterContext): boolean {
     const roles = (requester?.roles ?? []).map((role) =>
@@ -6366,6 +6389,7 @@ export class BranchServiceService implements OnModuleInit {
       ownership?: BranchOwnership | string;
       per_order_share?: string | number;
       cashbox_debt_enabled?: boolean;
+      sale_confirm_hours?: number | string | null;
     },
     requester?: RequesterContext,
   ) {
@@ -6384,6 +6408,7 @@ export class BranchServiceService implements OnModuleInit {
       ownership: branch.ownership ?? BranchOwnership.OWNED,
       per_order_share: Number(branch.per_order_share ?? 0),
       cashbox_debt_enabled: branch.cashbox_debt_enabled === true,
+      sale_confirm_hours: branch.sale_confirm_hours ?? null,
     };
 
     if (typeof dto?.name !== 'undefined') {
@@ -6521,6 +6546,20 @@ export class BranchServiceService implements OnModuleInit {
       branch.cashbox_debt_enabled = false;
     }
 
+    // «Market pulini tasdiqlash muddati» (2026-12-11, mig 291) — market
+    // pulining «tasdiqlangan» bo'lishiga ta'sir qiladi: faqat admin/superadmin.
+    // NULL/'' — sukut 48 soat. HQ uchun ham ruxsat (HQ kuryerlari sotgani).
+    if (typeof dto?.sale_confirm_hours !== 'undefined') {
+      if (!this.isSystemPrivileged(requester)) {
+        this.forbidden(
+          "Market pulini tasdiqlash muddatini faqat admin yoki superadmin o'zgartira oladi",
+        );
+      }
+      branch.sale_confirm_hours = this.parseSaleConfirmHours(
+        dto.sale_confirm_hours,
+      );
+    }
+
     if (typeof dto?.status !== 'undefined') {
       branch.status = this.parseStatus(dto.status) ?? branch.status;
     }
@@ -6555,6 +6594,7 @@ export class BranchServiceService implements OnModuleInit {
         ownership: ownershipConfig.ownership,
         per_order_share: ownershipConfig.per_order_share,
         cashbox_debt_enabled: saved.cashbox_debt_enabled === true,
+        sale_confirm_hours: saved.sale_confirm_hours ?? null,
       },
       ...this.auditActor(requester),
     });
