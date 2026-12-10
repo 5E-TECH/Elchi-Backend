@@ -151,7 +151,7 @@ describe('createCustomer — mavjud mijoz bitta (dublikat yo`q) (zfPNDCCr)', () 
   });
 
   it.each([Roles.COURIER, Roles.MARKET, Roles.REGISTRATOR, Roles.ADMIN])(
-    '⭐ 1716000000291: kanonik raqam %s da band → 409 EMAS, alohida mijoz yaratiladi (201)',
+    '⭐ 1716000000292: kanonik raqam %s da band → 409 EMAS, alohida mijoz yaratiladi (201)',
     async (staffRole) => {
       const staff = CUSTOMER({
         id: '7',
@@ -186,7 +186,7 @@ describe('createCustomer — mavjud mijoz bitta (dublikat yo`q) (zfPNDCCr)', () 
     },
   );
 
-  it('1716000000291: raqam ham xodimda, ham mijozda bo`lsa — mavjud MIJOZ qaytadi (yangi qator yo`q)', async () => {
+  it('1716000000292: raqam ham xodimda, ham mijozda bo`lsa — mavjud MIJOZ qaytadi (yangi qator yo`q)', async () => {
     const svc = buildSvc([
       CUSTOMER({ id: '7', role: Roles.COURIER, phone_number: '+998900000011' }),
       CUSTOMER({ id: '55', phone_number: '+998900000011' }),
@@ -196,7 +196,7 @@ describe('createCustomer — mavjud mijoz bitta (dublikat yo`q) (zfPNDCCr)', () 
     expect(svc.users.create).not.toHaveBeenCalled();
   });
 
-  it('1716000000291: bir vaqtdagi ikki so`rov — 23505 (UQ_admins_phone_customer) → birinchisi yaratgan mijoz, 500 emas', async () => {
+  it('1716000000292: bir vaqtdagi ikki so`rov — 23505 (UQ_admins_phone_customer) → birinchisi yaratgan mijoz, 500 emas', async () => {
     const { QueryFailedError } = jest.requireActual('typeorm');
     const svc = buildSvc();
     const winner = CUSTOMER({ id: '77', phone_number: '+998900000011' });

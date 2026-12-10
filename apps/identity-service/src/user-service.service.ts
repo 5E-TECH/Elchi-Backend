@@ -1429,7 +1429,7 @@ export class UserServiceService implements OnModuleInit {
 
   /**
    * Telefon takrorini FAQAT o'z guruhida tekshiradi (migratsiya
-   * 1716000000291, BeePost bilan bir xil): xodim (`role <> customer`) —
+   * 1716000000292, BeePost bilan bir xil): xodim (`role <> customer`) —
    * xodimlar orasida, mijoz — mijozlar orasida. Kuryer / market / xodim
    * raqami mijozda bo'lsa (yoki aksincha) bu takror EMAS — alohida qator.
    *
@@ -2222,7 +2222,7 @@ export class UserServiceService implements OnModuleInit {
     const epochBefore = Number(admin.session_epoch) || 0;
 
     if (dto.phone_number && dto.phone_number !== admin.phone_number) {
-      // 1716000000291: takror faqat o'z guruhida (mijoz / xodim).
+      // 1716000000292: takror faqat o'z guruhida (mijoz / xodim).
       await this.ensurePhoneUnique(dto.phone_number, id, admin.role);
       admin.phone_number = dto.phone_number;
       // RBAC-09: login (telefon) o'zgardi — eski sessiyalar yopiladi
@@ -4366,7 +4366,7 @@ export class UserServiceService implements OnModuleInit {
     }
 
     /**
-     * Mijoz FAQAT mijozlar orasidan qidiriladi (migratsiya 1716000000291,
+     * Mijoz FAQAT mijozlar orasidan qidiriladi (migratsiya 1716000000292,
      * BeePost bilan bir xil). Ilgari raqam rolsiz qidirilib, kuryer / market
      * / xodimniki chiqsa 409 «boshqa rolda allaqachon mavjud» qaytarilardi —
      * shunday raqamli mijozga buyurtma ham, hamkor posilkasi ham OCHILMASDI
@@ -4638,6 +4638,7 @@ export class UserServiceService implements OnModuleInit {
       extra_cost_enabled: market.extra_cost_enabled,
       extra_cost_requires_approval: market.extra_cost_requires_approval,
       cashbox_debt_enabled: market.cashbox_debt_enabled ?? false,
+      sale_confirm_enabled: market.sale_confirm_enabled ?? true,
       require_operator_phone: market.require_operator_phone,
       default_operator_phone: market.default_operator_phone,
       tg_group_show_customer_pii: market.tg_group_show_customer_pii,
@@ -4651,6 +4652,7 @@ export class UserServiceService implements OnModuleInit {
     // w2bDrE3i: tekshiruvlar HECH NARSA o'zgartirilmasdan OLDIN.
     this.assertCanSetMarketExtraCost(dto, requester);
     this.assertCanSetMarketCashboxDebt(dto, requester);
+    this.assertCanSetMarketSaleConfirm(dto, requester);
     this.assertCanSetMarketWarehouseOrder(dto, requester);
     this.assertCanSetMarketWeightVolumePricing(dto, requester);
     const defaultOperatorPhone = this.resolveDefaultOperatorPhone(
@@ -4748,6 +4750,10 @@ export class UserServiceService implements OnModuleInit {
       market.cashbox_debt_enabled = dto.cashbox_debt_enabled;
     }
 
+    if (typeof dto.sale_confirm_enabled !== 'undefined') {
+      market.sale_confirm_enabled = dto.sale_confirm_enabled;
+    }
+
     if (typeof dto.require_operator_phone !== 'undefined') {
       market.require_operator_phone = dto.require_operator_phone;
     }
@@ -4809,6 +4815,7 @@ export class UserServiceService implements OnModuleInit {
         extra_cost_enabled: saved.extra_cost_enabled,
         extra_cost_requires_approval: saved.extra_cost_requires_approval,
         cashbox_debt_enabled: saved.cashbox_debt_enabled ?? false,
+        sale_confirm_enabled: saved.sale_confirm_enabled ?? true,
         require_operator_phone: saved.require_operator_phone,
         default_operator_phone: saved.default_operator_phone,
         tg_group_show_customer_pii: saved.tg_group_show_customer_pii,
@@ -4907,6 +4914,33 @@ export class UserServiceService implements OnModuleInit {
     if (typeof dto.cashbox_debt_enabled !== 'boolean') {
       this.badRequest(
         "cashbox_debt_enabled boolean (true/false) bo'lishi kerak",
+      );
+    }
+  }
+
+  /**
+   * (2026-12-11) «Tasdiqlangan summa» toggle'i (`sale_confirm_enabled`) —
+   * faqat SUPERADMIN/ADMIN; market o'zi yoki menejer — 403. Boolean bo'lmasa
+   * — 400 (RMQ'da ValidationPipe yo'q).
+   */
+  private assertCanSetMarketSaleConfirm(
+    dto: { sale_confirm_enabled?: unknown },
+    requester?: RequesterContext,
+  ): void {
+    if (dto.sale_confirm_enabled === undefined) {
+      return;
+    }
+    if (
+      !this.hasRole(requester, Roles.SUPERADMIN) &&
+      !this.hasRole(requester, Roles.ADMIN)
+    ) {
+      this.forbidden(
+        "«Tasdiqlangan summa»ni faqat admin yoki superadmin o'zgartira oladi",
+      );
+    }
+    if (typeof dto.sale_confirm_enabled !== 'boolean') {
+      this.badRequest(
+        "sale_confirm_enabled boolean (true/false) bo'lishi kerak",
       );
     }
   }
@@ -6126,7 +6160,7 @@ export class UserServiceService implements OnModuleInit {
 
   /**
    * Parol bilan kirish uchun — FAQAT xodim (`role <> customer`). Bir raqam
-   * mijozda ham bo'lishi mumkin (1716000000291); mijoz parol bilan kirmaydi
+   * mijozda ham bo'lishi mumkin (1716000000292); mijoz parol bilan kirmaydi
    * (OTP — `OtpService`, faqat mijoz).
    */
   async findByPhoneForAuth(phone_number: string) {
@@ -6890,7 +6924,7 @@ export class UserServiceService implements OnModuleInit {
       // Bir vaqtdagi ikki so'rov ensurePhoneUnique'dan birga o'tishi mumkin —
       // DB unique (`UQ_admins_phone_staff`: xodimlar orasida) ikkinchisini
       // 23505 bilan rad etadi: 500 emas, aniq 409. Mijozdagi shu raqam
-      // takror emas (1716000000291).
+      // takror emas (1716000000292).
       if (
         error instanceof QueryFailedError &&
         (error as QueryFailedError & { code?: string }).code === '23505'

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
-import { AdminsPhoneCustomerStaffSplit1716000000291 } from '../../../migrations/1716000000291-AdminsPhoneCustomerStaffSplit';
+import { AdminsPhoneCustomerStaffSplit1716000000292 } from '../../../migrations/1716000000292-AdminsPhoneCustomerStaffSplit';
 
 /**
- * Migratsiya 291 (Rizo e2e, 2026-12-10) HAQIQIY Postgres'da: telefon
+ * Migratsiya 292 (Rizo e2e, 2026-12-10) HAQIQIY Postgres'da: telefon
  * mijoz va xodim uchun ALOHIDA noyob.
  *  - `up`: eski butun-jadval noyob (indeks YOKI synchronize CONSTRAINT)
  *    olib tashlanadi, ikkita partial unique + oddiy indeks; qayta
@@ -25,11 +25,11 @@ const describePg = localHost ? describe : describe.skip;
 
 const PHONE = '+998900000011';
 
-describePg('1716000000291 — admins telefon: mijoz / xodim alohida (pg)', () => {
+describePg('1716000000292 — admins telefon: mijoz / xodim alohida (pg)', () => {
   const dbName = `spec_phonesplit_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
   let admin: DataSource;
   let db: DataSource;
-  const migration = new AdminsPhoneCustomerStaffSplit1716000000291();
+  const migration = new AdminsPhoneCustomerStaffSplit1716000000292();
 
   const dbUrl = () => {
     const url = new URL(pgUri!);

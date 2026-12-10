@@ -5,4 +5,12 @@ import { Column, Entity } from 'typeorm';
 export class Branch extends BaseEntity {
   @Column({ type: 'varchar' })
   name!: string;
+
+  /**
+   * (mig 291) «Market pulini tasdiqlash muddati», soat — egasi branch-service,
+   * order-service faqat o'qiydi (market «Tasdiqlangan summa»si,
+   * `sale-amounts.ts`). NULL — sukut 48.
+   */
+  @Column({ type: 'int', nullable: true, default: null })
+  sale_confirm_hours!: number | null;
 }

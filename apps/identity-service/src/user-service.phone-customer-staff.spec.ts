@@ -5,7 +5,7 @@ import { Roles, Status } from '@app/common';
 import { UserServiceService } from './user-service.service';
 
 /**
- * Migratsiya 1716000000291 (Rizo e2e, 2026-12-10): telefon MIJOZ va XODIM
+ * Migratsiya 1716000000292 (Rizo e2e, 2026-12-10): telefon MIJOZ va XODIM
  * uchun ALOHIDA noyob (BeePost bilan bir xil).
  *
  * Ssenariy: kuryer X raqam bilan bor →
@@ -108,7 +108,7 @@ async function statusOf(promise: Promise<unknown>) {
   return 'ok';
 }
 
-describe('1716000000291 — xodim yaratish: takror faqat xodimlar orasida', () => {
+describe('1716000000292 — xodim yaratish: takror faqat xodimlar orasida', () => {
   it('⭐ kuryer X raqam bilan bor → ikkinchi kuryer shu raqam bilan — hali ham 409', async () => {
     const { service, repo } = makeService([COURIER, CUSTOMER]);
     expect(
@@ -147,7 +147,7 @@ describe('1716000000291 — xodim yaratish: takror faqat xodimlar orasida', () =
   });
 });
 
-describe('1716000000291 — ensurePhoneUnique guruh bo`yicha', () => {
+describe('1716000000292 — ensurePhoneUnique guruh bo`yicha', () => {
   const ensure = (service: UserServiceService) =>
     (
       service as unknown as {
@@ -182,7 +182,7 @@ describe('1716000000291 — ensurePhoneUnique guruh bo`yicha', () => {
   });
 });
 
-describe('1716000000291 — findByPhoneForAuth faqat xodim', () => {
+describe('1716000000292 — findByPhoneForAuth faqat xodim', () => {
   it('raqam ham mijozda, ham kuryerda → kuryer', async () => {
     const { service } = makeService([CUSTOMER, COURIER]);
     const user = await service.findByPhoneForAuth(PHONE);

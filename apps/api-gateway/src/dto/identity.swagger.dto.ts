@@ -823,6 +823,15 @@ export class UpdateMarketExtraCostRequestDto {
   @ApiPropertyOptional({
     example: true,
     description:
+      "(2026-12-11) «Tasdiqlangan summa» ko'rinadimi (sukut TRUE). TRUE — sotilgan pul sotgan filial muddatidan (filial `sale_confirm_hours`, bo'sh — 48 soat) keyin «tasdiqlangan»; FALSE — market bosh sahifasida va HQ market kartasida «Tasdiqlangan» yashiriladi (`amounts.confirm_enabled: false`).",
+  })
+  @IsOptional()
+  @IsBoolean()
+  sale_confirm_enabled?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
       "(2026-11-12) «Qo'shimcha raqam»: TRUE — shu marketning buyurtmalari chekida «Muammo bo'lsa» o'rniga `problem_phone` chiqadi (`problem_contacts: [{source: 'market'}]`). FALSE (sukut) — viloyat logisti / umumiy raqam. Yoqishda raqam majburiy (shu so'rovda yoki avval saqlangan), aks holda 400.",
   })
   @IsOptional()

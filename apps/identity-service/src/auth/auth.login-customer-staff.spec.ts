@@ -12,7 +12,7 @@ import { AuthService } from './auth.service';
 import type { LoginThrottleService } from './login-throttle.service';
 
 /**
- * Migratsiya 1716000000291 (Rizo e2e, 2026-12-10): bitta raqam bir vaqtda
+ * Migratsiya 1716000000292 (Rizo e2e, 2026-12-10): bitta raqam bir vaqtda
  * XODIMDA (kuryer, market ...) ham, MIJOZDA ham bo'la oladi — alohida
  * qatorlar. Parol bilan kirish FAQAT xodim qatorini ko'radi (BeePost bilan
  * bir xil): mijoz qatori qo'shilgani kuryer login'iga ta'sir qilmaydi, mijoz
@@ -125,7 +125,7 @@ async function rpcError(promise: Promise<unknown>) {
 
 jest.setTimeout(30_000);
 
-describe('1716000000291 — parol login faqat xodim qatorini ko`radi', () => {
+describe('1716000000292 — parol login faqat xodim qatorini ko`radi', () => {
   it.each([
     ['mijoz qatori OLDIN (kichik id)', [{ ...CUSTOMER, id: '7' }, COURIER]],
     ['mijoz qatori KEYIN', [COURIER, CUSTOMER]],

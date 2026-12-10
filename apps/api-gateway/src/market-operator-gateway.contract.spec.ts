@@ -110,7 +110,7 @@ function makeUsersRepo(seed: Row[]) {
     create: jest.fn((value: Row) => ({ ...value })),
     save: jest.fn((entity: Row) => {
       if (!entity.id) {
-        // DB partial unique'lar (1716000000291): telefon o'chirilmagan
+        // DB partial unique'lar (1716000000292): telefon o'chirilmagan
         // qatorlar ichida — mijozlar va xodimlar ALOHIDA.
         const isCustomer = (row: Row) => row.role === Roles.CUSTOMER;
         if (

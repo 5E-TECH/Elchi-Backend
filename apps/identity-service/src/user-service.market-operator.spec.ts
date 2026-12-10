@@ -90,7 +90,7 @@ function makeRepo(seed: Row[]) {
     create: jest.fn((value: Row) => ({ ...value })),
     save: jest.fn((entity: Row) => {
       if (!entity.id) {
-        // DB partial unique'larni taqlid qiladi (1716000000291): telefon
+        // DB partial unique'larni taqlid qiladi (1716000000292): telefon
         // o'chirilmagan qatorlar ichida — mijozlar va xodimlar ALOHIDA.
         const isCustomer = (row: Row) => row.role === Roles.CUSTOMER;
         if (
@@ -361,7 +361,7 @@ describe('UserServiceService — market operatorlari (i76gGjyq)', () => {
       ).toBe(409);
     });
 
-    it('1716000000291: MIJOZDAGI raqam takror emas → operator yaratiladi (201), mijozga tegilmaydi', async () => {
+    it('1716000000292: MIJOZDAGI raqam takror emas → operator yaratiladi (201), mijozga tegilmaydi', async () => {
       const { service, repo } = makeService();
       // Mijozda '+998901110000' bor — xodim (operator) shu raqam bilan ochiladi.
       const res: any = await service.createMarketOperator(

@@ -38,8 +38,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *     FROM identity_schema.admins WHERE is_deleted = false
  *    GROUP BY 1, 2 HAVING count(*) > 1;
  */
-export class AdminsPhoneCustomerStaffSplit1716000000291 implements MigrationInterface {
-  name = 'AdminsPhoneCustomerStaffSplit1716000000291';
+export class AdminsPhoneCustomerStaffSplit1716000000292 implements MigrationInterface {
+  name = 'AdminsPhoneCustomerStaffSplit1716000000292';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     const conflicts: Array<{ ids: string[] }> = await queryRunner.query(`

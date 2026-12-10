@@ -218,7 +218,7 @@ export class AuthService {
    *    muvaffaqiyatli, faqat `must_change_password = true` (javobda va
    *    tokenda `pwd_change`) — foydalanuvchi parolni almashtirishga
    *    yo'naltiriladi, chiqarib yuborilmaydi;
-   *  - FAQAT XODIM (1716000000291, BeePost bilan bir xil): bitta raqam
+   *  - FAQAT XODIM (1716000000292, BeePost bilan bir xil): bitta raqam
    *    mijozda ham bo'lishi mumkin — mijoz qatori bu yerda ko'rinmaydi
    *    (mijoz parol bilan kirmaydi, faqat OTP). Xodimlar orasida raqam
    *    noyob (`UQ_admins_phone_staff`), shuning uchun kim kirayotgani aniq.

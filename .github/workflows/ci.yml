@@ -414,7 +414,7 @@ jobs:
           IDENTITY_MEMBERSHIP_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # Maosh shartlari (ega 2026-12-07, migratsiya 279) — o'z vaqtinchalik bazasi.
           IDENTITY_SALARY_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
-          # Telefon — mijoz / xodim alohida noyob (migratsiya 291, Rizo e2e
+          # Telefon — mijoz / xodim alohida noyob (migratsiya 292, Rizo e2e
           # 2026-12-10) — o'z vaqtinchalik bazasi.
           IDENTITY_PHONE_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # Migratsiya 233 (HQ filiali viloyati) — o'z vaqtinchalik bazasi,

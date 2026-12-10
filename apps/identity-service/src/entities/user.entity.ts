@@ -18,7 +18,7 @@ export class User extends BaseEntity {
 
   /**
    * Telefon raqam — MIJOZ va XODIM uchun ALOHIDA noyob (migratsiya
-   * 1716000000291, BeePost bilan bir xil): bitta raqam bir vaqtda kuryer /
+   * 1716000000292, BeePost bilan bir xil): bitta raqam bir vaqtda kuryer /
    * market / xodimda ham, mijozda ham bo'la oladi (alohida qatorlar).
    *  - `UQ_admins_phone_customer` — `role = 'customer'` va o'chirilmagan;
    *  - `UQ_admins_phone_staff` — `role <> 'customer'` va o'chirilmagan;
@@ -255,6 +255,16 @@ export class User extends BaseEntity {
    */
   @Column({ type: 'boolean', default: false })
   cashbox_debt_enabled: boolean;
+
+  /**
+   * (2026-12-11) Market «Tasdiqlangan summa» ko'rinadimi. TRUE (sukut, hamma
+   * market — migratsiya 1716000000291): sotilgan pul sotgan filial muddatidan
+   * (`branches.sale_confirm_hours`, bo'sh — 48 soat) keyin «tasdiqlangan»
+   * bo'ladi. FALSE — market bosh sahifasida va HQ market kartasida
+   * «Tasdiqlangan» yashiriladi. Faqat admin/superadmin o'zgartiradi.
+   */
+  @Column({ type: 'boolean', default: true })
+  sale_confirm_enabled: boolean;
 
   /**
    * (Bot kassir yordamchisi, ega 2026-12-07) Admin/superadmin Telegram

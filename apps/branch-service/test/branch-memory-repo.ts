@@ -172,6 +172,7 @@ export function createMemoryBranchService() {
       ownership: 'owned',
       per_order_share: 0,
       cashbox_debt_enabled: false,
+      sale_confirm_hours: null,
     }),
     'branch_schema.branches',
   );

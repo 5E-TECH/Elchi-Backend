@@ -463,12 +463,18 @@ export class FinanceGatewayController {
    * HQ «Marketga to'lov» kartasi summalari — order-service
    * `order.analytics.market_amounts` (market dashboard'i bilan bitta hisob).
    * Xatoda `null`: karta «—» ko'rsatadi, kassa va to'lov formasi ishlayveradi.
+   * (2026-12-11) `confirm_hours_min/max` — sotgan filial muddatlari (Xorazm 72,
+   * Andijon 48, …); `confirm_enabled: false` — market toggle'i o'chiq, karta
+   * «Tasdiqlangan»siz (katta son — «Sotilgan»).
    */
   private async loadMarketSaleAmounts(marketId: string): Promise<{
     sold_net: number;
     sold_count: number;
     confirmed: number;
     confirm_hours: number;
+    confirm_hours_min: number;
+    confirm_hours_max: number;
+    confirm_enabled: boolean;
   } | null> {
     try {
       const amounts = await this.sendOrder<Record<string, unknown>>(
@@ -482,11 +488,15 @@ export class FinanceGatewayController {
       const soldNet = num(amounts?.sold_net);
       const confirmed = num(amounts?.confirmed);
       if (soldNet === null || confirmed === null) return null;
+      const confirmHours = num(amounts?.confirm_hours) ?? 48;
       return {
         sold_net: soldNet,
         sold_count: num(amounts?.sold_count) ?? 0,
         confirmed,
-        confirm_hours: num(amounts?.confirm_hours) ?? 48,
+        confirm_hours: confirmHours,
+        confirm_hours_min: num(amounts?.confirm_hours_min) ?? confirmHours,
+        confirm_hours_max: num(amounts?.confirm_hours_max) ?? confirmHours,
+        confirm_enabled: amounts?.confirm_enabled !== false,
       };
     } catch {
       return null;

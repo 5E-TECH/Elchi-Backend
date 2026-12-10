@@ -73,4 +73,14 @@ export class Branch extends BaseEntity {
    */
   @Column({ type: 'boolean', default: false })
   cashbox_debt_enabled!: boolean;
+
+  /**
+   * (2026-12-11, mig 291) «Market pulini tasdiqlash muddati», soat: shu filial
+   * SOTGAN buyurtma (`orders.branch_id`) puli market bosh sahifasida va HQ
+   * market kartasida shuncha soatdan keyin «Tasdiqlangan». NULL — sukut 48.
+   * HQ ham. Menejer panelidagi filialning o'z 24 soatiga bog'liq emas. Faqat
+   * admin/superadmin o'zgartiradi.
+   */
+  @Column({ type: 'int', nullable: true, default: null })
+  sale_confirm_hours!: number | null;
 }
