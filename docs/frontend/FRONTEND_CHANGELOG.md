@@ -23,6 +23,21 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-11 — Telefon raqam: mijoz va xodim alohida (kuryer raqamiga ham buyurtma ochiladi)
+
+Deploy: **identity-service**. Migratsiya **1716000000292** (backfill / env yo'q). Frontend PR shart emas.
+
+- 🟢 [identity] Mijoz raqami kuryer / market / xodim raqami bilan bir xil bo'lsa ham buyurtma ochiladi
+  (`POST /orders`, `/orders/external`, bot, `POST /orders/ai-confirm`, hamkor `POST /partner/shipments`,
+  sayt importi): ilgari **409** «Bu telefon raqam boshqa rolda allaqachon mavjud», endi shu raqamli
+  **alohida mijoz** yaratiladi (yoki mavjud mijoz topiladi). Xodim yozuviga tegilmaydi. → Frontendda shu 409
+  matniga bog'langan maxsus ishlov bo'lsa — endi kelmaydi.
+- 🟢 [identity] Xodim yaratish / tahrirlash (`POST /couriers`, `/markets`, `/admins`, `/managers`, market
+  operatori va h.k.) — raqam takrori faqat **xodimlar orasida** tekshiriladi: mijozda bor raqam bilan xodim
+  ochiladi; boshqa xodimda band raqam — avvalgidek **409** «Bu telefon raqam allaqachon mavjud».
+- 🟢 [identity] Parol bilan kirish (`POST /auth/login`) faqat xodim yozuvini ko'radi — bir raqam mijozda ham
+  bo'lsa, kuryer avvalgidek kiradi. Mijoz OTP'si avvalgidek faqat mijoz yozuvi bilan.
+
 ### 2026-12-11 — «Tasdiqlangan summa»: filial bo'yicha muddat va market toggle'i
 
 Deploy: **migration 1716000000291**, **branch-service**, **identity-service**, **order-service**, **api-gateway**.
