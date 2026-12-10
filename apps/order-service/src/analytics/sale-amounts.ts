@@ -54,6 +54,19 @@ import { cancelReturnStageSql } from '../cancel-return/cancel-return';
  * darhol qo'llanadi (alohida «tasdiq» yozuvi yo'q). Menejer panelining 24
  * soati o'zgarmagan. Market toggle'i (`sale_confirm_enabled`, identity)
  * hisobni o'zgartirmaydi — faqat FE kartani yashiradi (`confirm_enabled`).
+ *
+ * BERILGAN PUL AVVAL TASDIQLANGANDAN AYRILADI (ega 2026-12-11, «1-yo'l»).
+ * Finance pulni buyurtmalarga YARATILGAN vaqti bo'yicha FIFO yozadi
+ * (`applyOverageToMarketOrders` — o'zgarmagan). Filial muddatlari har xil
+ * bo'lsa, eski buyurtma hali kutayotgan bo'lishi mumkin — pul avval unga
+ * tushadi va «Tasdiqlangan» kamaymay qolardi (test server, market 629: HQ 72
+ * / filial 24, tasdiqlangan 375 000, 400 000 to'landi → 150 000 qolgan edi,
+ * to'g'risi 0). Endi «Tasdiqlangan» = max(0, S − P): S — sotilganlarning
+ * berilmagan qoldig'i (`sold_net`, o'zgarmagan), P — hali tasdiqlanmagan
+ * sotuvlarning TO'LIQ sof summasi (to'langani hisobga olinmaydi). Bu =
+ * tasdiqlanganlar qoldig'i − kutayotganlarga oldindan berilgan pul
+ * (`unconfirmed_paid`) − sotilmaganlar xarajati (`marketConfirmedDue`).
+ * Kassa, `paid_amount` va buyurtma holatlari o'zgarmaydi — faqat ko'rsatkich.
  */
 
 export const MARKET_SALE_CONFIRM_HOURS = 48;
@@ -241,6 +254,8 @@ export function marketSaleUnpaidSql(alias = 'o'): string {
  *   - `in_process`, `in_process_net`, `in_process_count` — «Jarayondagi»;
  *   - `sold_unpaid`, `confirmed_unpaid` — sotilganlarning berilmagan qoldig'i
  *     (hammasi / sotgan filial muddatidan oshgani);
+ *   - `unconfirmed_paid` — hali tasdiqlanmagan sotuvlarga berilgan pul
+ *     (`marketConfirmedDue` uni tasdiqlangandan ayiradi);
  *   - `sold_count` — puli hali to'liq berilmagan sotilgan buyurtmalar soni;
  *   - `confirm_hours_min`, `confirm_hours_max` — shu buyurtmalardagi filial
  *     muddatlari (yo'q bo'lsa NULL);
@@ -266,6 +281,14 @@ export function marketAmountSelects(alias = 'o'): Array<[string, string]> {
       `COALESCE(SUM(${unpaid}) FILTER (WHERE ${isSold} ` +
         `AND ${marketSaleConfirmedSql(alias)}), 0)`,
       'confirmed_unpaid',
+    ],
+    [
+      // Hali tasdiqlanmagan sotuvlarga oldindan berilgan pul (finance FIFO
+      // eski buyurtmani birinchi yopadi). `sold_at` bo'sh eski qatorlar —
+      // kirmaydi (ular tasdiqlanganga ham kirmaydi).
+      `COALESCE(SUM(COALESCE(${alias}.paid_amount, 0)) FILTER (WHERE ${isSold} ` +
+        `AND ${alias}.sold_at IS NOT NULL AND NOT (${marketSaleConfirmedSql(alias)})), 0)`,
+      'unconfirmed_paid',
     ],
     [
       `COUNT(*) FILTER (WHERE ${alias}.status IN (:...unpaidSoldStatuses))`,
@@ -306,8 +329,10 @@ export interface MarketSaleAmounts {
   /** Puli hali to'liq berilmagan sotilgan buyurtmalar soni. */
   sold_count: number;
   /**
-   * Shundan sotilganiga sotgan filial muddatidan (`confirm_hours_min` …
-   * `confirm_hours_max`) ko'p soat o'tgani.
+   * «Berilishi kerak · tasdiqlangan»: sotilganiga sotgan filial muddatidan
+   * (`confirm_hours_min` … `confirm_hours_max`) ko'p soat o'tgan qism; marketga
+   * berilgan pul AVVAL shundan ayriladi (kutayotgan buyurtmaga yozilgan
+   * bo'lsa ham), manfiy emas (`marketConfirmedDue`).
    */
   confirmed: number;
   /**
@@ -333,6 +358,23 @@ export interface BranchSaleAmounts {
   sold_count: number;
   confirmed: number;
   confirm_hours: number;
+}
+
+/**
+ * Market «Berilishi kerak · tasdiqlangan» (ega 2026-12-11, «1-yo'l»):
+ * max(0, S − P) = max(0, tasdiqlanganlar qoldig'i − kutayotganlarga oldindan
+ * berilgan pul − sotilmaganlar xarajati). Berilgan pul avval tasdiqlangan
+ * qismdan ayriladi, qaysi buyurtmaga yozilganidan qat'i nazar; manfiy emas.
+ */
+export function marketConfirmedDue(input: {
+  confirmedUnpaid: number;
+  unconfirmedPaid: number;
+  otherExtraCost: number;
+}): number {
+  const due = toAmount(
+    input.confirmedUnpaid - input.unconfirmedPaid - input.otherExtraCost,
+  );
+  return due > 0 ? due : 0;
 }
 
 /** numeric(14,2) yig'indisini songa (2 xona) o'tkazadi; buzuq qiymat — 0. */

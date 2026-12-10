@@ -38,6 +38,7 @@ import {
   NOT_IN_PROCESS_STATUSES,
   branchSaleNetSql,
   marketAmountSelects,
+  marketConfirmedDue,
   saleConfirmCutoffMs,
   soldAmountSelects,
   toAmount,
@@ -3068,7 +3069,12 @@ export class OrderAnalyticsService {
       in_process_count: toCount(raw?.in_process_count),
       sold_net: toAmount(toAmount(raw?.sold_unpaid) - otherExtraCost),
       sold_count: toCount(raw?.sold_count),
-      confirmed: toAmount(toAmount(raw?.confirmed_unpaid) - otherExtraCost),
+      // Berilgan pul avval tasdiqlangandan ayriladi (ega 2026-12-11, «1-yo'l»).
+      confirmed: marketConfirmedDue({
+        confirmedUnpaid: toAmount(raw?.confirmed_unpaid),
+        unconfirmedPaid: toAmount(raw?.unconfirmed_paid),
+        otherExtraCost,
+      }),
       confirm_hours: confirmHoursMax,
       confirm_hours_min: confirmHoursMin,
       confirm_hours_max: confirmHoursMax,

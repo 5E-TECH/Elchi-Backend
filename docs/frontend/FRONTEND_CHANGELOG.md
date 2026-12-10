@@ -23,6 +23,20 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-11 — Market «Tasdiqlangan»: berilgan pul avval tasdiqlangandan ayriladi
+
+Deploy: **order-service**. Migratsiya yo'q. Frontend PR shart emas.
+
+- 🟢 [order] `amounts.confirmed` (market dashboardi) va `sale_amounts.confirmed`
+  (HQ «Marketga to'lov» kartasi, `GET /finance/cashbox/user/:id`) — bitta hisob
+  (`order.analytics.market_amounts`). Endi marketga berilgan pul AVVAL
+  tasdiqlangan qismdan ayriladi: `confirmed = max(0, sold_net − P)`, P — hali
+  tasdiqlanmagan sotuvlarning to'liq sof summasi. Finance FIFO (yaratilgan vaqt
+  bo'yicha) eski, hali kutayotgan buyurtmani yopsa ham «Tasdiqlangan» kamayadi
+  (ilgari kamaymasdi). `sold_net`, kassa, `paid_amount`, holatlar — o'zgarmagan;
+  `confirmed` manfiy bo'lmaydi. FE'dagi `lessPaidToMarket` (to'lovdan keyin
+  vaqtincha ayirish) shu qoidaga mos.
+
 ### 2026-12-11 — Telefon raqam: mijoz va xodim alohida (kuryer raqamiga ham buyurtma ochiladi)
 
 Deploy: **identity-service**. Migratsiya **1716000000292** (backfill / env yo'q). Frontend PR shart emas.
