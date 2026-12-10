@@ -75,9 +75,13 @@ export class AnalyticsGatewayController {
       "filial a'zolari olinmasa — failed_parts: ['topCouriers']). MANAGER / REGISTRATOR / BRANCH: couriers — faqat filialning " +
       "faol kuryerlari; filialga biriktirilmagan — neytral javob (raqamlar 0, ro'yxatlar bo'sh, branch_assigned: false). " +
       "(8Bn5CEjh) Summalar HAMMA VAQT bo'yicha (davr parametrlari ularga ta'sir qilmaydi). MARKET: myStat.amounts " +
-      '{in_process, in_process_count, sold_net, sold_count, confirmed, confirm_hours: 48} — in_process: «Jarayondagi buyurtmalar» ' +
-      'narxi (Yangi emas, paid emas, «Marketga topshirildi» emas; tarif ayirilmaydi); sold_net: sotilganlar narxi − market_tariff; ' +
-      "confirmed: shundan sotilganiga 48 soatdan ko'p bo'lgani (market operatorida yo'q). branchDashboard.cards.amounts " +
+      '{in_process, in_process_net, in_process_count, sold_net, sold_count, confirmed, confirm_hours: 48} — marketga BERILGAN ' +
+      'PUL AYRILGAN (2026-12-10). in_process: «Jarayondagi buyurtmalar» narxi (Yangi emas, paid emas, «Marketga topshirildi» emas), ' +
+      "qisman to'langanning paid_amount i ayrilgan; in_process_net: xuddi shu, pochta puli ham ayrilgan (sotilgan — market_tariff, " +
+      "sotilmagan — marketning markaz/uy tarifi, otkaz — 0; tarif o'qilmasa null); sold_net: sotilganlarning berilmagan qoldig'i " +
+      '(narx − market_tariff − extra_cost − paid_amount) minus bekor/qaytganlarning extra_cost i; sold_count: sold + partly_paid; ' +
+      "confirmed: shundan sotilganiga 48 soatdan ko'p bo'lgani (market operatorida yo'q). HQ «Marketga to'lov» kartasi " +
+      '(GET finance/cashbox/user/:id, SA/admin, markets) sale_amounts da AYNI sold_net/confirmed. branchDashboard.cards.amounts ' +
       '{sold_net, sold_count, confirmed, confirm_hours: 24} — narx − filial tarifi (courier_share ?? courier_tariff) − branch_share; ' +
       'visibility.amounts — menejer va SA/admin (registrator/filial — null).',
   })
