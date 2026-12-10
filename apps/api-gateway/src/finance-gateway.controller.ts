@@ -459,6 +459,40 @@ export class FinanceGatewayController {
     });
   }
 
+  /**
+   * HQ «Marketga to'lov» kartasi summalari — order-service
+   * `order.analytics.market_amounts` (market dashboard'i bilan bitta hisob).
+   * Xatoda `null`: karta «—» ko'rsatadi, kassa va to'lov formasi ishlayveradi.
+   */
+  private async loadMarketSaleAmounts(marketId: string): Promise<{
+    sold_net: number;
+    sold_count: number;
+    confirmed: number;
+    confirm_hours: number;
+  } | null> {
+    try {
+      const amounts = await this.sendOrder<Record<string, unknown>>(
+        { cmd: 'order.analytics.market_amounts' },
+        { market_id: String(marketId) },
+      );
+      const num = (value: unknown) => {
+        const number = Number(value);
+        return Number.isFinite(number) ? number : null;
+      };
+      const soldNet = num(amounts?.sold_net);
+      const confirmed = num(amounts?.confirmed);
+      if (soldNet === null || confirmed === null) return null;
+      return {
+        sold_net: soldNet,
+        sold_count: num(amounts?.sold_count) ?? 0,
+        confirmed,
+        confirm_hours: num(amounts?.confirm_hours) ?? 48,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private async sendBranch<T = any>(
     pattern: object,
     payload: object,
@@ -2020,6 +2054,16 @@ export class FinanceGatewayController {
       }
     }
 
+    // HQ «Marketga to'lov» kartasi (2026-12-10): SA/admin market kassasini
+    // ochganda — market dashboard'idagi summalar bilan AYNI «Sotilgan» va
+    // «Tasdiqlangan» (marketga berilgan pul ayrilgan). Finance bilan parallel;
+    // order-service javob bermasa `sale_amounts: null` (kassa sahifasi ochiladi).
+    const saleAmountsPromise =
+      this.isPrivileged(req?.user) &&
+      requestQuery.cashbox_type === Cashbox_type.FOR_MARKET
+        ? this.loadMarketSaleAmounts(requestUserId)
+        : null;
+
     const response = await this.send(
       { cmd: 'finance.cashbox.find_by_user' },
       {
@@ -2031,6 +2075,14 @@ export class FinanceGatewayController {
         include_receipts: this.canSeeReceiptsOf(req?.user),
       },
     );
+    if (
+      saleAmountsPromise &&
+      response?.data &&
+      typeof response.data === 'object' &&
+      !Array.isArray(response.data)
+    ) {
+      response.data.sale_amounts = await saleAmountsPromise;
+    }
 
     const withHistory = query.with_history ?? true;
     if (!withHistory) {

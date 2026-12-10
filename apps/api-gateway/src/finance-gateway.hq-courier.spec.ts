@@ -1725,6 +1725,8 @@ describe('C3 — GET cashbox/user/:id?cashbox_type=couriers', () => {
     expect(response.data).not.toHaveProperty('can_receive');
     expect(response.data).not.toHaveProperty('receive_check_failed');
     expect(response.data).not.toHaveProperty('user');
-    expect(env.orderClient.send).not.toHaveBeenCalled();
+    // Kuryer tekshiruvi yo'q; order-service'dan faqat HQ «Marketga to'lov»
+    // kartasining summalari (2026-12-10) so'raladi.
+    expect(cmdsOf(env.orderClient)).toEqual(['order.analytics.market_amounts']);
   });
 });

@@ -11,11 +11,17 @@ import { OrderAnalyticsService } from './order-analytics.service';
  * 8Bn5CEjh — dashboard summalari haqiqiy Postgres'da (ega 2026-12-02,
  * aniqlashtirish bilan):
  *
- *  Market (`getMarketStat` → `amounts`), HAMMA VAQT bo'yicha:
+ *  Market (`getMarketStat` → `amounts`), HAMMA VAQT bo'yicha, marketga
+ *  BERILGAN PUL AYRILGAN (ega 2026-12-10):
  *   • «Jarayondagi buyurtmalar» — pochta qabul qilgan (Yangi emas), puli
  *     marketga to'liq berilmagan (`paid` emas), «Marketga topshirildi»
- *     (`cancel_stage=market`) emas; NARX, tarif ayirilmaydi;
- *   • «Sotuvdan sof tushum» — sotilganlar: narx − `market_tariff`;
+ *     (`cancel_stage=market`) emas; ikki qiymat: narx (`in_process`) va
+ *     narx − pochta puli (`in_process_net`: qotirilgan / dvigatel taxmini /
+ *     marketning markaz-uy tarifi, otkazdan olinmaydi); ikkalasidan ham
+ *     qisman to'langanning `paid_amount` i ayriladi;
+ *   • «Sotuvdan sof tushum» — sotilganlarning berilmagan qoldig'i: narx −
+ *     `market_tariff` − qo'shimcha xarajat − `paid_amount` (`paid` da narx −
+ *     tarif − `paid_amount`), minus sotilmaganlarning qo'shimcha xarajati;
  *   • «Tasdiqlangan summa» — shundan `sold_at` ≤ hozir − 48 soat;
  *   • market operatori javobida `amounts` yo'q.
  *  Filial (`getBranchDashboardStats` → `amounts`): sof tushum = narx −
@@ -40,6 +46,25 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
 
   const MARKET = '10';
   const OTHER_MARKET = '11';
+  /** Dilshod misoli (2026-12-10): to'lov va otkaz topshirish ketma-ketligi. */
+  const PAY_MARKET = '12';
+  /** Market tariflari (identity) — sotilmaganlarning pochta puli. */
+  const TARIFFS: Record<
+    string,
+    { tariff_center: number; tariff_home: number }
+  > = {
+    [MARKET]: { tariff_center: 15, tariff_home: 25 },
+    [PAY_MARKET]: { tariff_center: 25_000, tariff_home: 30_000 },
+  };
+  const marketsLookup = {
+    getMarketsByIds: jest.fn((ids: string[]) =>
+      Promise.resolve(
+        ids.filter((id) => TARIFFS[id]).map((id) => ({ id, ...TARIFFS[id] })),
+      ),
+    ),
+    getCouriersByIds: jest.fn().mockResolvedValue([]),
+  };
+  const payIds: Record<string, string> = {};
   const OPERATOR = '501';
   const BRANCH = '5';
 
@@ -60,18 +85,26 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     courierTariff?: number;
     branchShare?: number;
     createdDaysAgo?: number;
+    /** Marketga berilgan qism (finance FIFO). */
+    paidAmount?: number;
+    extraCost?: number;
+    deliver?: 'center' | 'address';
+    /** Dvigatel taxmini (`quoted_market_tariff`). */
+    quoted?: number;
   };
 
   const insert = async (row: Row) => {
     const now = Date.now();
-    await db.query(
+    const result = await db.query(
       `INSERT INTO order_schema.orders
          (market_id, customer_id, status, total_price, sold_at, holder_type,
           fulfillment_source, market_handover_at, is_deleted, branch_id,
           operator_id, market_tariff, courier_share, courier_tariff,
-          branch_share, "createdAt")
+          branch_share, "createdAt", paid_amount, extra_cost, where_deliver,
+          quoted_market_tariff)
        VALUES ($1, 2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-               $14, $15)`,
+               $14, $15, $16, $17, $18, $19)
+       RETURNING id`,
       [
         row.market ?? MARKET,
         row.status,
@@ -88,8 +121,13 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
         row.courierTariff ?? null,
         row.branchShare ?? null,
         new Date(now - (row.createdDaysAgo ?? 0) * DAY),
+        row.paidAmount ?? 0,
+        row.extraCost ?? 0,
+        row.deliver ?? 'center',
+        row.quoted ?? null,
       ],
     );
+    return String((result as Array<{ id: string }>)[0].id);
   };
 
   beforeAll(async () => {
@@ -119,10 +157,7 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       {} as never,
       {} as never,
       {} as never,
-      {
-        getMarketsByIds: jest.fn().mockResolvedValue([]),
-        getCouriersByIds: jest.fn().mockResolvedValue([]),
-      } as never,
+      marketsLookup as never,
     );
 
     const rows: Row[] = [
@@ -139,14 +174,28 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       { status: 'sold', total: 500, soldHoursAgo: 49, tariff: 30 },
       // 47 soat — hali tasdiqlanmagan.
       { status: 'sold', total: 50, soldHoursAgo: 47, tariff: 20 },
-      // Qisman to'langan — «Jarayondagi» da QOLADI.
-      { status: 'partly_paid', total: 600, soldHoursAgo: 50, tariff: 40 },
-      // Puli marketga to'liq berilgan — «Jarayondagi» dan CHIQADI, sotilganda bor.
-      { status: 'paid', total: 700, soldHoursAgo: 72, tariff: 50 },
-      // Bekor, hali kuryerda — QOLADI.
-      { status: 'cancelled', total: 800, holder: 'COURIER' },
-      // Bekor, marketga topshirilgan — CHIQADI.
-      { status: 'cancelled', total: 900, holder: 'MARKET' },
+      // Qisman to'langan (200 berilgan) — «Jarayondagi» da QOLADI, berilgani ayriladi.
+      {
+        status: 'partly_paid',
+        total: 600,
+        soldHoursAgo: 50,
+        tariff: 40,
+        paidAmount: 200,
+      },
+      // Puli marketga to'liq berilgan (finance: paid_amount = to_be_paid) —
+      // «Jarayondagi» dan CHIQADI, sotilgan / tasdiqlangan qoldig'i 0.
+      {
+        status: 'paid',
+        total: 700,
+        soldHoursAgo: 72,
+        tariff: 50,
+        paidAmount: 650,
+      },
+      // Bekor, hali kuryerda — QOLADI (pochta puli olinmaydi); bekordagi
+      // qo'shimcha xarajat marketdan yechilgan — sotilgan/tasdiqdan ayriladi.
+      { status: 'cancelled', total: 800, holder: 'COURIER', extraCost: 40 },
+      // Bekor, marketga topshirilgan — CHIQADI (xarajati baribir ayriladi).
+      { status: 'cancelled', total: 900, holder: 'MARKET', extraCost: 10 },
       { status: 'closed', total: 1100, holder: 'MARKET' },
       {
         status: 'returned_to_market',
@@ -181,6 +230,21 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
         tariff: 100,
         createdDaysAgo: 800,
       },
+      // Uyga yetkaziladigan, sotilmagan — pochta puli marketning uy tarifi (25).
+      { status: 'received', total: 1_000, deliver: 'address' },
+      // Dvigatel taxmini bor (33) — markaz tarifi (15) emas, taxmin olinadi.
+      { status: 'received', total: 2_000, quoted: 33 },
+      // Sotilgan, qo'shimcha xarajat 20: sotilgan/tasdiqdan ayriladi,
+      // «Jarayondagi» dan esa yo'q.
+      {
+        status: 'sold',
+        total: 100,
+        soldHoursAgo: 60,
+        tariff: 30,
+        extraCost: 20,
+      },
+      // Narx tarifdan kam (10 < 30) — qoldiq manfiy (kassadan yechilgan).
+      { status: 'sold', total: 10, soldHoursAgo: 60, tariff: 30 },
       // Filial buyurtmalari (boshqa market) — filial testi uchun.
       {
         market: OTHER_MARKET,
@@ -226,6 +290,47 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       },
     ];
     for (const row of rows) await insert(row);
+
+    // Dilshod misoli: 100 000 lik tovarlar, pochta puli 25 000 (markaz).
+    payIds.a = await insert({
+      market: PAY_MARKET,
+      status: 'sold',
+      total: 100_000,
+      tariff: 25_000,
+      soldHoursAgo: 72,
+      createdDaysAgo: 5,
+    });
+    payIds.b = await insert({
+      market: PAY_MARKET,
+      status: 'sold',
+      total: 100_000,
+      tariff: 25_000,
+      soldHoursAgo: 72,
+      createdDaysAgo: 4,
+    });
+    payIds.c = await insert({
+      market: PAY_MARKET,
+      status: 'sold',
+      total: 100_000,
+      tariff: 25_000,
+      soldHoursAgo: 1,
+      createdDaysAgo: 3,
+    });
+    // Otkaz, hali HQ da.
+    payIds.d = await insert({
+      market: PAY_MARKET,
+      status: 'cancelled',
+      total: 100_000,
+      holder: 'HQ',
+      createdDaysAgo: 2,
+    });
+    // Pochtada, hali sotilmagan.
+    payIds.e = await insert({
+      market: PAY_MARKET,
+      status: 'received',
+      total: 100_000,
+      createdDaysAgo: 1,
+    });
   }, 60_000);
 
   afterAll(async () => {
@@ -237,15 +342,21 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
   });
 
   const MARKET_AMOUNTS = {
-    // 200 + 300 + 70 + 400 + 500 + 50 + 600 + 800 + 1200 + 30 + 5000
+    // 200 + 300 + 70 + 400 + 500 + 50 + (600−200) + 800 + 1200 + 30 + 5000
+    //   + 1000 + 2000 + 100 + 10
     // (new/created, paid, marketga topshirilgan, o'chirilgan, boshqa market yo'q)
-    in_process: 9_150,
-    in_process_count: 11,
-    // (400−30) + (500−30) + (50−20) + (600−40) + (700−50) + (30−10) + (5000−100)
-    sold_net: 7_000,
-    sold_count: 7,
-    // 47 va 1 soatlik sotuvlar kirmaydi
-    confirmed: 470 + 560 + 650 + 20 + 4_900,
+    in_process: 12_060,
+    // pochta puli: 15·3 (markaz) + 30 + 30 + 20 + 40 + 10 + 100 + 25 (uy)
+    //   + 33 (taxmin) + 30 + 30 = 393; bekor 800 va ombor 1200 — olinmaydi
+    in_process_net: 12_060 - 393,
+    in_process_count: 15,
+    // berilmagan qoldiq: 370 + 470 + 30 + (560−200) + (650−650) + 20 + 4900
+    //   + (70−20) + (−20) = 6180; minus bekorlardagi xarajat 40 + 10
+    sold_net: 6_180 - 50,
+    // sold / partly_paid (paid — puli berilgan)
+    sold_count: 8,
+    // 47 va 1 soatlik sotuvlar kirmaydi: 470 + 360 + 0 + 20 + 4900 + 50 − 20
+    confirmed: 5_780 - 50,
     confirm_hours: 48,
   };
   // (1000−100−50) + (2000−200) + (4000−300−0) + (3000−0)
@@ -265,7 +376,7 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     );
     expect(stat.amounts).toEqual(MARKET_AMOUNTS);
     // «Sotilgan» kartasi — davr (366 kun) bilan: 2 yil oldingisi yo'q.
-    expect(stat.soldOrders).toBe(6);
+    expect(stat.soldOrders).toBe(8);
   });
 
   it('market operatori dashboardida summalar yo`q', async () => {
@@ -314,5 +425,76 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     });
     expect(stats.orders_card.delivered).toBe(1);
     expect(stats.amounts).toEqual(BRANCH_AMOUNTS);
+  });
+  it('⭐ HQ kartasi (`getMarketSaleAmounts`) = dashboard summalari — bitta hisob', async () => {
+    const amounts = await analytics.getMarketSaleAmounts(MARKET);
+    expect(amounts).toEqual(MARKET_AMOUNTS);
+  });
+
+  it('market tarifini o`qib bo`lmasa — faqat «pochta puli ayrilgan» null, qolgani chiqadi', async () => {
+    marketsLookup.getMarketsByIds.mockResolvedValueOnce([]);
+    const amounts = await analytics.getMarketSaleAmounts(MARKET);
+    expect(amounts).toEqual({ ...MARKET_AMOUNTS, in_process_net: null });
+  });
+
+  it('⭐ Dilshod misoli: marketga to`lov uchala summadan, otkaz topshirish — jarayondagidan ayriladi', async () => {
+    const read = () => analytics.getMarketSaleAmounts(PAY_MARKET);
+    const pick = (a: Awaited<ReturnType<typeof read>>) => ({
+      gross: a.in_process,
+      net: a.in_process_net,
+      sold: a.sold_net,
+      soldCount: a.sold_count,
+      confirmed: a.confirmed,
+    });
+
+    // 5 ta tovar (500 000): 3 tasi sotilgan (2 tasi 72 soat oldin), 1 otkaz HQ da.
+    expect(pick(await read())).toEqual({
+      gross: 500_000,
+      net: 75_000 * 4 + 100_000,
+      sold: 225_000,
+      soldCount: 3,
+      confirmed: 150_000,
+    });
+
+    // HQ 150 000 berdi — finance FIFO ikki eskisini yopdi (paid = to_be_paid).
+    await db.query(
+      `UPDATE order_schema.orders SET status = 'paid', paid_amount = 75000
+        WHERE id IN ($1, $2)`,
+      [payIds.a, payIds.b],
+    );
+    expect(pick(await read())).toEqual({
+      gross: 300_000,
+      net: 75_000 + 100_000 + 75_000,
+      sold: 75_000,
+      soldCount: 1,
+      confirmed: 0,
+    });
+
+    // Yana 30 000 — uchinchisi qisman to'langan.
+    await db.query(
+      `UPDATE order_schema.orders SET status = 'partly_paid', paid_amount = 30000
+        WHERE id = $1`,
+      [payIds.c],
+    );
+    expect(pick(await read())).toEqual({
+      gross: 270_000,
+      net: 220_000,
+      sold: 45_000,
+      soldCount: 1,
+      confirmed: 0,
+    });
+
+    // Otkaz marketga topshirildi — faqat «Jarayondagi» dan chiqadi.
+    await db.query(
+      `UPDATE order_schema.orders SET holder_type = 'MARKET' WHERE id = $1`,
+      [payIds.d],
+    );
+    expect(pick(await read())).toEqual({
+      gross: 170_000,
+      net: 120_000,
+      sold: 45_000,
+      soldCount: 1,
+      confirmed: 0,
+    });
   });
 });

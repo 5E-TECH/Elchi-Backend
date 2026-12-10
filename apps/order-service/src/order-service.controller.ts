@@ -2855,6 +2855,22 @@ export class OrderServiceController {
     );
   }
 
+  /**
+   * HQ'ning «Marketga to'lov» kartasi (2026-12-10): market dashboard'idagi
+   * summalar bilan AYNI hisob (`getMarketSaleAmounts`) — marketga berilgan pul
+   * ayrilgan «Sotilgan» va «Tasdiqlangan» (48 soat). Ruxsat gateway'da
+   * (faqat superadmin/admin).
+   */
+  @MessagePattern({ cmd: 'order.analytics.market_amounts' })
+  analyticsMarketAmounts(
+    @Payload() data: { market_id: string },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderAnalyticsService.getMarketSaleAmounts(String(data.market_id)),
+    );
+  }
+
   /** (mKS1mjNr) KPI yetkazish vaqti / SLA — bitta SQL agregatsiyasi. */
   @MessagePattern({ cmd: 'order.analytics.fulfillment_stats' })
   analyticsFulfillmentStats(

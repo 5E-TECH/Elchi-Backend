@@ -32,11 +32,12 @@ import {
 } from '../domain/cancel-reason';
 import {
   BRANCH_SALE_CONFIRM_HOURS,
+  MARKET_REFUSED_STATUSES,
   MARKET_SALE_CONFIRM_HOURS,
+  MARKET_UNPAID_SOLD_STATUSES,
   NOT_IN_PROCESS_STATUSES,
   branchSaleNetSql,
-  inProcessSql,
-  marketSaleNetSql,
+  marketAmountSelects,
   saleConfirmCutoffMs,
   soldAmountSelects,
   toAmount,
@@ -2956,32 +2957,11 @@ export class OrderAnalyticsService {
 
     // 8Bn5CEjh — summalar faqat MARKET bosh sahifasi uchun (operator
     // dashboardida yo'q), HAMMA VAQT bo'yicha (dashboard davriga bog'liq
-    // emas) — bitta so'rov, market doirasi (`base`), sana sharti yo'q.
+    // emas). HQ'ning «Marketga to'lov» kartasi bilan bitta manba
+    // (`getMarketSaleAmounts`, 2026-12-10).
     const withAmounts = ownOperatorId == null;
-    const amountsQuery = () => {
-      const qb = base()
-        .select(
-          `COALESCE(SUM(o.total_price) FILTER (WHERE ${inProcessSql('o')}), 0)`,
-          'in_process',
-        )
-        .addSelect(
-          `COUNT(*) FILTER (WHERE ${inProcessSql('o')})`,
-          'in_process_count',
-        );
-      for (const [sql, alias] of soldAmountSelects(marketSaleNetSql('o'))) {
-        qb.addSelect(sql, alias);
-      }
-      return qb
-        .setParameter('notInProcessStatuses', NOT_IN_PROCESS_STATUSES)
-        .setParameter('amountSoldStatuses', soldStatuses)
-        .setParameter(
-          'confirmCutoffMs',
-          saleConfirmCutoffMs(new Date(), MARKET_SALE_CONFIRM_HOURS),
-        )
-        .getRawOne<Record<string, string>>();
-    };
 
-    const [totalOrders, canceledOrders, inProgress, soldAggregate, amountsRow] =
+    const [totalOrders, canceledOrders, inProgress, soldAggregate, amounts] =
       await Promise.all([
         inRange().getCount(),
         inRange()
@@ -3004,7 +2984,9 @@ export class OrderAnalyticsService {
           .select('COUNT(*)', 'sold_count')
           .addSelect('COALESCE(SUM(o.to_be_paid), 0)', 'profit')
           .getRawOne<{ sold_count: string; profit: string }>(),
-        withAmounts ? amountsQuery() : Promise.resolve(null),
+        withAmounts
+          ? this.getMarketSaleAmounts(marketId)
+          : Promise.resolve(undefined),
       ]);
 
     const soldOrders = Number(soldAggregate?.sold_count ?? 0);
@@ -3012,17 +2994,6 @@ export class OrderAnalyticsService {
       totalOrders > 0
         ? Number(((soldOrders * 100) / totalOrders).toFixed(2))
         : 0;
-    const amounts: MarketSaleAmounts | undefined = withAmounts
-      ? {
-          in_process: toAmount(amountsRow?.in_process),
-          in_process_count: toCount(amountsRow?.in_process_count),
-          sold_net: toAmount(amountsRow?.sold_net),
-          sold_count: toCount(amountsRow?.sold_count),
-          confirmed: toAmount(amountsRow?.confirmed),
-          confirm_hours: MARKET_SALE_CONFIRM_HOURS,
-        }
-      : undefined;
-
     return {
       totalOrders,
       soldOrders,
@@ -3033,6 +3004,61 @@ export class OrderAnalyticsService {
       ...(amounts ? { amounts } : {}),
       // (uN1tjjGu) market dashboardi ham qo'llangan oraliqni ko'rsin.
       applied_range,
+    };
+  }
+
+  /**
+   * Market summalari — dashboard (`getMarketStat.amounts`) va HQ'ning
+   * «Marketga to'lov» kartasi (RPC `order.analytics.market_amounts`) uchun
+   * YAGONA hisob (ega 2026-12-10). Hamma vaqt bo'yicha, marketga berilgan pul
+   * ayrilgan — formulalar `sale-amounts.ts` da.
+   *
+   * Sotilmagan buyurtmaning pochta puli marketning hozirgi tarifidan (identity,
+   * `tariff_center` / `tariff_home`); tarifni o'qib bo'lmasa `in_process_net`
+   * — `null` (qolgan summalar tarifga bog'liq emas, ular chiqadi).
+   */
+  async getMarketSaleAmounts(marketId: string): Promise<MarketSaleAmounts> {
+    const tariffOf = (value: unknown): number => {
+      const number = Number(value ?? 0);
+      return Number.isFinite(number) ? number : 0;
+    };
+    // Tarif — sotilmaganlarning pochta puli uchun (SQL parametri). Identity
+    // javob bermasa `getMarketsByIds` bo'sh ro'yxat qaytaradi.
+    const [market] = (
+      await this.lookup.getMarketsByIds([String(marketId)])
+    ).filter((item) => String(item?.id) === String(marketId));
+
+    const qb = this.orderRepo
+      .createQueryBuilder('o')
+      .select('COUNT(*)', 'rows')
+      .where('o.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('o'))
+      .andWhere('o.market_id = :marketId', { marketId });
+    for (const [sql, alias] of marketAmountSelects('o')) {
+      qb.addSelect(sql, alias);
+    }
+    const raw = await qb
+      .setParameter('notInProcessStatuses', NOT_IN_PROCESS_STATUSES)
+      .setParameter('unpaidSoldStatuses', MARKET_UNPAID_SOLD_STATUSES)
+      .setParameter('refusedStatuses', MARKET_REFUSED_STATUSES)
+      .setParameter('amountSoldStatuses', this.soldStatuses())
+      .setParameter('centerTariff', tariffOf(market?.tariff_center))
+      .setParameter('homeTariff', tariffOf(market?.tariff_home))
+      .setParameter(
+        'confirmCutoffMs',
+        saleConfirmCutoffMs(new Date(), MARKET_SALE_CONFIRM_HOURS),
+      )
+      .getRawOne<Record<string, string>>();
+
+    const otherExtraCost = toAmount(raw?.other_extra_cost);
+    return {
+      in_process: toAmount(raw?.in_process),
+      in_process_net: market ? toAmount(raw?.in_process_net) : null,
+      in_process_count: toCount(raw?.in_process_count),
+      sold_net: toAmount(toAmount(raw?.sold_unpaid) - otherExtraCost),
+      sold_count: toCount(raw?.sold_count),
+      confirmed: toAmount(toAmount(raw?.confirmed_unpaid) - otherExtraCost),
+      confirm_hours: MARKET_SALE_CONFIRM_HOURS,
     };
   }
 
