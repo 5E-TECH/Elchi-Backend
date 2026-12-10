@@ -25,6 +25,8 @@ import { OrderAnalyticsService } from './order-analytics.service';
  *   • «Tasdiqlangan summa» — shundan `sold_at` ≤ hozir − SOTGAN FILIAL
  *     muddati (`branches.sale_confirm_hours`, bo'sh — 48; ega 2026-12-11:
  *     «Xorazm 72, Andijon 48, Toshkent 24»), o'zgartirilsa darhol qo'llanadi;
+ *   • marketga berilgan pul AVVAL tasdiqlangandan ayriladi (ega 2026-12-11,
+ *     «1-yo'l»): finance FIFO eski, hali kutayotgan buyurtmani yopsa ham;
  *   • `confirm_enabled` — market toggle'i (identity `sale_confirm_enabled`);
  *   • market operatori javobida `amounts` yo'q.
  *  Filial (`getBranchDashboardStats` → `amounts`): sof tushum = narx −
@@ -54,6 +56,8 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
   const PAY_MARKET = '12';
   /** Filial bo'yicha muddat (2026-12-11) va market toggle'i. */
   const HOURS_MARKET = '13';
+  /** Berilgan pul avval tasdiqlangandan (2026-12-11, «1-yo'l»). */
+  const FIFO_MARKET = '14';
   const MARKET_SETTINGS: Record<string, { sale_confirm_enabled?: boolean }> =
     {};
   /** Market tariflari (identity) — sotilmaganlarning pochta puli. */
@@ -64,6 +68,7 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     [MARKET]: { tariff_center: 15, tariff_home: 25 },
     [PAY_MARKET]: { tariff_center: 25_000, tariff_home: 30_000 },
     [HOURS_MARKET]: { tariff_center: 10, tariff_home: 10 },
+    [FIFO_MARKET]: { tariff_center: 25_000, tariff_home: 25_000 },
   };
   const marketsLookup = {
     getMarketsByIds: jest.fn((ids: string[]) =>
@@ -623,5 +628,66 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
       soldCount: 1,
       confirmed: 0,
     });
+  });
+  it('⭐ 1-yo`l: FIFO eski KUTAYOTGAN buyurtmani yopsa ham, berilgan pul avval tasdiqlangandan ayriladi', async () => {
+    // A — eskiroq, Xorazm (72) sotgan, 30 soat: kutmoqda. B — yangiroq, HQ (24): tasdiqlangan.
+    const a = await insert({
+      market: FIFO_MARKET,
+      status: 'sold',
+      total: 225_000,
+      tariff: 25_000,
+      soldHoursAgo: 30,
+      branch: XORAZM,
+      createdDaysAgo: 3,
+    });
+    const b = await insert({
+      market: FIFO_MARKET,
+      status: 'sold',
+      total: 325_000,
+      tariff: 25_000,
+      soldHoursAgo: 30,
+      branch: HQ_BRANCH,
+      createdDaysAgo: 2,
+    });
+    const read = async () => {
+      const amounts = await analytics.getMarketSaleAmounts(FIFO_MARKET);
+      return { sold: amounts.sold_net, confirmed: amounts.confirmed };
+    };
+    expect(await read()).toEqual({ sold: 500_000, confirmed: 300_000 });
+
+    // HQ 300 000 berdi — finance FIFO (yaratilgan vaqt bo'yicha) A ni yopdi, B ga 100 000.
+    await db.query(
+      `UPDATE order_schema.orders SET status = 'paid', paid_amount = 200000 WHERE id = $1`,
+      [a],
+    );
+    await db.query(
+      `UPDATE order_schema.orders SET status = 'partly_paid', paid_amount = 100000 WHERE id = $1`,
+      [b],
+    );
+    // Eski hisob 200 000 «tasdiqlangan» ko'rsatardi; to'g'risi — 0, kutmoqda 200 000.
+    expect(await read()).toEqual({ sold: 200_000, confirmed: 0 });
+    const stat = await analytics.getMarketStat(
+      FIFO_MARKET,
+      undefined,
+      undefined,
+      true,
+    );
+    expect(stat.amounts).toEqual(
+      await analytics.getMarketSaleAmounts(FIFO_MARKET),
+    );
+
+    // A ning muddati ham o'tdi (Xorazm 24) — qolgan hammasi tasdiqlangan.
+    await db.query(
+      `UPDATE branch_schema.branches SET sale_confirm_hours = 24 WHERE id = $1`,
+      [XORAZM],
+    );
+    try {
+      expect(await read()).toEqual({ sold: 200_000, confirmed: 200_000 });
+    } finally {
+      await db.query(
+        `UPDATE branch_schema.branches SET sale_confirm_hours = 72 WHERE id = $1`,
+        [XORAZM],
+      );
+    }
   });
 });
