@@ -11,6 +11,7 @@ import {
   Brackets,
   ILike,
   In,
+  Not,
   QueryFailedError,
   Raw,
   Repository,
@@ -1426,9 +1427,26 @@ export class UserServiceService implements OnModuleInit {
     });
   }
 
-  private async ensurePhoneUnique(phone: string, exceptId?: string) {
+  /**
+   * Telefon takrorini FAQAT o'z guruhida tekshiradi (migratsiya
+   * 1716000000292, BeePost bilan bir xil): xodim (`role <> customer`) —
+   * xodimlar orasida, mijoz — mijozlar orasida. Kuryer / market / xodim
+   * raqami mijozda bo'lsa (yoki aksincha) bu takror EMAS — alohida qator.
+   *
+   * `role` — yaratilayotgan / tahrirlanayotgan yozuvning roli (sukut —
+   * xodim: mijoz faqat `createCustomer` orqali yaratiladi).
+   */
+  private async ensurePhoneUnique(
+    phone: string,
+    exceptId?: string,
+    role?: Roles,
+  ) {
     const found = await this.users.findOne({
-      where: { phone_number: phone, isDeleted: false },
+      where: {
+        phone_number: phone,
+        isDeleted: false,
+        role: role === Roles.CUSTOMER ? Roles.CUSTOMER : Not(Roles.CUSTOMER),
+      },
     });
 
     if (found && found.id !== exceptId) {
@@ -2204,7 +2222,8 @@ export class UserServiceService implements OnModuleInit {
     const epochBefore = Number(admin.session_epoch) || 0;
 
     if (dto.phone_number && dto.phone_number !== admin.phone_number) {
-      await this.ensurePhoneUnique(dto.phone_number, id);
+      // 1716000000292: takror faqat o'z guruhida (mijoz / xodim).
+      await this.ensurePhoneUnique(dto.phone_number, id, admin.role);
       admin.phone_number = dto.phone_number;
       // RBAC-09: login (telefon) o'zgardi — eski sessiyalar yopiladi
       // (Elchi Pochta #3: HAMMA qurilmalardagi sessiyalar).
@@ -4346,27 +4365,20 @@ export class UserServiceService implements OnModuleInit {
       );
     }
 
-    // 1) Kanonik raqam — avvalgi xulq: boshqa roldagi egasi bo'lsa 409.
-    // 2) Topilmasa — eski (normallashtirilmagan) MIJOZ yozuvi; faqat mijoz
-    //    roli: xodimning eski yozuvi mijoz sifatida qaytib ketmasin.
-    const existing =
-      (await this.users.findOne({
-        where: { phone_number: phone, isDeleted: false },
-      })) ??
-      (await this.users.findOne({
-        where: {
-          phone_number: In(legacyCustomerPhoneForms(phone, rawPhone)),
-          role: Roles.CUSTOMER,
-          isDeleted: false,
-        },
-        order: { id: 'ASC' },
-      }));
+    /**
+     * Mijoz FAQAT mijozlar orasidan qidiriladi (migratsiya 1716000000292,
+     * BeePost bilan bir xil). Ilgari raqam rolsiz qidirilib, kuryer / market
+     * / xodimniki chiqsa 409 «boshqa rolda allaqachon mavjud» qaytarilardi —
+     * shunday raqamli mijozga buyurtma ham, hamkor posilkasi ham OCHILMASDI
+     * (Rizo e2e, +998900000011). Endi xodim yozuvi bu yerda ko'rinmaydi:
+     * mijoz yo'q bo'lsa ALOHIDA mijoz qatori yaratiladi; xodim yozuviga
+     * (login, kassa, rol) tegilmaydi.
+     *  1) kanonik raqam; 2) topilmasa — eski (normallashtirilmagan) mijoz
+     *     yozuvi (eng eskisi).
+     */
+    const existing = await this.findCustomerByPhone(phone, rawPhone);
 
     if (existing) {
-      if (existing.role !== Roles.CUSTOMER) {
-        this.conflict('Bu telefon raqam boshqa rolda allaqachon mavjud');
-      }
-
       // txmkXVBa: POST /orders va ai-confirm — karta jimgina yozilmaydi
       // (ega qarori S5); yangilash faqat `identity.customer.update` orqali.
       if (opts.updateExisting === false) {
@@ -4461,7 +4473,29 @@ export class UserServiceService implements OnModuleInit {
       isDeleted: false,
     });
 
-    const saved = await this.users.save(customer);
+    let saved: User;
+    try {
+      saved = await this.users.save(customer);
+    } catch (error) {
+      // Bir vaqtdagi ikki so'rov (masalan, bitta mijozga ikki buyurtma) ikkalasi
+      // ham «mijoz yo'q» deb o'tishi mumkin — `UQ_admins_phone_customer`
+      // ikkinchisini 23505 bilan rad etadi: 500 emas, birinchisi yaratgan
+      // mijoz qaytadi (bitta odam — bitta mijoz).
+      if (
+        error instanceof QueryFailedError &&
+        (error as QueryFailedError & { code?: string }).code === '23505'
+      ) {
+        const raced = await this.findCustomerByPhone(phone, rawPhone);
+        if (raced) {
+          return successRes(
+            this.sanitize(raced),
+            200,
+            'Customer allaqachon mavjud',
+          );
+        }
+      }
+      throw error;
+    }
     void this.syncUserToSearch(saved);
     await this.activityLog.log({
       entity_type: 'User',
@@ -4474,6 +4508,30 @@ export class UserServiceService implements OnModuleInit {
       },
     });
     return successRes(this.sanitize(saved), 201, 'Customer yaratildi');
+  }
+
+  /**
+   * Mijozni telefon bo'yicha topish — FAQAT `role = customer` (xodim yozuvi
+   * hech qachon mijoz sifatida qaytmaydi). Avval kanonik `+998XXXXXXXXX`,
+   * topilmasa eski normallashtirilmagan ko'rinishlar (zfPNDCCr), eng eskisi.
+   */
+  private async findCustomerByPhone(
+    phone: string,
+    rawPhone: string,
+  ): Promise<User | null> {
+    return (
+      (await this.users.findOne({
+        where: { phone_number: phone, role: Roles.CUSTOMER, isDeleted: false },
+      })) ??
+      (await this.users.findOne({
+        where: {
+          phone_number: In(legacyCustomerPhoneForms(phone, rawPhone)),
+          role: Roles.CUSTOMER,
+          isDeleted: false,
+        },
+        order: { id: 'ASC' },
+      }))
+    );
   }
 
   /**
@@ -6100,9 +6158,19 @@ export class UserServiceService implements OnModuleInit {
     });
   }
 
+  /**
+   * Parol bilan kirish uchun — FAQAT xodim (`role <> customer`). Bir raqam
+   * mijozda ham bo'lishi mumkin (1716000000292); mijoz parol bilan kirmaydi
+   * (OTP — `OtpService`, faqat mijoz).
+   */
   async findByPhoneForAuth(phone_number: string) {
     return this.users.findOne({
-      where: { phone_number, isDeleted: false, status: Status.ACTIVE },
+      where: {
+        phone_number,
+        isDeleted: false,
+        status: Status.ACTIVE,
+        role: Not(Roles.CUSTOMER),
+      },
     });
   }
 
@@ -6592,7 +6660,11 @@ export class UserServiceService implements OnModuleInit {
   ) {
     this.assertPasswordPolicy(password, Roles.CUSTOMER, phone_number);
     await this.ensureUsernameUnique(username);
-    await this.ensurePhoneUnique(phone_number ?? username);
+    await this.ensurePhoneUnique(
+      phone_number ?? username,
+      undefined,
+      Roles.CUSTOMER,
+    );
 
     const user = this.users.create({
       name: username,
@@ -6850,8 +6922,9 @@ export class UserServiceService implements OnModuleInit {
       saved = await this.users.save(operator);
     } catch (error) {
       // Bir vaqtdagi ikki so'rov ensurePhoneUnique'dan birga o'tishi mumkin —
-      // DB unique (phone_number) ikkinchisini 23505 bilan rad etadi: 500 emas,
-      // aniq 409.
+      // DB unique (`UQ_admins_phone_staff`: xodimlar orasida) ikkinchisini
+      // 23505 bilan rad etadi: 500 emas, aniq 409. Mijozdagi shu raqam
+      // takror emas (1716000000292).
       if (
         error instanceof QueryFailedError &&
         (error as QueryFailedError & { code?: string }).code === '23505'

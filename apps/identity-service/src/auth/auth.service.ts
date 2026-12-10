@@ -3,7 +3,7 @@ import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import type { StringValue } from 'ms';
 import { User } from '../entities/user.entity';
@@ -217,14 +217,22 @@ export class AuthService {
    *  - ZAIF PAROL: mavjud parol yangi siyosatga mos kelmasa login BARIBIR
    *    muvaffaqiyatli, faqat `must_change_password = true` (javobda va
    *    tokenda `pwd_change`) — foydalanuvchi parolni almashtirishga
-   *    yo'naltiriladi, chiqarib yuborilmaydi.
+   *    yo'naltiriladi, chiqarib yuborilmaydi;
+   *  - FAQAT XODIM (1716000000292, BeePost bilan bir xil): bitta raqam
+   *    mijozda ham bo'lishi mumkin — mijoz qatori bu yerda ko'rinmaydi
+   *    (mijoz parol bilan kirmaydi, faqat OTP). Xodimlar orasida raqam
+   *    noyob (`UQ_admins_phone_staff`), shuning uchun kim kirayotgani aniq.
    */
   async login(dto: LoginDto) {
     const now = new Date();
     const audit = requestContext.getAuditContext();
     const throttleKeys = this.loginThrottleKeys(dto.phone_number, audit.ip);
     const user = await this.users.findOne({
-      where: { phone_number: dto.phone_number, isDeleted: false },
+      where: {
+        phone_number: dto.phone_number,
+        isDeleted: false,
+        role: Not(Roles.CUSTOMER),
+      },
     });
 
     if (this.loginThrottle && throttleKeys) {
