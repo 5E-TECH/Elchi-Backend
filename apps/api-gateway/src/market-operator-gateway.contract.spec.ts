@@ -45,6 +45,9 @@ type Row = Record<string, any>;
 function matches(row: Row, clause: Record<string, unknown>): boolean {
   return Object.entries(clause).every(([key, expected]) => {
     if (expected instanceof FindOperator) {
+      if (expected.type === 'not') {
+        return String(row[key] ?? '') !== String(expected.value);
+      }
       if (expected.type !== 'ilike') {
         throw new Error(`unsupported operator ${expected.type}`);
       }
@@ -107,7 +110,17 @@ function makeUsersRepo(seed: Row[]) {
     create: jest.fn((value: Row) => ({ ...value })),
     save: jest.fn((entity: Row) => {
       if (!entity.id) {
-        if (rows.some((row) => row.phone_number === entity.phone_number)) {
+        // DB partial unique'lar (1716000000291): telefon o'chirilmagan
+        // qatorlar ichida — mijozlar va xodimlar ALOHIDA.
+        const isCustomer = (row: Row) => row.role === Roles.CUSTOMER;
+        if (
+          rows.some(
+            (row) =>
+              !row.isDeleted &&
+              row.phone_number === entity.phone_number &&
+              isCustomer(row) === isCustomer(entity),
+          )
+        ) {
           return Promise.reject(
             new QueryFailedError(
               'INSERT',
