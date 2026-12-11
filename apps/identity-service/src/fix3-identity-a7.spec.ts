@@ -502,7 +502,7 @@ describe('CODE-26: branch.user.assign yozilib ulgurgan bo‘lsa user saqlanadi',
         throwError(() => ({
           statusCode: 403,
           message:
-            'Courier faqat HQ, REGIONAL yoki HYBRID branchga biriktirilishi mumkin',
+            'Courier faqat bosh ofis, viloyat yoki aralash branchga biriktirilishi mumkin',
         })),
     });
 

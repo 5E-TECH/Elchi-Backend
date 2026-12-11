@@ -1104,7 +1104,7 @@ describe('VkKDSNNn — markaziy ombor (OrderWarehouseService)', () => {
           from_status: Order_status.CANCELLED,
           description: 'Omborga qaytarildi',
           metadata: { warehouse_id: '3', warehouse_kind: 'REGIONAL' },
-          note: 'Ombor buyurtmasi omborga qaytarildi — qoldiq tiklandi (HQ qaytarish oqimisiz)',
+          note: 'Ombor buyurtmasi omborga qaytarildi — qoldiq tiklandi (bosh ofis qaytarish oqimisiz)',
         }),
         expect.anything(),
       );

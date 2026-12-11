@@ -707,7 +707,7 @@ describe('CarrierAccountService.create — faqat HQ kuryeri (courier_not_hq)', (
 
       expect(error.statusCode).toBe(400);
       expect(error.message).toBe(
-        "Tashqi yetkazuvchiga faqat HQ'da ochilgan kuryer bog'lanadi — bu kuryer HQ'da emas",
+        "Tashqi yetkazuvchiga faqat bosh ofisda ochilgan kuryer bog'lanadi — bu kuryer bosh ofisda emas",
       );
       expect(error.data).toEqual({
         reason: 'courier_not_hq',
@@ -774,7 +774,7 @@ describe('CarrierAccountService.create — faqat HQ kuryeri (courier_not_hq)', (
 
     expect(error.statusCode).toBe(503);
     expect(error.message).toBe(
-      "Filial xizmati javob bermadi — kuryer HQ'da ekanini tekshirib bo'lmadi. Birozdan so'ng qayta urinib ko'ring",
+      "Filial xizmati javob bermadi — kuryer bosh ofisda ekanini tekshirib bo'lmadi. Birozdan so'ng qayta urinib ko'ring",
     );
     expect(repo.save).not.toHaveBeenCalled();
   });

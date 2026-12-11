@@ -131,7 +131,8 @@ describe('EiZj47Gc — createBranch: barcha filial turlari', () => {
       expect(err).toEqual(
         expect.objectContaining({
           statusCode: 400,
-          message: "HQ bo'lmagan filial uchun ota filial (parent_id) majburiy",
+          message:
+            "Bosh ofis bo'lmagan filial uchun ota filial (parent_id) majburiy",
         }),
       );
       expect(branchRepo.save).not.toHaveBeenCalled();

@@ -818,7 +818,7 @@ describePg(
         ]);
       });
 
-      it("filial smenasi: HQ'ga topshirilgani (sof, qaytarilgani) va filial nomi — xabar va Excel'da; tizim ochgan", async () => {
+      it("filial smenasi: Bosh ofisga topshirilgani (sof, qaytarilgani) va filial nomi — xabar va Excel'da; tizim ochgan", async () => {
         await db.query(
           `DELETE FROM "${schema}".finance_settings WHERE key = 'shift.report.recipients'`,
         );
@@ -987,7 +987,7 @@ describePg(
           '⏰ «Andijon» filiali — kassa avtomatik yopildi',
         );
         expect(sent.body).toContain(
-          "⬆️ HQ'ga topshirilgan: 111 111 so'm (2 ta) · qaytarilgan 222 222 so'm",
+          "⬆️ Bosh ofisga topshirilgan: 111 111 so'm (2 ta) · qaytarilgan 222 222 so'm",
         );
         expect(sent.data.telegram_media).toHaveLength(1);
 
@@ -1009,11 +1009,11 @@ describePg(
         expect(workbook.getWorksheet('Xulosa')!.getCell('C6').value).toBe(
           'Tizim (avtomatik)',
         );
-        // Kirim: kuryer 405 005 + HQ'dan qaytgan 222 222 = smena kirimi.
+        // Kirim: kuryer 405 005 + Bosh ofisdan qaytgan 222 222 = smena kirimi.
         expect(rows.get('Kuryerlardan qabul')).toBe(405_005);
-        expect(rows.get("HQ'dan qaytgan (bekor qilingan)")).toBe(222_222);
+        expect(rows.get('Bosh ofisdan qaytgan (bekor qilingan)')).toBe(222_222);
         // Chiqim: HQ 333 333 + kuryerga qaytgan 5 005 + boshqa 20 000.
-        expect(rows.get("HQ'ga topshirilgan (2 ta)")).toBe(333_333);
+        expect(rows.get('Bosh ofisga topshirilgan (2 ta)')).toBe(333_333);
         expect(rows.get('Kuryerga qaytarilgan')).toBe(5_005);
         expect(rows.get('Boshqa chiqim')).toBe(20_000);
         expect(rows.get('JAMI')).toBe(358_338);

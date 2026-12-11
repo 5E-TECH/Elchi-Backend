@@ -49,7 +49,7 @@ export const ORDER_ROLLBACK_MESSAGES: Record<OrderRollbackErrorCode, string> = {
   NOT_OWN_BRANCH: 'Buyurtma sizning filialingizga tegishli emas',
   NOT_OWN_ORDER: 'Buyurtma sizga biriktirilmagan',
   PARCEL_NOT_IN_BRANCH:
-    'Posilka filialdan jo‘natilgan (bekorlar paketi, pochta, HQ yoki market) — qaytarib bo‘lmaydi',
+    'Posilka filialdan jo‘natilgan (bekorlar paketi, pochta, bosh ofis yoki market) — qaytarib bo‘lmaydi',
   SUPERADMIN_ONLY: 'Faqat superadmin qaytara oladi',
   COURIER_REMITTED:
     'Pul filialga topshirilgan — buyurtmani menejer yoki superadmin qaytaradi',

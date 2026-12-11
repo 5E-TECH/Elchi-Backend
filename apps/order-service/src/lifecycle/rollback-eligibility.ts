@@ -224,11 +224,11 @@ export function remittedCreditBlocker(
   }
   const branchId = norm(sale.branch_id);
   if (!branchId) {
-    return "Kuryer to'lovi filialsiz qatorda — rollback mumkin emas (naqd HQ'da)";
+    return "Kuryer to'lovi filialsiz qatorda — rollback mumkin emas (naqd bosh ofisda)";
   }
   if (ctx.hqBranchId && branchId === norm(ctx.hqBranchId)) {
     return (
-      "Bu qator HQ filialiga yozilgan — kuryer kreditini avtomatik yozib bo'lmaydi, " +
+      "Bu qator bosh ofisga yozilgan — kuryer kreditini avtomatik yozib bo'lmaydi, " +
       'rollback bajarilmadi'
     );
   }
@@ -295,7 +295,7 @@ export function hqCourierCreditBlocker(
     norm(ctx.saleCourierBranchId) !== norm(ctx.hqBranchId)
   ) {
     return (
-      "Kuryer endi bosh ofis (HQ) kuryeri emas — HQ'ga topshirilgan summani " +
+      'Kuryer endi bosh ofis kuryeri emas — bosh ofisga topshirilgan summani ' +
       "uning hisobiga o'tkazib bo'lmaydi, rollback bajarilmadi"
     );
   }
@@ -441,7 +441,7 @@ export function evaluateRollbackEligibility(
       if (!heldByMe) {
         return deny(
           RB.PARCEL_NOT_IN_BRANCH,
-          "Topshirilgan bekor buyurtmani qaytarib bo'lmaydi — posilka endi filial yoki HQ qo'lida",
+          "Topshirilgan bekor buyurtmani qaytarib bo'lmaydi — posilka endi filial yoki bosh ofis qo'lida",
         );
       }
     }
@@ -516,7 +516,7 @@ export function evaluateRollbackEligibility(
         // HQ qatorida filial to'lovi bo'lishi mumkin emas — buzilgan qator.
         return deny(
           RB.CORRECTION_REQUIRED,
-          "HQ sotuvi qatorida filial to'lovi yozilgan — daftarni avtomatik teskari yozib bo'lmaydi",
+          "Bosh ofis sotuvi qatorida filial to'lovi yozilgan — daftarni avtomatik teskari yozib bo'lmaydi",
         );
       }
       if (norm(sale.courier_id)) {

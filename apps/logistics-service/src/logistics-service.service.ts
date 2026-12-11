@@ -553,7 +553,7 @@ export const POST_NOT_VISIBLE_TO_COURIER_MESSAGE =
  * biriktirilgan REGISTRATOR / MANAGER) — 403 `new_posts_hq_only`.
  */
 export const NEW_POSTS_HQ_ONLY_MESSAGE =
-  "«Yangi pochtalar» faqat HQ xodimlari uchun — ko'rishga ruxsat yo'q";
+  "«Yangi pochtalar» faqat bosh ofis xodimlari uchun — ko'rishga ruxsat yo'q";
 /**
  * 5-band: «Yangi pochtalar» ruxsatini tekshirib bo'lmadi (branch-service
  * javob bermadi) — 503, qayta urinish (403 ruxsat xatosi EMAS).
@@ -577,23 +577,24 @@ export const POST_COURIER_MESSAGES = {
   ORDER_IDS_TOO_MANY: 'order_ids 1000 tadan oshmasin — pochtani qismlab bering',
   COURIER_ID_INVALID: "courier_id noto'g'ri — ro'yxatdan kuryerni tanlang",
   POST_REGION_MISSING:
-    "Pochtaning viloyati yo'q — HQ kuryerlarini aniqlab bo'lmaydi",
+    "Pochtaning viloyati yo'q — bosh ofis kuryerlarini aniqlab bo'lmaydi",
   COURIER_INACTIVE:
     "Kuryer topilmadi yoki faol emas — unga pochta berib bo'lmaydi",
   COURIER_REGION_NOT_SERVED:
     'Kuryer bu viloyatga xizmat qilmaydi — «Xizmat viloyatlari»da belgilanmagan',
   NO_DISPATCHABLE_ORDERS: "Pochtada kuryerga berishga mos buyurtma yo'q",
   BRANCH_UNAVAILABLE:
-    "HQ kuryerlarini tekshirib bo'lmadi (filial xizmati javob bermadi) — birozdan so'ng qayta urinib ko'ring",
+    "Bosh ofis kuryerlarini tekshirib bo'lmadi (filial xizmati javob bermadi) — birozdan so'ng qayta urinib ko'ring",
   IDENTITY_UNAVAILABLE:
     "Kuryer ma'lumotini tekshirib bo'lmadi (foydalanuvchilar xizmati javob bermadi) — birozdan so'ng qayta urinib ko'ring",
-  HQ_NOT_FOUND: "HQ filiali topilmadi — HQ kuryerlarini aniqlab bo'lmaydi",
+  HQ_NOT_FOUND:
+    "Bosh ofis topilmadi — bosh ofis kuryerlarini aniqlab bo'lmaydi",
 } as const;
 
 export const postNotSendableToCourierMessage = (postId: string): string =>
-  `Pochta #${postId} kuryerga berilmaydi: faqat yangi ('new'), kuryersiz HQ pochtasi beriladi`;
+  `Pochta #${postId} kuryerga berilmaydi: faqat yangi ('new'), kuryersiz bosh ofis pochtasi beriladi`;
 export const courierNotHqMessage = (courierId: string): string =>
-  `Kuryer #${courierId} HQ kuryeri emas — pochtani faqat HQ kuryeriga berish mumkin`;
+  `Kuryer #${courierId} bosh ofis kuryeri emas — pochtani faqat bosh ofis kuryeriga berish mumkin`;
 
 /** Pochta → HQ kuryeri: bir so'rovdagi buyurtmalar chegarasi (gateway bilan bir xil). */
 export const POST_DISPATCH_TO_COURIER_MAX_ORDERS = 1000;
@@ -2376,14 +2377,14 @@ export class LogisticsServiceService implements OnModuleInit {
       );
       const branchId = String(response?.data?.id ?? '').trim();
       if (!branchId) {
-        this.notFound('HQ branch topilmadi');
+        this.notFound('Bosh ofis topilmadi');
       }
       return branchId;
     } catch (error) {
       if (error instanceof RpcException) {
         throw error;
       }
-      this.forbidden("HQ branchini aniqlab bo'lmadi");
+      this.forbidden("Bosh ofisni aniqlab bo'lmadi");
     }
   }
 
@@ -2541,7 +2542,7 @@ export class LogisticsServiceService implements OnModuleInit {
 
     if (notServedIds.length) {
       const receivedNote = options.receivedIntoBranch
-        ? " — posilka filialingizga qabul qilindi, lekin kuryerga berilmaydi (uni o'z viloyatiga partiya/HQ orqali jo'nating)"
+        ? " — posilka filialingizga qabul qilindi, lekin kuryerga berilmaydi (uni o'z viloyatiga partiya/bosh ofis orqali jo'nating)"
         : ' — kuryerga berilmaydi';
       this.forbidden(
         `Boshqa viloyat buyurtmasi${receivedNote}: ${coverageOrderIdList(notServedIds)}`,
@@ -7258,7 +7259,7 @@ export class LogisticsServiceService implements OnModuleInit {
       );
       throw new RpcException(
         errorRes(
-          "HQ pochtasini tayyorlab bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+          "Bosh ofis pochtasini tayyorlab bo'lmadi — birozdan so'ng qayta urinib ko'ring",
           503,
         ),
       );
@@ -7542,9 +7543,9 @@ export class LogisticsServiceService implements OnModuleInit {
     const noteOf = (order: OrderRow): string =>
       requester?.note ??
       (this.isBranchTransferOrder(order, transferPosts)
-        ? "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma HQ omboriga qaytarildi (qayta jo'natish mumkin)"
+        ? "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma bosh ofis omboriga qaytarildi (qayta jo'natish mumkin)"
         : scope.type === 'HQ'
-          ? "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan HQ omboriga qaytarildi"
+          ? "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi"
           : "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan filial omboriga qaytarildi");
     const returnDtoOf = (
       order: OrderRow,
@@ -8364,7 +8365,7 @@ export class LogisticsServiceService implements OnModuleInit {
       // (tarix qatori ham, jurnal ham yozilmasdi).
       if (this.hasMarketReturnReason(order)) {
         this.conflict(
-          "Bu buyurtmada marketga qaytarish so'rovi turibdi — uni «kelmagan» deb belgilab bo'lmaydi, HQ bilan bog'laning",
+          "Bu buyurtmada marketga qaytarish so'rovi turibdi — uni «kelmagan» deb belgilab bo'lmaydi, bosh ofis bilan bog'laning",
           rejectionData('market_return_requested', {
             order_id: String(order.id),
             post_id: postId,
@@ -10070,7 +10071,7 @@ export class LogisticsServiceService implements OnModuleInit {
       .map((order) => String(order.id));
     if (notDispatchableIds.length) {
       this.badRequest(
-        `${notDispatchableIds.length} ta buyurtmani kuryerga berib bo'lmaydi: ${coverageOrderIdList(notDispatchableIds)}. Faqat HQ qabul qilgan ('received'), kuryerga biriktirilmagan buyurtma beriladi. Hech narsa berilmadi`,
+        `${notDispatchableIds.length} ta buyurtmani kuryerga berib bo'lmaydi: ${coverageOrderIdList(notDispatchableIds)}. Faqat bosh ofis qabul qilgan ('received'), kuryerga biriktirilmagan buyurtma beriladi. Hech narsa berilmadi`,
         rejectionData('order_not_dispatchable', {
           order_ids: notDispatchableIds,
         }),
@@ -10118,9 +10119,9 @@ export class LogisticsServiceService implements OnModuleInit {
         requesterId,
         newPostRegionId: regionId,
         notes: {
-          received: `Pochta #${postId} HQ kuryeriga berish oldidan NEW -> RECEIVED`,
-          assigned: `Pochta #${postId} HQ kuryeriga berildi`,
-          rollback: `Pochta #${postId} HQ kuryeriga berish bekor qilindi (rollback)`,
+          received: `Pochta #${postId} bosh ofis kuryeriga berish oldidan NEW -> RECEIVED`,
+          assigned: `Pochta #${postId} bosh ofis kuryeriga berildi`,
+          rollback: `Pochta #${postId} bosh ofis kuryeriga berish bekor qilindi (rollback)`,
         },
       });
     const movedIds = orders.map((order) => String(order.id));
@@ -10415,7 +10416,9 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     const hqBranchId = await this.findHqBranchId();
     if (sourceBranchId === hqBranchId) {
-      this.badRequest('HQ manager canceled postni o‘ziga jo‘nata olmaydi');
+      this.badRequest(
+        'Bosh ofis menejeri bekor qilingan pochtani o‘ziga jo‘nata olmaydi',
+      );
     }
 
     const orderIds = [...new Set(dto.order_ids ?? [])];
@@ -10835,7 +10838,7 @@ export class LogisticsServiceService implements OnModuleInit {
     const isHqReceipt = targetBranchId === hqBranchId;
     if (this.isSystemPrivileged(requester) && !isHqReceipt) {
       this.forbidden(
-        'HQ xodimi faqat HQga yuborilgan bekor qilingan pochtani qabul qila oladi',
+        'Bosh ofis xodimi faqat bosh ofisga yuborilgan bekor qilingan pochtani qabul qila oladi',
       );
     }
     if (scopedBranchId && scopedBranchId !== targetBranchId) {
@@ -11268,7 +11271,7 @@ export class LogisticsServiceService implements OnModuleInit {
       await this.loadCanceledPostForAction(requester, id, 'return');
     if (!isHqReceipt) {
       this.badRequest(
-        'Bekor qilingan buyurtmalarni filialga faqat HQ qaytara oladi',
+        'Bekor qilingan buyurtmalarni filialga faqat bosh ofis qaytara oladi',
       );
     }
 
@@ -11304,7 +11307,7 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     if (senderBranchId === hqBranchId) {
       this.badRequest(
-        "Bu pochtani HQ kuryeri olib kelgan — uni filialga qaytarib bo'lmaydi, buyurtmalarni qabul qiling",
+        "Bu pochtani bosh ofis kuryeri olib kelgan — uni filialga qaytarib bo'lmaydi, buyurtmalarni qabul qiling",
       );
     }
 
@@ -11409,7 +11412,7 @@ export class LogisticsServiceService implements OnModuleInit {
       const scopedBranchId = await this.resolveScopedBranchId(requester);
       if (scopedBranchId !== hqBranchId) {
         this.forbidden(
-          'Bekor qilingan buyurtmani skaner bilan faqat HQ xodimi qabul qila oladi',
+          'Bekor qilingan buyurtmani skaner bilan faqat bosh ofis xodimi qabul qila oladi',
           rejectionData('hq_scan_receive_hq_only', {}),
         );
       }
@@ -11527,7 +11530,7 @@ export class LogisticsServiceService implements OnModuleInit {
           remaining_count: null,
         },
         200,
-        "Buyurtma HQ'ga qabul qilindi",
+        'Buyurtma bosh ofisga qabul qilindi',
       );
     }
 
@@ -11584,7 +11587,7 @@ export class LogisticsServiceService implements OnModuleInit {
           : null,
       },
       200,
-      "Buyurtma HQ'ga qabul qilindi",
+      'Buyurtma bosh ofisga qabul qilindi',
     );
   }
 
@@ -12185,7 +12188,7 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     if (isHqBranch(branch)) {
       this.badRequest(
-        'HQ filialiga tuman biriktirilmaydi — HQ barcha tumanlarga xizmat qiladi',
+        'Bosh ofisga tuman biriktirilmaydi — bosh ofis barcha tumanlarga xizmat qiladi',
         { reason: 'branch_is_hq' },
       );
     }

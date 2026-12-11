@@ -704,7 +704,7 @@ describePg('T3-2 chekni bog`lash — haqiqiy Postgres', () => {
       ...extra,
     }) as Promise<any>;
 
-  it('⭐ filial → HQ: MAIN va filial qatorlarida BITTA receipt (tarix ro`yxati)', async () => {
+  it('⭐ filial → bosh ofis: MAIN va filial qatorlarida BITTA receipt (tarix ro`yxati)', async () => {
     const receiptId = await upload('branch_to_hq');
     const res = await branchToMain({ receipt_id: receiptId });
     expect(res.statusCode).toBe(200);
@@ -727,7 +727,7 @@ describePg('T3-2 chekni bog`lash — haqiqiy Postgres', () => {
     expect(row.branch_id).toBe('15');
   });
 
-  it('filial → HQ naqd + chek → 400 NOT_APPLICABLE', async () => {
+  it('filial → bosh ofis naqd + chek → 400 NOT_APPLICABLE', async () => {
     const receiptId = await upload('branch_to_hq');
     await expect(
       rpcError(
@@ -1229,7 +1229,7 @@ describePg('T3-2 chekni bog`lash — haqiqiy Postgres', () => {
     expect(res.data.top.map((t: any) => t.receipt_id)).toEqual([uzs.receiptId]);
   });
 
-  it('xulosa: filial → HQ cheki va cheksiz click o`tkazma by_branch da; davr tashqarisi kirmaydi', async () => {
+  it('xulosa: filial → bosh ofis cheki va cheksiz click o`tkazma by_branch da; davr tashqarisi kirmaydi', async () => {
     const receiptId = await upload('branch_to_hq');
     await branchToMain({ receipt_id: receiptId });
     await setSettings({ hq_transfer: { photo_required: false } });

@@ -456,7 +456,7 @@ describe('T0UGh8bL — sellOrder {paidAmount}', () => {
     });
     const error = await rpcError(h.sell(MANAGER, { paidAmount: 1000 }));
     expect(error.statusCode).toBe(400);
-    expect(error.message).toContain('HQ sotuvi');
+    expect(error.message).toContain('bosh ofis sotuvi');
     expect(h.outboxed).toHaveLength(0);
 
     const ok = makeService({

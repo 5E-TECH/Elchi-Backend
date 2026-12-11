@@ -289,7 +289,7 @@ describe('return_request_review / post_receive_guard — qulf ostidagi shartli y
   const admin = (extra: Record<string, unknown> = {}) => ({
     id: '2',
     roles: ['admin'],
-    note: "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma HQ omboriga qaytarildi (qayta jo'natish mumkin)",
+    note: "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma bosh ofis omboriga qaytarildi (qayta jo'natish mumkin)",
     ...extra,
   });
   const errorOf = async (promise: Promise<unknown>) => {

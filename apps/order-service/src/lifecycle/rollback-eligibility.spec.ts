@@ -98,7 +98,7 @@ describe('evaluateRollbackEligibility (D1–D4)', () => {
   it.each([
     ['manfiy qator', { courier_amount: -4000 }, {}, 'manfiy (kredit)'],
     ['filialsiz qator', { branch_id: null }, {}, 'filialsiz'],
-    ['HQ qatori', { branch_id: '1' }, {}, 'HQ filialiga'],
+    ['HQ qatori', { branch_id: '1' }, {}, 'bosh ofisga yozilgan'],
     [
       'kuryer boshqa filialda',
       {},
@@ -397,7 +397,7 @@ describe('evaluateRollbackEligibility (D1–D4)', () => {
 });
 
 /**
- * 2026-11-27 (ega): Toshkent (HQ) kuryeri sotgan, pul HQ'ga topshirilgan /
+ * 2026-11-27 (ega): Toshkent (HQ) kuryeri sotgan, pul Bosh ofisga topshirilgan /
  * market to'langan buyurtmani superadmin «Kutilmoqda» ga qaytara olmasdi —
  * HQ sotuvi qatorida `branch_id` NULL, D2 settled yo'li esa faqat filial
  * qatorini bilardi (CORRECTION_REQUIRED «Kuryer to'lovi filialsiz qatorda»).
@@ -481,12 +481,12 @@ describe('HQ sotuvi (branch_id NULL) — superadmin settled yo`li', () => {
     [
       'kuryer endi viloyat filialida',
       { saleCourierBranchId: BRANCH },
-      "Kuryer endi bosh ofis (HQ) kuryeri emas — HQ'ga topshirilgan summani uning hisobiga o'tkazib bo'lmaydi, rollback bajarilmadi",
+      "Kuryer endi bosh ofis kuryeri emas — bosh ofisga topshirilgan summani uning hisobiga o'tkazib bo'lmaydi, rollback bajarilmadi",
     ],
     [
       'kuryer filialga biriktirilmagan',
       { saleCourierBranchId: null },
-      "Kuryer endi bosh ofis (HQ) kuryeri emas — HQ'ga topshirilgan summani uning hisobiga o'tkazib bo'lmaydi, rollback bajarilmadi",
+      "Kuryer endi bosh ofis kuryeri emas — bosh ofisga topshirilgan summani uning hisobiga o'tkazib bo'lmaydi, rollback bajarilmadi",
     ],
     [
       'kuryerda filialga bog`langan qoldiq',

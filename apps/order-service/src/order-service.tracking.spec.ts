@@ -406,7 +406,7 @@ describe('Order tracking lifecycle', () => {
     await expect(
       lifecycle.updateFull('received-price', { total_price: 1_100_000 }),
     ).rejects.toThrow(
-      "HQ qabul qilgan buyurtmaning summasi va mahsulot sonini o'zgartirib bo'lmaydi",
+      "Bosh ofis qabul qilgan buyurtmaning summasi va mahsulot sonini o'zgartirib bo'lmaydi",
     );
   });
 
@@ -424,7 +424,7 @@ describe('Order tracking lifecycle', () => {
         items: [{ product_id: '1', quantity: 2 }],
       }),
     ).rejects.toThrow(
-      "HQ qabul qilgan buyurtmaning summasi va mahsulot sonini o'zgartirib bo'lmaydi",
+      "Bosh ofis qabul qilgan buyurtmaning summasi va mahsulot sonini o'zgartirib bo'lmaydi",
     );
   });
 

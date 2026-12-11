@@ -160,7 +160,7 @@ export const ORDER_EXPORT_CANCEL_STAGE_LABELS: Readonly<
   courier: 'Bekor · kuryerda', // cancelStage.courier
   in_transit: "Bekor · yo'lda", // cancelStage.in_transit
   branch: 'Bekor · filialda', // cancelStage.branch
-  hq: "Bekor · HQ'da", // cancelStage.hq
+  hq: 'Bekor · Bosh ofisda', // cancelStage.hq
   market: 'Marketga topshirildi', // cancelStage.market
 };
 

@@ -214,7 +214,7 @@ describe('BranchGatewayController — Pochta → HQ kuryeri (HTTP)', () => {
         throwError(() => ({
           statusCode: 400,
           message:
-            "Pochta #123 kuryerga berilmaydi: faqat yangi ('new'), kuryersiz HQ pochtasi beriladi",
+            "Pochta #123 kuryerga berilmaydi: faqat yangi ('new'), kuryersiz bosh ofis pochtasi beriladi",
           data: {
             post_id: '123',
             reason: 'post_not_sendable',
@@ -473,7 +473,7 @@ describe('BranchGatewayController — Pochta → HQ kuryeri (HTTP)', () => {
       expect(res.body).toMatchObject({
         statusCode: 409,
         message:
-          "Kuryer «BeePost» tashqi yetkazuvchisiga bog'langan — u faqat HQ'da bo'ladi",
+          "Kuryer «BeePost» tashqi yetkazuvchisiga bog'langan — u faqat bosh ofisda bo'ladi",
         data: {
           reason: 'courier_carrier_linked',
           details: { courier_id: '5' },

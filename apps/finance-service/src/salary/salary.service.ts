@@ -854,7 +854,7 @@ export class SalaryService {
       if (payer !== SalaryPayer.BRANCH) {
         reject(
           403,
-          "Bu xodim maoshini HQ to'laydi — filial kassasidan to'lanmaydi",
+          "Bu xodim maoshini bosh ofis to'laydi — filial kassasidan to'lanmaydi",
         );
       }
       const ownership = String(
@@ -1140,7 +1140,7 @@ export class SalaryService {
         ) {
           reject(
             400,
-            "Filial kassasidan to'langan maosh qaytarilmaydi (HQ qarzi bilan bog'liq) — superadmin tuzatishi bilan to'g'rilang",
+            "Filial kassasidan to'langan maosh qaytarilmaydi (bosh ofis qarzi bilan bog'liq) — superadmin tuzatishi bilan to'g'rilang",
           );
         }
         ledger = false;

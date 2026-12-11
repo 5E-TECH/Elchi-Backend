@@ -158,7 +158,7 @@ export const routeText = (
     case 'courier':
       return `${courier} → ${route.cashboxType === 'branch' ? `${branch} kassasi` : MAIN_CASHBOX_NAME}`;
     case 'courier_click':
-      return `${courier} → ${market} (o'tkazma, HQ yozgan)`;
+      return `${courier} → ${market} (o'tkazma, bosh ofis yozgan)`;
     case 'courier_click_branch':
       return `${courier} → ${market} (o'tkazma, ${branch} menejeri yozgan)`;
     case 'market':
@@ -166,7 +166,7 @@ export const routeText = (
     case 'market_branch':
       return `${branch} kassasi → ${market}`;
     case 'branch_click_market':
-      return `${branch} → ${market} (o'tkazma, HQ yozgan)`;
+      return `${branch} → ${market} (o'tkazma, bosh ofis yozgan)`;
     default:
       return null;
   }

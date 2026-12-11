@@ -1010,7 +1010,7 @@ describe('fix3 — branch-service', () => {
 
       expect(err.statusCode).toBe(400);
       expect(err.message).toContain(
-        "manba filialga (HQ) tegishli bo'lmagan 1 ta buyurtma bor: #57",
+        "manba filialga (bosh ofis) tegishli bo'lmagan 1 ta buyurtma bor: #57",
       );
       // fix3b CODE-11: tekshiruv TANLOV bo'yicha — operatorga tanlovdan olib
       // tashlash aytiladi (pochtadan chiqarish yo'li yo'q).

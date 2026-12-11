@@ -137,9 +137,9 @@ const BRANCH_SYSTEM_REQUESTER = { id: 'system', roles: ['superadmin'] };
 
 /** Ega qarori 2026-11-15: tashqi yetkazuvchi FAQAT HQ'da ochilgan kuryerga. */
 export const CARRIER_COURIER_NOT_HQ_MESSAGE =
-  "Tashqi yetkazuvchiga faqat HQ'da ochilgan kuryer bog'lanadi — bu kuryer HQ'da emas";
+  "Tashqi yetkazuvchiga faqat bosh ofisda ochilgan kuryer bog'lanadi — bu kuryer bosh ofisda emas";
 export const CARRIER_HQ_CHECK_UNAVAILABLE_MESSAGE =
-  "Filial xizmati javob bermadi — kuryer HQ'da ekanini tekshirib bo'lmadi. Birozdan so'ng qayta urinib ko'ring";
+  "Filial xizmati javob bermadi — kuryer bosh ofisda ekanini tekshirib bo'lmadi. Birozdan so'ng qayta urinib ko'ring";
 
 /**
  * «Yangi kuryer» bilan yaratish (2026-12-03): identity'ga BITTA urinish —
@@ -153,9 +153,9 @@ const COURIER_NAME_MAX = 100;
 const COURIER_TARIFF_MAX = 100_000_000;
 
 export const CARRIER_COURIER_PHONE_TAKEN_MESSAGE =
-  'Bu telefon raqam bilan foydalanuvchi allaqachon bor — boshqa raqam kiriting yoki «Mavjud HQ kuryeri» ni tanlang';
+  'Bu telefon raqam bilan foydalanuvchi allaqachon bor — boshqa raqam kiriting yoki «Mavjud bosh ofis kuryeri» ni tanlang';
 export const CARRIER_COURIER_CREATE_UNAVAILABLE_MESSAGE =
-  "Kuryerni yaratib bo'lmadi — identity xizmati vaqtida javob bermadi. Kuryer yaratilgan bo'lishi mumkin: kuryerlar ro'yxatini tekshiring va «Mavjud HQ kuryeri» bilan ulang";
+  "Kuryerni yaratib bo'lmadi — identity xizmati vaqtida javob bermadi. Kuryer yaratilgan bo'lishi mumkin: kuryerlar ro'yxatini tekshiring va «Mavjud bosh ofis kuryeri» bilan ulang";
 
 /**
  * Telefon → `+998XXXXXXXXX` (bo'sh joy, chiziq, qavslar olib tashlanadi;
@@ -664,7 +664,7 @@ export class CarrierAccountService {
     const hasNewCourier = dto?.courier !== undefined && dto?.courier !== null;
     if (hasCourierId && hasNewCourier) {
       this.badRequest(
-        'Kuryer: courier_id (mavjud HQ kuryeri) YOKI courier (yangi kuryer) — faqat bittasi',
+        'Kuryer: courier_id (mavjud bosh ofis kuryeri) YOKI courier (yangi kuryer) — faqat bittasi',
       );
     }
     if (hasNewCourier) {
@@ -1050,7 +1050,7 @@ export class CarrierAccountService {
 ` +
             `Kuryer id: ${courierId}
 ` +
-            `Kuryerni admin paneldan qo'lda o'chiring yoki «Mavjud HQ kuryeri» bilan qayta ulang.`,
+            `Kuryerni admin paneldan qo'lda o'chiring yoki «Mavjud bosh ofis kuryeri» bilan qayta ulang.`,
         )
         .catch(() => false);
     }

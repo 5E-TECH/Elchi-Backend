@@ -9,7 +9,7 @@ import { UserServiceService } from './user-service.service';
  * (`identity.courier.create` → `branch.user.assign` → kuryer kassasi)
  * so'rovchidan qat'i nazar BIR XIL — kuryer o'sha filialning COURIER qatori
  * bo'ladi, viloyati filialdan, kassasi kuryerniki (menejer yaratgan kuryer
- * bilan aynan bir xil zanjir: kuryer → filial → HQ).
+ * bilan aynan bir xil zanjir: kuryer → filial → bosh ofis).
  */
 type Row = Record<string, unknown>;
 

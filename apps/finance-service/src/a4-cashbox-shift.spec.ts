@@ -294,7 +294,7 @@ describe('i75GDixP — filial kassasi: manfiy ruxsat faqat aniq tizim bayrog`i b
     expect(error).toEqual({
       statusCode: 400,
       message:
-        "Filial kassasidan xarajat qilinmaydi — filial puli HQ'ga topshiriladi",
+        'Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi',
     });
     expect(env.manager.save).not.toHaveBeenCalled();
   });
@@ -643,7 +643,7 @@ describe('QTCUUgjA — smena darvozasi (FINANCE_REQUIRE_OPEN_SHIFT)', () => {
       }),
     );
     expect(branchSpend.message).toBe(
-      "Filial kassasidan xarajat qilinmaydi — filial puli HQ'ga topshiriladi",
+      'Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi',
     );
   });
 
@@ -779,7 +779,7 @@ describe('R6 (QTCUUgjA) — filial (BRANCH) kassasi smenasi: FINANCE_REQUIRE_OPE
       }),
     );
     expect(spend.message).toBe(
-      "Filial kassasidan xarajat qilinmaydi — filial puli HQ'ga topshiriladi",
+      'Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi',
     );
     expect(fill.message).toBe("Filial kassasini qo'lda to'ldirib bo'lmaydi");
     expect(open.manager.save).not.toHaveBeenCalled();

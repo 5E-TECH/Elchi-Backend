@@ -681,7 +681,7 @@ describe('Kassa va moliya eksportlari — gateway', () => {
         const res = await get(PATH);
         expect(res.status).toBe(200);
         expect(texts((await load(res.body)).worksheets[0])).toContain(
-          "Filialdan HQ'ga o'tkazma",
+          "Filialdan bosh ofisga o'tkazma",
         );
       });
 

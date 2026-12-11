@@ -127,7 +127,7 @@ export class WarehouseReserveFallback extends Error {
     /** Timeout/5xx — catalog band qilgan bo'lishi mumkin (qo'riqchi bo'shatadi). */
     readonly ambiguous: boolean,
   ) {
-    super(`Ombor bandi bo'lmadi (${reason}) — buyurtma HQ orqali`);
+    super(`Ombor bandi bo'lmadi (${reason}) — buyurtma bosh ofis orqali`);
     this.name = 'WarehouseReserveFallback';
   }
 }
@@ -840,7 +840,7 @@ export class OrderWarehouseService {
     const note =
       kind === 'HQ'
         ? 'Markaziy ombor buyurtmasi omborga qaytarildi — qoldiq tiklandi'
-        : 'Ombor buyurtmasi omborga qaytarildi — qoldiq tiklandi (HQ qaytarish oqimisiz)';
+        : 'Ombor buyurtmasi omborga qaytarildi — qoldiq tiklandi (bosh ofis qaytarish oqimisiz)';
     await this.custody.createTrackingEvent(
       {
         order_id: String(order.id),

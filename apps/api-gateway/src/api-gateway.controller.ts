@@ -885,7 +885,7 @@ export class ApiGatewayController {
       );
       branchId = String(hqBranch?.data?.id ?? '').trim();
       if (!branchId) {
-        throw new BadRequestException('HQ branch topilmadi');
+        throw new BadRequestException('Bosh ofis topilmadi');
       }
     } else {
       const assignment = await this.resolveBranchAssignment(req.user);
@@ -943,7 +943,7 @@ export class ApiGatewayController {
       }
       if (!requestedBranchId && branchType !== 'HQ') {
         throw new BadRequestException(
-          'Admin/Superadmin uchun sukut — HQ branch, u HQ turida emas',
+          'Admin/Superadmin uchun sukut — bosh ofis, lekin u bosh ofis turida emas',
         );
       }
       const branchStatus = String(branchResponse.data.status ?? '')
@@ -958,7 +958,7 @@ export class ApiGatewayController {
       // yozilganidan KEYIN rad etib, saga kompensatsiyasiga tushardi).
       if (!['HQ', 'REGIONAL', 'HYBRID'].includes(branchType)) {
         throw new BadRequestException(
-          'Kuryer faqat HQ, REGIONAL yoki HYBRID filialda yaratiladi',
+          'Kuryer faqat bosh ofis, viloyat yoki aralash filialda yaratiladi',
         );
       }
       // HQ bo'lmagan filial kuryeri — viloyati filialdan (menejer yo'li

@@ -816,7 +816,7 @@ export class BranchTransferBatchService {
     if (notHeldBySource.length) {
       rejectOrders(
         'order_not_held_by_source',
-        "Quyidagi buyurtmalar manba filialda emas (boshqa filial yoki HQ ushlab turibdi) — ularni bu filialning return paketiga qo'shib bo'lmaydi",
+        "Quyidagi buyurtmalar manba filialda emas (boshqa filial yoki bosh ofis ushlab turibdi) — ularni bu filialning return paketiga qo'shib bo'lmaydi",
         notHeldBySource,
       );
     }

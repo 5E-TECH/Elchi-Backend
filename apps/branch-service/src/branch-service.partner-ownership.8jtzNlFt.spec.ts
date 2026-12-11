@@ -151,7 +151,9 @@ describe('8jtzNlFt — filial ownership / per_order_share', () => {
       ),
     );
     expect(err).toEqual(expect.objectContaining({ statusCode: 400 }));
-    expect(err.message).toContain('HQ');
+    expect(err.message).toContain(
+      "Bosh ofis hamkor (partner) bo'lishi mumkin emas",
+    );
   });
 
   it.each([
