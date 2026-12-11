@@ -9346,8 +9346,10 @@ export class LogisticsServiceService implements OnModuleInit {
         order.status !== Order_status.WAITING,
     );
     if (invalidStatusOrder) {
+      // Rizo e2e (2026-12-11): foydalanuvchiga ko'rinadigan matn — ichki holat
+      // kodlarisiz (NEW/RECEIVED/WAITING), oddiy o'zbekcha.
       this.badRequest(
-        `Order #${invalidStatusOrder.id} holati noto'g'ri: faqat NEW, RECEIVED yoki WAITING bo'lishi kerak`,
+        `Buyurtma №${invalidStatusOrder.id} holati mos emas: kuryerga faqat yangi, qabul qilingan yoki kutilayotgan buyurtma biriktiriladi`,
       );
     }
 
