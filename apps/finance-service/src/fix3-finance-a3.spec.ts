@@ -669,7 +669,7 @@ describe('M12 — filial kassasi qo`lda chiqimda manfiyga tushmaydi', () => {
     expect((error as RpcException).getError()).toEqual({
       statusCode: 400,
       message:
-        "Filial kassasidan xarajat qilinmaydi — filial puli HQ'ga topshiriladi",
+        "Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi",
     });
     expect(env.manager.save).not.toHaveBeenCalled();
   });
@@ -736,7 +736,7 @@ describe('M4 — "Marketga o`tkazma" (click_to_market)', () => {
     balance_card: 0,
   });
 
-  it('(2026-11-11) filial kassasi orqali ochiq: filial sof 0, kuryer → filial → HQ → market siljishlari', async () => {
+  it('(2026-11-11) filial kassasi orqali ochiq: filial sof 0, kuryer → filial → bosh ofis → market siljishlari', async () => {
     const env = makeService();
     const branchCashbox = {
       id: 'br-15',

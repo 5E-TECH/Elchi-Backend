@@ -17,7 +17,7 @@ import type { RequesterContext } from './contracts/user.payloads';
  * 'Internal server error' ga almashtirardi. Endi 4xx → RpcException.
  */
 const PICKUP_MESSAGE =
-  'Courier faqat HQ, REGIONAL yoki HYBRID branchga biriktirilishi mumkin';
+  'Courier faqat bosh ofis, viloyat yoki aralash branchga biriktirilishi mumkin';
 
 type Row = Record<string, unknown> & { id: string };
 

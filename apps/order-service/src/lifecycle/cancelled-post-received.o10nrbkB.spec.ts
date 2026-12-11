@@ -148,7 +148,7 @@ describe('o10nrbkB (BG5) — cancelled_post_received manbasi va custody', () => 
 
     const tracking = service.custody.createTrackingEvent.mock.calls[0][0];
     expect(tracking.description).toBe(
-      'HQ bekor qilingan pochtani Andijon filiali (AN, ID: 10)dan qabul qildi',
+      'Bosh ofis bekor qilingan pochtani Andijon filiali (AN, ID: 10)dan qabul qildi',
     );
     expect(tracking.metadata).toMatchObject({
       source_type: 'BRANCH',
@@ -195,7 +195,9 @@ describe('o10nrbkB (BG5) — cancelled_post_received manbasi va custody', () => 
       manager,
     );
     const tracking = service.custody.createTrackingEvent.mock.calls[0][0];
-    expect(tracking.description).toBe('HQ bekor qilingan pochtani qabul qildi');
+    expect(tracking.description).toBe(
+      'Bosh ofis bekor qilingan pochtani qabul qildi',
+    );
     expect(tracking.metadata).toMatchObject({
       source_type: null,
       source_branch_id: null,

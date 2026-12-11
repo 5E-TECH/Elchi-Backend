@@ -117,7 +117,7 @@ import {
  * POST /branches/:id/users mijozga aynan bitta xabarni qaytaradi.
  */
 const HQ_MANAGER_FORBIDDEN_MESSAGE =
-  "HQ (bosh ofis) ga menejer biriktirib bo'lmaydi. HQ ishlarini superadmin, admin va registratorlar bajaradi.";
+  "Bosh ofisga menejer biriktirib bo'lmaydi. Bosh ofis ishlarini superadmin, admin va registratorlar bajaradi.";
 
 /**
  * Kuryerni o'chirish qo'riqchisi (deleteUser → branch.user.courier_transfer_check).

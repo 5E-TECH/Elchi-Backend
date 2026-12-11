@@ -102,7 +102,7 @@ export function decideHqScanReceive(
       statusCode: 400,
       reason: 'order_handed_to_market',
       message:
-        'Buyurtma marketga topshirilgan (yoki omborga qaytgan) — HQ qabul qila olmaydi',
+        'Buyurtma marketga topshirilgan (yoki omborga qaytgan) — bosh ofis qabul qila olmaydi',
     };
   }
   if (status === 'closed') {
@@ -110,7 +110,7 @@ export function decideHqScanReceive(
       kind: 'reject',
       statusCode: 400,
       reason: 'order_closed',
-      message: 'Buyurtma yopilgan — HQ qabul qila olmaydi',
+      message: 'Buyurtma yopilgan — bosh ofis qabul qila olmaydi',
     };
   }
 
@@ -133,7 +133,7 @@ export function decideHqScanReceive(
       kind: 'reject',
       statusCode: 400,
       reason: 'order_not_cancelled',
-      message: `Buyurtma bekor qilinmagan (holati: «${hqScanStatusLabel(order.status)}») — bu yerda faqat bekor qilingan buyurtma HQ'ga qabul qilinadi`,
+      message: `Buyurtma bekor qilinmagan (holati: «${hqScanStatusLabel(order.status)}») — bu yerda faqat bekor qilingan buyurtma bosh ofisga qabul qilinadi`,
     };
   }
 
@@ -160,7 +160,7 @@ export function decideHqScanReceive(
       statusCode: 400,
       reason: 'cancelled_before_pickup',
       message:
-        'Buyurtma marketdan olinmasdan bekor qilingan — posilka filialga kelmagan, HQ qabul qila olmaydi',
+        'Buyurtma marketdan olinmasdan bekor qilingan — posilka filialga kelmagan, bosh ofis qabul qila olmaydi',
     };
   }
 
@@ -172,4 +172,5 @@ export const IN_TRANSIT_TO_BRANCH_MESSAGE =
   "Buyurtma filialga ketayotgan qaytish pochtasida («Bekor · yo'lda») — filial qabul qilgach skanerlang";
 
 /** Ikkinchi skan / shu orada boshqa xodim qabul qilgan. */
-export const ALREADY_AT_HQ_MESSAGE = "Buyurtma allaqachon HQ'da qabul qilingan";
+export const ALREADY_AT_HQ_MESSAGE =
+  'Buyurtma allaqachon bosh ofisda qabul qilingan';

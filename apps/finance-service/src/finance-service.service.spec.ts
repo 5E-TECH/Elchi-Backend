@@ -1344,7 +1344,7 @@ describe('FinanceServiceService manual branch cashbox operations', () => {
       error: {
         statusCode: 400,
         message:
-          "Filial kassasidan xarajat qilinmaydi — filial puli HQ'ga topshiriladi",
+          'Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi',
       },
     });
     expect(updateBalance).not.toHaveBeenCalled();

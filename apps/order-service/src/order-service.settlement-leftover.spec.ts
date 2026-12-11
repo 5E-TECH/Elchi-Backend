@@ -416,7 +416,7 @@ describe('znD3KaZL TC1 — qisman topshiruvlar to`planib buyurtmani yopadi', () 
     expect(third.leftover).toBe(60000);
   });
 
-  it('filial → HQ va HQ → market bo`g`inlarida ham xuddi shunday', async () => {
+  it('filial → bosh ofis va bosh ofis → market bo`g`inlarida ham xuddi shunday', async () => {
     const l = makeLedger([
       {
         order_id: 'B1',
@@ -578,7 +578,7 @@ describe('znD3KaZL TC2 — qoldiq yozuvi, log, idempotentlik, poyga', () => {
     expect(logs[0]).toContain('leftover=250000');
   });
 
-  it('C10: HQ`ning o`z "filial → HQ" to`lovi — qoldiq ataylab saqlanmaydi, WARN da sababi', async () => {
+  it('C10: HQ`ning o`z "filial → bosh ofis" to`lovi — qoldiq ataylab saqlanmaydi, WARN da sababi', async () => {
     const l = makeLedger(
       [
         {
@@ -742,7 +742,7 @@ describe('znD3KaZL TC3 — pul saqlanishi (Σ kassa == Σ yopilgan oyoqlar + qol
     },
   );
 
-  it('⭐ zanjir: kuryer → filial va filial → HQ to`lovlari aralash (kaskad bilan) — har bo`g`in alohida saqlanadi', async () => {
+  it('⭐ zanjir: kuryer → filial va filial → bosh ofis to`lovlari aralash (kaskad bilan) — har bo`g`in alohida saqlanadi', async () => {
     const next = rng(4242);
     let n = 0;
     const sale = () => {

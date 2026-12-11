@@ -318,7 +318,7 @@ export const CARD_SHIFT_SETTINGS_SUPERADMIN_MESSAGE =
   "Smena sozlamalarini (rasm / AI tekshiruvi) faqat superadmin o'zgartiradi";
 
 export const BRANCH_TO_MAIN_HQ_ONLY_MESSAGE =
-  "Filial pulini HQ (superadmin yoki admin) o'zi qabul qiladi — menejer HQ'ga pul o'tkazmaydi";
+  "Filial pulini bosh ofis (superadmin yoki admin) o'zi qabul qiladi — menejer bosh ofisga pul o'tkazmaydi";
 
 /**
  * T3 — chek rasmi AI'ga KICHRAYTIRIB yuboriladi (ai-parse bilan bir xil:
@@ -364,11 +364,11 @@ const BRANCH_SHARE_UNAVAILABLE_MESSAGE =
 /** `finance.cashbox.market_balances` bir chaqiruvdagi id chegarasi (finance: ≤ 500). */
 const MARKET_BALANCES_CHUNK = 500;
 const MANAGER_MARKET_FORBIDDEN_MESSAGE =
-  "Bu market sizning filialingizga buyurtma topshirmaydi — to'lov HQ orqali";
+  "Bu market sizning filialingizga buyurtma topshirmaydi — to'lov bosh ofis orqali";
 
 /** 63HO6cBU (PR-B) — filialda qo'lda kirim / chiqim yo'q. */
 const BRANCH_MANUAL_CASHBOX_FORBIDDEN_MESSAGE =
-  "Kassadan xarajat va kassani to'ldirish faqat HQ (superadmin/admin) uchun";
+  "Kassadan xarajat va kassani to'ldirish faqat bosh ofis (superadmin/admin) uchun";
 
 @ApiTags('Finance')
 @Controller('finance')
@@ -764,7 +764,7 @@ export class FinanceGatewayController {
   private static readonly NOT_A_COURIER_MESSAGE =
     'Bu foydalanuvchi courier emas';
   private static readonly BRANCH_COURIER_NOT_RECEIVABLE_MESSAGE =
-    'Bu kuryer filialga tegishli — pulni filial menejeri qabul qiladi (kuryer → filial → HQ)';
+    'Bu kuryer filialga tegishli — pulni filial menejeri qabul qiladi (kuryer → filial → bosh ofis)';
   private static readonly RECEIVE_CHECK_UNAVAILABLE_MESSAGE =
     "Tekshiruv xizmati javob bermadi, keyinroq urinib ko'ring";
   /** C3 — menejer boshqa filial (HQ, ota filial) kuryeridan naqd olmoqchi. */
@@ -800,7 +800,7 @@ export class FinanceGatewayController {
     }>({ cmd: 'branch.find_hq' }, {}, timeoutMs);
     const hqBranchId = String(response?.data?.id ?? '').trim();
     if (!hqBranchId) {
-      throw new NotFoundException('HQ filial topilmadi');
+      throw new NotFoundException('Bosh ofis topilmadi');
     }
     this.hqBranchIdCache = { id: hqBranchId, at: Date.now() };
     return hqBranchId;
@@ -1741,7 +1741,7 @@ export class FinanceGatewayController {
     const data = await this.buildHqCourierReceivables(req?.user);
     return {
       statusCode: 200,
-      message: 'HQ kuryerlari (qabul qilinishi kerak)',
+      message: 'Bosh ofis kuryerlari (qabul qilinishi kerak)',
       data,
     };
   }
@@ -4303,7 +4303,7 @@ export class FinanceGatewayController {
               balance_cash_after: settlement?.cashbox?.balance_cash ?? null,
               balance_card_after: settlement?.cashbox?.balance_card ?? null,
               payment_method: null,
-              comment: 'HQ ga berilishi kerak',
+              comment: 'Bosh ofisga berilishi kerak',
               created_by: req.user.sub,
               payment_date: null,
               cashbox: settlement?.cashbox ?? null,

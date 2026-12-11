@@ -252,7 +252,7 @@ export const AI_ADVISOR_RULE_NAMES: Readonly<Record<AiAdvisorRuleKey, string>> =
     R2: "Kuryer qarzi o'smoqda",
     R3: "G'ayrioddiy xarajat",
     R4: "Market to'lovi kechikmoqda",
-    R5: "HQ'ga o'tkazma kechikmoqda",
+    R5: "Bosh ofisga o'tkazma kechikmoqda",
     R6: 'Zarar',
     R7: 'Chek yoki karta farqi',
     R8: "Tuzatishlar ko'paydi",

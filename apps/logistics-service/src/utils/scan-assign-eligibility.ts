@@ -17,25 +17,25 @@ import { Order_status, Post_status } from '@app/common';
 
 export const SCAN_ASSIGN_MESSAGES = {
   NOT_ACCEPTED_HQ:
-    "Buyurtma hali HQ da qabul qilinmagan (holati: yangi) — uni kuryerga berib bo'lmaydi. Avval HQ registratori buyurtmani qabul qilishi kerak.",
+    "Buyurtma hali bosh ofisda qabul qilinmagan (holati: yangi) — uni kuryerga berib bo'lmaydi. Avval bosh ofis registratori buyurtmani qabul qilishi kerak.",
   IN_TRANSIT:
-    "Buyurtma yo'lda — filiallar orasidagi pochta yoki paket ichida. U qabul qilinmaguncha HQ kuryeri uni ololmaydi.",
+    "Buyurtma yo'lda — filiallar orasidagi pochta yoki paket ichida. U qabul qilinmaguncha bosh ofis kuryeri uni ololmaydi.",
   // `current_batch_id` PENDING (hali jo'natilmagan) paketda ham qo'yiladi —
   // buyurtma o'shanda HQ da turadi (odatda NEW: FORWARD partiya faqat NEW
   // buyurtmani oladi; ba'zan RECEIVED), "yo'lda" deyish yolg'on bo'lardi.
   IN_BATCH:
-    "Buyurtma paketga joylangan — paket jo'natilib qabul qilinmaguncha HQ kuryeri uni ololmaydi.",
+    "Buyurtma paketga joylangan — paket jo'natilib qabul qilinmaguncha bosh ofis kuryeri uni ololmaydi.",
   NOT_AT_HQ:
-    'Buyurtma HQ da emas — boshqa filialda turibdi. HQ kuryeri faqat HQ da turgan buyurtmani oladi.',
+    'Buyurtma bosh ofisda emas — boshqa filialda turibdi. Bosh ofis kuryeri faqat bosh ofisda turgan buyurtmani oladi.',
   // Mavjud matn ATAYLAB qayta ishlatiladi (filial kuryeri ham aynan shuni oladi).
   WITH_OTHER_COURIER: 'Buyurtma allaqachon boshqa kuryerga biriktirilgan',
   WRONG_STATUS:
     "Buyurtma holati noto'g'ri: faqat qabul qilingan yoki kutilayotgan buyurtmani olish mumkin",
   // anKpzwxk (ega qarori, 6-band) — HQ kuryeri faqat HQ viloyati buyurtmasini oladi.
   HQ_REGION_MISSING:
-    "HQ filialiga viloyat biriktirilmagan — HQ kuryeriga buyurtma berib bo'lmaydi. Administrator HQ filiali viloyatini belgilashi kerak.",
+    "Bosh ofisga viloyat biriktirilmagan — bosh ofis kuryeriga buyurtma berib bo'lmaydi. Administrator bosh ofis viloyatini belgilashi kerak.",
   OUT_OF_HQ_REGION:
-    'Boshqa viloyat buyurtmasi — HQ kuryeri faqat HQ viloyati buyurtmasini oladi',
+    'Boshqa viloyat buyurtmasi — bosh ofis kuryeri faqat bosh ofis viloyati buyurtmasini oladi',
 } as const;
 
 /** Yakunlangan holatlar — bunday buyurtmani hech bir kuryerga berib bo'lmaydi. */

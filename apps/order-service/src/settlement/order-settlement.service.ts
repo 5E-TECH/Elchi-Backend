@@ -102,8 +102,8 @@ const SETTLEMENT_LEVEL_UZ: Readonly<
   Record<SettlementLevel | 'branch_to_market', string>
 > = {
   courier_to_branch: 'kuryer → filial',
-  branch_to_hq: 'filial → HQ',
-  hq_to_market: 'HQ → market',
+  branch_to_hq: 'filial → bosh ofis',
+  hq_to_market: 'bosh ofis → market',
   branch_to_market: 'filial → market',
 };
 
@@ -2620,7 +2620,7 @@ export class OrderSettlementService {
       throw new RpcException({
         statusCode: 503,
         message:
-          "Filial → market to'lovlari vaqtincha yopiq (migratsiya 246 orqaga qaytarilgan) — HQ orqali to'lang",
+          "Filial → market to'lovlari vaqtincha yopiq (migratsiya 246 orqaga qaytarilgan) — bosh ofis orqali to'lang",
       });
     }
   }
@@ -2826,7 +2826,7 @@ export class OrderSettlementService {
         throw new RpcException({
           statusCode: 503,
           message:
-            "HQ filialini aniqlab bo'lmadi — daftar qaytarilishi keyinroq qayta uriniladi",
+            "Bosh ofisni aniqlab bo'lmadi — daftar qaytarilishi keyinroq qayta uriniladi",
         });
       }
       if (hqBranchId === receiverBranchId) {

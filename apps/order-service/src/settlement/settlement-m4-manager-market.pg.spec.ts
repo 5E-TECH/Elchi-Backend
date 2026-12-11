@@ -19,7 +19,7 @@ import { OrderSettlementCarry } from '../entities/order-settlement-carry.entity'
  *     hq_to_market X (`tok`).
  *
  * Asosiy o'lchov — menejer ekranidagi `order.settlement.branch_summary`:
- *   `branch_payable` («HQ ga berilishi kerak») va `courier_receivable`
+ *   `branch_payable` («Bosh ofisga berilishi kerak») va `courier_receivable`
  *   («kuryerlardan olinishi kerak»). Hamkor bo'lmagan filialda
  *   (`courier_amount = branch_amount`) har qadamda:
  *     courier_receivable = kuryerlar qo'lidagi qarz,
@@ -209,7 +209,7 @@ describePg('M4 — menejer orqali marketga to`lov — haqiqiy Postgres', () => {
       expect(carries.every((row) => Number(row.amount) === 0)).toBe(true);
     });
 
-    it('eski xato (faqat courier_to_branch) — filialda yo`q 450 000 «HQ ga berilishi kerak» bo`lib qolardi', async () => {
+    it('eski xato (faqat courier_to_branch) — filialda yo`q 450 000 «Bosh ofisga berilishi kerak» bo`lib qolardi', async () => {
       await advance('courier_to_branch', COURIER, 450_000, 'gw:old-1');
       const summary = await branchSummary();
       expect(summary.courier_receivable).toBe(50_000);
@@ -253,7 +253,7 @@ describePg('M4 — menejer orqali marketga to`lov — haqiqiy Postgres', () => {
   });
 
   describe('«Marketga to`lov» filial kassasidan (naqd / karta)', () => {
-    it('⭐ filial kassasidagi pul va «HQ ga berilishi kerak» birga kamayadi', async () => {
+    it('⭐ filial kassasidagi pul va «Bosh ofisga berilishi kerak» birga kamayadi', async () => {
       // Kuryer hammasini naqd filialga topshirgan: filial kassasi 500 000.
       await advance('courier_to_branch', COURIER, 500_000, 'gw:cash-2');
       await expectInvariant(500_000, 0);

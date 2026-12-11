@@ -15211,7 +15211,7 @@ export class IntegrationServiceService {
     const hasNew = dto.courier !== undefined && dto.courier !== null;
     if (hasId && hasNew) {
       this.badRequest(
-        'Kuryer: courier_user_id (mavjud HQ kuryeri) YOKI courier (yangi kuryer) — faqat bittasi',
+        'Kuryer: courier_user_id (mavjud bosh ofis kuryeri) YOKI courier (yangi kuryer) — faqat bittasi',
       );
     }
     if (!hasId && !hasNew) return null;

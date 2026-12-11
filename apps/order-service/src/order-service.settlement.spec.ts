@@ -129,7 +129,7 @@ describe('OrderSettlementService settlement (FIFO)', () => {
     expect(store[1].status).toBe(SettlementStatus.COURIER_SETTLED);
   });
 
-  it('WX-2: market ulushi 0 bo`lgan qator branch→HQ da darhol MARKET_SETTLED (HQ → market da osilib qolmaydi); ulushli qator — BRANCH_SETTLED', async () => {
+  it('WX-2: market ulushi 0 bo`lgan qator branch→HQ da darhol MARKET_SETTLED (bosh ofis → market da osilib qolmaydi); ulushli qator — BRANCH_SETTLED', async () => {
     const { service, store } = makeService([
       {
         order_id: '211',
@@ -181,7 +181,7 @@ describe('OrderSettlementService settlement (FIFO)', () => {
     expect(store[1].status).toBe(SettlementStatus.MARKET_SETTLED);
     expect(store[2].status).toBe(SettlementStatus.BRANCH_SETTLED);
     expect(store[3].status).toBe(SettlementStatus.MARKET_SETTLED);
-    // X737-5: HQ → market bosqichi ham (0 so'm) yopilgan deb belgilanadi.
+    // X737-5: bosh ofis → market bosqichi ham (0 so'm) yopilgan deb belgilanadi.
     for (const index of [0, 1, 3]) {
       expect(store[index].hq_to_market_at).toBeInstanceOf(Date);
       expect(store[index].hq_to_market_by).toBe('1');

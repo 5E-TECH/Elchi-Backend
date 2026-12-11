@@ -227,7 +227,7 @@ describe('advisor-text (BE-5)', () => {
       },
     });
     expect(advisorTitle(r5)).toBe(
-      "Urgut filiali kassasida 6 400 000 so'm — HQ'ga 4 kundan beri o'tkazma yo'q",
+      "Urgut filiali kassasida 6 400 000 so'm — bosh ofisga 4 kundan beri o'tkazma yo'q",
     );
     expect(advisorLinks(r5)[0].href).toBe(
       '/payments/cash-detail/12?type=branch',
@@ -362,7 +362,7 @@ describe('advisor-text (BE-5)', () => {
       },
     });
     expect(advisorTitle(transfer)).toBe(
-      "Urgut filiali · filial → HQ o'tkazma cheki: Pul HQ kartasiga tushmagan",
+      "Urgut filiali · filial → bosh ofis o'tkazma cheki: Pul bosh ofis kartasiga tushmagan",
     );
   });
 

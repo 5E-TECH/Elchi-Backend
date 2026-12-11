@@ -4867,7 +4867,7 @@ export class OrderServiceService {
     if (!hqBranchId) {
       throw new RpcException({
         statusCode: 503,
-        message: "HQ filiali aniqlanmadi — birozdan keyin qayta urinib ko'ring",
+        message: "Bosh ofis aniqlanmadi — birozdan keyin qayta urinib ko'ring",
       });
     }
     return hqBranchId;

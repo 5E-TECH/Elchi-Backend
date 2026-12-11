@@ -353,15 +353,15 @@ describe('smena hisoboti PDF — filial kassasi (D2)', () => {
     expect(texts.some((text) => text.startsWith("HQ'ga"))).toBe(false);
   });
 
-  it("HQ'ga topshirilgan — alohida qator (yalpi), qaytgani — kirim; «Boshqa» shuni ayirib", async () => {
+  it('Bosh ofisga topshirilgan — alohida qator (yalpi), qaytgani — kirim; «Boshqa» shuni ayirib', async () => {
     const { after, texts } = await draw({
       ...BRANCH,
       branch_name: 'Chilonzor filiali',
       hq_transfers: { count: 2, total: 2_500_000, reversed: 200_000 },
     });
     expect(texts).toContain('Chilonzor filiali kassasi');
-    expect(after("HQ'ga topshirilgan (2 ta)")).toEqual(['−2 700 000']);
-    expect(after("HQ'dan qaytgan")).toEqual(['+200 000']);
+    expect(after('Bosh ofisga topshirilgan (2 ta)')).toEqual(['−2 700 000']);
+    expect(after('Bosh ofisdan qaytgan')).toEqual(['+200 000']);
     expect(after('Boshqa chiqim')).toEqual(['−500 000']);
     // 2 240 000 − 2 000 000 (kuryer) − 300 000 (marketdan) − 200 000 (HQ).
     expect(after('Boshqa kirim')).toEqual(['−260 000']);

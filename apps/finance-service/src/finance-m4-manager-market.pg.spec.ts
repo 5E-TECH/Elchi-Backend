@@ -251,7 +251,7 @@ describePg('M4 — menejer orqali marketga to`lov — haqiqiy Postgres', () => {
         [Source_type.MARKET_PAYMENT, Operation_type.EXPENSE, 300_000],
       ]);
 
-      // Kuryer → filial, filial → HQ (filial qarzi soxta qolmasin), HQ → market.
+      // Kuryer → filial, filial → bosh ofis (filial qarzi soxta qolmasin), bosh ofis → market.
       expect(advances()).toEqual([
         ['courier_to_branch', '209', 300_000, 'gw:ctm-1'],
         ['branch_to_hq', '15', 300_000, 'gw:ctm-1:b'],

@@ -36,8 +36,8 @@ import { CashboxCardMovement } from '../../finance-service/src/entities/cashbox-
  * Buyurtma rollback — ega qarorlari D1–D4 (2026-11-19), HAQIQIY Postgres.
  *
  * Zanjir to'liq: order-service sotuvi va rollbacki (haqiqiy tranzaksiya,
- * outbox), finance-service kassalari (kuryer → filial, filial → HQ,
- * HQ → market, menejer → market PR-C), settlement FIFO va (X, M) bo'g'ini.
+ * outbox), finance-service kassalari (kuryer → filial, filial → bosh ofis,
+ * bosh ofis → market, menejer → market PR-C), settlement FIFO va (X, M) bo'g'ini.
  * Relay — outbox qatorlarini tartib bilan uzatadigan kichik sikl.
  *
  * Har qadamdan keyin pul invariantlari (`assertInvariants`):
@@ -1654,7 +1654,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
   }, 60_000);
 
   it.each([1, 2, 3, 4, 5])(
-    '⭐ poyga #%i: rollback ‖ kuryer to`lovi ‖ filial → HQ ‖ HQ → market ‖ menejer → market — deadlock yo`q, ikki marta yozilmaydi, invariantlar saqlanadi',
+    '⭐ poyga #%i: rollback ‖ kuryer to`lovi ‖ filial → bosh ofis ‖ bosh ofis → market ‖ menejer → market — deadlock yo`q, ikki marta yozilmaydi, invariantlar saqlanadi',
     async (round) => {
       for (const id of ['7001', '7002', '7003']) {
         await addOrder(id);

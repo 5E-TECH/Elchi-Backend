@@ -182,7 +182,7 @@ describe('order-market-status-mask', () => {
     expect(maskTrackingEvents(['superadmin'], events)).toBe(events);
   });
 
-  it('settlement ko`rinishi: market_settled → branch_settled, HQ → market vaqti yo`q', () => {
+  it('settlement ko`rinishi: market_settled → branch_settled, bosh ofis → market vaqti yo`q', () => {
     const view = {
       data: {
         status: 'market_settled',

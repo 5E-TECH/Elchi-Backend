@@ -36,7 +36,7 @@ import { CashboxCardMovement } from '../../../finance-service/src/entities/cashb
  * Q-B (ega 2026-12-09: «Elchi zarar ko'rmaydigan yechim», «hamma kargoga») —
  * kargo SOTGAN posilkani keyin «qaytdi» / «bekor» desa. HAQIQIY Postgres:
  * order-service kargo sotuvi va teskari yozuvi (haqiqiy tranzaksiya, outbox),
- * finance-service kassalari (FOR_MARKET, MAIN), HQ → market to'lovi va
+ * finance-service kassalari (FOR_MARKET, MAIN), bosh ofis → market to'lovi va
  * settlement FIFO.
  *
  * Holatlar (koordinator talabi — har biri alohida):

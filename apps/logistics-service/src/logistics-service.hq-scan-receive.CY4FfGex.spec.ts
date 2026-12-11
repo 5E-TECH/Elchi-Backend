@@ -60,7 +60,7 @@ describe('CY4FfGex — decideHqScanReceive (sof qoida)', () => {
     });
   });
 
-  it("«Bekor · HQ'da» (holder HQ yoki holder_branch = HQ) → already", () => {
+  it('«Bekor · Bosh ofisda» (holder HQ yoki holder_branch = HQ) → already', () => {
     expect(
       decideHqScanReceive(
         { status: 'cancelled', holder_type: 'HQ', post_id: '5' },
@@ -387,7 +387,9 @@ describe('CY4FfGex — hqScanReceiveCanceledOrder', () => {
     });
 
     expect(again.statusCode).toBe(200);
-    expect(again.message).toBe("Buyurtma allaqachon HQ'da qabul qilingan");
+    expect(again.message).toBe(
+      'Buyurtma allaqachon bosh ofisda qabul qilingan',
+    );
     expect(again.data).toMatchObject({
       result: 'already_received',
       source: null,

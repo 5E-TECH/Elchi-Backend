@@ -77,7 +77,7 @@ type PrivateFileRequest = {
 };
 
 const PRIVATE_FILE_FORBIDDEN_DESCRIPTION =
-  "Maxfiy faylga ruxsat yo'q (rol yoki egalik): reestrdagi fayl — yuklagan foydalanuvchi, buyurtma ishtirokchisi, shu filial yoki HQ xodimi, admin.";
+  "Maxfiy faylga ruxsat yo'q (rol yoki egalik): reestrdagi fayl — yuklagan foydalanuvchi, buyurtma ishtirokchisi, shu filial yoki bosh ofis xodimi, admin.";
 
 @ApiTags('File')
 @ApiBearerAuth()

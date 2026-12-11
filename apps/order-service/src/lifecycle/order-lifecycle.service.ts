@@ -1564,7 +1564,7 @@ export class OrderLifecycleService {
 
     if (!roles.has(Roles.MANAGER) && !roles.has(Roles.REGISTRATOR)) {
       this.forbidden(
-        'QR scan va marketga topshirish faqat filial/HQ xodimlari uchun',
+        'QR scan va marketga topshirish faqat filial/bosh ofis xodimlari uchun',
       );
     }
 
@@ -1760,7 +1760,7 @@ export class OrderLifecycleService {
       this.badRequest(
         warehouseNewLocked
           ? "Mahsulotlar omborda band qilingan — summa va mahsulot sonini o'zgartirib bo'lmaydi"
-          : "HQ qabul qilgan buyurtmaning summasi va mahsulot sonini o'zgartirib bo'lmaydi",
+          : "Bosh ofis qabul qilgan buyurtmaning summasi va mahsulot sonini o'zgartirib bo'lmaydi",
       );
     }
     // Market tarifi — oddiy `new` buyurtmadagidek (sotuvgacha qotirilmaydi).
@@ -1782,7 +1782,7 @@ export class OrderLifecycleService {
       const next = dto.market_tariff == null ? null : Number(dto.market_tariff);
       if (current !== next) {
         this.badRequest(
-          "HQ qabul qilgan buyurtmaning market tarifini qo'lda o'zgartirib bo'lmaydi — u sotuvda hisoblanib qotiriladi",
+          "Bosh ofis qabul qilgan buyurtmaning market tarifini qo'lda o'zgartirib bo'lmaydi — u sotuvda hisoblanib qotiriladi",
         );
       }
     }
@@ -2374,7 +2374,7 @@ export class OrderLifecycleService {
   }): void {
     if (!params.hasActorCashbox) {
       this.badRequest(
-        "paidAmount: bu sotuvda naqd ushlovchi kuryer/filial kassasi yo'q (HQ sotuvi) — marketga to'lov /finance/cashbox/payment/market orqali",
+        "paidAmount: bu sotuvda naqd ushlovchi kuryer/filial kassasi yo'q (bosh ofis sotuvi) — marketga to'lov /finance/cashbox/payment/market orqali",
       );
     }
     const netToBePaid = Math.max(params.collectible - params.marketTariff, 0);
@@ -7261,12 +7261,12 @@ export class OrderLifecycleService {
     // fix3b (M6): superadmin tuzatishida kuryer krediti haqida aniq xabar.
     const courierCreditNote =
       (remittedCourierCredit
-        ? `. Kuryer ${remittedCourierCredit.branchId ? 'filialga' : "bosh ofisga (HQ'ga)"} ` +
+        ? `. Kuryer ${remittedCourierCredit.branchId ? 'filialga' : 'bosh ofisga'} ` +
           `topshirgan ${remittedCarryCredit(remittedCourierCredit)} so'm ` +
           "uning keyingi topshirig'iga hisoblanadi"
         : '') +
       (settledLedger && settledLedger.branchCredit > 0
-        ? `. Filialga ${settledLedger.branchCredit} so'm keyingi HQ topshirig'iga hisoblanadi`
+        ? `. Filialga ${settledLedger.branchCredit} so'm keyingi bosh ofis topshirig'iga hisoblanadi`
         : '') +
       (settledLedger && settledLedger.marketDebit > 0
         ? `. Market ${settledLedger.marketDebit} so'm oldindan olgan — keyingi to'lovidan ayiriladi`
@@ -8349,7 +8349,7 @@ export class OrderLifecycleService {
     }
     if (!branchId && !opts.allowHq) {
       deny(
-        "Kuryer to'lovi filialsiz qatorda — rollback mumkin emas (naqd HQ'da)",
+        "Kuryer to'lovi filialsiz qatorda — rollback mumkin emas (naqd bosh ofisda)",
       );
     }
 
@@ -8383,7 +8383,7 @@ export class OrderLifecycleService {
       }
       if (String(hqAssignment?.branch_id ?? '').trim() !== hqBranchId) {
         deny(
-          "Kuryer endi bosh ofis (HQ) kuryeri emas — HQ'ga topshirilgan summani " +
+          'Kuryer endi bosh ofis kuryeri emas — bosh ofisga topshirilgan summani ' +
             "uning hisobiga o'tkazib bo'lmaydi, rollback bajarilmadi",
         );
       }
@@ -8398,7 +8398,7 @@ export class OrderLifecycleService {
       // HQ qatorida kuryer naqdi MAIN'da; qoldiq esa filial kuryeri deb
       // yozilib, moliyaviy balansni og'dirardi.
       deny(
-        "Bu qator HQ filialiga yozilgan — kuryer kreditini avtomatik yozib bo'lmaydi, " +
+        "Bu qator bosh ofisga yozilgan — kuryer kreditini avtomatik yozib bo'lmaydi, " +
           'rollback bajarilmadi',
       );
     }
@@ -8573,7 +8573,7 @@ export class OrderLifecycleService {
      */
     if (!branchId && paidByBranch !== 0) {
       this.badRequest(
-        "HQ sotuvi qatorida filial to'lovi yozilgan — daftarni avtomatik teskari yozib bo'lmaydi",
+        "Bosh ofis sotuvi qatorida filial to'lovi yozilgan — daftarni avtomatik teskari yozib bo'lmaydi",
       );
     }
     const branchCreditTiyin = !branchId
@@ -9451,7 +9451,7 @@ export class OrderLifecycleService {
 
     if (!receivedReturnBatchItem && !directHandoverAllowed) {
       this.badRequest(
-        "Order HQ yoki o'z filialiga qaytarib qabul qilingan bo'lishi kerak (return paket yoki to'g'ridan-to'g'ri topshirish orqali)",
+        "Order bosh ofis yoki o'z filialiga qaytarib qabul qilingan bo'lishi kerak (return paket yoki to'g'ridan-to'g'ri topshirish orqali)",
       );
     }
 
@@ -11057,7 +11057,7 @@ export class OrderLifecycleService {
             warehousePlan && warehouseAwaitsReceive
               ? `Order created — ${hqWarehousePlan ? 'markaziy ombordan' : 'ombordan'} (#${warehousePlan.warehouse_id}), qabulni kutmoqda`
               : hqWarehousePlan
-                ? `Order created — markaziy ombordan (#${hqWarehousePlan.warehouse_id}), HQ'da qabul qilingan`
+                ? `Order created — markaziy ombordan (#${hqWarehousePlan.warehouse_id}), bosh ofisda qabul qilingan`
                 : warehousePlan
                   ? `Order created — ombordan (#${warehousePlan.warehouse_id}), viloyat filialida qabul qilingan`
                   : awaitsMarketConfirm
@@ -17981,7 +17981,7 @@ export class OrderLifecycleService {
         ? `kuryer ${canceledPostSourceCourierName ?? `ID: ${canceledPostSender?.user_id}`}`
         : canceledPostSourceBranchLabel;
       const canceledPostDestination = canceledPostAcceptedByHq
-        ? 'HQ'
+        ? 'Bosh ofis'
         : (canceledPostDestinationBranchLabel ?? 'branch');
       const canceledPostDescription = canceledPostAccepted
         ? canceledPostSource

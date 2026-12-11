@@ -818,7 +818,7 @@ describe('modul ulanishi va TC5 analogi', () => {
 });
 
 // ---------------------------------------------------------------------------
-// VICfJuoi — HQ → market to'lovi xabari (push) | 2crjWf7v — kuryer kvitansiyasi
+// VICfJuoi — bosh ofis → market to'lovi xabari (push) | 2crjWf7v — kuryer kvitansiyasi
 // ---------------------------------------------------------------------------
 
 describe('VICfJuoi — payment/market → marketga Telegram xabari', () => {

@@ -1239,7 +1239,7 @@ type Snapshot = {
       expect(deferred).toEqual(base);
     }, 120_000);
 
-    it('⭐ rollback: E ning market qatori boshqa buyurtmaning HQ → market to`lovida ishlatilgan — teskari qator, rollback o`tadi, yakun bugungi bilan AYNAN', async () => {
+    it('⭐ rollback: E ning market qatori boshqa buyurtmaning bosh ofis → market to`lovida ishlatilgan — teskari qator, rollback o`tadi, yakun bugungi bilan AYNAN', async () => {
       const steps = (deferredMode: boolean) => async () => {
         await sell('7000', C2, 0);
         const res = await sell('7001', C, E);
@@ -1301,7 +1301,7 @@ type Snapshot = {
       expect({ ...deferred, settlement: settlementRest }).toEqual(base);
     }, 120_000);
 
-    it('⭐ rollback: oldindan tekshiruvdan keyin E qatori o`zgarsa (parallel HQ → market to`lovi) — qulf ostidagi qayta tekshiruv 400, hech narsa o`zgarmaydi', async () => {
+    it('⭐ rollback: oldindan tekshiruvdan keyin E qatori o`zgarsa (parallel bosh ofis → market to`lovi) — qulf ostidagi qayta tekshiruv 400, hech narsa o`zgarmaydi', async () => {
       await run({ approvalRequired: true }, async () => {
         expectDeferred(await sell('7001', C, E));
         await approve();
