@@ -63,6 +63,11 @@ import {
 } from './utils/scan-assign-eligibility';
 import { LogisticsNotificationService } from './notification/logistics-notification.service';
 import {
+  hasHqTransferViewerRole,
+  hqTransferListClause,
+  isHqSentTransferPost,
+} from './post-scope/hq-transfer-scope';
+import {
   normGeo,
   ActivityAction,
   ActivityLogService,
@@ -3508,6 +3513,19 @@ export class LogisticsServiceService implements OnModuleInit {
     queryWhere = Array.isArray(queryWhere)
       ? queryWhere.map((clause) => ({ ...clause, ...filterClause }))
       : { ...queryWhere, ...filterClause };
+    // Ega 2026-12-11 (pochta cheki, B): HQ registratori / menejeri HQ
+    // jo'natgan filial o'tkazmalarini ham ko'radi (`branch_id` — manzil
+    // filial) — alohida OR tarmog'i, filtrlar bilan (`hq-transfer-scope`).
+    if (
+      scopedBranchId &&
+      !Array.isArray(queryWhere) &&
+      (await this.isHqTransferViewer(requester, scopedBranchId))
+    ) {
+      const transferClause = hqTransferListClause(queryWhere, status);
+      if (transferClause) {
+        queryWhere = [queryWhere, transferClause];
+      }
+    }
     // Sof kuryer: qabul qilingan kuryer pochtasi endi kuryer filialiga
     // (`branch_id`) bog'lanadi — filial doirasi boshqa kuryerlar pochtasini
     // ro'yxatda ko'rsatmasin. Faqat o'z pochtasi va filial o'tkazmasi
@@ -3681,6 +3699,28 @@ export class LogisticsServiceService implements OnModuleInit {
       ...post,
       courier: this.toPostCourierRef(post.courier_id, courierMap),
     }));
+  }
+
+  /**
+   * Ega 2026-12-11 (pochta cheki, B): so'rovchi HQ filialiga biriktirilgan
+   * registrator yoki menejermi — HQ jo'natgan o'tkazmalarni ko'radi
+   * (`hq-transfer-scope`). HQ aniqlanmasa — `false` (doira kengaymaydi).
+   */
+  private async isHqTransferViewer(
+    requester: RequesterContext | undefined,
+    scopedBranchId: string,
+  ): Promise<boolean> {
+    if (!hasHqTransferViewerRole(requester?.roles)) {
+      return false;
+    }
+    let hqBranchId: string;
+    try {
+      hqBranchId = await this.findHqBranchId();
+    } catch {
+      return false;
+    }
+    const scoped = canonicalBigintId(String(scopedBranchId ?? '').trim());
+    return Boolean(scoped) && scoped === canonicalBigintId(hqBranchId);
   }
 
   private async repairSentPostBranchAssignments(
@@ -4544,7 +4584,12 @@ export class LogisticsServiceService implements OnModuleInit {
     if (
       scopedBranchId &&
       String(post.branch_id ?? '') !== scopedBranchId &&
-      !belongsToScopedBranch
+      !belongsToScopedBranch &&
+      // Ega 2026-12-11 (pochta cheki, B) — getPostOrders bilan bir xil.
+      !(
+        isHqSentTransferPost(post) &&
+        (await this.isHqTransferViewer(requester, scopedBranchId))
+      )
     ) {
       this.forbidden("Siz bu branch pochtasini ko'ra olmaysiz");
     }
@@ -5181,7 +5226,14 @@ export class LogisticsServiceService implements OnModuleInit {
       String(post.branch_id ?? '') !== scopedBranchId &&
       !belongsToScopedBranch &&
       !historyBelongsToScopedBranch &&
-      !isOwnPost
+      !isOwnPost &&
+      // Ega 2026-12-11 (pochta cheki, B): HQ registratori / menejeri HQ
+      // jo'natgan o'tkazmani ochadi (chekni qayta chiqarish uchun). HQ id'si
+      // faqat shu yerda — rad etiladigan holatda so'raladi.
+      !(
+        isHqSentTransferPost(post) &&
+        (await this.isHqTransferViewer(requester, scopedBranchId))
+      )
     ) {
       // Tarix olinmadi (javob kelmadi / byudjet tugadi / kesildi) va olingan
       // qatorlarning hech biri boshqa filialda emas — ruxsat faqat tarix
