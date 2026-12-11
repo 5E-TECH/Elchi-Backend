@@ -321,4 +321,43 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
     );
     expect(updateCalls).toHaveLength(0);
   });
+
+  it("sotilgan buyurtma: 400, oddiy o'zbekcha sabab (ichki holat kodlarisiz), hech narsa yozilmaydi", async () => {
+    const { service, orderClient } = setup({
+      orders: [
+        {
+          id: '101',
+          branch_id: '10',
+          status: Order_status.RECEIVED,
+          courier_id: null,
+          post_id: null,
+          total_price: 100000,
+          region_id: '1',
+        },
+        {
+          id: '588',
+          branch_id: '10',
+          status: Order_status.SOLD,
+          courier_id: null,
+          post_id: null,
+          total_price: 150000,
+          region_id: '1',
+        },
+      ],
+    });
+
+    await expectRpcStatus(
+      service.assignOrdersToCourier(
+        { id: '77', roles: ['branch'] },
+        { order_ids: ['101', '588'], courier_id: '44' },
+      ),
+      400,
+      'Buyurtma №588 holati mos emas: kuryerga faqat yangi, qabul qilingan yoki kutilayotgan buyurtma biriktiriladi',
+    );
+
+    const updateCalls = orderClient.send.mock.calls.filter(
+      ([pattern]: [{ cmd: string }]) => pattern.cmd === 'order.update',
+    );
+    expect(updateCalls).toHaveLength(0);
+  });
 });
