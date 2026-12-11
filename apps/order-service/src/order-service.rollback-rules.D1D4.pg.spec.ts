@@ -1280,7 +1280,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       const mainBefore = await balance('0', Cashbox_type.MAIN);
       const res = await allowedRollback(SUPERADMIN, '7001', 'rb-hq');
       expect(res.message).toContain(
-        `Kuryer bosh ofisga (HQ'ga) topshirgan ${COURIER_SHARE} so'm uning keyingi topshirig'iga hisoblanadi`,
+        `Kuryer bosh ofisga topshirgan ${COURIER_SHARE} so'm uning keyingi topshirig'iga hisoblanadi`,
       );
       expect(res.message).toContain(`Market ${MARKET_SHARE} so'm`);
       expect(res.message).not.toContain('Filialga');
@@ -1363,7 +1363,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
         '7001',
         'CORRECTION_REQUIRED',
       );
-      expect(error.message).toContain('bosh ofis (HQ) kuryeri emas');
+      expect(error.message).toContain('bosh ofis kuryeri emas');
     }, 60_000);
 
     it('HQ menejeri sotgan (kuryersiz), HQ marketga to`lagan — superadmin qaytaradi: faqat market oyog`i va market debeti', async () => {

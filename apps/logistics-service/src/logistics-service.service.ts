@@ -10416,7 +10416,9 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     const hqBranchId = await this.findHqBranchId();
     if (sourceBranchId === hqBranchId) {
-      this.badRequest('HQ manager canceled postni o‘ziga jo‘nata olmaydi');
+      this.badRequest(
+        'Bosh ofis menejeri bekor qilingan pochtani o‘ziga jo‘nata olmaydi',
+      );
     }
 
     const orderIds = [...new Set(dto.order_ids ?? [])];

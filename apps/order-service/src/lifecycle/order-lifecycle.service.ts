@@ -18078,8 +18078,8 @@ export class OrderLifecycleService {
               : 'system',
             action: HQ_CANCELLED_SCAN_RECEIVED_TRACKING_ACTION,
             description: sourceLabel
-              ? `HQ bekor qilingan buyurtmani ${sourceLabel} filialidan skaner bilan qabul qildi`
-              : 'HQ bekor qilingan buyurtmani filialdan skaner bilan qabul qildi',
+              ? `Bosh ofis bekor qilingan buyurtmani ${sourceLabel} filialidan skaner bilan qabul qildi`
+              : 'Bosh ofis bekor qilingan buyurtmani filialdan skaner bilan qabul qildi',
             old_value: {
               holder_type: previousHolderType ?? null,
               holder_branch_id: previousHolderBranchId ?? null,
@@ -18315,7 +18315,7 @@ export class OrderLifecycleService {
               ? this.custody.toTrackingRole(requester.roles)
               : 'system',
             action: CANCELLED_POST_RETURNED_TRACKING_ACTION,
-            description: `HQ bekor qilingan buyurtmani ${toLabel} filialiga qaytardi`,
+            description: `Bosh ofis bekor qilingan buyurtmani ${toLabel} filialiga qaytardi`,
             old_value: {
               canceled_post_id: previousCanceledPostId ?? null,
               holder_type: previousHolderType ?? null,
