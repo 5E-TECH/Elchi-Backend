@@ -285,7 +285,7 @@ describe('computeCoverageExemptions', () => {
     ).toEqual([{ order_id: '101', branch_id: '10', district_id: '5' }]);
   });
 
-  it('⭐ eski filial → HQ partiyasi yo‘lda — eski filialga imtiyoz yo‘q; HQ (viloyat 1) imtiyozli', () => {
+  it('⭐ eski filial → bosh ofis partiyasi yo‘lda — eski filialga imtiyoz yo‘q; HQ (viloyat 1) imtiyozli', () => {
     // Buyurtma HQ ga ketyapti — mas'ul HQ; tuman HQ viloyatidan (1) ko'chdi.
     expect(
       compute(

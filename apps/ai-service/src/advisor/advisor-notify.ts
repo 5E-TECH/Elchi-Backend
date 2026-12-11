@@ -165,7 +165,7 @@ export function advisorNotifyBody(
       body = `${nameOf(f.market, 'Market')}: ${Number(f.days_without_payout)} kundan beri to'lov yo'q, qarz ${som(f.debt)}.`;
       break;
     case 'R5':
-      body = `${nameOf(f.branch, 'Filial')} kassasida ${som(f.balance)} — HQ'ga ${Number(f.days_without_transfer)} kundan beri o'tkazma yo'q.`;
+      body = `${nameOf(f.branch, 'Filial')} kassasida ${som(f.balance)} — bosh ofisga ${Number(f.days_without_transfer)} kundan beri o'tkazma yo'q.`;
       break;
     case 'R6':
       body =

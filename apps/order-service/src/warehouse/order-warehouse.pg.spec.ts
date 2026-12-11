@@ -1331,7 +1331,7 @@ const MARKET_CREATOR = { id: MARKET_ID, roles: ['market'] };
           [created.id],
         );
         expect(createdTracking.note).toBe(
-          `Order created — markaziy ombordan (#${centralId}), HQ'da qabul qilingan`,
+          `Order created — markaziy ombordan (#${centralId}), bosh ofisda qabul qilingan`,
         );
         expect(await orderMovements(created.id)).toEqual([
           { warehouse_id: centralId, type: 'RESERVE', qty: 7 },

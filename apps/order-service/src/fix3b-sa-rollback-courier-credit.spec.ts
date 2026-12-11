@@ -682,7 +682,7 @@ describe('⭐ fix3b M6 — SA rollback → qayta sotuv → keyingi FIFO: daftar 
 
 // ──────────── T0UGh8bL — sotuvda marketga berilgan X (paidAmount) ────────────
 
-describe('⭐ T0UGh8bL — sotuvda marketga berilgan X: kuryer → filial → HQ → market zanjiri', () => {
+describe('⭐ T0UGh8bL — sotuvda marketga berilgan X: kuryer → filial → bosh ofis → market zanjiri', () => {
   /** finance oyog'ini taqlid qiladi (kassa harakati; daftarni advance siljitadi). */
   const move = (
     w: ReturnType<typeof makeWorld>,
@@ -743,7 +743,7 @@ describe('⭐ T0UGh8bL — sotuvda marketga berilgan X: kuryer → filial → HQ
     });
     expect(w.rowOf('7001')?.status).toBe(SettlementStatus.BRANCH_SETTLED);
 
-    // 3) HQ → market: market kassasidagi qarz (finance ortiqcha to'lov
+    // 3) bosh ofis → market: market kassasidagi qarz (finance ortiqcha to'lov
     //    qo'riqchisi shundan oshirmaydi) — X dan tashqari qism, xolos.
     const due = w.cash(Cashbox_type.FOR_MARKET, MARKET_ID);
     expect(due).toBe(100000);
@@ -1002,7 +1002,7 @@ describe('fix3b M6 — superadmin uchun ham xavfsiz bo`lmagan holatlar rad etila
     const w = await remittedWorld();
     w.rowOf('7001')!.branch_id = HQ_ID;
 
-    await expectUnchanged(w, 400, 'HQ filialiga');
+    await expectUnchanged(w, 400, 'bosh ofisga yozilgan');
   });
 
   it('HQ aniqlanmasa — 503', async () => {
@@ -1045,7 +1045,7 @@ describe('fix3b M6 — superadmin uchun ham xavfsiz bo`lmagan holatlar rad etila
     await expectUnchanged(w, 400, 'mos kelmaydi');
   });
 
-  it('⭐ tranzaksiya ichida qator HQ`ga yetib bo`lgan (parallel filial → HQ FIFO) — 400, tranzaksiya qaytadi', async () => {
+  it('⭐ tranzaksiya ichida qator HQ`ga yetib bo`lgan (parallel filial → bosh ofis FIFO) — 400, tranzaksiya qaytadi', async () => {
     const w = await remittedWorld();
     // Tashqi (oldindan) o'qish COURIER_SETTLED ni ko'radi…
     const preRead = structuredClone(w.rowOf('7001'));

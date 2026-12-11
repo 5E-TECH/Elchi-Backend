@@ -114,7 +114,7 @@ describe('history detail — source_branch, transfer_source_user, card', () => {
     ...extra,
   });
 
-  it('⭐ naqd filial → HQ kirimi: source_branch — filial, karta va o`tkazma manbasi yo`q', async () => {
+  it('⭐ naqd filial → bosh ofis kirimi: source_branch — filial, karta va o`tkazma manbasi yo`q', async () => {
     const { service, findOne } = make(branchIncome());
 
     const res = (await service.findHistoryById('293')) as unknown as Detail;

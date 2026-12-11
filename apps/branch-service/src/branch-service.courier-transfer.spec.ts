@@ -1423,7 +1423,7 @@ describe('BranchServiceService — kuryerni filialdan filialga o`tkazish (R3)', 
         'PICKUP — 400',
         () => transfer('17'),
         400,
-        "Kuryer faqat HQ, REGIONAL yoki HYBRID filialga o'tkaziladi (tanlangan filial turi: PICKUP)",
+        "Kuryer faqat bosh ofis, viloyat yoki aralash filialga o'tkaziladi (tanlangan filial turi: PICKUP)",
       ],
       [
         'menejersiz REGIONAL — 400',

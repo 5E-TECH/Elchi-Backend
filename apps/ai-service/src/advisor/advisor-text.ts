@@ -116,7 +116,7 @@ export function advisorTitle(c: AiAdvisorCandidate): string {
       );
     case 'R5':
       return clip(
-        `${nameOf(f.branch, 'Filial')} kassasida ${formatSom(Number(f.balance))} so'm — HQ'ga ${Number(f.days_without_transfer)} kundan beri o'tkazma yo'q`,
+        `${nameOf(f.branch, 'Filial')} kassasida ${formatSom(Number(f.balance))} so'm — bosh ofisga ${Number(f.days_without_transfer)} kundan beri o'tkazma yo'q`,
       );
     case 'R7':
       return clip(r7Sentence(f));
@@ -141,8 +141,8 @@ export function advisorTitle(c: AiAdvisorCandidate): string {
 
 const KIND_LABELS: Record<string, string> = {
   manual_expense: 'chek',
-  courier_to_hq: "kuryer → HQ o'tkazma cheki",
-  branch_to_hq: "filial → HQ o'tkazma cheki",
+  courier_to_hq: "kuryer → bosh ofis o'tkazma cheki",
+  branch_to_hq: "filial → bosh ofis o'tkazma cheki",
 };
 
 /**
@@ -214,7 +214,7 @@ export function r7Sentence(f: Record<string, unknown>): string {
     parts.push(
       kind === 'manual_expense'
         ? "To'lov filial kartasidan emas"
-        : 'Pul HQ kartasiga tushmagan',
+        : 'Pul bosh ofis kartasiga tushmagan',
     );
   }
   return `${head}: ${parts.join('. ') || 'chekda farq bor'}`;

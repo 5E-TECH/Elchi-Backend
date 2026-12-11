@@ -165,7 +165,7 @@ describe('B5 — asosiy kassa hisoboti', () => {
       null,
       200,
       200,
-      "Filialdan HQ'ga o'tkazma",
+      "Filialdan bosh ofisga o'tkazma",
     ]);
     const out = rowOf(ws, 'Qayerga') + 1;
     expect(cells(ws, out, 'CEH')).toEqual(['Baraka Shop', 250, '=SUM(A1)']);
@@ -184,7 +184,7 @@ describe('B5 — asosiy kassa hisoboti', () => {
   it('filial nomi olinmasa — manba yorlig`i (fail-open)', async () => {
     const ws = await build({ branchNames: new Map() });
     expect(value(ws.getCell(`C${rowOf(ws, 'Qayerdan') + 2}`))).toBe(
-      "Filialdan HQ'ga o'tkazma",
+      "Filialdan bosh ofisga o'tkazma",
     );
   });
 
@@ -461,7 +461,7 @@ describe('B6 — filial kassasi hisoboti (bitta jami)', () => {
     expect(cells(ws, first + 1, 'DE')).toEqual([null, 100]);
     // Filial o'z faylida HQ o'tkazmasini manba yorlig'i bilan ko'radi.
     expect(value(ws.getCell(`C${rowOf(ws, 'Qayerga') + 1}`))).toBe(
-      "Filialdan HQ'ga o'tkazma",
+      "Filialdan bosh ofisga o'tkazma",
     );
     expect(all).toContain('Filial menejeri');
   });

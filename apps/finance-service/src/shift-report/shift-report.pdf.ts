@@ -505,14 +505,14 @@ function flows(report: Report): { income: Flow[]; expense: Flow[] } {
       ['Filiallardan qabul', branchIn],
       ['Kuryerlardan qabul', courierIn],
       ['Marketdan qaytgan', marketBack],
-      ["HQ'dan qaytgan", hqBack],
+      ['Bosh ofisdan qaytgan', hqBack],
       ['Boshqa kirim', income - branchIn - courierIn - marketBack - hqBack],
     ]),
     expense: some([
       ["Marketlarga to'lov", marketOut],
       ['Filialga qaytarilgan', branchBack],
       ['Kuryerga qaytarilgan', courierBack],
-      [`HQ'ga topshirilgan (${hq?.count ?? 0} ta)`, hqOut],
+      [`Bosh ofisga topshirilgan (${hq?.count ?? 0} ta)`, hqOut],
       [
         isMain || hq ? 'Boshqa chiqim' : "Boshqa (HQ'ga, xarajat)",
         expense - marketOut - branchBack - courierBack - hqOut,

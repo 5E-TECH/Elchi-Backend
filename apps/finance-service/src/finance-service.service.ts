@@ -302,7 +302,7 @@ export type ShiftWithNames = Shift & {
 
 /** 63HO6cBU (PR-B) — filialda qo'lda chiqim / kirim yo'q. */
 export const BRANCH_MANUAL_EXPENSE_MESSAGE =
-  "Filial kassasidan xarajat qilinmaydi — filial puli HQ'ga topshiriladi";
+  'Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi';
 export const BRANCH_MANUAL_INCOME_MESSAGE =
   "Filial kassasini qo'lda to'ldirib bo'lmaydi";
 

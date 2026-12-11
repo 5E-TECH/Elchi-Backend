@@ -26,7 +26,11 @@ describe('9Bp7VtVj — eksport «Holati»: bekor bosqichi va omborga qaytish = e
       { status: 'cancelled', return_stage: 'branch' },
       'Bekor · filialda',
     ],
-    ["HQ'da", { status: 'cancelled', return_stage: 'hq' }, "Bekor · HQ'da"],
+    [
+      "HQ'da",
+      { status: 'cancelled', return_stage: 'hq' },
+      'Bekor · Bosh ofisda',
+    ],
     [
       'marketga topshirilgan',
       { status: 'returned_to_market', return_stage: 'market' },

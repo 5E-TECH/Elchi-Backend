@@ -431,3 +431,86 @@ describe('E3 / holat-12 — rollback webhooki rollbackdan KEYINGI qatorni yubora
     );
   });
 });
+
+describe('E6 — qisman sotuv rollbacki: qolgan qism qo`shilsa hamkorga `merged`', () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  it('⭐ qo`shilgan har bola uchun `merged` — ota posilka hodisasidan KEYIN', async () => {
+    const h = makeService();
+    const calls: string[] = [];
+    const after = { ...SOLD_ORDER, status: Order_status.WAITING };
+    const merged = {
+      id: '561',
+      status: Order_status.CANCELLED,
+      total_price: 150000,
+      extra_cost: 0,
+      paid_amount: 0,
+      qr_code_token: 'CANCEL-1-abc',
+      parent_order_id: '62',
+      items: [{ product_id: '42', product_name: 'Quloqchin', quantity: 1 }],
+    };
+    const remainderSync = jest.fn(() => {
+      calls.push('remainder');
+      return Promise.resolve();
+    });
+    Object.assign(h.s, {
+      orderRepo: { findOne: jest.fn().mockResolvedValue(after) },
+      mergePartialChildrenBack: jest.fn(
+        (_m: unknown, _o: unknown, _r: unknown, out?: unknown[]) => {
+          out?.push(merged);
+          return Promise.resolve(1);
+        },
+      ),
+      queueExternalStatusSync: jest.fn(() => {
+        calls.push('parent');
+        return Promise.resolve();
+      }),
+      queuePartnerRemainderSync: remainderSync,
+    });
+
+    await h.s.rollbackOrderToWaiting(
+      SUPERADMIN,
+      '62',
+      { target_status: 'waiting' },
+      'rb-62-e6',
+    );
+    await flush();
+
+    expect(calls).toEqual(['parent', 'remainder']);
+    expect(remainderSync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: '561',
+        parent_order_id: '62',
+        status: Order_status.CANCELLED,
+        total_price: 150000,
+        qr_code_token: 'CANCEL-1-abc',
+      }),
+      'merged',
+      Order_status.CANCELLED,
+      'merged',
+      {
+        remainderItems: merged.items,
+        mergedIntoOrderId: '62',
+      },
+    );
+  });
+
+  it('bola qo`shilmagan rollback — `merged` yo`q', async () => {
+    const h = makeService();
+    const remainderSync = jest.fn().mockResolvedValue(undefined);
+    Object.assign(h.s, {
+      orderRepo: { findOne: jest.fn().mockResolvedValue({ ...SOLD_ORDER }) },
+      queuePartnerRemainderSync: remainderSync,
+    });
+
+    await h.s.rollbackOrderToWaiting(
+      SUPERADMIN,
+      '62',
+      { target_status: 'waiting' },
+      'rb-62-e6b',
+    );
+    await flush();
+
+    expect(remainderSync).not.toHaveBeenCalled();
+  });
+});

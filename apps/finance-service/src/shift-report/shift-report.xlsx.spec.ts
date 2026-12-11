@@ -8,7 +8,7 @@ import { buildXlsx } from './shift-report.xlsx';
 /**
  * Smena Excel'lari (tasdiqlangan dizayn A1 / A1b / A2): qiymatlar, formulalar
  * NATIJASI bilan (Quick Look / telefon 0 ko'rsatmasin), avtomatik holatlar,
- * HQ'ga topshirilgan pul qatori, bo'sh holat.
+ * Bosh ofisga topshirilgan pul qatori, bo'sh holat.
  */
 
 const at = (time: string) => new Date(`2026-11-24T${time}:00Z`);
@@ -446,7 +446,7 @@ describe('A2 — filial kassasi', () => {
         ['Farq', -100],
         ['Holat', 'Kamomad'],
         ["Marketlarga to'lov", 200_000, 200 / 440],
-        ["HQ'ga topshirilgan (2 ta)", 150_000, 150 / 440],
+        ['Bosh ofisga topshirilgan (2 ta)', 150_000, 150 / 440],
         ['Kuryerga qaytarilgan', 50_000, 50 / 440],
         ['Boshqa chiqim', 40_000, 40 / 440],
         ['JAMI', 440_000, 1],
@@ -474,9 +474,9 @@ describe('A2 — filial kassasi', () => {
     expect(rows).toEqual(
       expect.arrayContaining([
         ['Kuryerlardan qabul', 450_000, 450 / 480],
-        ["HQ'dan qaytgan (bekor qilingan)", 30_000, 30 / 480],
+        ['Bosh ofisdan qaytgan (bekor qilingan)', 30_000, 30 / 480],
         ['JAMI', 480_000, 1],
-        ["HQ'ga topshirilgan (2 ta)", 150_000, 150 / 440],
+        ['Bosh ofisga topshirilgan (2 ta)', 150_000, 150 / 440],
         ['Boshqa chiqim', 40_000, 40 / 440],
       ]),
     );
@@ -495,11 +495,11 @@ describe('A2 — filial kassasi', () => {
       'Smena #213',
     ]);
     expect(rows).toContainEqual([
-      "Boshqa chiqim (HQ'ga topshirish, xarajat)",
+      'Boshqa chiqim (bosh ofisga topshirish, xarajat)',
       190_000,
       190 / 440,
     ]);
-    expect(JSON.stringify(rows)).not.toContain("HQ'ga topshirilgan");
+    expect(JSON.stringify(rows)).not.toContain('Bosh ofisga topshirilgan');
   });
 
   it('HQ’ga topshirilmagan — qator yo‘q', async () => {

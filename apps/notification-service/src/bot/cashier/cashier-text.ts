@@ -565,7 +565,7 @@ export function suspicionReasons(input: {
     reasons.push('chekdagi tranzaksiya raqami avval ishlatilgan');
   }
   if (parse.checks?.card_mismatch) {
-    reasons.push('chekdagi karta HQ kartalariga mos emas');
+    reasons.push('chekdagi karta bosh ofis kartalariga mos emas');
   }
   if (parse.checks?.similar_recent?.length) {
     reasons.push("so'nggi 24 soatda shunday summali amal bor");
@@ -619,7 +619,7 @@ export function warningLines(
     lines.push('Chekdagi tranzaksiya raqami avval ishlatilgan');
   }
   if (parse.checks?.card_mismatch) {
-    lines.push('Chekdagi karta HQ kartalariga mos emas');
+    lines.push('Chekdagi karta bosh ofis kartalariga mos emas');
   }
   for (const row of parse.checks?.similar_recent ?? []) {
     lines.push(

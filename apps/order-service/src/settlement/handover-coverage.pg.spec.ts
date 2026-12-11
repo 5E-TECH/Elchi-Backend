@@ -21,7 +21,7 @@ import {
  * Har tasodifiy holatda: ochiq qatorlar (musbat, 0, manfiy kredit; aralash
  * vaqt), qoldiq (musbat / 0 / manfiy) va yangi to'lov L. Bashorat —
  * `simulateCarryCoverage(qatorlar, qoldiq + L)`: qaysi qatorlar yopiladi va
- * yangi qoldiq. Haqiqat — `advanceSettlement` (kuryer → filial, filial → HQ).
+ * yangi qoldiq. Haqiqat — `advanceSettlement` (kuryer → filial, filial → bosh ofis).
  * Ikkalasi AYNAN mos bo'lishi shart — shunda «qisman topshirilgan» belgisi
  * daftar qiladigan ishning o'zi.
  */
@@ -212,7 +212,7 @@ describePg('handover coverage ≡ haqiqiy FIFO (pg)', () => {
     }
   }, 300_000);
 
-  it('⭐ filial → HQ (filial marketga to`lagan qism ayirilgan oyoq): 80 tasodifiy holat — AYNAN mos', async () => {
+  it('⭐ filial → bosh ofis (filial marketga to`lagan qism ayirilgan oyoq): 80 tasodifiy holat — AYNAN mos', async () => {
     for (let n = 0; n < 80; n += 1) {
       await reset();
       const count = 1 + Math.floor(rand() * 6);

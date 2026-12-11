@@ -80,7 +80,7 @@ describe('LogisticsServiceService scanAssignOrder', () => {
     };
 
     // Buyruq bo'yicha yo'naltiriladi: `branch.find_hq` zaxirasi javob bermasa,
-    // har bir skan 404 'HQ branch topilmadi' bilan yiqilardi.
+    // har bir skan 404 'Bosh ofis topilmadi' bilan yiqilardi.
     const branchClient = {
       send: jest.fn((pattern: { cmd: string }) => {
         if (pattern.cmd === 'branch.find_hq') {
@@ -762,13 +762,13 @@ describe('LogisticsServiceService scanAssignOrder', () => {
   };
 
   const NOT_ACCEPTED_HQ =
-    "Buyurtma hali HQ da qabul qilinmagan (holati: yangi) — uni kuryerga berib bo'lmaydi. Avval HQ registratori buyurtmani qabul qilishi kerak.";
+    "Buyurtma hali bosh ofisda qabul qilinmagan (holati: yangi) — uni kuryerga berib bo'lmaydi. Avval bosh ofis registratori buyurtmani qabul qilishi kerak.";
   const IN_TRANSIT =
-    "Buyurtma yo'lda — filiallar orasidagi pochta yoki paket ichida. U qabul qilinmaguncha HQ kuryeri uni ololmaydi.";
+    "Buyurtma yo'lda — filiallar orasidagi pochta yoki paket ichida. U qabul qilinmaguncha bosh ofis kuryeri uni ololmaydi.";
   const IN_BATCH =
-    "Buyurtma paketga joylangan — paket jo'natilib qabul qilinmaguncha HQ kuryeri uni ololmaydi.";
+    "Buyurtma paketga joylangan — paket jo'natilib qabul qilinmaguncha bosh ofis kuryeri uni ololmaydi.";
   const NOT_AT_HQ =
-    'Buyurtma HQ da emas — boshqa filialda turibdi. HQ kuryeri faqat HQ da turgan buyurtmani oladi.';
+    'Buyurtma bosh ofisda emas — boshqa filialda turibdi. Bosh ofis kuryeri faqat bosh ofisda turgan buyurtmani oladi.';
 
   describe('HQ kuryeri', () => {
     it('H1: HQ dagi NEW buyurtma — 400, buyurtma NEW bo‘lib qoladi (hech narsa yozilmaydi)', async () => {
@@ -1041,7 +1041,7 @@ describe('LogisticsServiceService scanAssignOrder', () => {
       await expectRpcStatus(
         scanAsC1(ctx.service),
         403,
-        "HQ branchini aniqlab bo'lmadi",
+        "Bosh ofisni aniqlab bo'lmadi",
       );
       expectUntouched(ctx);
     });

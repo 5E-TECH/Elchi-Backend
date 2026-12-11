@@ -266,7 +266,7 @@ describePg(
         PaymentMethod.CLICK_TO_MARKET,
         { transfer_id: t4, source_user_id: COURIER },
       );
-      // HQ → market «Humo» dan (t5) va naqd (t6).
+      // bosh ofis → market «Humo» dan (t5) va naqd (t6).
       await row(
         'mainPayMarket',
         box.main,

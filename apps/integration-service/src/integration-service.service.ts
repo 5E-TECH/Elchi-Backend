@@ -114,6 +114,18 @@ import { InboundDealRef } from './entities/inbound-deal-ref.entity';
 import { PaymentTransaction } from './entities/payment-transaction.entity';
 import { PartnerProductRef } from './entities/partner-product-ref.entity';
 import { PartnerWebhookOutbox } from './entities/partner-webhook-outbox.entity';
+import {
+  buildExternalProductIdMap,
+  buildPartialSaleFields,
+  collectProductIds,
+  normalizePartnerItems,
+  PARTNER_REMAINDER_EVENT,
+  PARTNER_REMAINDER_MERGED_STATUS,
+  PARTNER_STATUS_EVENT,
+  toPartnerItems,
+  type PartialSaleInput,
+  type PartnerItemInput,
+} from './partner-webhook-remainder';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
 import { CrmService } from './crm/crm.service';
 import {
@@ -3866,13 +3878,43 @@ export class IntegrationServiceService {
     cod_amount?: number;
     total_price?: number;
     extra_cost?: number;
+    /**
+     * E6 — qisman sotuv tafsiloti (`partlySellOrder`). Faqat qisman sotuv
+     * hodisasida keladi; hamkorga qo'shimcha maydonlar bo'lib boradi.
+     */
+    partial_sale?: PartialSaleInput | null;
+    /**
+     * E6 — bu buyurtma hamkor posilkasining QOLGAN QISMI (qisman sotuvdagi
+     * bola buyurtma). Qiymat — hamkor ref'i bor OTA buyurtma id'si. Berilsa
+     * hodisa `shipment.remainder_status_changed` bo'lib, ota posilkaning
+     * `external_order_id` / `shipment_id` si bilan ketadi.
+     */
+    remainder_of_order_id?: string | null;
+    /** Qolgan qism mahsulotlari (Elchi katalog id'si bilan). */
+    remainder_items?: PartnerItemInput[] | null;
+    /** Qolgan qism posilkasining QR tokeni (Elchi yorlig'i). */
+    remainder_qr_code_token?: string | null;
+    /** `merged` hodisasida: qolgan qism qaysi buyurtmaga qo'shildi. */
+    merged_into_order_id?: string | null;
   }) {
     const orderId = String(dto?.order_id ?? '').trim();
     if (!orderId) return successRes({ skipped: 'no order_id' }, 200, 'skipped');
 
+    /**
+     * E6 — qolgan qism (bola buyurtma) o'z hamkor ref'iga ega emas: hodisa
+     * OTA posilkaning ref'i bo'yicha yuboriladi (hamkor faqat o'shani
+     * biladi), outbox qatori esa bola id'si bilan yoziladi — dedup davri
+     * bolaniki bo'lib qoladi.
+     */
+    const remainderOf = String(dto?.remainder_of_order_id ?? '').trim();
+    const isRemainder = Boolean(remainderOf) && remainderOf !== orderId;
+
     // Partner order emasligini arzon tekshirish.
     const ref = await this.partnerShipmentRefRepo.findOne({
-      where: { order_id: orderId, isDeleted: false },
+      where: {
+        order_id: isRemainder ? remainderOf : orderId,
+        isDeleted: false,
+      },
     });
     if (!ref) {
       return successRes({ skipped: 'not a partner order' }, 200, 'skipped');
@@ -3891,18 +3933,11 @@ export class IntegrationServiceService {
       await this.loadPartnerStatusMap(String(ref.partner_id)),
       newStatus,
     );
-    const payload = {
-      event: 'shipment.status_changed',
-      // Hodisaning unikal id'si — qabul qiluvchi TAKRORNI shu bo'yicha ajratadi.
-      // Zarur, chunki (a) muvaffaqiyatsiz yetkazishda outbox qayta yuboradi va
-      // (b) bir status qayta yuz berishi mumkin (sold → rollback → sold), ya'ni
-      // `status`ning o'zi dedup kaliti bo'la olmaydi. Insertdan OLDIN
-      // generatsiya qilinadi — imzo aynan shu tana ustidan hisoblanadi.
-      event_id: randomUUID(),
-      external_order_id: ref.external_order_id,
-      shipment_id: orderId,
-      status: newStatus,
-      ...(partnerStatus !== null ? { partner_status: partnerStatus } : {}),
+    /**
+     * Pul va narx maydonlari — `shipment.status_changed` va
+     * `shipment.remainder_status_changed` da AYNI qoida bilan (E6).
+     */
+    const moneyFields = {
       /**
        * ⚠️ ILGARI BU MAYDON MATEMATIK JIHATDAN HAR DOIM 0 EDI (audit F1).
        *
@@ -3968,8 +4003,81 @@ export class IntegrationServiceService {
       extra_cost: Number.isFinite(Number(dto?.extra_cost))
         ? Number(dto?.extra_cost)
         : undefined,
-      occurred_at: new Date().toISOString(),
     };
+
+    /**
+     * E6 — mahsulot qatorlari hamkorning `external_product_id` siga
+     * o'giriladi (bitta so'rov). Faqat qisman sotuv / qolgan qism
+     * hodisasida — oddiy hodisa tanasi bayt-baytga avvalgidek qoladi.
+     */
+    const partial =
+      !isRemainder && dto?.partial_sale && typeof dto.partial_sale === 'object'
+        ? dto.partial_sale
+        : null;
+    const soldItemsRaw = normalizePartnerItems(partial?.sold_items);
+    const remainingItemsRaw = normalizePartnerItems(
+      isRemainder ? dto?.remainder_items : partial?.remaining_items,
+    );
+    const externalProductIds =
+      partial || isRemainder
+        ? await this.loadPartnerExternalProductIds(
+            String(ref.partner_id),
+            collectProductIds(soldItemsRaw, remainingItemsRaw),
+          )
+        : new Map<string, string | null>();
+    const remainingItems = toPartnerItems(
+      remainingItemsRaw,
+      externalProductIds,
+    );
+
+    const eventType = isRemainder
+      ? PARTNER_REMAINDER_EVENT
+      : PARTNER_STATUS_EVENT;
+    // Hodisaning unikal id'si — qabul qiluvchi TAKRORNI shu bo'yicha ajratadi.
+    // Zarur, chunki (a) muvaffaqiyatsiz yetkazishda outbox qayta yuboradi va
+    // (b) bir status qayta yuz berishi mumkin (sold → rollback → sold), ya'ni
+    // `status`ning o'zi dedup kaliti bo'la olmaydi. Insertdan OLDIN
+    // generatsiya qilinadi — imzo aynan shu tana ustidan hisoblanadi.
+    const payload = isRemainder
+      ? {
+          event: eventType,
+          event_id: randomUUID(),
+          // Hamkor biladigan OTA posilka — bog'lanish kaliti.
+          external_order_id: ref.external_order_id,
+          shipment_id: String(ref.order_id),
+          // Qolgan qism (bola buyurtma) — Elchi'dagi alohida posilka.
+          remaining_shipment_id: orderId,
+          status: newStatus,
+          ...(partnerStatus !== null ? { partner_status: partnerStatus } : {}),
+          ...moneyFields,
+          remaining_items: remainingItems,
+          remaining_qr_code_token: toText(dto?.remainder_qr_code_token) || null,
+          ...(newStatus === PARTNER_REMAINDER_MERGED_STATUS
+            ? {
+                merged_into_shipment_id:
+                  toText(dto?.merged_into_order_id) || String(ref.order_id),
+              }
+            : {}),
+          occurred_at: new Date().toISOString(),
+        }
+      : {
+          event: eventType,
+          event_id: randomUUID(),
+          external_order_id: ref.external_order_id,
+          shipment_id: orderId,
+          status: newStatus,
+          ...(partnerStatus !== null ? { partner_status: partnerStatus } : {}),
+          ...moneyFields,
+          ...(partial
+            ? buildPartialSaleFields(
+                partial,
+                toPartnerItems(soldItemsRaw, externalProductIds),
+                remainingItems,
+                moneyFields.total_price,
+              )
+            : {}),
+          occurred_at: new Date().toISOString(),
+        };
 
     /**
      * ⚠️ SHAKL TEKSHIRUVI — YUBORISHDAN OLDIN.
@@ -4000,7 +4108,7 @@ export class IntegrationServiceService {
           partner_id: String(ref.partner_id),
           order_id: orderId,
           external_order_id: ref.external_order_id,
-          event_type: 'shipment.status_changed',
+          event_type: eventType,
           new_status: newStatus,
           dedup_after_id: dedupAfterId,
           payload,
@@ -4083,6 +4191,32 @@ export class IntegrationServiceService {
           `order=${orderId}) — '0': ${(error as Error)?.message ?? error}`,
       );
       return '0';
+    }
+  }
+
+  /**
+   * E6 — Elchi katalog id'lari → hamkorning `external_product_id` (bitta
+   * so'rov). Fail-soft: o'qib bo'lmasa bo'sh xarita — qatorlar `name` bilan
+   * baribir ketadi (`external_product_id: null`), hodisa yo'qolmaydi.
+   */
+  private async loadPartnerExternalProductIds(
+    partnerId: string,
+    productIds: string[],
+  ): Promise<Map<string, string | null>> {
+    if (!productIds.length) return new Map();
+    try {
+      const refs = await this.partnerProductRefRepo.find({
+        where: { partner_id: partnerId, elchi_product_id: In(productIds) },
+        select: { id: true, elchi_product_id: true, external_product_id: true },
+        order: { id: 'ASC' },
+      });
+      return buildExternalProductIdMap(refs ?? []);
+    } catch (error) {
+      this.logger?.warn(
+        `partner ${partnerId}: mahsulot bog'lanishlari o'qilmadi — ` +
+          `external_product_id null: ${(error as Error)?.message ?? error}`,
+      );
+      return new Map();
     }
   }
 
@@ -15211,7 +15345,7 @@ export class IntegrationServiceService {
     const hasNew = dto.courier !== undefined && dto.courier !== null;
     if (hasId && hasNew) {
       this.badRequest(
-        'Kuryer: courier_user_id (mavjud HQ kuryeri) YOKI courier (yangi kuryer) — faqat bittasi',
+        'Kuryer: courier_user_id (mavjud bosh ofis kuryeri) YOKI courier (yangi kuryer) — faqat bittasi',
       );
     }
     if (!hasId && !hasNew) return null;

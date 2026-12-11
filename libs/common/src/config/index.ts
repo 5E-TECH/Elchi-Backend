@@ -905,7 +905,7 @@ export const branchValidationSchema = Joi.object({
   RABBITMQ_URI: Joi.string().required(),
   RABBITMQ_BRANCH_QUEUE: Joi.string().required(),
   BRANCH_HQ_CODE: Joi.string().min(1).default('HQ-TSHKNT'),
-  BRANCH_HQ_NAME: Joi.string().min(1).default('HQ Toshkent'),
+  BRANCH_HQ_NAME: Joi.string().min(1).default('Bosh ofis (Toshkent)'),
   BRANCH_HQ_ADDRESS: Joi.string().allow('').default('Toshkent'),
 });
 

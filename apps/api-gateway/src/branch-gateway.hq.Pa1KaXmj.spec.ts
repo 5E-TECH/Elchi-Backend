@@ -194,13 +194,13 @@ describe('Pa1KaXmj — GET /branches/hq', () => {
     expect(sent.map((call) => call.cmd)).toEqual(['branch.find_hq']);
   });
 
-  it('⭐ HQ topilmasa — 404 «HQ filial topilmadi»', async () => {
+  it('⭐ HQ topilmasa — 404 «Bosh ofis topilmadi»', async () => {
     await world.branchRepo.save({ name: 'Samarqand', type: 'REGIONAL' });
 
     const res = await request(http()).get('/branches/hq');
 
     expect(res.status).toBe(404);
-    expect(String(res.body.message)).toContain('HQ filial topilmadi');
+    expect(String(res.body.message)).toContain('Bosh ofis topilmadi');
   });
 
   it.each([

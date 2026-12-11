@@ -7916,7 +7916,7 @@ export class OrderGatewayController {
     const assignment = user ? await this.resolveBranchAssignment(user) : null;
     if (!(await this.isHqRegistrator(roles, assignment))) {
       throw new ForbiddenException(
-        'Topshirilganlar faqat HQ xodimlari uchun (superadmin, admin, HQ registratori)',
+        'Topshirilganlar faqat bosh ofis xodimlari uchun (superadmin, admin, bosh ofis registratori)',
       );
     }
   }

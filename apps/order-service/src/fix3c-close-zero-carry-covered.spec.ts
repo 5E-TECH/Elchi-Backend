@@ -19,7 +19,7 @@
  * (`fix3b-sa-rollback-courier-credit.spec.ts`) nusxasi: HAQIQIY `sellOrder` /
  * `rollbackOrderToWaiting` / `advanceSettlement` / `closeZeroCourierRows`.
  * Qo'shimchalari: tranzaksiya hodisalari (qulf tartibi uchun), MAIN kassasi,
- * filial → HQ va HQ → market to'lovlari, `postLeg` yozuvchisi. Daftar ↔ kassa:
+ * filial → bosh ofis va bosh ofis → market to'lovlari, `postLeg` yozuvchisi. Daftar ↔ kassa:
  *   kuryer kassasi = Σ PENDING courier_amount − kuryer qoldig'i
  *   filial kassasi = Σ COURIER_SETTLED branch_amount − filial→HQ qoldig'i
  *                    + filial kuryerlari qoldig'i
@@ -702,7 +702,7 @@ async function reSoldWorld(
 
   if (opts.remitBranchToHq) {
     // Filialda o'sha 140 000 turibdi — SA uni qabul qiladi; COURIER_SETTLED
-    // qator yo'q, ya'ni hammasi filial → HQ qoldig'i bo'ladi.
+    // qator yo'q, ya'ni hammasi filial → bosh ofis qoldig'i bo'ladi.
     await w.branchPaysHq(C_A);
     expect(w.carry('branch_to_hq', BRANCH)).toBe(C_A);
     w.assertLedgerMatchesCash();
@@ -845,7 +845,7 @@ describe('⭐ MONEY-02 — SA krediti → AYNI summaga qayta sotuv → sof-nol y
     w.assertLedgerMatchesCash();
   });
 
-  it('⭐ kaskad: filial → HQ va HQ → market qoldiqlari oddiy FIFO dagidek darhol qo`llanadi', async () => {
+  it('⭐ kaskad: filial → bosh ofis va bosh ofis → market qoldiqlari oddiy FIFO dagidek darhol qo`llanadi', async () => {
     const w = await reSoldWorld({ remitBranchToHq: true, prepayMarket: true });
     w.events.length = 0;
 
@@ -854,7 +854,7 @@ describe('⭐ MONEY-02 — SA krediti → AYNI summaga qayta sotuv → sof-nol y
     expect(res.closed_count).toBe(1);
     // courier → branch (qoldiq hisobidan), so'ng filialning HQ'ga oldindan
     // topshirgan qoldig'i bilan branch → HQ, so'ng HQ'ning marketga oldindan
-    // to'lagani bilan HQ → market.
+    // to'lagani bilan bosh ofis → market.
     expect(w.rowOf('7001')).toMatchObject({
       status: SettlementStatus.MARKET_SETTLED,
       courier_to_branch_by: MANAGER.id,
@@ -979,7 +979,7 @@ describe('MONEY-02 — qoldiq qoplagan holatda oddiy FIFO sikli (kreditlar, HQ k
     expect(legsA).toEqual(legsB);
   });
 
-  it('HQ kuryeri (filialsiz qatorlar, qoldiq filiali NULL): qatorlar BRANCH_SETTLED, HQ → market kaskadi', async () => {
+  it('HQ kuryeri (filialsiz qatorlar, qoldiq filiali NULL): qatorlar BRANCH_SETTLED, bosh ofis → market kaskadi', async () => {
     const build = () => {
       const w = makeWorld();
       w.seedRow({

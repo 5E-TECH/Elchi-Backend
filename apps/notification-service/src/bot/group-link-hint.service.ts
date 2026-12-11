@@ -15,7 +15,7 @@ export const GROUP_LINK_HINT_DELAY_MS = 20_000;
 export const GROUP_NOT_LINKED_TEXT =
   "⚠️ Bot guruhga qo'shildi, lekin guruh Elchi tizimiga hali ULANMAGAN — hisobot va xabarlar kelmaydi.\n\n" +
   'Elchi kabinetida bir martalik havolani oching va shu guruhni tanlang (10 daqiqa amal qiladi):\n' +
-  '• Filial kassasi hisoboti — filial sahifasi → «Kassa hisoboti · Telegram» → «Ulash» (asosiy kassa — HQ filiali sahifasida);\n' +
+  '• Filial kassasi hisoboti — filial sahifasi → «Kassa hisoboti · Telegram» → «Ulash» (asosiy kassa — bosh ofis sahifasida);\n' +
   '• Market buyurtmalari — «Telegram guruhini ulash».';
 
 const GROUP_TYPES = new Set(['group', 'supergroup']);

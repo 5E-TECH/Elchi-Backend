@@ -580,7 +580,7 @@ const pgCode = async (promise: Promise<unknown>) => {
             expect.objectContaining({
               entity_type: 'Warehouse',
               entity_id: hq.id,
-              description: `Markaziy ombor #${hq.id} ochildi (HQ filiali #${BRANCH_HQ})`,
+              description: `Markaziy ombor #${hq.id} ochildi (bosh ofis, filial #${BRANCH_HQ})`,
             }),
           );
 
@@ -595,7 +595,7 @@ const pgCode = async (promise: Promise<unknown>) => {
             ).toMatchObject({
               statusCode: 400,
               message:
-                "Ombor faqat faol filialda (HQ, REGIONAL yoki HYBRID) ochiladi — topshirish punktida ombor yo'q",
+                "Ombor faqat faol filialda (bosh ofis, viloyat yoki aralash) ochiladi — topshirish punktida ombor yo'q",
             });
           }
 

@@ -171,7 +171,7 @@ describe('buildBranchSliceMessage', () => {
     );
     expect(message.body).toContain('Asosiy kassa smenasi #16');
     expect(message.body).toContain(
-      "⬆️ HQ'ga topshirilgan: 333 333 so'm (2 ta)",
+      "⬆️ Bosh ofisga topshirilgan: 333 333 so'm (2 ta)",
     );
     expect(message.body).toContain("111 111 so'm — naqd");
     expect(message.body).toContain("222 222 so'm — karta");
@@ -199,7 +199,7 @@ describe('buildBranchSliceMessage', () => {
       balance: null,
     });
     expect(empty.title).toContain('asosiy kassa smenasi avtomatik yopildi');
-    expect(empty.body).toContain("Bu smenada HQ'ga pul topshirilmagan");
+    expect(empty.body).toContain('Bu smenada bosh ofisga pul topshirilmagan');
     expect(empty.body).not.toContain('qoldiq');
     expect(empty.telegram_text).toContain('A &amp; &lt;B&gt;');
 
@@ -261,7 +261,7 @@ describe('HQ (asosiy kassa) hisoboti — filiallardan qabul', () => {
     const { rows, sheets, all } = await cellsOf(
       await buildBranchSliceXlsx(snapshot(), ANDIJON),
     );
-    expect(sheets).toEqual(["HQ'ga topshirilgan"]);
+    expect(sheets).toEqual(['Bosh ofisga topshirilgan']);
     expect(rows).toContainEqual(['Naqd', 111_111]);
     expect(rows).toContainEqual(['Karta', 222_222]);
     expect(rows).toContainEqual(['Jami topshirilgan', 333_333]);
@@ -312,7 +312,9 @@ describe('HQ (asosiy kassa) hisoboti — filiallardan qabul', () => {
       'Filial #16 · Asosiy kassa smenasi #16',
       'Smena yopilgan',
     ]);
-    expect(empty.rows).toContainEqual(["Bu smenada HQ'ga pul topshirilmagan"]);
+    expect(empty.rows).toContainEqual([
+      'Bu smenada bosh ofisga pul topshirilmagan',
+    ]);
     expect(empty.rows).toContainEqual(['Jami topshirilgan', 0]);
     expect(JSON.stringify(empty.rows)).not.toContain(
       '"Filial kassasidagi qoldiq"',

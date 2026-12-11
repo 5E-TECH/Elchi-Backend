@@ -551,7 +551,7 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       expect(call.dto).toEqual(expect.objectContaining({ branch_id: '1' }));
       expect(call.requester).toEqual(
         expect.objectContaining({
-          note: "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan HQ omboriga qaytarildi",
+          note: "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi",
         }),
       );
     });
@@ -1069,7 +1069,7 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
           requester: {
             id: '2',
             roles: ['admin'],
-            note: "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma HQ omboriga qaytarildi (qayta jo'natish mumkin)",
+            note: "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma bosh ofis omboriga qaytarildi (qayta jo'natish mumkin)",
             return_request_review: transferReview,
           },
         },

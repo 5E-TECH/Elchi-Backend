@@ -331,7 +331,7 @@ describe('filial smenasi — HQ’ga topshirilgan pul', () => {
         },
         'Andijon',
       ).body.split('\n'),
-    ).toContain("⬆️ HQ'ga topshirilgan: 21 834 000 so'm (3 ta)");
+    ).toContain("⬆️ Bosh ofisga topshirilgan: 21 834 000 so'm (3 ta)");
     const reversed = buildBranchMessage(
       {
         ...branch,
@@ -340,7 +340,7 @@ describe('filial smenasi — HQ’ga topshirilgan pul', () => {
       'Andijon',
     );
     expect(reversed.body.split('\n')).toContain(
-      "⬆️ HQ'ga topshirilgan: 21 834 000 so'm (3 ta) · qaytarilgan 500 000 so'm",
+      "⬆️ Bosh ofisga topshirilgan: 21 834 000 so'm (3 ta) · qaytarilgan 500 000 so'm",
     );
   });
 

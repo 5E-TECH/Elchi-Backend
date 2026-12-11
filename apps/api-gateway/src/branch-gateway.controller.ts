@@ -151,9 +151,9 @@ const POST_COURIER_ID_INVALID_MESSAGE =
 const CARRIER_LINK_UNAVAILABLE_MESSAGE =
   "Kuryerning tashqi yetkazuvchiga bog'lanishini tekshirib bo'lmadi (integratsiya xizmati javob bermadi) — birozdan so'ng qayta urinib ko'ring";
 const HQ_LOOKUP_UNAVAILABLE_MESSAGE =
-  "HQ filialini aniqlab bo'lmadi (filial xizmati javob bermadi) — birozdan so'ng qayta urinib ko'ring";
+  "Bosh ofisni aniqlab bo'lmadi (filial xizmati javob bermadi) — birozdan so'ng qayta urinib ko'ring";
 const courierCarrierLinkedMessage = (carrierName: string): string =>
-  `Kuryer «${carrierName}» tashqi yetkazuvchisiga bog'langan — u faqat HQ'da bo'ladi`;
+  `Kuryer «${carrierName}» tashqi yetkazuvchisiga bog'langan — u faqat bosh ofisda bo'ladi`;
 
 /** Postgres BIGINT chegarasi. */
 const BIGINT_MAX = 9223372036854775807n;
@@ -413,7 +413,7 @@ export class BranchGatewayController {
       );
       const hqBranchId = String(hqResponse?.data?.id ?? '').trim();
       if (!hqBranchId) {
-        throw new BadRequestException('HQ filial topilmadi (code=HQ-TSHKNT)');
+        throw new BadRequestException('Bosh ofis topilmadi (code=HQ-TSHKNT)');
       }
       return hqBranchId;
     }
@@ -575,7 +575,7 @@ export class BranchGatewayController {
     const row = unwrapData(response);
     const id = text(row?.id);
     if (!row || !id) {
-      throw new NotFoundException('HQ filial topilmadi');
+      throw new NotFoundException('Bosh ofis topilmadi');
     }
     const regionId = text(row.region_id) || null;
     let region: { id: string; name: string } | null = null;

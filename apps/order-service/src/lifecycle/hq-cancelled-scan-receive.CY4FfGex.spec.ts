@@ -119,7 +119,7 @@ describe('cancelled_hq_scan_received — HQ filialdagi bekor buyurtmani skaner b
       to_status: Order_status.CANCELLED,
       action: HQ_CANCELLED_SCAN_RECEIVED_TRACKING_ACTION,
       description:
-        'HQ bekor qilingan buyurtmani Samarqand (ID: 10) filialidan skaner bilan qabul qildi',
+        'Bosh ofis bekor qilingan buyurtmani Samarqand (ID: 10) filialidan skaner bilan qabul qildi',
       changed_by: '2',
       old_value: { holder_type: 'BRANCH', holder_branch_id: '10' },
       new_value: { holder_type: 'HQ', holder_branch_id: null },

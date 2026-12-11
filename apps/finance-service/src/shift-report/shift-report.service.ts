@@ -1341,7 +1341,7 @@ export class ShiftReportService {
         this.branchDirectory(),
       ]);
       // HQ noma'lum — uning guruhiga «filial bo'lagi» ketib qolmasin.
-      if (!isId(hqId)) throw new Error('HQ filiali topilmadi');
+      if (!isId(hqId)) throw new Error('Bosh ofis topilmadi');
       // O'chirilgan filial — ro'yxatda yo'q (ro'yxat olinmasa filtrsiz).
       const targets = routes.filter(
         (route) =>
@@ -1899,7 +1899,7 @@ export class ShiftReportService {
         recipient.message = withExcel(
           recipient.message,
           key,
-          "📎 HQ'ga topshirilgan (Excel)",
+          '📎 Bosh ofisga topshirilgan (Excel)',
         );
       }
     }

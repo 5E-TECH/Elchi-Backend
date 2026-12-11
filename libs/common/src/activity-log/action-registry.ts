@@ -576,7 +576,7 @@ export const ACTIVITY_ACTION_REGISTRY: Readonly<
   // pochtasiz bekor buyurtma HQ ga skaner bilan qabul qilindi (pochtadagisi —
   // `canceled_post_partial_receive`).
   'logistics.canceled_order_hq_scan_receive': entry(
-    'Bekor buyurtma filialdan HQ ga skaner bilan qabul qilindi',
+    'Bekor buyurtma filialdan bosh ofisga skaner bilan qabul qilindi',
     'logistics',
     'check',
     'blue',
