@@ -603,3 +603,94 @@ describe('Narx tushirib qisman sotuv — ustunni PATCH (updateFromApi) bilan o`z
     expect(error.message).toContain('partly_sell_original_total_price');
   });
 });
+
+/**
+ * E6 / holat-13 (2026-12-11) — hamkorga qisman sotuv tafsiloti va qolgan qism
+ * hodisasi. Kontrakt: MARKETPLACE_API.md §6.7.
+ */
+describe('E6 — qisman sotuv hamkor webhookiga sotilgan / qolgan qismni uzatadi', () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+  const syncCalls = (s: Svc) =>
+    (s as unknown as { queueExternalStatusSync: jest.Mock })
+      .queueExternalStatusSync.mock.calls;
+
+  it('⭐ mahsuloti kamaygan: sotuvda partial_sale, keyin bolaning `cancelled` hodisasi', async () => {
+    const w = makeWorld({
+      items: [
+        { id: '1', product_id: '4', product_name: 'Quloqchin', quantity: 2 },
+        { id: '2', product_id: '5', product_name: 'Quti', quantity: 1 },
+      ],
+      order: { total_price: 250000 },
+    });
+
+    await w.s.partlySellOrder(COURIER, '7001', {
+      order_item_info: [
+        { product_id: '4', quantity: 1 },
+        { product_id: '5', quantity: 1 },
+      ],
+      totalPrice: 150000,
+    });
+    await flush();
+
+    const calls = syncCalls(w.s);
+    expect(calls).toHaveLength(2);
+    // 1) Ota posilka sotuvi — qo'shimcha `partialSale` bilan.
+    expect(calls[0][1]).toBe('sold');
+    expect(calls[0][2]).toBe(Order_status.WAITING);
+    expect(calls[0][3]).toBe(Order_status.SOLD);
+    expect(calls[0][4]).toEqual({
+      partialSale: {
+        original_total_price: 250000,
+        remaining_total_price: 100000,
+        remaining_order_id: '9900',
+        sold_items: [
+          { product_id: '4', product_name: 'Quloqchin', quantity: 1 },
+          { product_id: '5', product_name: 'Quti', quantity: 1 },
+        ],
+        remaining_items: [
+          // Asl miqdor tranzaksiyadan OLDIN olinadi (2 − 1 = 1).
+          { product_id: '4', product_name: 'Quloqchin', quantity: 1 },
+        ],
+      },
+    });
+    // 2) Qolgan qism (bola) — sotuvdan KEYIN, nomli qatorlar bilan.
+    expect(calls[1][0]).toMatchObject({
+      id: '9900',
+      parent_order_id: '7001',
+      status: Order_status.CANCELLED,
+      total_price: 100000,
+    });
+    expect(calls[1].slice(1)).toEqual([
+      'canceled',
+      Order_status.WAITING,
+      Order_status.CANCELLED,
+      {
+        remainderItems: [
+          { product_id: '4', product_name: 'Quloqchin', quantity: 1 },
+        ],
+      },
+    ]);
+  });
+
+  it('narx tushirib sotuv: partial_sale (qolgan qism bo`sh), bola hodisasi yo`q', async () => {
+    const w = makeWorld();
+
+    await w.s.partlySellOrder(COURIER, '7001', {
+      order_item_info: [{ order_item_id: '11', quantity: 1 }],
+      totalPrice: 350000,
+    });
+    await flush();
+
+    const calls = syncCalls(w.s);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][4]).toEqual({
+      partialSale: {
+        original_total_price: 500000,
+        remaining_total_price: 0,
+        remaining_order_id: null,
+        sold_items: [{ product_id: '4', product_name: null, quantity: 1 }],
+        remaining_items: [],
+      },
+    });
+  });
+});

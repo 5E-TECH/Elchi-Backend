@@ -77,16 +77,15 @@ const finiteOr = (value: unknown, fallback: number): number => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
+/** Faqat satr / son — obyekt `[object Object]` bo'lib ketmasin. */
 const textOrNull = (value: unknown): string | null => {
-  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
   const text = String(value).trim();
   return text ? text.slice(0, MAX_NAME_LEN) : null;
 };
 
 /** Xom qatorlarni tozalash: miqdori musbat butun son bo'lganlari qoladi. */
-export function normalizePartnerItems(
-  items: unknown,
-): NormalizedPartnerItem[] {
+export function normalizePartnerItems(items: unknown): NormalizedPartnerItem[] {
   if (!Array.isArray(items)) return [];
   const out: NormalizedPartnerItem[] = [];
   for (const raw of items.slice(0, MAX_ITEMS)) {

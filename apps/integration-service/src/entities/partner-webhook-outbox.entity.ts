@@ -76,7 +76,11 @@ export class PartnerWebhookOutbox extends BaseEntity {
   @Column({ type: 'varchar' })
   external_order_id!: string;
 
-  /** Hodisa turi — hozircha `shipment.status_changed`. */
+  /**
+   * Hodisa turi: `shipment.status_changed`, `shipment.remainder_status_changed`
+   * (E6 — qisman sotuvdan qolgan qism; `order_id` — bola buyurtma,
+   * `external_order_id` — ota posilkaniki) yoki `settlement.payment`.
+   */
   @Column({ type: 'varchar' })
   event_type!: string;
 

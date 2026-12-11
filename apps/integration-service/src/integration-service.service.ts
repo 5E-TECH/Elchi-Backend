@@ -3911,7 +3911,10 @@ export class IntegrationServiceService {
 
     // Partner order emasligini arzon tekshirish.
     const ref = await this.partnerShipmentRefRepo.findOne({
-      where: { order_id: isRemainder ? remainderOf : orderId, isDeleted: false },
+      where: {
+        order_id: isRemainder ? remainderOf : orderId,
+        isDeleted: false,
+      },
     });
     if (!ref) {
       return successRes({ skipped: 'not a partner order' }, 200, 'skipped');
@@ -4022,9 +4025,14 @@ export class IntegrationServiceService {
             collectProductIds(soldItemsRaw, remainingItemsRaw),
           )
         : new Map<string, string | null>();
-    const remainingItems = toPartnerItems(remainingItemsRaw, externalProductIds);
+    const remainingItems = toPartnerItems(
+      remainingItemsRaw,
+      externalProductIds,
+    );
 
-    const eventType = isRemainder ? PARTNER_REMAINDER_EVENT : PARTNER_STATUS_EVENT;
+    const eventType = isRemainder
+      ? PARTNER_REMAINDER_EVENT
+      : PARTNER_STATUS_EVENT;
     // Hodisaning unikal id'si — qabul qiluvchi TAKRORNI shu bo'yicha ajratadi.
     // Zarur, chunki (a) muvaffaqiyatsiz yetkazishda outbox qayta yuboradi va
     // (b) bir status qayta yuz berishi mumkin (sold → rollback → sold), ya'ni

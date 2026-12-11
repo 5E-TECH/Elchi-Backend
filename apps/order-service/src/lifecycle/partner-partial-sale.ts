@@ -58,8 +58,9 @@ type MatchedItem = {
   quantity: number;
 };
 
+/** Faqat satr / son — obyekt `[object Object]` bo'lib ketmasin. */
 const textOrNull = (value: unknown): string | null => {
-  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
   const text = String(value).trim();
   return text ? text : null;
 };
