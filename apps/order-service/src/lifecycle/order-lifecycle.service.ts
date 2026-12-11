@@ -196,6 +196,13 @@ import {
   type PartlySellRequestItem,
 } from './partly-sell-items';
 import {
+  remainderItemsWithNames,
+  splitPartlySellItems,
+  type MergedPartialChild,
+  type PartnerPartialSale,
+  type PartnerSaleItem,
+} from './partner-partial-sale';
+import {
   computeDeferredExtraCostOrderState,
   extraCostItemsFromOrderItems,
   extraCostItemsFromPartlySell,
@@ -559,6 +566,22 @@ type ExternalSyncAction =
 
 const PARTNER_ONLY_SYNC_ACTIONS: ReadonlySet<ExternalSyncAction> =
   new Set<ExternalSyncAction>(['received', 'on_the_road']);
+
+/**
+ * E6 (2026-12-11) — hamkor webhookiga qisman sotuv / qolgan qism tafsiloti.
+ * `partner-partial-sale.ts` va MARKETPLACE_API.md §6.5.4 ga qarang.
+ */
+type PartnerSyncExtras = {
+  /** Ota posilka sotuv hodisasida — sotilgan / qolgan qism. */
+  partialSale?: PartnerPartialSale | null;
+  /** Qolgan qism qatorlari ma'lum bo'lsa (aks holda bazadan o'qiladi). */
+  remainderItems?: PartnerSaleItem[] | null;
+  /** `merged` hodisasida — qolgan qism qo'shilgan buyurtma. */
+  mergedIntoOrderId?: string | null;
+};
+
+/** Ota zanjiri bo'ylab hamkor posilkasini izlash chuqurligi (bola → nabira). */
+const PARTNER_REMAINDER_MAX_DEPTH = 5;
 
 /** Tracking: jo'natilgan pochta boshqa filialga o'tkazildi (holat o'zgarmaydi). */
 export const POST_BRANCH_REASSIGNED_TRACKING_ACTION = 'post_branch_reassigned';
@@ -2693,6 +2716,11 @@ export class OrderLifecycleService {
     manager: EntityManager,
     order: Order,
     requester: { id: string },
+    /**
+     * E6 — qo'shilgan bolalar shu massivga yoziladi (commitdan keyin hamkorga
+     * `merged` hodisasi). Qaytish qiymati avvalgidek — son.
+     */
+    mergedOut?: MergedPartialChild[],
   ): Promise<number> {
     const orderRepo = manager.getRepository(Order);
     const itemRepo = manager.getRepository(OrderItem);
@@ -2790,6 +2818,19 @@ export class OrderLifecycleService {
       const childItems = await itemRepo.find({
         where: { order_id: String(child.id) },
       });
+      if (mergedOut) {
+        mergedOut.push({
+          id: String(child.id),
+          status: String(child.status ?? ''),
+          total_price: Number(child.total_price ?? 0),
+          extra_cost: Number(child.extra_cost ?? 0),
+          paid_amount: Number(child.paid_amount ?? 0),
+          qr_code_token: child.qr_code_token ?? null,
+          parent_order_id: child.parent_order_id ?? String(parentOrder.id),
+          // Katalog mahsuloti nomi ota qatordan (bola qatori nomsiz).
+          items: remainderItemsWithNames(childItems, parentItems),
+        });
+      }
       for (const childItem of childItems) {
         const key = itemKey(childItem);
         const parentItem = parentItemByProduct.get(key);
@@ -6656,6 +6697,8 @@ export class OrderLifecycleService {
     }> = [];
     let finalStatus: Order_status = Order_status.WAITING;
     let mergedPartialChildren = 0;
+    // E6 — rollbackda ota buyurtmaga qo'shilgan qolgan qismlar (hamkorga `merged`).
+    const mergedChildren: MergedPartialChild[] = [];
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -7110,6 +7153,7 @@ export class OrderLifecycleService {
         tx,
         order,
         requester,
+        mergedChildren,
       );
 
       await queryRunner.commitTransaction();
@@ -7236,22 +7280,49 @@ export class OrderLifecycleService {
     // bo'lsa — avvalgidek snapshot (holat darvozasi baribir yangi holatdan).
     try {
       const syncAction = this.resolveSyncAction(originalStatus, finalStatus);
-      if (syncAction) {
+      if (syncAction || mergedChildren.length) {
         void (async () => {
-          let after: Order | null = null;
-          try {
-            after = await this.orderRepo.findOne({
-              where: { id: String(order.id) },
-            });
-          } catch {
-            after = null;
+          if (syncAction) {
+            let after: Order | null = null;
+            try {
+              after = await this.orderRepo.findOne({
+                where: { id: String(order.id) },
+              });
+            } catch {
+              after = null;
+            }
+            await this.queueExternalStatusSync(
+              after ?? order,
+              syncAction,
+              originalStatus,
+              finalStatus,
+            );
           }
-          await this.queueExternalStatusSync(
-            after ?? order,
-            syncAction,
-            originalStatus,
-            finalStatus,
-          );
+          /**
+           * E6 — qisman sotuv qaytarildi: qolgan qism(lar) ota buyurtmaga
+           * qo'shildi. Hamkor ochgan qaytish yozuvini yopsin — ota posilka
+           * hodisasidan KEYIN (unda `total_price` allaqachon tiklangan).
+           */
+          for (const child of mergedChildren) {
+            await this.queuePartnerRemainderSync(
+              {
+                id: child.id,
+                parent_order_id: child.parent_order_id,
+                status: child.status as Order_status,
+                total_price: child.total_price,
+                extra_cost: child.extra_cost,
+                paid_amount: child.paid_amount,
+                qr_code_token: child.qr_code_token,
+              },
+              'merged',
+              child.status,
+              'merged',
+              {
+                remainderItems: child.items,
+                mergedIntoOrderId: String(order.id),
+              },
+            );
+          }
         })().catch(() => undefined);
       }
     } catch {
@@ -11525,6 +11596,8 @@ export class OrderLifecycleService {
     action: ExternalSyncAction,
     old_status: string,
     new_status: string,
+    /** E6 — qisman sotuv / qolgan qism tafsiloti (faqat hamkor webhooki). */
+    extras?: PartnerSyncExtras,
   ) {
     // C2.3 — Elchi Partner API chiquvchi webhook. Bu YO'L `operator='external_'`
     // shartiga bog'liq EMAS (partner order'larda operator boshqacha) — barcha
@@ -11627,8 +11700,24 @@ export class OrderLifecycleService {
           // Hamkor o'z tomonida ham narx/xarajatni qo'llashi uchun.
           total_price: Number(order.total_price ?? 0),
           extra_cost: Number(order.extra_cost ?? 0),
+          // E6 — qisman sotuvda sotilgan / qolgan qism (faqat shu hodisada).
+          ...(extras?.partialSale ? { partial_sale: extras.partialSale } : {}),
         },
       ).catch(() => undefined);
+    } else if (order.parent_order_id) {
+      /**
+       * E6 — qisman sotuvdan QOLGAN QISM (bola buyurtma). Uning `external_id`
+       * si yo'q, shuning uchun ilgari hech qanday hodisa ketmasdi va hamkor
+       * qaytayotgan molni bilmasdi. Endi ota posilka hamkorniki bo'lsa —
+       * ota ref'iga bog'langan alohida hodisa (`queuePartnerRemainderSync`).
+       */
+      await this.queuePartnerRemainderSync(
+        order,
+        action,
+        old_status,
+        new_status,
+        extras,
+      );
     }
 
     // Eski ExternalIntegration sync yo'li (o'zgarmagan).
@@ -11656,6 +11745,127 @@ export class OrderLifecycleService {
         new_status,
       },
     ).catch(() => undefined);
+  }
+
+  /**
+   * E6 — qolgan qism (qisman sotuvdagi bola buyurtma) holati hamkorga.
+   *
+   * Hamkor faqat OTA posilkani biladi: hodisa ota zanjiridagi `external_id`
+   * li buyurtma id'si (`remainder_of_order_id`) bilan ketadi, integration-
+   * service uning hamkor ref'ini topadi (hamkor posilkasi bo'lmasa no-op) va
+   * `shipment.remainder_status_changed` yuboradi.
+   *
+   * ⚠️ HECH QACHON OTMAYDI: chaqiruvchilarning bir qismi natijani `void`
+   * bilan tashlaydi — rad etilgan promise ishlov berilmagan bo'lib qolardi.
+   */
+  private async queuePartnerRemainderSync(
+    order: Pick<
+      Order,
+      | 'id'
+      | 'parent_order_id'
+      | 'status'
+      | 'total_price'
+      | 'extra_cost'
+      | 'paid_amount'
+      | 'qr_code_token'
+    > &
+      Partial<Order>,
+    action: string,
+    old_status: string,
+    new_status: string,
+    extras?: PartnerSyncExtras,
+  ): Promise<void> {
+    try {
+      const root = await this.findPartnerRootOrder(order);
+      if (!root) return;
+      const items =
+        extras?.remainderItems ?? (await this.loadPartnerRemainderItems(order));
+      const money = resolvePartnerMoneyFields({
+        ...order,
+        status: new_status || order.status,
+      });
+      await rmqSend(
+        this.integrationClient,
+        { cmd: 'integration.partner.webhook.enqueue' },
+        {
+          order_id: String(order.id),
+          remainder_of_order_id: String(root.id),
+          action,
+          old_status,
+          new_status,
+          // Ma'nosi `queueExternalStatusSync` dagi bilan AYNI (audit F1/M2).
+          cod_collected: Number(order.paid_amount ?? 0),
+          market_paid_amount: Number(order.paid_amount ?? 0),
+          collected_from_customer: money.collected_from_customer,
+          elchi_fee: money.elchi_fee,
+          market_amount: money.market_amount,
+          total_price: Number(order.total_price ?? 0),
+          extra_cost: Number(order.extra_cost ?? 0),
+          remainder_items: items,
+          remainder_qr_code_token: order.qr_code_token ?? null,
+          ...(extras?.mergedIntoOrderId
+            ? { merged_into_order_id: String(extras.mergedIntoOrderId) }
+            : {}),
+        },
+      ).catch(() => undefined);
+    } catch (error) {
+      this.logger?.warn?.(
+        `qolgan qism webhooki navbatga qo'yilmadi (order=${String(order.id)}): ` +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
+  }
+
+  /**
+   * Ota zanjiri bo'ylab `external_id` li (hamkor / tashqi) buyurtma. Odatda
+   * bitta qadam (bola → ota); qolgan qism o'zi qisman sotilsa — nabira.
+   */
+  private async findPartnerRootOrder(order: {
+    id: string;
+    parent_order_id?: string | null;
+  }): Promise<Pick<Order, 'id' | 'external_id'> | null> {
+    const seen = new Set<string>([String(order.id)]);
+    let parentId = String(order.parent_order_id ?? '').trim();
+    for (
+      let depth = 0;
+      depth < PARTNER_REMAINDER_MAX_DEPTH && parentId && !seen.has(parentId);
+      depth += 1
+    ) {
+      seen.add(parentId);
+      const parent = await this.orderRepo.findOne({
+        where: { id: parentId },
+        select: { id: true, external_id: true, parent_order_id: true },
+      });
+      if (!parent) return null;
+      if (parent.external_id) return parent;
+      parentId = String(parent.parent_order_id ?? '').trim();
+    }
+    return null;
+  }
+
+  /** Qolgan qism qatorlari; katalog mahsuloti nomi ota qatordan. */
+  private async loadPartnerRemainderItems(order: {
+    id: string;
+    parent_order_id?: string | null;
+  }): Promise<PartnerSaleItem[]> {
+    const childId = String(order.id);
+    const parentId = String(order.parent_order_id ?? '').trim();
+    try {
+      const rows = await this.orderItemRepo.find({
+        where: { order_id: In(parentId ? [childId, parentId] : [childId]) },
+        order: { createdAt: 'ASC' },
+      });
+      return remainderItemsWithNames(
+        rows.filter((row) => String(row.order_id) === childId),
+        rows.filter((row) => String(row.order_id) === parentId),
+      );
+    } catch (error) {
+      this.logger?.warn?.(
+        `qolgan qism qatorlari o'qilmadi (order=${childId}): ` +
+          (error instanceof Error ? error.message : String(error)),
+      );
+      return [];
+    }
   }
 
   private resolveSyncAction(
@@ -16438,6 +16648,11 @@ export class OrderLifecycleService {
         'Qisman sotishda kamida bitta mahsulot sotilishi kerak, aks holda bekor qilishdan foydalaning',
       );
     }
+    /**
+     * E6 — hamkorga sotilgan / qolgan qism. Tranzaksiyadan OLDIN: u
+     * `item.quantity` ni sotilgan miqdorga o'zgartiradi (asl miqdor shu yerda).
+     */
+    const partnerItemSplit = splitPartlySellItems(itemMatches);
     const cancelledTotalPrice = Math.max(oldTotalPrice - price, 0);
     // Bola buyurtmaning filiali va egasi faqat bola ochilganda kerak — narx
     // tushirib sotuvda filiali aniqlanmagan buyurtma keraksiz 400 olmasin.
@@ -16528,6 +16743,8 @@ export class OrderLifecycleService {
     const soldAt = String(Date.now());
     // Buyurtmaga yoziladigan `sold_at` — P&L tokeni ham AYNAN shundan olinadi.
     const partlySoldAt = order.sold_at ?? soldAt;
+    // E6 — commitdan keyin hamkorga qolgan qism hodisasi uchun.
+    let remainderOrder: Order | null = null;
 
     // Atomic block: item-quantity reduction, cashbox movements (outbox enqueues)
     // and the order status flip must commit together. Previously these ran
@@ -16918,6 +17135,7 @@ export class OrderLifecycleService {
           cancelledCustodyRepo,
         );
         await this.syncOrderToSearch(cancelledOrder, tx);
+        remainderOrder = cancelledOrder;
       }
 
       await queryRunner.commitTransaction();
@@ -16942,12 +17160,40 @@ export class OrderLifecycleService {
       const updated = await this.findById(id);
       const action = this.resolveSyncAction(Order_status.WAITING, nextStatus);
       if (action) {
+        /**
+         * E6 — hamkor sotuv hodisasida sotilgan / qolgan qismni ko'rsin
+         * (aks holda kamaygan `total_price` uning uchun «nomuvofiqlik»).
+         * Narx tushirib sotuvda bola yo'q: qolgan qism bo'sh, summasi 0.
+         */
+        const remainder = remainderOrder;
+        const partialSale: PartnerPartialSale = {
+          original_total_price: oldTotalPrice,
+          remaining_total_price: remainder ? cancelledTotalPrice : 0,
+          remaining_order_id: remainder ? String(remainder.id) : null,
+          sold_items: partnerItemSplit.sold_items,
+          remaining_items: remainder ? partnerItemSplit.remaining_items : [],
+        };
+        // Tartib: avval sotuv, keyin qolgan qismning `cancelled` hodisasi —
+        // hamkor qolgan qismni sotuvdan oldin ko'rmasin.
         void this.queueExternalStatusSync(
           updated,
           action,
           Order_status.WAITING,
           nextStatus,
-        );
+          { partialSale },
+        )
+          .then(() =>
+            remainder
+              ? this.queueExternalStatusSync(
+                  remainder,
+                  'canceled',
+                  Order_status.WAITING,
+                  Order_status.CANCELLED,
+                  { remainderItems: partnerItemSplit.remaining_items },
+                )
+              : undefined,
+          )
+          .catch(() => undefined);
       }
     } catch {
       // External sync is best-effort.
