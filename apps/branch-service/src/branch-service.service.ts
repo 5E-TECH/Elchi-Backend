@@ -4469,6 +4469,16 @@ export class BranchServiceService implements OnModuleInit {
         moved_orders_count: eligibleOrderIds.length,
         moved_order_ids: eligibleOrderIds,
         post_deleted: shouldDeletePost,
+        // Ega 2026-12-11 (pochta cheki, A): buyurtmalar tushgan manzil
+        // pochta(lar)i — gateway ularni chek ma'lumoti bilan qaytaradi
+        // (`destination_posts`), FE «Pochta cheki»ni darhol chiqaradi.
+        destination_post_ids: [
+          ...new Set(
+            eligibleOrderIds
+              .map((orderId) => assignmentMap.get(orderId) ?? '')
+              .filter(Boolean),
+          ),
+        ],
       },
       200,
       'Post HQ dan branchga muvaffaqiyatli dispatch qilindi',

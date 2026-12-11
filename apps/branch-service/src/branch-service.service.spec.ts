@@ -1913,6 +1913,8 @@ describe('BranchServiceService', () => {
           moved_orders_count: 1,
           moved_order_ids: ['1001'],
           post_deleted: true,
+          // Ega 2026-12-11 (pochta cheki, A): buyurtma tushgan manzil pochta.
+          destination_post_ids: ['777'],
         }),
       );
     });
