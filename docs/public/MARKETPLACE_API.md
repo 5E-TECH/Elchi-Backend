@@ -1030,6 +1030,12 @@ qolgan qism uchun `shipment.remainder_status_changed` keladi:
 mahsulotlar endi asl posilkada. Qolgan qism allaqachon qaytish pochtasida
 bo'lsa u qo'shilmaydi va o'z zanjiri bilan davom etadi.
 
+**`GET` bilan so'rash.** Hozircha qolgan qism faqat webhook orqali keladi:
+`GET /partner/shipments/:id` va `POST /partner/shipments/status` da
+`remaining_shipment_id` **topilmaydi** (404 / `not_found`), asl posilka
+javobida esa qisman sotuv maydonlari yo'q. Hodisa yetkazilmasa (§6.3) Elchi
+operatori uni monitordan qayta yuboradi.
+
 **Tartib va takror.** Elchi avval sotuv, keyin qolgan qism hodisasini
 navbatga qo'yadi, lekin qayta urinishlar sababli ular **teskari tartibda**
 kelishi mumkin. Qolgan qismni `external_order_id` + `remaining_shipment_id`
