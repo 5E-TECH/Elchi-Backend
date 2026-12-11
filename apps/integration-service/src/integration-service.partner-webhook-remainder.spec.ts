@@ -10,7 +10,7 @@ import {
  *
  * Staging'da №558 qisman sotildi, qolgan mol №561 bola buyurtmaga o'tdi.
  * Rizo faqat kamaygan `sold` ni ko'rib «nomuvofiqlik» qo'ygan, №561 haqida
- * umuman bilmagan. Kontrakt (MARKETPLACE_API.md §6.7):
+ * umuman bilmagan. Kontrakt (MARKETPLACE_API.md §6.5.4):
  *  - sotuv hodisasiga QO'SHIMCHA maydonlar (mavjudlari o'zgarmaydi);
  *  - bola holatlari — `shipment.remainder_status_changed`, OTA ref bilan;
  *  - rollbackda qo'shilsa — `status: "merged"`.

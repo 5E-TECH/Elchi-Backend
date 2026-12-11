@@ -28,7 +28,7 @@
  * e'tiborsiz qoldiradi (hujjat §6.5: «ro'yxatda yo'q narsani xato deb
  * hisoblamang») — ya'ni yangi tur eski qabul qiluvchini buzmaydi.
  *
- * Kontrakt: docs/public/MARKETPLACE_API.md §6.7.
+ * Kontrakt: docs/public/MARKETPLACE_API.md §6.5.4.
  */
 
 export const PARTNER_STATUS_EVENT = 'shipment.status_changed';

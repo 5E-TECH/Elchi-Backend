@@ -14,7 +14,7 @@
  *
  * Mahsulot qatorlari Elchi katalog id'si (`product_id`) va nomi bilan
  * ketadi; hamkorning `external_product_id` siga integration-service
- * o'giradi (`partner_product_refs`). Kontrakt: MARKETPLACE_API.md §6.7.
+ * o'giradi (`partner_product_refs`). Kontrakt: MARKETPLACE_API.md §6.5.4.
  */
 
 export type PartnerSaleItem = {

@@ -569,7 +569,7 @@ const PARTNER_ONLY_SYNC_ACTIONS: ReadonlySet<ExternalSyncAction> =
 
 /**
  * E6 (2026-12-11) — hamkor webhookiga qisman sotuv / qolgan qism tafsiloti.
- * `partner-partial-sale.ts` va MARKETPLACE_API.md §6.7 ga qarang.
+ * `partner-partial-sale.ts` va MARKETPLACE_API.md §6.5.4 ga qarang.
  */
 type PartnerSyncExtras = {
   /** Ota posilka sotuv hodisasida — sotilgan / qolgan qism. */

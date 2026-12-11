@@ -1277,6 +1277,20 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   yo'li bilan yangi market; yopilgan sotuvchi → 409
   `PARTNER_SELLER_DETACHED` (+`elchi_market_id`). Hujjat «Hamkor API»
   (`docs/public/MARKETPLACE_API.md` §6.5.1).
+- **Qisman sotuv va qolgan qism — hamkor webhooki (E6 / holat-13,
+  2026-12-11).** `partlySellOrder` sotuv hodisasiga `partial_sale` uzatadi
+  (`splitPartlySellItems` — tranzaksiyadan OLDIN, asl miqdor), keyin bola
+  uchun `cancelled`. `queueExternalStatusSync`: `external_id` siz, lekin
+  `parent_order_id` li buyurtma → `queuePartnerRemainderSync` (ota zanjiri
+  bo'ylab `external_id` li ildiz, ≤5; qatorlar nomi ota qatordan; hech qachon
+  otmaydi). Rollback: `mergePartialChildrenBack(..., mergedOut)` →
+  commitdan keyin, ota hodisasidan KEYIN `merged`. integration-service
+  `enqueuePartnerWebhook`: `remainder_of_order_id` bo'lsa ref ota bo'yicha,
+  outbox `order_id` = bola, `event_type`
+  `shipment.remainder_status_changed`; `partial_sale` bo'lsa
+  `shipment.status_changed` ga QO'SHIMCHA maydonlar (`partner-webhook-
+  remainder.ts`; katalog id → `external_product_id`, noaniq → null).
+  Migratsiya/env yo'q. Hujjat «Hamkor API» §6.5.4.
 - **Carrier API (2026-11-10):** `carrier_accounts` (migration 218) — an
   external delivery company works as ONE courier user. `CarrierAccountService`
   (`src/carrier/`): `integration.carrier.{validate_key,create,list,update,

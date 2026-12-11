@@ -606,7 +606,7 @@ describe('Narx tushirib qisman sotuv — ustunni PATCH (updateFromApi) bilan o`z
 
 /**
  * E6 / holat-13 (2026-12-11) — hamkorga qisman sotuv tafsiloti va qolgan qism
- * hodisasi. Kontrakt: MARKETPLACE_API.md §6.7.
+ * hodisasi. Kontrakt: MARKETPLACE_API.md §6.5.4.
  */
 describe('E6 — qisman sotuv hamkor webhookiga sotilgan / qolgan qismni uzatadi', () => {
   const flush = () => new Promise((r) => setImmediate(r));
