@@ -26,6 +26,7 @@ import {
  *  - Kim ko'radi — 0Rn5U6AD bilan bir xil (`branchContactScope`):
  *    superadmin/admin/registrator — har filial; menejer/filial — faqat o'z
  *    filiali (JWT `branch_id`); kuryer, logist va boshqalar — `null`.
+ *    Istisno (ega 2026-12-11): HQ menejeri — HQ jo'natgan har o'tkazmada.
  *  - branch-service javob bermasa — `null`, pochta javobi buzilmaydi.
  */
 
@@ -46,6 +47,14 @@ const idText = (value: unknown): string =>
   typeof value === 'string' || typeof value === 'number'
     ? String(value).trim()
     : '';
+
+const hasManagerRole = (roles: string[] | undefined): boolean =>
+  (roles ?? []).some(
+    (role) =>
+      String(role ?? '')
+        .trim()
+        .toLowerCase() === 'manager',
+  );
 
 /**
  * Pochta filial o'tkazmasi bo'lsa — manzil filial id'si, aks holda `null`
@@ -119,7 +128,13 @@ export async function withPostRecipientBranch<T>(
     const scope = branchContactScope(user?.roles);
     const allowed =
       scope === 'any' ||
-      (scope === 'own' && idText(user?.branch_id) === branchId);
+      (scope === 'own' &&
+        (idText(user?.branch_id) === branchId ||
+          // Ega 2026-12-11 (pochta cheki, B): HQ menejeri HQ jo'natgan
+          // o'tkazmaning qabul qiluvchisini ko'radi (chekda menejer
+          // telefoni). O'tkazmani faqat HQ jo'natadi (`postRecipientBranchId`).
+          (hasManagerRole(user?.roles) &&
+            (await loader.isHqBranch(user?.branch_id)))));
     if (allowed) {
       recipient = await loader.find(branchId);
     }

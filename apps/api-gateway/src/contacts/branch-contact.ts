@@ -39,6 +39,12 @@ const asId = (value: unknown): string | null => {
   return ID_PATTERN.test(text) ? text : null;
 };
 
+/** Kanonik id ('007' → '7'); raqam bo'lmasa — `null`. */
+const canonicalId = (value: unknown): string | null => {
+  const id = asId(value);
+  return id ? id.replace(/^0+(?=\d)/, '') : null;
+};
+
 const asText = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;
 
@@ -104,7 +110,52 @@ export class BranchContactLoader {
   /** Spec'lar uchun soat. */
   now: () => number = () => Date.now();
 
+  /** HQ filiali id'si keshi (`branch.find_hq`), TTL — kontakt bilan bir xil. */
+  private hqCache: { id: string; expiresAt: number } | null = null;
+
   constructor(private readonly branchClient: ClientProxy) {}
+
+  /**
+   * Ega 2026-12-11 (pochta cheki, B): filial HQ'mi — HQ menejeri HQ jo'natgan
+   * o'tkazmaning qabul qiluvchisini ko'radi (`withPostRecipientBranch`).
+   * branch-service javob bermasa — `false` (doira kengaymaydi, keshlanmaydi).
+   */
+  async isHqBranch(branchId: unknown): Promise<boolean> {
+    const id = canonicalId(branchId);
+    if (!id) {
+      return false;
+    }
+    const hqId = await this.hqBranchId();
+    return hqId !== null && hqId === id;
+  }
+
+  private async hqBranchId(): Promise<string | null> {
+    if (this.hqCache && this.hqCache.expiresAt > this.now()) {
+      return this.hqCache.id;
+    }
+    try {
+      const response = await firstValueFrom(
+        this.branchClient
+          .send<unknown>({ cmd: 'branch.find_hq' }, {})
+          .pipe(timeout(BRANCH_CONTACT_RPC_TIMEOUT_MS)),
+      );
+      const data = isRecord(response) ? response.data : null;
+      const id = isRecord(data) ? canonicalId(data.id) : null;
+      if (!id) {
+        return null;
+      }
+      this.hqCache = {
+        id,
+        expiresAt: this.now() + BRANCH_CONTACT_CACHE_TTL_MS,
+      };
+      return id;
+    } catch (error) {
+      this.logger.warn(
+        `branch.find_hq javob bermadi: ${(error as Error)?.message ?? String(error)}`,
+      );
+      return null;
+    }
+  }
 
   async find(branchId: unknown): Promise<BranchContact | null> {
     const id = asId(branchId);

@@ -46,6 +46,8 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+import { BranchContactLoader } from './contacts/branch-contact';
+import { withDispatchedPostReceipts } from './contacts/dispatched-post-receipts';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { Roles } from './auth/roles.decorator';
 import { RolesGuard } from './auth/roles.guard';
@@ -224,6 +226,9 @@ export class BranchGatewayController {
     @Inject('INTEGRATION')
     private readonly integrationClient?: ClientProxy,
   ) {}
+
+  /** Jo'natilgan pochta chekidagi qabul qiluvchi filial (`branch.contact`). */
+  private recipientBranchLoader?: BranchContactLoader;
 
   /**
    * Kuryer id'lari → bog'langan carrier (`integration.carrier.find_by_courier_ids`).
@@ -1211,7 +1216,8 @@ export class BranchGatewayController {
       "anKpzwxk — viloyat qoidasi: pochta viloyatidagi ISTALGAN faol REGIONAL/HYBRID filialga (menejeri bor) jo'natiladi; tuman ↔ filial biriktiruvi (`serving_branch_id`) hisobga olinmaydi. " +
       '400 `data.reason = region_mismatch` — pochta viloyati manzil filial viloyatiga teng emas (`details: { post_id, destination_branch_id, post_region_id, destination_region_id }`); ' +
       '400 `branch_region_missing` — manzil filial yoki pochta viloyatsiz (`details.missing`); ' +
-      "409 `district_not_served_by_branch` — buyurtma xizmat viloyati (`assigned_region ?? region_id`) manzil filialniki emas (`details.{order_ids, district_ids}`). Hech narsa jo'natilmaydi.",
+      "409 `district_not_served_by_branch` — buyurtma xizmat viloyati (`assigned_region ?? region_id`) manzil filialniki emas (`details.{order_ids, district_ids}`). Hech narsa jo'natilmaydi. " +
+      "Ega 2026-12-11 (pochta cheki): muvaffaqiyatda `data.destination_post_ids` (buyurtmalar tushgan manzil pochtalar) va `data.destination_posts: [{ id, status, qr_code_token, branch_id, branch: {id, name} | null («Qayerdan» — HQ), region_id, region, createdAt, courier_id, courier, orders_count, recipient_branch: {id, name, phone_number, manager: {id, name, phone_number} | null} | null }]` — «Pochta cheki»ni darhol chiqarish uchun, summasiz. Manba va doira `GET /post/orders/:id` bilan bir xil (so'rovchi — jo'natuvchi); pochtani o'qib bo'lmasa u ro'yxatda yo'q, jo'natish baribir muvaffaqiyatli.",
   })
   @ApiParam({ name: 'postId', description: 'Logistics post ID' })
   @ApiBody({
@@ -1238,7 +1244,10 @@ export class BranchGatewayController {
     @Param('postId') postId: string,
     @Body('destination_branch_id') destinationBranchId: string,
     @Body('order_ids') orderIds: string[] | undefined,
-    @Req() req: { user?: { sub?: string; roles?: string[] } },
+    @Req()
+    req: {
+      user?: { sub?: string; roles?: string[]; branch_id?: string | null };
+    },
   ) {
     const normalizedOrderIds = Array.isArray(orderIds)
       ? orderIds.map((id) => String(id ?? '').trim()).filter(Boolean)
@@ -1250,18 +1259,27 @@ export class BranchGatewayController {
     }
 
     const sourceBranchId = await this.resolveSourceBranchIdForDispatch(req);
-    return this.branchClient
-      .send(
-        { cmd: 'branch.post.dispatch' },
-        {
-          source_branch_id: sourceBranchId,
-          post_id: postId,
-          destination_branch_id: destinationBranchId,
-          order_ids: normalizedOrderIds,
-          requester: this.toRequester(req),
-        },
-      )
-      .pipe(timeout(BATCH_RPC_TIMEOUT_MS));
+    const response: unknown = await firstValueFrom(
+      this.branchClient
+        .send(
+          { cmd: 'branch.post.dispatch' },
+          {
+            source_branch_id: sourceBranchId,
+            post_id: postId,
+            destination_branch_id: destinationBranchId,
+            order_ids: normalizedOrderIds,
+            requester: this.toRequester(req),
+          },
+        )
+        .pipe(timeout(BATCH_RPC_TIMEOUT_MS)),
+    );
+    // Ega 2026-12-11 (pochta cheki, A): manzil pochta(lar)ining chek
+    // ma'lumoti — FE «Pochta cheki»ni darhol chiqaradi.
+    this.recipientBranchLoader ??= new BranchContactLoader(this.branchClient);
+    return withDispatchedPostReceipts(response, req?.user, {
+      logisticsClient: this.logisticsClient,
+      loader: this.recipientBranchLoader,
+    });
   }
 
   /**
