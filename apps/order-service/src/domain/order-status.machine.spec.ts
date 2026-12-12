@@ -1,6 +1,7 @@
 import { Order_status } from '@app/common';
 import {
   ORDER_STATUS_TRANSITIONS,
+  isValidCourierHqReturnStatusTransition,
   isValidPaymentReversalStatusTransition,
   isValidRollbackStatusTransition,
   isValidStatusTransition,
@@ -188,6 +189,39 @@ describe('order status machine', () => {
         isValidTransferReturnStatusTransition(
           Order_status.ON_THE_ROAD,
           Order_status.WAITING,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  // Hodisa 2026-12-12 — HQ «Qaytarish» tasdig'i, kuryer so'rovi: «kelmagan»
+  // buyurtma HQ omboriga `received` (viloyatning yangi pochtasiga).
+  describe('isValidCourierHqReturnStatusTransition', () => {
+    it('adds WAITING / ON_THE_ROAD → RECEIVED only on this path', () => {
+      for (const from of [Order_status.WAITING, Order_status.ON_THE_ROAD]) {
+        expect(
+          isValidCourierHqReturnStatusTransition(from, Order_status.RECEIVED),
+        ).toBe(true);
+        expect(isValidStatusTransition(from, Order_status.RECEIVED)).toBe(
+          false,
+        );
+      }
+      expect(
+        isValidCourierHqReturnStatusTransition(
+          Order_status.SOLD,
+          Order_status.RECEIVED,
+        ),
+      ).toBe(false);
+      expect(
+        isValidCourierHqReturnStatusTransition(
+          Order_status.CANCELLED,
+          Order_status.RECEIVED,
+        ),
+      ).toBe(false);
+      expect(
+        isValidCourierHqReturnStatusTransition(
+          Order_status.WAITING,
+          Order_status.SOLD,
         ),
       ).toBe(true);
     });

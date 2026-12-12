@@ -7268,6 +7268,75 @@ export class LogisticsServiceService implements OnModuleInit {
   }
 
   /**
+   * Hodisa 2026-12-12 (ega): HQ doirasidagi KURYER so'rovi tasdig'i buyurtmani
+   * HQ omboriga DISPATCH OLDIDAGI holatida qaytaradi — RECEIVED + xizmat
+   * viloyatining NEW pochtasi («Yangi pochtalar»), filial o'tkazmasi kabi.
+   * Ilgari WAITING + pochtasiz qolardi: «Yangi pochtalar» faqat RECEIVED ni
+   * oladi, `/dispatch` esa HQ kuryeriga faqat HQ viloyatini beradi — 143 ta
+   * Toshkent buyurtmasi hech bir ish ekranida ko'rinmay qolgan edi.
+   *
+   * Viloyat — `newPosts` yetimlari bilan bir xil qoida
+   * (`resolveOrderServiceRegionIds`: tuman → xizmat viloyati, aks holda
+   * `order.region_id`). Viloyati aniqlanmagan buyurtma natijada yo'q — u
+   * avvalgidek WAITING qaytadi. Filial doirasi (filial omboriga WAITING,
+   * `/dispatch` orqali qayta biriktiriladi) bu yerga kirmaydi. Xom DB xatosi
+   * — 503 RpcException (yozuvlardan oldin, hech narsa yozilmaydi).
+   */
+  private async resolveHqCourierReturnNewPosts(
+    orders: OrderRow[],
+    scope: ReturnRequestScope,
+    transferPosts: ReadonlyMap<string, Post>,
+  ): Promise<Map<string, string>> {
+    const postIdByOrderId = new Map<string, string>();
+    if (scope.type !== 'HQ') {
+      return postIdByOrderId;
+    }
+    const courierOrders = orders.filter(
+      (order) =>
+        !this.isBranchTransferOrder(order, transferPosts) &&
+        this.resolveReturnCustodyBranchId(
+          order,
+          scope.hqBranchId,
+          transferPosts,
+        ) === scope.hqBranchId,
+    );
+    if (!courierOrders.length) {
+      return postIdByOrderId;
+    }
+    try {
+      const regionByOrderId =
+        await this.resolveOrderServiceRegionIds(courierOrders);
+      const postIdByRegionId = new Map<string, string>();
+      for (const order of courierOrders) {
+        const regionId = regionByOrderId.get(String(order.id));
+        if (!regionId) {
+          this.logger.warn(
+            `approveReturnRequests order=${String(order.id)}: viloyat aniqlanmadi — HQ omboriga WAITING qaytadi`,
+          );
+          continue;
+        }
+        let postId = postIdByRegionId.get(regionId);
+        if (!postId) {
+          postId = String((await this.findOrCreateRegionNewPost(regionId)).id);
+          postIdByRegionId.set(regionId, postId);
+        }
+        postIdByOrderId.set(String(order.id), postId);
+      }
+    } catch (error) {
+      this.logger.error(
+        `resolveHqCourierReturnNewPosts failed: ${(error as Error)?.message ?? error}`,
+      );
+      throw new RpcException(
+        errorRes(
+          "Bosh ofis pochtasini tayyorlab bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+          503,
+        ),
+      );
+    }
+    return postIdByOrderId;
+  }
+
+  /**
    * Hududning HQ NEW pochtasi (filialsiz); yo'q bo'lsa yaratiladi. Yetim
    * RECEIVED buyurtmalar (`newPosts`) va HQ «Qaytarish» tasdig'idagi filialga
    * kelmagan o'tkazma buyurtmasi bir xil qoida bilan joylanadi.
@@ -7480,17 +7549,23 @@ export class LogisticsServiceService implements OnModuleInit {
   }
 
   /**
-   * Tasdiqlash — buyurtma kuryerdan o'z omboriga qaytadi:
-   * WAITING + kuryersiz + pochtasiz, `branch_id` = custody filiali. updateFull
-   * shunda holder'ni BRANCH (filial) yoki HQ qiladi va COURIER → BRANCH/HQ
+   * Tasdiqlash — buyurtma kuryerdan o'z omboriga qaytadi.
+   *
+   * FILIAL doirasi: WAITING + kuryersiz + pochtasiz, `branch_id` = custody
+   * filiali. updateFull shunda holder'ni BRANCH qiladi va COURIER → BRANCH
    * custody hodisasini yozadi. Bu filial HQ pochtasini qabul qilgandagi
    * holatning aynan o'zi — /dispatch uni qayta biriktira oladi.
    *
-   * Kuryer qatori — RECEIVED EMAS: WAITING/ON_THE_ROAD dan RECEIVED ga
-   * umumiy qonuniy o'tish yo'q (istisno — pastdagi filial o'tkazmasi).
-   * Hudud NEW pochtasi EMAS: NEW pochtadagi WAITING buyurtma sendPost va
-   * dispatchPostToBranch ni buzardi. `post_id: null` — eski kuryer nomidan
-   * kutilayotgan sotuv/bekor tasdig'i keyin ishlab ketmasin.
+   * HQ doirasi (hodisa 2026-12-12, ega): kuryer qatori HQ omboriga DISPATCH
+   * OLDIDAGI holatida — RECEIVED + xizmat viloyatining NEW pochtasi
+   * (`resolveHqCourierReturnNewPosts`), holder HQ. HQ kuryerlari pochta bilan
+   * ishlaydi (`dispatchPostToCourier` faqat NEW pochtadagi RECEIVED ni oladi),
+   * WAITING + pochtasiz buyurtma esa hech bir HQ ekranida ko'rinmasdi.
+   * `waiting / on the road → received` faqat shu tasdiqqa ruxsat
+   * (order-service: `return_request_review.source: 'courier'` + holder HQ).
+   * Viloyati aniqlanmagan qator — avvalgidek WAITING + pochtasiz.
+   * `post_id` — eski kuryer pochtasi emas, shuning uchun eski kuryer nomidan
+   * kutilayotgan sotuv/bekor tasdig'i keyin ishlab ketmaydi.
    *
    * Filial o'tkazmasi so'rovi (`isPendingBranchTransferReturnRequest`, faqat
    * HQ doirasi) — manba ombori HQ: buyurtma filialga yetmagan, HQ omboriga
@@ -7533,31 +7608,43 @@ export class LogisticsServiceService implements OnModuleInit {
         "Tanlangan buyurtmalarda ko'rib chiqilmagan qaytarish so'rovi topilmadi",
       );
     }
-    // Filial o'tkazmasi buyurtmalarining HQ NEW pochtasi — yozuvlardan OLDIN
-    // (xato bo'lsa hech narsa yozilmaydi).
+    // HQ NEW pochtalari — filial o'tkazmasi va HQ kuryeri buyurtmalari uchun,
+    // yozuvlardan OLDIN (xato bo'lsa hech narsa yozilmaydi).
     const hqNewPostIdByOrderId = await this.resolveTransferReturnNewPosts(
       eligibleOrders,
       transferPosts,
     );
+    const hqCourierNewPostIdByOrderId =
+      await this.resolveHqCourierReturnNewPosts(
+        eligibleOrders,
+        scope,
+        transferPosts,
+      );
+    for (const [orderId, postId] of hqCourierNewPostIdByOrderId) {
+      hqNewPostIdByOrderId.set(orderId, postId);
+    }
 
     const noteOf = (order: OrderRow): string =>
       requester?.note ??
       (this.isBranchTransferOrder(order, transferPosts)
         ? "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma bosh ofis omboriga qaytarildi (qayta jo'natish mumkin)"
-        : scope.type === 'HQ'
-          ? "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi"
-          : "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan filial omboriga qaytarildi");
+        : hqCourierNewPostIdByOrderId.has(String(order.id))
+          ? "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi va viloyatning yangi pochtasiga qo'shildi (qayta jo'natish mumkin)"
+          : scope.type === 'HQ'
+            ? "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi"
+            : "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan filial omboriga qaytarildi");
     const returnDtoOf = (
       order: OrderRow,
       custodyBranchId: string,
-    ): Record<string, unknown> =>
-      this.isBranchTransferOrder(order, transferPosts)
+    ): Record<string, unknown> => {
+      const newPostId = hqNewPostIdByOrderId.get(String(order.id)) ?? null;
+      return this.isBranchTransferOrder(order, transferPosts) || newPostId
         ? {
             status: Order_status.RECEIVED,
             return_requested: false,
             courier_id: null,
             assigned_at: null,
-            post_id: hqNewPostIdByOrderId.get(String(order.id)) ?? null,
+            post_id: newPostId,
             branch_id: custodyBranchId,
           }
         : {
@@ -7568,6 +7655,7 @@ export class LogisticsServiceService implements OnModuleInit {
             post_id: null,
             branch_id: custodyBranchId,
           };
+    };
     const approvedOrderIds: string[] = [];
     const destinationBranchIds = new Set<string>();
     const postDeltas = new Map<string, { count: number; total: number }>();
@@ -7656,9 +7744,7 @@ export class LogisticsServiceService implements OnModuleInit {
           delta.total += Number(order.total_price ?? 0);
           postDeltas.set(sourcePostId, delta);
         }
-        const newPostId = this.isBranchTransferOrder(order, transferPosts)
-          ? hqNewPostIdByOrderId.get(String(order.id))
-          : undefined;
+        const newPostId = hqNewPostIdByOrderId.get(String(order.id));
         if (newPostId) {
           const delta = newPostDeltas.get(newPostId) ?? { count: 0, total: 0 };
           delta.count += 1;

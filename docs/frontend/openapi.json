@@ -8019,7 +8019,7 @@
             "bearer": []
           }
         ],
-        "summary": "Approve return requests: courier rows go back to the custody stock (own branch for manager/registrator, HQ for SA/admin/HQ registrator); HQ→branch transfer rows (HQ scope) go back to HQ as received in the region's new post, ready to dispatch again. Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were. 2026-12-04: courier rows are `waiting` with the courier — a row the courier sold / cancelled meanwhile is skipped (never taken back, money untouched)",
+        "summary": "Approve return requests: courier rows go back to the custody stock — branch scope (manager/registrator): `waiting` in the branch stock, no courier, no post (re-assign via /dispatch); HQ scope (SA/admin/HQ registrator, 2026-12-12): `received` in the service region's new post (Yangi pochtalar), ready to send to a courier again (a row whose region can't be resolved stays `waiting`, no post). HQ→branch transfer rows (HQ scope) go back to HQ as received in the region's new post, ready to dispatch again. Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were. 2026-12-04: courier rows are `waiting` with the courier — a row the courier sold / cancelled meanwhile is skipped (never taken back, money untouched)",
         "tags": [
           "Logistics"
         ],
