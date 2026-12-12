@@ -3961,6 +3961,11 @@ export class IntegrationServiceService {
      * `external_order_id` / `shipment_id` si bilan ketadi.
      */
     remainder_of_order_id?: string | null;
+    /**
+     * Qolgan qism TO'G'RIDAN-TO'G'RI qaysi buyurtmadan ajralgan
+     * (`parent_order_id`): bolada — asl posilka, nabirada — bola.
+     */
+    remainder_parent_order_id?: string | null;
     /** Qolgan qism mahsulotlari (Elchi katalog id'si bilan). */
     remainder_items?: PartnerItemInput[] | null;
     /** Qolgan qism posilkasining QR tokeni (Elchi yorlig'i). */
@@ -4118,6 +4123,13 @@ export class IntegrationServiceService {
           shipment_id: String(ref.order_id),
           // Qolgan qism (bola buyurtma) — Elchi'dagi alohida posilka.
           remaining_shipment_id: orderId,
+          /**
+           * Qolgan qism TO'G'RIDAN-TO'G'RI qaysi posilkadan ajralgan: bolada
+           * — `shipment_id` (asl posilka), nabirada (qolgan qism o'zi qisman
+           * sotildi) — bola. Ma'lum bo'lmasa (eski order-service) `null` —
+           * taxmin yuborilmaydi.
+           */
+          parent_shipment_id: toText(dto?.remainder_parent_order_id) || null,
           status: newStatus,
           ...(partnerStatus !== null ? { partner_status: partnerStatus } : {}),
           ...moneyFields,
