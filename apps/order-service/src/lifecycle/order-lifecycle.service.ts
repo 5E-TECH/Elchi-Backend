@@ -196,10 +196,12 @@ import {
   type PartlySellRequestItem,
 } from './partly-sell-items';
 import {
+  remainderItemsFromRows,
   remainderItemsWithNames,
   splitPartlySellItems,
   type MergedPartialChild,
   type PartnerPartialSale,
+  type PartnerRemainderView,
   type PartnerSaleItem,
 } from './partner-partial-sale';
 import {
@@ -582,6 +584,8 @@ type PartnerSyncExtras = {
 
 /** Ota zanjiri bo'ylab hamkor posilkasini izlash chuqurligi (bola → nabira). */
 const PARTNER_REMAINDER_MAX_DEPTH = 5;
+/** `GET /partner/shipments/:id` dagi qolgan qismlar chegarasi (javob o'smasin). */
+const PARTNER_REMAINDER_MAX_ROWS = 50;
 
 /** Tracking: jo'natilgan pochta boshqa filialga o'tkazildi (holat o'zgarmaydi). */
 export const POST_BRANCH_REASSIGNED_TRACKING_ACTION = 'post_branch_reassigned';
@@ -11866,6 +11870,96 @@ export class OrderLifecycleService {
       );
       return [];
     }
+  }
+
+  /**
+   * E6 — hamkor `GET /partner/shipments/:id` uchun posilkaning TIRIK qolgan
+   * qismlari (`order.partner_remainders`).
+   *
+   * MUAMMO. Qolgan qism faqat webhook bilan borardi: hodisa yetkazilmasa
+   * hamkor solishtiruvchisi (`GET` / `POST /partner/shipments/status`)
+   * qaytayotgan molni umuman ko'rmasdi, sotilgan posilkada esa narx
+   * «pasaygan» bo'lib qolardi.
+   *
+   * Bolalar va nabiralar (qolgan qism o'zi qisman sotilsa) — webhook ham
+   * ularni ayni asl posilkaga bog'laydi (`findPartnerRootOrder`). Rollbackda
+   * asl posilkaga qo'shilganlari (`isDeleted`) KIRMAYDI: mollari endi asl
+   * posilkada. O'z `external_id` si bor buyurtma — boshqa posilka, kirmaydi.
+   */
+  async listPartnerRemainders(orderIdRaw: unknown): Promise<{
+    order_id: string;
+    remainders: PartnerRemainderView[];
+  }> {
+    const orderId = String(orderIdRaw ?? '').trim();
+    if (!/^\d+$/.test(orderId)) this.badRequest('order_id majburiy');
+
+    const rows: Order[] = [];
+    const seen = new Set<string>([orderId]);
+    let frontier = [orderId];
+    for (
+      let depth = 0;
+      depth < PARTNER_REMAINDER_MAX_DEPTH &&
+      frontier.length &&
+      rows.length < PARTNER_REMAINDER_MAX_ROWS;
+      depth += 1
+    ) {
+      const children = await this.orderRepo.find({
+        where: { parent_order_id: In(frontier), isDeleted: false },
+        select: {
+          id: true,
+          parent_order_id: true,
+          external_id: true,
+          status: true,
+          total_price: true,
+          extra_cost: true,
+          paid_amount: true,
+          sold_at: true,
+          sale_collectible_amount: true,
+          paid_online_amount: true,
+          market_tariff: true,
+          qr_code_token: true,
+          createdAt: true,
+        },
+        order: { createdAt: 'ASC', id: 'ASC' },
+        take: PARTNER_REMAINDER_MAX_ROWS - rows.length,
+      });
+      frontier = [];
+      for (const child of children) {
+        const id = String(child.id);
+        if (seen.has(id) || child.external_id) continue;
+        seen.add(id);
+        rows.push(child);
+        frontier.push(id);
+      }
+    }
+    if (!rows.length) return { order_id: orderId, remainders: [] };
+
+    const itemRows = await this.orderItemRepo.find({
+      where: { order_id: In([orderId, ...rows.map((row) => String(row.id))]) },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+    return {
+      order_id: orderId,
+      remainders: rows.map((row) => {
+        // Qolgan qism webhooki bilan AYNI formula (`queuePartnerRemainderSync`).
+        const money = resolvePartnerMoneyFields(row);
+        return {
+          id: String(row.id),
+          parent_order_id: row.parent_order_id
+            ? String(row.parent_order_id)
+            : null,
+          status: String(row.status ?? ''),
+          total_price: Number(row.total_price ?? 0),
+          extra_cost: Number(row.extra_cost ?? 0),
+          paid_amount: Number(row.paid_amount ?? 0),
+          collected_from_customer: money.collected_from_customer,
+          elchi_fee: money.elchi_fee,
+          market_amount: money.market_amount,
+          qr_code_token: row.qr_code_token ?? null,
+          items: remainderItemsFromRows(String(row.id), itemRows),
+        };
+      }),
+    };
   }
 
   private resolveSyncAction(

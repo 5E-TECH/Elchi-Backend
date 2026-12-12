@@ -1291,6 +1291,15 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   `shipment.status_changed` ga QO'SHIMCHA maydonlar (`partner-webhook-
   remainder.ts`; katalog id → `external_product_id`, noaniq → null).
   Migratsiya/env yo'q. Hujjat «Hamkor API» §6.5.4.
+  **GET (2026-12-12):** `getPartnerShipment` (bulk ham) →
+  `loadShipmentRemainderFields` → order-service `order.partner_remainders`
+  (`listPartnerRemainders`: tirik bolalar + nabiralar, ≤5 qadam, ≤50,
+  `isDeleted` va `external_id` li kirmaydi; pul — `resolvePartnerMoneyFields`)
+  → `buildShipmentRemainderFields`: `remainders[]` + sotuv holatida qisman
+  sotuv maydonlari (joriy holat; narx tushirishda
+  `partly_sell_original_total_price`). Fail-soft: o'qib bo'lmasa `{}`.
+  Qolgan qism id'si bilan GET — ataylab 404. Migratsiya 293:
+  `IDX_ORDERS_PARENT_ORDER_ID` (qism indeks).
 - **Carrier API (2026-11-10):** `carrier_accounts` (migration 218) — an
   external delivery company works as ONE courier user. `CarrierAccountService`
   (`src/carrier/`): `integration.carrier.{validate_key,create,list,update,
