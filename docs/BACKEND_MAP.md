@@ -1300,6 +1300,10 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   `partly_sell_original_total_price`). Fail-soft: o'qib bo'lmasa `{}`.
   Qolgan qism id'si bilan GET — ataylab 404. Migratsiya 293:
   `IDX_ORDERS_PARENT_ORDER_ID` (qism indeks).
+  `parent_shipment_id` (2026-12-12, Rizo so'rovi): to'g'ridan-to'g'ri ota —
+  webhookda order-service `remainder_parent_order_id`, GET `remainders[]` da
+  `parent_order_id`; nabirada bola id'si (ildiz `shipment_id` da). Kelmasa
+  `null`.
 - **Carrier API (2026-11-10):** `carrier_accounts` (migration 218) — an
   external delivery company works as ONE courier user. `CarrierAccountService`
   (`src/carrier/`): `integration.carrier.{validate_key,create,list,update,

@@ -217,6 +217,7 @@ describe('E6 — qolgan qism (bola buyurtma) hodisalari', () => {
   const remainderDto = (over: Record<string, unknown> = {}) => ({
     order_id: '561',
     remainder_of_order_id: '558',
+    remainder_parent_order_id: '558',
     action: 'canceled',
     old_status: 'cancelled',
     new_status: 'cancelled (sent)',
@@ -260,6 +261,7 @@ describe('E6 — qolgan qism (bola buyurtma) hodisalari', () => {
       external_order_id: PARENT_REF.external_order_id,
       shipment_id: '558',
       remaining_shipment_id: '561',
+      parent_shipment_id: '558',
       status: 'cancelled (sent)',
       cod_collected: 0,
       collected_from_customer: null,
@@ -278,6 +280,36 @@ describe('E6 — qolgan qism (bola buyurtma) hodisalari', () => {
     expect(payload).not.toHaveProperty('partial_sale');
     expect(payload).not.toHaveProperty('sold_items');
     expect(payload).not.toHaveProperty('merged_into_shipment_id');
+  });
+
+  it('⭐ nabira (qolgan qism o`zi qisman sotildi) — shipment_id ildiz, parent_shipment_id bola', async () => {
+    // Rizo (2026-12-12): usiz nabira ildizning bolasi deb ochilib, ildizning
+    // SOTILGAN mahsuloti noto'g'ri kamayardi.
+    const { svc, saved } = makeSvc();
+    await svc.enqueuePartnerWebhook(
+      remainderDto({
+        order_id: '570',
+        remainder_parent_order_id: '561',
+        old_status: 'waiting',
+        new_status: 'cancelled',
+      }),
+    );
+    expect(saved[0].order_id).toBe('570');
+    expect(saved[0].payload).toMatchObject({
+      external_order_id: PARENT_REF.external_order_id,
+      shipment_id: '558',
+      remaining_shipment_id: '570',
+      parent_shipment_id: '561',
+      status: 'cancelled',
+    });
+  });
+
+  it('eski order-service (remainder_parent_order_id yo`q) — parent_shipment_id null, taxmin qilinmaydi', async () => {
+    const { svc, saved } = makeSvc();
+    const dto: Record<string, unknown> = remainderDto();
+    delete dto.remainder_parent_order_id;
+    await svc.enqueuePartnerWebhook(dto);
+    expect(saved[0].payload.parent_shipment_id).toBeNull();
   });
 
   it('⭐ rollback: `merged` — merged_into_shipment_id bilan', async () => {

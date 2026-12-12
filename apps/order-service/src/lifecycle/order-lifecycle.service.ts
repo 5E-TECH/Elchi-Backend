@@ -11795,6 +11795,10 @@ export class OrderLifecycleService {
         {
           order_id: String(order.id),
           remainder_of_order_id: String(root.id),
+          // To'g'ridan-to'g'ri ota: bolada — asl posilka, nabirada — bola.
+          remainder_parent_order_id: order.parent_order_id
+            ? String(order.parent_order_id)
+            : null,
           action,
           old_status,
           new_status,

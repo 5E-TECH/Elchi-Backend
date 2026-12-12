@@ -313,6 +313,8 @@ export function buildShipmentRemainderFields(input: {
 }): Record<string, unknown> {
   const views = input.remainders.map((row) => ({
     remaining_shipment_id: row.id,
+    // Bolada — asl posilka, nabirada — bola (webhook bilan ayni).
+    parent_shipment_id: row.parent_order_id,
     status: row.status,
     // Ma'nosi `shipment.remainder_status_changed` dagi bilan AYNI (§6.5.4).
     cod_collected: row.paid_amount,

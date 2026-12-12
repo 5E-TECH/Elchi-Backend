@@ -147,6 +147,7 @@ describe('E6 — queueExternalStatusSync: qolgan qism (bola) hodisasi', () => {
     expect(partnerCalls()[0][2]).toEqual({
       order_id: '561',
       remainder_of_order_id: '558',
+      remainder_parent_order_id: '558',
       action: 'canceled',
       old_status: Order_status.CANCELLED,
       new_status: Order_status.CANCELLED_SENT,
@@ -200,9 +201,13 @@ describe('E6 — queueExternalStatusSync: qolgan qism (bola) hodisasi', () => {
       Order_status.CANCELLED,
     );
 
+    // Rizo (2026-12-12): ildiz `remainder_of_order_id` da, to'g'ridan-
+    // to'g'ri ota (bola) — `remainder_parent_order_id` da. Usiz hamkor
+    // nabirani ildizning bolasi deb ochib, sotilgan mahsulotni kamaytirardi.
     expect(partnerCalls()[0][2]).toMatchObject({
       order_id: '570',
       remainder_of_order_id: '558',
+      remainder_parent_order_id: '561',
     });
   });
 

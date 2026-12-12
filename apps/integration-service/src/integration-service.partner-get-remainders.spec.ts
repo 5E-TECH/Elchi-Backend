@@ -173,6 +173,7 @@ describe('E6 — GET /partner/shipments/:id: qolgan qism', () => {
     expect(data.remainders).toEqual([
       {
         remaining_shipment_id: '561',
+        parent_shipment_id: '558',
         status: 'cancelled (sent)',
         cod_collected: 0,
         market_paid_amount: 0,
@@ -313,12 +314,15 @@ describe('E6 — buildShipmentRemainderFields (sof)', () => {
     expect(
       (out.remainders as Array<Record<string, unknown>>).map((r) => [
         r.remaining_shipment_id,
+        r.parent_shipment_id,
         r.status,
         r.market_amount,
       ]),
     ).toEqual([
-      ['561', 'sold', 25000],
-      ['570', 'cancelled', null],
+      // Nabira (570) bolaga (561) bog'langan — hamkor uni ildizning
+      // bolasi deb ochmasin (Rizo, 2026-12-12).
+      ['561', '558', 'sold', 25000],
+      ['570', '561', 'cancelled', null],
     ]);
   });
 
