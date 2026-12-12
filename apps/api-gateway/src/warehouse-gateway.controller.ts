@@ -19,6 +19,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -47,6 +48,7 @@ import {
 } from './auth/market-operator-market';
 import { Roles } from './auth/roles.decorator';
 import { RolesGuard } from './auth/roles.guard';
+import { SCAN_THROTTLE } from './auth/scan-throttle';
 import {
   CreateWarehouseRequestDto,
   MarketWarehouseStockResponseDto,
@@ -716,6 +718,11 @@ export class WarehouseGatewayController {
 
   @Get('warehouses/:id/lookup')
   @Roles(...WAREHOUSE_ADMIN_ROLES)
+  // Ombor auditi 2026-12-12 (№3): kirim/inventarizatsiyada HAR skan shu
+  // route'ni chaqiradi — global 60/daq limitida tez skanerlovchi omborchi
+  // ~60-skandan keyin «tekshirib bo'lmadi» olardi. Boshqa skan yo'llaridagi
+  // kabi SCAN_THROTTLE (sukut 300/daq, global limitdan past emas).
+  @Throttle(SCAN_THROTTLE)
   @ApiOperation({
     summary: 'Skaner: kod → mahsulot + shu ombordagi qoldiq',
     description:
