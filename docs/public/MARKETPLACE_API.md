@@ -1064,6 +1064,11 @@ paytidagi emas):
   `remaining_total_price` — **barchasi** bo'yicha,
   `remaining_shipment_id` — eng so'nggi ajralgani. Odatdagi holatda (bitta
   qolgan qism) qiymatlar sotuv hodisasidagi bilan bir xil.
+- Joriy sotuv **narx tushirib sotuv** bo'lsa (mahsulot soni o'zgarmagan),
+  `remaining_shipment_id` — `null`, sotuv hodisasidagi kabi: bu sotuv
+  qolgan qism ochmagan. Avvalgi sotuvdan qolgan qism hali qaytayotgan
+  bo'lsa, u `remainders[]` da (va `remaining_items[]` /
+  `remaining_total_price` da) qoladi.
 - Qisman sotuv orqaga qaytarilib (3-band), qolgan qism asl posilkaga
   **qayta qo'shilsa** (`merged`), u `remainders[]` dan chiqadi —
   mahsulotlari endi asl posilkada.
