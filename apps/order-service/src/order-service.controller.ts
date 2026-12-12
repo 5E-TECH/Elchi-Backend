@@ -772,6 +772,20 @@ export class OrderServiceController {
   }
 
   /**
+   * E6 — ICHKI (faqat integration-service, Partner API `GET` o'qishi):
+   * posilkadan qisman sotuvda ajralgan tirik qolgan qismlar.
+   */
+  @MessagePattern({ cmd: 'order.partner_remainders' })
+  partnerRemainders(
+    @Payload() data: { order_id?: string },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.lifecycleService.listPartnerRemainders(data?.order_id),
+    );
+  }
+
+  /**
    * (ysBqD9Nx #3) Market Telegram guruhi kartasi ma'lumoti — ICHKI (faqat
    * notification-service karta sinxroni). Mijoz PII market bayrog'iga qarab
    * (o'chiq — ism yo'q, telefon niqoblangan); to'liq manzil yo'q.

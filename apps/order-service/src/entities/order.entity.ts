@@ -521,6 +521,11 @@ export class Order extends BaseEntity {
   @Column({ type: 'varchar', nullable: true })
   qr_code_token!: string | null;
 
+  // Qisman sotuv bolalari bo'yicha qidiruv (hamkor GET, rollback) —
+  // migratsiya 1716000000293.
+  @Index('IDX_ORDERS_PARENT_ORDER_ID', {
+    where: '"parent_order_id" IS NOT NULL',
+  })
   @Column({ type: 'bigint', nullable: true })
   parent_order_id!: string | null;
 

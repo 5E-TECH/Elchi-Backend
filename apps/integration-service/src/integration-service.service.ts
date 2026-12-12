@@ -117,8 +117,10 @@ import { PartnerWebhookOutbox } from './entities/partner-webhook-outbox.entity';
 import {
   buildExternalProductIdMap,
   buildPartialSaleFields,
+  buildShipmentRemainderFields,
   collectProductIds,
   normalizePartnerItems,
+  normalizePartnerRemainders,
   PARTNER_REMAINDER_EVENT,
   PARTNER_REMAINDER_MERGED_STATUS,
   PARTNER_STATUS_EVENT,
@@ -3428,6 +3430,12 @@ export class IntegrationServiceService {
       paid_online_amount: this.pluck(order, 'paid_online_amount'),
       market_tariff: this.pluck(order, 'market_tariff'),
     });
+    // E6 — qisman sotuv va qolgan qism (faqat qo'shimcha maydonlar, oxirida).
+    const remainderFields = await this.loadShipmentRemainderFields(
+      partnerId,
+      String(ref.order_id),
+      order,
+    );
     return successRes(
       {
         shipment_id: String(ref.order_id),
@@ -3448,10 +3456,73 @@ export class IntegrationServiceService {
          */
         extra_cost: Number(this.pluck(order, 'extra_cost') ?? 0),
         tracking: this.pluck(order, 'qr_code_token') ?? null,
+        ...remainderFields,
       },
       200,
       'shipment',
     );
+  }
+
+  /**
+   * E6 — `GET /partner/shipments/:id` (va `POST /partner/shipments/status`)
+   * uchun qolgan qism maydonlari (`buildShipmentRemainderFields`).
+   *
+   * Fail-soft: order-service javob bermasa — `{}`: tana avvalgidek, faqat
+   * qo'shimcha maydonlarsiz (posilkaning asosiy holati baribir qaytadi;
+   * qolgan qism webhook bilan ham keladi). Buzilgan qo'shimcha o'qish
+   * solishtiruvchining butun so'rovini 502 ga aylantirmasin.
+   */
+  private async loadShipmentRemainderFields(
+    partnerId: string,
+    shipmentId: string,
+    order: Record<string, any>,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const response = await this.rmqRequest<unknown>(
+        this.orderClient,
+        { cmd: 'order.partner_remainders' },
+        { order_id: shipmentId },
+        3000,
+      );
+      if (response === null) {
+        this.logger?.warn(
+          `partner ${partnerId}: posilka ${shipmentId} qolgan qismlari o'qilmadi — ` +
+            'GET javobi qisman sotuv maydonlarisiz',
+        );
+        return {};
+      }
+      const remainders = normalizePartnerRemainders(response);
+      const priceCutOriginalTotal = this.pluck(
+        order,
+        'partly_sell_original_total_price',
+      );
+      if (
+        !remainders.length &&
+        (priceCutOriginalTotal === null || priceCutOriginalTotal === undefined)
+      ) {
+        return {};
+      }
+      const soldItems = normalizePartnerItems(this.pluck(order, 'items'));
+      const externalIds = await this.loadPartnerExternalProductIds(
+        partnerId,
+        collectProductIds(soldItems, ...remainders.map((row) => row.items)),
+      );
+      return buildShipmentRemainderFields({
+        shipmentId,
+        status: this.pluck(order, 'status'),
+        totalPrice: this.pluck(order, 'total_price'),
+        priceCutOriginalTotal,
+        soldItems,
+        remainders,
+        externalIds,
+      });
+    } catch (error) {
+      this.logger?.warn(
+        `partner ${partnerId}: posilka ${shipmentId} qolgan qism maydonlari ` +
+          `qurilmadi: ${(error as Error)?.message ?? error}`,
+      );
+      return {};
+    }
   }
 
   /**
