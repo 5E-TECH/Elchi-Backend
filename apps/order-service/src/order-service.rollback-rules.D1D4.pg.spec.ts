@@ -36,8 +36,8 @@ import { CashboxCardMovement } from '../../finance-service/src/entities/cashbox-
  * Buyurtma rollback — ega qarorlari D1–D4 (2026-11-19), HAQIQIY Postgres.
  *
  * Zanjir to'liq: order-service sotuvi va rollbacki (haqiqiy tranzaksiya,
- * outbox), finance-service kassalari (kuryer → filial, filial → HQ,
- * HQ → market, menejer → market PR-C), settlement FIFO va (X, M) bo'g'ini.
+ * outbox), finance-service kassalari (kuryer → filial, filial → bosh ofis,
+ * bosh ofis → market, menejer → market PR-C), settlement FIFO va (X, M) bo'g'ini.
  * Relay — outbox qatorlarini tartib bilan uzatadigan kichik sikl.
  *
  * Har qadamdan keyin pul invariantlari (`assertInvariants`):
@@ -1280,7 +1280,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       const mainBefore = await balance('0', Cashbox_type.MAIN);
       const res = await allowedRollback(SUPERADMIN, '7001', 'rb-hq');
       expect(res.message).toContain(
-        `Kuryer bosh ofisga (HQ'ga) topshirgan ${COURIER_SHARE} so'm uning keyingi topshirig'iga hisoblanadi`,
+        `Kuryer bosh ofisga topshirgan ${COURIER_SHARE} so'm uning keyingi topshirig'iga hisoblanadi`,
       );
       expect(res.message).toContain(`Market ${MARKET_SHARE} so'm`);
       expect(res.message).not.toContain('Filialga');
@@ -1363,7 +1363,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
         '7001',
         'CORRECTION_REQUIRED',
       );
-      expect(error.message).toContain('bosh ofis (HQ) kuryeri emas');
+      expect(error.message).toContain('bosh ofis kuryeri emas');
     }, 60_000);
 
     it('HQ menejeri sotgan (kuryersiz), HQ marketga to`lagan — superadmin qaytaradi: faqat market oyog`i va market debeti', async () => {
@@ -1654,7 +1654,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
   }, 60_000);
 
   it.each([1, 2, 3, 4, 5])(
-    '⭐ poyga #%i: rollback ‖ kuryer to`lovi ‖ filial → HQ ‖ HQ → market ‖ menejer → market — deadlock yo`q, ikki marta yozilmaydi, invariantlar saqlanadi',
+    '⭐ poyga #%i: rollback ‖ kuryer to`lovi ‖ filial → bosh ofis ‖ bosh ofis → market ‖ menejer → market — deadlock yo`q, ikki marta yozilmaydi, invariantlar saqlanadi',
     async (round) => {
       for (const id of ['7001', '7002', '7003']) {
         await addOrder(id);

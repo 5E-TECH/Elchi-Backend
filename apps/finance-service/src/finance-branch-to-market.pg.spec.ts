@@ -626,7 +626,7 @@ describePg('Filialdan marketga o`tkazma — haqiqiy Postgres', () => {
     expect(followUp).toHaveBeenCalledTimes(1);
   });
 
-  it('oddiy filial → HQ (naqd / click) o`zgarmagan', async () => {
+  it('oddiy filial → bosh ofis (naqd / click) o`zgarmagan', async () => {
     await service.paymentFromBranchToMain({
       branch_id: BRANCH,
       amount: 200_000,
@@ -735,7 +735,7 @@ describePg('Filialdan marketga o`tkazma — haqiqiy Postgres', () => {
       expect(row.payment_method).toBe(PaymentMethod.CLICK_TO_MARKET);
     }
 
-    // Daftar orqaga: AVVAL market bo'g'ini, keyin filial → HQ.
+    // Daftar orqaga: AVVAL market bo'g'ini, keyin filial → bosh ofis.
     const retreats = outbox.enqueue.mock.calls
       .filter((call) => call[1] === 'order.settlement.retreat')
       .map((call) => {
@@ -905,7 +905,7 @@ describePg('Filialdan marketga o`tkazma — haqiqiy Postgres', () => {
     });
   });
 
-  it('T6: oddiy filial → HQ topshirig`i (naqd) — tuzatish bloki yo`q, qaytarib bo`lmaydi', async () => {
+  it('T6: oddiy filial → bosh ofis topshirig`i (naqd) — tuzatish bloki yo`q, qaytarib bo`lmaydi', async () => {
     await service.paymentFromBranchToMain({
       branch_id: BRANCH,
       amount: 100_000,

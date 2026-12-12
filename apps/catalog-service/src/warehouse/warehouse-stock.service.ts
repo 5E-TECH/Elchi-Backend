@@ -1118,11 +1118,15 @@ export class WarehouseStockService {
         })
         .filter((item) => item.available < item.required);
       if (shortages.length) {
-        rpcError(409, 'Omborda yetmaydi — butun buyurtma HQ orqali ketadi', {
-          code: WAREHOUSE_ERROR_CODES.STOCK_INSUFFICIENT,
-          warehouse_id: warehouseId,
-          shortages,
-        });
+        rpcError(
+          409,
+          'Omborda yetmaydi — butun buyurtma bosh ofis orqali ketadi',
+          {
+            code: WAREHOUSE_ERROR_CODES.STOCK_INSUFFICIENT,
+            warehouse_id: warehouseId,
+            shortages,
+          },
+        );
       }
 
       const reserved: Array<{

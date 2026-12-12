@@ -304,7 +304,7 @@ describe('VkKDSNNn — createOnce: Markaziy ombor buyurtmasi', () => {
     );
     expect(h.custody.createTrackingEvent).toHaveBeenCalledWith(
       expect.objectContaining({
-        note: "Order created — markaziy ombordan (#9), HQ'da qabul qilingan",
+        note: 'Order created — markaziy ombordan (#9), bosh ofisda qabul qilingan',
       }),
       expect.anything(),
     );

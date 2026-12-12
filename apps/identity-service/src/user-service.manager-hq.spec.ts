@@ -13,7 +13,7 @@ import type { RequesterContext } from './contracts/user.payloads';
  * soxta (mangled) telefon bilan o'chirilgan holda qolardi.
  */
 const HQ_MANAGER_MESSAGE =
-  "HQ (bosh ofis) ga menejer biriktirib bo'lmaydi. HQ ishlarini superadmin, admin va registratorlar bajaradi.";
+  "Bosh ofisga menejer biriktirib bo'lmaydi. Bosh ofis ishlarini superadmin, admin va registratorlar bajaradi.";
 
 type SendHandler = (
   pattern: { cmd: string },

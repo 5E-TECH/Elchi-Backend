@@ -578,7 +578,7 @@ describe('anKpzwxk 2-band — kuryer o‘zi skanerlab oladi (scanAssignOrder)', 
 
     expect(error.statusCode).toBe(403);
     expect(error.message).toBe(
-      "Boshqa viloyat buyurtmasi — posilka filialingizga qabul qilindi, lekin kuryerga berilmaydi (uni o'z viloyatiga partiya/HQ orqali jo'nating): #104",
+      "Boshqa viloyat buyurtmasi — posilka filialingizga qabul qilindi, lekin kuryerga berilmaydi (uni o'z viloyatiga partiya/bosh ofis orqali jo'nating): #104",
     );
     expect(gatewayData(error)).toEqual({
       reason: 'district_not_served_by_branch',

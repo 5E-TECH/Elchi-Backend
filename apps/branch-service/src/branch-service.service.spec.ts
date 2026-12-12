@@ -1,6 +1,9 @@
 import { RpcException } from '@nestjs/microservices';
 import { of, throwError } from 'rxjs';
-import { BranchServiceService } from './branch-service.service';
+import {
+  BranchServiceService,
+  HQ_CODE_LOCKED_MESSAGE,
+} from './branch-service.service';
 
 jest.mock('@app/common', () => {
   const actual = jest.requireActual('@app/common');
@@ -1429,7 +1432,7 @@ describe('BranchServiceService', () => {
   };
 
   const HQ_MANAGER_MESSAGE =
-    "HQ (bosh ofis) ga menejer biriktirib bo'lmaydi. HQ ishlarini superadmin, admin va registratorlar bajaradi.";
+    "Bosh ofisga menejer biriktirib bo'lmaydi. Bosh ofis ishlarini superadmin, admin va registratorlar bajaradi.";
   const adminRequester = { id: '1', roles: ['admin'] };
 
   /**
@@ -1653,10 +1656,46 @@ describe('BranchServiceService', () => {
       expect(err).toEqual(
         expect.objectContaining({
           statusCode: 400,
-          message: "HQ filial turini o'zgartirib bo'lmaydi",
+          message: "Bosh ofis turini o'zgartirib bo'lmaydi",
         }),
       );
       expect(branchRepo.save).not.toHaveBeenCalled();
+    });
+
+    it("updateBranch: bosh ofis kodini o'zgartirib bo'lmaydi (400), nomini — mumkin", async () => {
+      branchRepo.findOne.mockResolvedValue(hqRow());
+
+      const err = await rpcErrorOf(
+        service.updateBranch('1', { code: 'BOSH-OFIS' } as any, adminRequester),
+      );
+
+      expect(err).toEqual(
+        expect.objectContaining({
+          statusCode: 400,
+          message: HQ_CODE_LOCKED_MESSAGE,
+        }),
+      );
+      expect(branchRepo.save).not.toHaveBeenCalled();
+
+      branchRepo.findOne.mockReset();
+      branchRepo.findOne.mockResolvedValueOnce(hqRow()).mockResolvedValue(null);
+      branchRepo.find.mockResolvedValue([]);
+      branchRepo.save.mockImplementation((row: any) => Promise.resolve(row));
+
+      const res = await service.updateBranch(
+        '1',
+        { name: 'Bosh ofis (Toshkent)', type: 'HQ', code: 'HQ-TSHKNT' } as any,
+        adminRequester,
+      );
+
+      expect(res.statusCode).toBe(200);
+      expect(res.data).toEqual(
+        expect.objectContaining({
+          name: 'Bosh ofis (Toshkent)',
+          code: 'HQ-TSHKNT',
+          type: 'HQ',
+        }),
+      );
     });
 
     it("updateBranch: HQ'ga manager_id yozib bo'lmaydi (400)", async () => {
@@ -1913,6 +1952,8 @@ describe('BranchServiceService', () => {
           moved_orders_count: 1,
           moved_order_ids: ['1001'],
           post_deleted: true,
+          // Ega 2026-12-11 (pochta cheki, A): buyurtma tushgan manzil pochta.
+          destination_post_ids: ['777'],
         }),
       );
     });

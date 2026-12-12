@@ -17,7 +17,7 @@ import { Branch } from '../entities/branch.entity';
  * vaqtinchalik bazasida — Order → Branch bog'langan):
  *  • `branch_to_market` (B — filial kassasidan marketga to'lov):
  *    advance → retreat = boshlang'ich holat; avval (X, M) qoldig'i; keyingi
- *    bo'g'inga o'tgan qatorlar — filial → HQ / HQ → market MANFIY qoldig'i;
+ *    bo'g'inga o'tgan qatorlar — filial → bosh ofis / bosh ofis → market MANFIY qoldig'i;
  *  • `branch_to_hq` (A / C): BRANCH_SETTLED (va filial to'lagan / market
  *    ulushi 0 bo'lgani uchun to'g'ridan-to'g'ri MARKET_SETTLED) qatorlar
  *    COURIER_SETTLED ga; HQ marketga to'lab yopganlari — manfiy qoldiq;
@@ -285,7 +285,7 @@ describePg('T6 — filial bo`g`inlarini orqaga surish (haqiqiy Postgres)', () =>
         paidAt: false,
       });
       // r2: HQ o'z qismini to'lagan — qatorga tegilmaydi (qayta ochilsa ikki
-      // marta to'lardi), farq HQ → market manfiy qoldig'ida.
+      // marta to'lardi), farq bosh ofis → market manfiy qoldig'ida.
       expect(await state(r2)).toMatchObject({ status: MS, paid: 0 });
       expect(await carryOf('hq_to_market', M)).toBe(-20_000);
       // Filial pulni qaytarib oldi (+100 000) — HQ'ga qarzi ham shuncha.

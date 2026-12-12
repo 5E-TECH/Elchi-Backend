@@ -21,12 +21,12 @@ import { OrderLifecycleService } from '../lifecycle/order-lifecycle.service';
  *
  * Sahna: filiallar X=15, Y=16; HQ qatori (branch_id NULL); marketlar M=201,
  * N=202. Har qadamdan keyin invariantlar:
- *   a) Δ(«HQ ga berilishi kerak» X) == −(menejer to'lagan summa), tiyinigacha;
+ *   a) Δ(«Bosh ofisga berilishi kerak» X) == −(menejer to'lagan summa), tiyinigacha;
  *   b) har market: HQ + filial to'lagan jami == yopilgan qatorlar Σ market_amount;
  *   c) HQ `hq_to_market` belgilangan va X ning COURIER_SETTLED qatorlarini olmaydi;
  *   d) belgilangan qatorning HQ ulushi `branch_to_hq` bilan yig'iladi, qator
  *      MARKET_SETTLED bo'ladi;
- *   e) filial kassasi (Σ kirim − Σ chiqim) == «HQ ga berilishi kerak».
+ *   e) filial kassasi (Σ kirim − Σ chiqim) == «Bosh ofisga berilishi kerak».
  */
 const pgUri = process.env.ORDER_SETTLEMENT_PG_TEST_URI;
 const describePg = pgUri ? describe : describe.skip;
@@ -306,7 +306,7 @@ describePg(
         ).market_paid_by_branch_amount,
       );
     const expectInvariants = async () => {
-      // e) filial kassasi == «HQ ga berilishi kerak» (X va Y).
+      // e) filial kassasi == «Bosh ofisga berilishi kerak» (X va Y).
       expect(await payable(X)).toBeCloseTo(cash[X], 2);
       expect(await payable(Y)).toBeCloseTo(cash[Y], 2);
       // b) har market: to'langan == qoplangan.
@@ -483,7 +483,7 @@ describePg(
       await expectInvariants();
     });
 
-    it('10) a, b) 10 ta ketma-ket kichik qisman to`lov: ulush har gal kamayadi (S − Σc), «HQ ga berilishi kerak» ham; yig`indi ulushdan oshmaydi', async () => {
+    it('10) a, b) 10 ta ketma-ket kichik qisman to`lov: ulush har gal kamayadi (S − Σc), «Bosh ofisga berilishi kerak» ham; yig`indi ulushdan oshmaydi', async () => {
       await row('r9', {
         home: X,
         branch: X,

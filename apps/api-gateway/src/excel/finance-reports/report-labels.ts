@@ -81,7 +81,7 @@ export const paymentMethodLabel = (value: unknown): string =>
 
 const CASHBOX_SOURCE_LABEL: Readonly<Record<`${Source_type}`, string>> = {
   courier_payment: "Kuryer to'lovi",
-  branch_to_main: "Filialdan HQ'ga o'tkazma",
+  branch_to_main: "Filialdan bosh ofisga o'tkazma",
   market_payment: "Market to'lovi",
   manual_income: "Qo'lda kirim",
   manual_expense: "Qo'lda chiqim",

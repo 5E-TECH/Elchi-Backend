@@ -400,7 +400,7 @@ const hqTransferLines = (snapshot: ShiftReportSnapshot): string[] => {
   if (snapshot.cashbox_type !== 'branch' || !hq) return [];
   if (!hq.count && !hq.reversed) return [];
   return [
-    `⬆️ HQ'ga topshirilgan: ${formatSom(hq.total)} (${hq.count} ta)${
+    `⬆️ Bosh ofisga topshirilgan: ${formatSom(hq.total)} (${hq.count} ta)${
       hq.reversed ? ` · qaytarilgan ${formatSom(hq.reversed)}` : ''
     }`,
   ];
@@ -552,10 +552,10 @@ export function buildBranchSliceMessage(
     '',
     ...(slice.payments.length
       ? [
-          `⬆️ HQ'ga topshirilgan: ${formatSom(slice.total)} (${count} ta)`,
+          `⬆️ Bosh ofisga topshirilgan: ${formatSom(slice.total)} (${count} ta)`,
           ...paymentLines,
         ]
-      : ["⬆️ Bu smenada HQ'ga pul topshirilmagan"]),
+      : ['⬆️ Bu smenada bosh ofisga pul topshirilmagan']),
     ...(slice.balance != null
       ? [`💰 Filial kassasidagi qoldiq: ${formatSom(slice.balance)}`]
       : []),

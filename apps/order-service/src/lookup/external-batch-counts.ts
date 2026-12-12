@@ -109,7 +109,18 @@ export async function countExternalBatches(
     .createQueryBuilder('order')
     .select('order.external_batch_token', 'external_batch_token')
     .addSelect('MAX(order.external_batch_ref)', 'external_batch_ref')
-    .addSelect('MAX(order.external_batch_size)', 'external_batch_size')
+    /**
+     * Hajm ham qabuldan OLDIN bekor qilinganlarsiz (`received_count` bilan
+     * AYNI shart). Ular eski hajmni saqlab qoladi: qopda 3 ta, 2 tasi bekor,
+     * Rizo qolganini `batch_size = 1` bilan qayta yuboradi — `MAX(3, 3, 1)`
+     * skanerda «1/3, 2 tasi yetishmaydi» deyishda davom etardi. Hamma a'zo
+     * shunday bekor bo'lsa — `null` (hajm noma'lum).
+     */
+    .addSelect(
+      `MAX(order.external_batch_size) FILTER (WHERE
+        NOT (order.status = :batch_cancelled AND order.post_id IS NULL))`,
+      'external_batch_size',
+    )
     .addSelect(
       `COUNT(*) FILTER (WHERE order.status NOT IN (:...batch_before_receive)
         AND NOT (order.status = :batch_cancelled AND order.post_id IS NULL))`,

@@ -206,7 +206,7 @@ describe('sZxxo98G — withPostRecipientBranch (doira 0Rn5U6AD)', () => {
     ['kuryer', ['courier'], '12'],
     ['logist', ['logist'], null],
     ['market', ['market'], null],
-  ])('%s — null, RPC yo‘q', async (_name, roles, branchId) => {
+  ])('%s — null, kontakt so‘ralmaydi', async (_name, roles, branchId) => {
     const client = branchClient();
     const out = await withPostRecipientBranch(
       payload(transferPost()),
@@ -214,7 +214,12 @@ describe('sZxxo98G — withPostRecipientBranch (doira 0Rn5U6AD)', () => {
       loaderFor(client),
     );
     expect(out.data.post).toMatchObject({ id: '74', recipient_branch: null });
-    expect(client.send).not.toHaveBeenCalled();
+    // Ega 2026-12-11: menejer HQ'danmi — faqat `branch.find_hq` (bu yerda HQ
+    // id'si '12' emas, menejer '9' — HQ emas); kontakt so'ralmaydi.
+    expect(client.send).not.toHaveBeenCalledWith(
+      { cmd: 'branch.contact' },
+      expect.anything(),
+    );
   });
 
   it('kuryer pochtasi — null, kuryer o‘zgarmaydi, RPC yo‘q', async () => {
@@ -281,7 +286,12 @@ describe('sZxxo98G — GET /post/orders/:id', () => {
       req(['manager'], '9'),
     )) as PostOrdersBody;
     expect(body.data.post.recipient_branch).toBeNull();
-    expect(branch!.send).not.toHaveBeenCalled();
+    // Ega 2026-12-11: menejer HQ'danmi — faqat `branch.find_hq` so'raladi
+    // (HQ emas), kontakt so'ralmaydi.
+    expect(branch!.send).not.toHaveBeenCalledWith(
+      { cmd: 'branch.contact' },
+      expect.anything(),
+    );
   });
 
   it('BRANCH klienti yo‘q (eski qurilish) — maydon qo‘shilmaydi', async () => {

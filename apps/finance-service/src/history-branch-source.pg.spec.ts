@@ -169,7 +169,7 @@ describePg('filial tarixi: source_branch_id — haqiqiy Postgres', () => {
       Operation_type.INCOME,
       '11',
     );
-    // HQ → market 11 (prod holati): HQ chiqimi + market qatori.
+    // bosh ofis → market 11 (prod holati): HQ chiqimi + market qatori.
     await row(
       'mpMain',
       main,
@@ -229,7 +229,7 @@ describePg('filial tarixi: source_branch_id — haqiqiy Postgres', () => {
   };
   const pick = (...keys: string[]) => keys.map((key) => ids[key]).sort();
 
-  it('⭐ HQ asosiy kassasi, filial 11: faqat filial → HQ va uning teskari yozuvi; id 11 li marketga to`lov va uning qaytarilishi YO`Q', async () => {
+  it('⭐ HQ asosiy kassasi, filial 11: faqat filial → bosh ofis va uning teskari yozuvi; id 11 li marketga to`lov va uning qaytarilishi YO`Q', async () => {
     const result = await list({ source_branch_id: '11', cashbox_type: 'main' });
     expect(result.ids).toEqual(pick('b2mMain', 'b2mReversal'));
     expect(result.counts).toEqual({ all: 2, income: 1, expense: 1 });

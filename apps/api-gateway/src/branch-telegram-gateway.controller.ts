@@ -202,7 +202,7 @@ export class BranchTelegramGatewayController {
     const canManage = isHq ? isSuper : true;
     if (mode === 'write' && !canManage) {
       throw new ForbiddenException(
-        'Asosiy kassa (HQ) Telegram guruhini faqat superadmin boshqaradi',
+        'Asosiy kassa (bosh ofis) Telegram guruhini faqat superadmin boshqaradi',
       );
     }
     return { branch, requester, canManage };

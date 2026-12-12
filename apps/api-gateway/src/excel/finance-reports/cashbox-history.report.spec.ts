@@ -220,7 +220,7 @@ describe('B1 — Kassa tarixi', () => {
     expect(list.getCell('N9').value).toBe('Asosiy kassa → Baraka Shop');
     expect(list.getCell('O9').value).toBe('Qaytarish (#2)');
     expect(list.getCell('N10').value).toBe(
-      "Andijon filiali → Market #77 (o'tkazma, HQ yozgan)",
+      "Andijon filiali → Market #77 (o'tkazma, bosh ofis yozgan)",
     );
     // Yo'nalishsiz (qo'lda kirim) — bo'sh, holatsiz — bo'sh.
     expect(list.getCell('N11').value).toBeNull();

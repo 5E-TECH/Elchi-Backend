@@ -399,7 +399,7 @@ const COURIER_TARIFF = 30000;
       return res as { data: Row };
     };
 
-    it('⭐ X bilan (to`liq / qisman) va X siz sotuv → kuryer → HQ → market: identiklik har qadamda, dublikat to`lov yo`q', async () => {
+    it('⭐ X bilan (to`liq / qisman) va X siz sotuv → kuryer → bosh ofis → market: identiklik har qadamda, dublikat to`lov yo`q', async () => {
       await addOrder('7001', 250000); // marketga 205 000
       await addOrder('7002', 150000); // marketga 105 000
       await addOrder('7003', 100000); // marketga  55 000

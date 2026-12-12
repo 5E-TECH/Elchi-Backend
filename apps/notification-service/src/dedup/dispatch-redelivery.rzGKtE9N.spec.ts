@@ -28,7 +28,7 @@ afterEach(() => jest.restoreAllMocks());
 
 const outboxEvent = (extra: Partial<DispatchNotificationDto> = {}) =>
   ({
-    // finance-service outbox payload'i (HQ → market to'lovi): barqaror
+    // finance-service outbox payload'i (bosh ofis → market to'lovi): barqaror
     // request_id (OutboxService.attachRequestId), Telegram DM kanali.
     type: 'finance.payment_received',
     title: "💰 To'lov qabul qilindi",

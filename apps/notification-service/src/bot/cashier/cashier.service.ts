@@ -818,7 +818,7 @@ export class CashierService implements OnModuleDestroy {
         await this.showPreview(
           ctx,
           draft,
-          '⚠️ HQ kartalari ro‘yxati olinmadi.',
+          '⚠️ Bosh ofis kartalari ro‘yxati olinmadi.',
         );
         return;
       }

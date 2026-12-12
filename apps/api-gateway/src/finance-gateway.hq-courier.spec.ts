@@ -62,7 +62,7 @@ type Client = { send: jest.Mock };
 
 const HQ = '1';
 const BRANCH_COURIER_MESSAGE =
-  'Bu kuryer filialga tegishli — pulni filial menejeri qabul qiladi (kuryer → filial → HQ)';
+  'Bu kuryer filialga tegishli — pulni filial menejeri qabul qiladi (kuryer → filial → bosh ofis)';
 const UNAVAILABLE_MESSAGE =
   "Tekshiruv xizmati javob bermadi, keyinroq urinib ko'ring";
 
@@ -360,7 +360,7 @@ describe('C4 — POST cashbox/payment/courier (superadmin/admin)', () => {
         findHq: () =>
           throwError(() => ({
             statusCode: 404,
-            message: 'HQ branch topilmadi',
+            message: 'Bosh ofis topilmadi',
           })),
       },
     ],
@@ -1061,7 +1061,7 @@ describe('C1 — GET cashbox/hq-couriers', () => {
     const env = setup();
     route(env.branchClient, {
       'branch.find_hq': () =>
-        throwError(() => ({ statusCode: 404, message: 'HQ branch topilmadi' })),
+        throwError(() => ({ statusCode: 404, message: 'Bosh ofis topilmadi' })),
     });
 
     await expect(
@@ -1430,7 +1430,7 @@ describe('C3 — GET cashbox/user/:id?cashbox_type=couriers', () => {
         findHq: () =>
           throwError(() => ({
             statusCode: 404,
-            message: 'HQ branch topilmadi',
+            message: 'Bosh ofis topilmadi',
           })),
       },
     ],

@@ -675,7 +675,7 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
     // NEW → RECEIVED qadami yo'q (faqat RECEIVED beriladi), izoh — pochta.
     expect(ctx.orderUpdates()).toHaveLength(2);
     expect(ctx.orderUpdates()[0][1]).toMatchObject({
-      requester: { id: '1', note: 'Pochta #500 HQ kuryeriga berildi' },
+      requester: { id: '1', note: 'Pochta #500 bosh ofis kuryeriga berildi' },
     });
     expect(ctx.activityLog.log).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -840,7 +840,7 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
 
     expect(error.statusCode).toBe(400);
     expect(error.message).toBe(
-      "Pochta #500 kuryerga berilmaydi: faqat yangi ('new'), kuryersiz HQ pochtasi beriladi",
+      "Pochta #500 kuryerga berilmaydi: faqat yangi ('new'), kuryersiz bosh ofis pochtasi beriladi",
     );
     expect(publicErrorData(error)?.reason).toBe('post_not_sendable');
     ctx.expectNothingWritten();
@@ -872,7 +872,7 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
 
     expect(error.statusCode).toBe(400);
     expect(error.message).toBe(
-      'Kuryer #44 HQ kuryeri emas — pochtani faqat HQ kuryeriga berish mumkin',
+      'Kuryer #44 bosh ofis kuryeri emas — pochtani faqat bosh ofis kuryeriga berish mumkin',
     );
     expect(publicErrorData(error)).toEqual({
       reason: 'courier_not_hq',

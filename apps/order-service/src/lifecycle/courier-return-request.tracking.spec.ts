@@ -289,7 +289,7 @@ describe('return_request_review / post_receive_guard — qulf ostidagi shartli y
   const admin = (extra: Record<string, unknown> = {}) => ({
     id: '2',
     roles: ['admin'],
-    note: "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma HQ omboriga qaytarildi (qayta jo'natish mumkin)",
+    note: "Qaytarish so'rovi tasdiqlandi — filialga kelmagan buyurtma bosh ofis omboriga qaytarildi (qayta jo'natish mumkin)",
     ...extra,
   });
   const errorOf = async (promise: Promise<unknown>) => {
@@ -697,6 +697,130 @@ describe('⭐ 12-04 — so‘rovli buyurtma kuryerda «Kutilmoqda»', () => {
       post_id: null,
       holder_type: 'BRANCH',
     });
+  });
+
+  /**
+   * Hodisa 2026-12-12: HQ kuryerining «kelmagan» buyurtmasi tasdiqlansa HQ
+   * omboriga `received` (viloyatning yangi pochtasi) — avval `waiting` +
+   * pochtasiz qolib, hech bir HQ ekranida ko'rinmasdi.
+   */
+  const hqApproveDto = {
+    status: Order_status.RECEIVED,
+    return_requested: false,
+    courier_id: null,
+    assigned_at: null,
+    post_id: '700',
+    branch_id: '1',
+  };
+  const hqApprover = {
+    id: '2',
+    roles: ['admin'],
+    note: "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi va viloyatning yangi pochtasiga qo'shildi (qayta jo'natish mumkin)",
+    return_request_review: courierReview,
+  };
+
+  it('⭐ HQ tasdig‘i: waiting → received, viloyat NEW pochtasiga, holder HQ', async () => {
+    const order = heldWaiting();
+    const { service, manager } = makeService(order);
+    service.resolveHolderFromState = jest.fn().mockResolvedValue({
+      holder_type: 'HQ',
+      holder_branch_id: null,
+      holder_courier_id: null,
+    });
+
+    await service.updateFull('801', hqApproveDto, hqApprover, manager);
+
+    expect(order).toMatchObject({
+      status: Order_status.RECEIVED,
+      return_requested: false,
+      courier_id: null,
+      post_id: '700',
+      branch_id: '1',
+      holder_type: 'HQ',
+    });
+    expect(service.custody.createTrackingEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from_status: Order_status.WAITING,
+        to_status: Order_status.RECEIVED,
+        changed_by: '2',
+      }),
+      expect.anything(),
+    );
+    expect(service.custody.createCustodyEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from_holder_type: 'COURIER',
+        to_holder_type: 'HQ',
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('⭐ HQ tasdig‘i eski qator (on the road) ham → received', async () => {
+    const order = heldWaiting({ status: Order_status.ON_THE_ROAD });
+    const { service, manager } = makeService(order);
+    service.resolveHolderFromState = jest.fn().mockResolvedValue({
+      holder_type: 'HQ',
+      holder_branch_id: null,
+      holder_courier_id: null,
+    });
+
+    await service.updateFull(
+      '801',
+      hqApproveDto,
+      {
+        ...hqApprover,
+        return_request_review: {
+          ...courierReview,
+          status: Order_status.ON_THE_ROAD,
+        },
+      },
+      manager,
+    );
+
+    expect(order).toMatchObject({
+      status: Order_status.RECEIVED,
+      holder_type: 'HQ',
+    });
+  });
+
+  it('filial omboriga (holder BRANCH) received — 400: ruxsat faqat HQ ga', async () => {
+    const order = heldWaiting();
+    const { service, manager } = makeService(order);
+    service.resolveHolderFromState = jest.fn().mockResolvedValue({
+      holder_type: 'BRANCH',
+      holder_branch_id: '10',
+      holder_courier_id: null,
+    });
+
+    const status = await statusOf(
+      service.updateFull(
+        '801',
+        { ...hqApproveDto, branch_id: '10' },
+        hqApprover,
+        manager,
+      ),
+    );
+
+    expect(status).toBe(400);
+    expect(service.custody.createTrackingEvent).not.toHaveBeenCalled();
+  });
+
+  it('so‘rovsiz waiting → received — 400 (umumiy mashinada qirra yo‘q)', async () => {
+    const order = heldWaiting();
+    const { service, manager } = makeService(order);
+    service.resolveHolderFromState = jest.fn().mockResolvedValue({
+      holder_type: 'HQ',
+      holder_branch_id: null,
+      holder_courier_id: null,
+    });
+    const { return_request_review: _review, ...noReview } = hqApprover;
+
+    const status = await statusOf(
+      service.updateFull('801', hqApproveDto, noReview, manager),
+    );
+
+    expect(status).toBe(400);
+    expect(service.custody.createTrackingEvent).not.toHaveBeenCalled();
   });
 
   it.each([

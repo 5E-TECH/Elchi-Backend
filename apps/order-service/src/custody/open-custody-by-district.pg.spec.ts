@@ -76,7 +76,7 @@ const BATCHES: BatchSeed[] = [
     source_branch_id: '1',
     destination_branch_id: '6',
   },
-  // Eski filial → HQ (RETURN) jo'natilgan — buyurtma HQ ga ketyapti.
+  // Eski filial → bosh ofis (RETURN) jo'natilgan — buyurtma HQ ga ketyapti.
   {
     id: '802',
     status: 'SENT',
@@ -458,7 +458,7 @@ describePg('order.open_custody_by_district — haqiqiy Postgres', () => {
     expect(dest).toEqual({
       '10': null, // partiya mavjud emas
       '110': '6', // SENT FORWARD (HQ → S0)
-      '111': '1', // SENT RETURN (eski filial → HQ)
+      '111': '1', // SENT RETURN (eski filial → bosh ofis)
       '112': null, // PENDING — hali manbada
       '113': null, // RECEIVED
       '114': null, // CANCELLED

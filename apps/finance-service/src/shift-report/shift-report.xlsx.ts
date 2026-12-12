@@ -265,7 +265,7 @@ function moneyFlows(s: ShiftReportSnapshot): {
     { name: 'Kuryerlardan qabul', sum: sumOf(s.couriers, courierReceived) },
     { name: 'Marketdan qaytgan', sum: sumOf(markets, (row) => row.reversed) },
     ...(hq?.reversed
-      ? [{ name: "HQ'dan qaytgan (bekor qilingan)", sum: hq.reversed }]
+      ? [{ name: 'Bosh ofisdan qaytgan (bekor qilingan)', sum: hq.reversed }]
       : []),
   ];
   const expense: FlowRow[] = [
@@ -273,7 +273,7 @@ function moneyFlows(s: ShiftReportSnapshot): {
     ...(hq && (hq.count || hq.reversed)
       ? [
           {
-            name: `HQ'ga topshirilgan (${hq.count} ta)`,
+            name: `Bosh ofisga topshirilgan (${hq.count} ta)`,
             sum: money(hq.total + hq.reversed),
           },
         ]
@@ -305,7 +305,7 @@ function moneyFlows(s: ShiftReportSnapshot): {
         name:
           isMain || hq
             ? 'Boshqa chiqim'
-            : "Boshqa chiqim (HQ'ga topshirish, xarajat)",
+            : 'Boshqa chiqim (bosh ofisga topshirish, xarajat)',
         sum: rest(expense, expenseTotal),
       },
     ],
@@ -1814,13 +1814,13 @@ export async function buildBranchSliceXlsx(
   const label = branchTitle(slice.name, `Filial #${slice.branch_id}`);
   const auto = snapshot.close_reason === 'auto';
   const totals = sliceTotals(slice);
-  const workbook = createReport(`${name} — HQ'ga topshirilgan`);
-  const ws = addReportSheet(workbook, "HQ'ga topshirilgan", SLIP_WIDTHS, {
+  const workbook = createReport(`${name} — bosh ofisga topshirilgan`);
+  const ws = addReportSheet(workbook, 'Bosh ofisga topshirilgan', SLIP_WIDTHS, {
     tab: C.action,
     footer: `${label} · Asosiy kassa smenasi #${snapshot.shift_id}`,
   });
   let r = addShiftBanner(ws, {
-    title: "HQ'ga topshirilgan pul",
+    title: 'Bosh ofisga topshirilgan pul',
     subtitle: `${label} · Asosiy kassa smenasi #${snapshot.shift_id}`,
     right: day(snapshot.closed_at),
     rightSub: auto ? 'Smena avtomatik yopilgan' : 'Smena yopilgan',
@@ -1873,7 +1873,7 @@ export async function buildBranchSliceXlsx(
     rows: slipRows(slice.payments),
     columns: slipColumns(false),
     rowTone: (row) => (row.reversed ? 'danger' : undefined),
-    empty: "Bu smenada HQ'ga pul topshirilmagan",
+    empty: 'Bu smenada bosh ofisga pul topshirilmagan',
   });
   const end = addSlipTotals(ws, slice, totals, table, {
     total: 'Jami topshirilgan',

@@ -132,6 +132,26 @@ describe('countExternalBatches (Sm3LZ6EN)', () => {
     expect(open.params).not.toHaveProperty('batch_branch_id');
   });
 
+  it('⭐ hajm ham qabuldan OLDIN bekor qilinganlarsiz — `received_count` bilan AYNI shart', async () => {
+    const { repo, qb, params } = fakeRepo([]);
+    await countExternalBatches(repo, ['A'], {});
+
+    const selectOf = (alias: string) => {
+      const call = qb.addSelect.mock.calls.find((args) => args[1] === alias);
+      return String(call?.[0] ?? '').replace(/\s+/g, ' ');
+    };
+    const preIntakeCancelled =
+      'NOT (order.status = :batch_cancelled AND order.post_id IS NULL)';
+
+    // Qopda 3 ta (hajm 3), 2 tasi qabuldan oldin bekor, qolgani hajm 1 bilan
+    // qayta yuborilgan: oddiy `MAX` 3 berardi — «1/3, 2 tasi yetishmaydi».
+    expect(selectOf('external_batch_size')).toBe(
+      `MAX(order.external_batch_size) FILTER (WHERE ${preIntakeCancelled})`,
+    );
+    expect(selectOf('received_count')).toContain(preIntakeCancelled);
+    expect(params.batch_cancelled).toBe(Order_status.CANCELLED);
+  });
+
   it('filial sharti ro`yxatdagidek — branch, holder_branch, home_branch', async () => {
     const { repo, wheres } = fakeRepo([]);
     await countExternalBatches(repo, ['A'], { branch_id: '11' });

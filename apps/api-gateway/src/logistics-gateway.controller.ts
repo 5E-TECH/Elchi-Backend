@@ -602,7 +602,8 @@ export class LogisticsGatewayController {
     description:
       'tveJKICY: javobda `orders_total`, `amount_total` — joriy filtr bo‘yicha (sahifadan qat’i nazar) yig‘indilar. ' +
       "Z3pUOxou — LOGIST: faqat o'ziga biriktirilgan viloyatlar pochtalari (`region_id` — faqat o'z viloyati, boshqasi 400; biriktirilmagan — bo'sh), `post_total_price` va `amount_total` yo'q. " +
-      "anKpzwxk — sof kuryer: hali qabul qilinmagan HQ → filial o'tkazma pochtalari (`courier_id: '0'`, `sent`) ro'yxatda YO'Q (status filtri bilan ham).",
+      "anKpzwxk — sof kuryer: hali qabul qilinmagan HQ → filial o'tkazma pochtalari (`courier_id: '0'`, `sent`) ro'yxatda YO'Q (status filtri bilan ham). " +
+      "Ega 2026-12-11 (pochta cheki): HQ filialiga biriktirilgan REGISTRATOR va MANAGER o'z filiali pochtalaridan tashqari HQ jo'natgan filial o'tkazmalarini ham ko'radi (`courier_id: '0'`, `sent`/`received`, `branch_id` — manzil filial); kuryer filtri berilsa yoki holat filtri o'tkazma holati bo'lmasa — qo'shilmaydi. Boshqa filiallarning o'z pochtalari ko'rinmaydi.",
   })
   @ApiOkResponse({ type: PostListPageResponseDto })
   @ApiQuery({
@@ -1048,7 +1049,8 @@ export class LogisticsGatewayController {
       "`data.allOrdersByPostId[]` — buyurtma qatorlari (`market`, `customer`, `district` oq ro'yxat bilan). T9 (HJ5sLHiz): har buyurtma qatorida `order_number` («EL-…», ro'yxat va skan bilan bir xil) va `items[].product: {id, name} | null` (katalogda yo'q / javob bermasa — null; narx, market, rasm yo'q). " +
       "`data.post` — pochta meta'si: `id`, `status`, `courier_id`, `courier`, `qr_code_token`, `order_quantity`, `branch_id`, `region_id`, `region`, `createdAt` va T9 `branch: {id, name} | null` — «Qayerdan» (pochtani JO'NATGAN filial; `branch_id` emas — u ko'pincha manzil). " +
       "Kuryerli pochta (bekorlarni HQ'ga yuborgan menejer pochtasi ham) — shu foydalanuvchining filiali; kuryersiz yig'ilayotgan (new) — `branch_id` filiali, bo'lmasa HQ; kuryersiz o'tkazma (sent/received) — HQ; boshqa hollar yoki filial xizmati javob bermasa — null (chekda qator chiqmaydi). " +
-      "sZxxo98G: `data.post.recipient_branch: {id, name, phone_number, manager: {id, name, phone_number} | null} | null` — chekdagi QABUL QILUVCHI filial: faqat filial o'tkazmasida (kuryersiz, `sent`/`received`, `branch_id` — manzil filial), boshqa pochtada null. Chekdagi raqam — `phone_number`, bo'sh bo'lsa `manager.phone_number`. Doira 0Rn5U6AD bilan bir xil: SUPERADMIN/ADMIN/REGISTRATOR — har filial, MANAGER/BRANCH — faqat o'z filiali, boshqalarga (kuryer, logist) null. Filial xizmati javob bermasa — null, javob 200.",
+      "sZxxo98G: `data.post.recipient_branch: {id, name, phone_number, manager: {id, name, phone_number} | null} | null` — chekdagi QABUL QILUVCHI filial: faqat filial o'tkazmasida (kuryersiz, `sent`/`received`, `branch_id` — manzil filial), boshqa pochtada null. Chekdagi raqam — `phone_number`, bo'sh bo'lsa `manager.phone_number`. Doira 0Rn5U6AD bilan bir xil: SUPERADMIN/ADMIN/REGISTRATOR — har filial, MANAGER/BRANCH — faqat o'z filiali (istisno, ega 2026-12-11: HQ menejeri — HQ jo'natgan har o'tkazmada), boshqalarga (kuryer, logist) null. Filial xizmati javob bermasa — null, javob 200. " +
+      "Ega 2026-12-11: HQ filialining REGISTRATOR/MANAGER'i HQ jo'natgan o'tkazma pochtasini (`courier_id: '0'`, `sent`/`received`) ham ochadi — chekni qayta chiqarish uchun; qabul qilish ruxsati o'zgarmagan (faqat manzil filial).",
   })
   @ApiQuery({
     name: 'view',
@@ -1701,7 +1703,7 @@ export class LogisticsGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      "Approve return requests: courier rows go back to the custody stock (own branch for manager/registrator, HQ for SA/admin/HQ registrator); HQ→branch transfer rows (HQ scope) go back to HQ as received in the region's new post, ready to dispatch again. Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were. 2026-12-04: courier rows are `waiting` with the courier — a row the courier sold / cancelled meanwhile is skipped (never taken back, money untouched)",
+      "Approve return requests: courier rows go back to the custody stock — branch scope (manager/registrator): `waiting` in the branch stock, no courier, no post (re-assign via /dispatch); HQ scope (SA/admin/HQ registrator, 2026-12-12): `received` in the service region's new post (Yangi pochtalar), ready to send to a courier again (a row whose region can't be resolved stays `waiting`, no post). HQ→branch transfer rows (HQ scope) go back to HQ as received in the region's new post, ready to dispatch again. Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were. 2026-12-04: courier rows are `waiting` with the courier — a row the courier sold / cancelled meanwhile is skipped (never taken back, money untouched)",
   })
   @ApiBody({ type: ReturnRequestsActionRequestDto })
   approveReturnRequests(

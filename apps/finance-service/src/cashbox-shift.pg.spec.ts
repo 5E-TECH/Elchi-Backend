@@ -441,7 +441,7 @@ describePg('A4 — kassa/smena, haqiqiy Postgres', () => {
         statusCode: 400,
         // 63HO6cBU (PR-B) — filialda qo'lda chiqim umuman yo'q.
         message:
-          "Filial kassasidan xarajat qilinmaydi — filial puli HQ'ga topshiriladi",
+          'Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi',
       },
     });
     // Qo'lda chiqim qatori (updateBalance MANUAL_EXPENSE) — manfiyga tushmaydi.

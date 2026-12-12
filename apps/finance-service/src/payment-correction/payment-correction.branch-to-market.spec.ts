@@ -90,7 +90,7 @@ describe('Filialdan marketga o`tkazma (C) — faqat qaytariladi', () => {
     expect(classifyTransfer([full[0], otherMain, full[2], full[3]])).toBeNull();
   });
 
-  it('oddiy filial → HQ topshirig`i (2 oyoq `branch_to_main`) — qamrovda emas', () => {
+  it('oddiy filial → bosh ofis topshirig`i (2 oyoq `branch_to_main`) — qamrovda emas', () => {
     expect(
       classifyTransfer(
         [leg('branch', E, B2M), leg('main', I, B2M)].map((item) => ({

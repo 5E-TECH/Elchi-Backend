@@ -130,7 +130,11 @@ type BranchDashboardFilter = {
  * va POST /branches/:id/users mijozga aynan bitta xabarni qaytaradi.
  */
 const HQ_MANAGER_FORBIDDEN_MESSAGE =
-  "HQ (bosh ofis) ga menejer biriktirib bo'lmaydi. HQ ishlarini superadmin, admin va registratorlar bajaradi.";
+  "Bosh ofisga menejer biriktirib bo'lmaydi. Bosh ofis ishlarini superadmin, admin va registratorlar bajaradi.";
+
+/** Bosh ofis kodi (`BRANCH_HQ_CODE`) bilan topiladi — uni tahrirda o'zgartirib bo'lmaydi. */
+export const HQ_CODE_LOCKED_MESSAGE =
+  "Bosh ofisning qisqa nomini (kodini) o'zgartirib bo'lmaydi — tizim bosh ofisni shu kod bilan topadi";
 
 /**
  * C12 — boshqa servis javob bermadi (timeout, ulanish uzildi, statusCode'siz
@@ -267,7 +271,7 @@ const COURIER_HOLDINGS_RPC_TIMEOUT_MS = 5000;
  */
 const BRANCH_MONEY_RPC_TIMEOUT_MS = 5000;
 const BRANCH_MONEY_CHECK_UNAVAILABLE_MESSAGE =
-  "Filialni o'chirib bo'lmaydi — filialning HQ'ga qarzi va kassa qoldig'ini tekshirib bo'lmadi (moliya/buyurtmalar xizmati javob bermadi). Birozdan so'ng qayta urinib ko'ring";
+  "Filialni o'chirib bo'lmaydi — filialning bosh ofisga qarzi va kassa qoldig'ini tekshirib bo'lmadi (moliya/buyurtmalar xizmati javob bermadi). Birozdan so'ng qayta urinib ko'ring";
 const COURIER_TARGET_MANAGER_RPC_TIMEOUT_MS = 5000;
 const COURIER_REGION_SYNC_TIMEOUT_MS = 5000;
 const COURIER_REGION_RESTORE_TIMEOUT_MS = 3000;
@@ -489,7 +493,7 @@ export class BranchServiceService implements OnModuleInit {
     private readonly activityLog: ActivityLogService,
   ) {
     this.hqCode = config.get<string>('BRANCH_HQ_CODE', 'HQ-TSHKNT');
-    this.hqName = config.get<string>('BRANCH_HQ_NAME', 'HQ Toshkent');
+    this.hqName = config.get<string>('BRANCH_HQ_NAME', 'Bosh ofis (Toshkent)');
     const addr = config.get<string>('BRANCH_HQ_ADDRESS', 'Toshkent');
     this.hqAddress = addr === '' ? null : addr;
   }
@@ -981,14 +985,14 @@ export class BranchServiceService implements OnModuleInit {
       nextOwnership !== BranchOwnership.OWNED
     ) {
       this.badRequest(
-        "HQ filial hamkor (partner) bo'lishi mumkin emas — HQ sotuvida filial ulushi yo'q",
+        "Bosh ofis hamkor (partner) bo'lishi mumkin emas — bosh ofis sotuvida filial ulushi yo'q",
       );
     }
 
     if (nextOwnership === BranchOwnership.OWNED) {
       if (requestedShare !== null && requestedShare > 0) {
         this.badRequest(
-          "Har buyurtma ulushi (per_order_share) faqat hamkor (partner) filial uchun — o'zimizniki (owned) filial hamma pulni HQ'ga topshiradi",
+          "Har buyurtma ulushi (per_order_share) faqat hamkor (partner) filial uchun — o'zimizniki (owned) filial hamma pulni bosh ofisga topshiradi",
         );
       }
       return { ownership: BranchOwnership.OWNED, per_order_share: 0 };
@@ -2500,7 +2504,7 @@ export class BranchServiceService implements OnModuleInit {
     if (postStatus !== Post_status.NEW) {
       throw new RpcException(
         errorRes(
-          `Pochta #${postId} holati "${postStatus || "noma'lum"}" — filialga faqat yangi ('new') holatdagi HQ pochtasi jo'natiladi`,
+          `Pochta #${postId} holati "${postStatus || "noma'lum"}" — filialga faqat yangi ('new') holatdagi bosh ofis pochtasi jo'natiladi`,
           400,
           {
             post_id: postId,
@@ -2558,7 +2562,7 @@ export class BranchServiceService implements OnModuleInit {
       : null;
     if (!hqBranch) {
       this.forbidden(
-        "Jo'natish uchun filiallar ro'yxatini faqat superadmin, admin yoki HQ registratori ko'ra oladi",
+        "Jo'natish uchun filiallar ro'yxatini faqat superadmin, admin yoki bosh ofis registratori ko'ra oladi",
       );
     }
   }
@@ -4080,7 +4084,7 @@ export class BranchServiceService implements OnModuleInit {
     const destinationBranch = await this.getBranchOrThrow(destinationBranchId);
 
     if (sourceBranch.type !== BranchType.HQ) {
-      this.forbidden("Pochta faqat HQ filialdan jo'natiladi");
+      this.forbidden("Pochta faqat bosh ofisdan jo'natiladi");
     }
     // Ruxsat manzil haqidagi 400'lardan OLDIN tekshiriladi: ruxsatsiz
     // so'rovchi manzil filial haqida hech narsa bilmasdan 403 oladi.
@@ -4274,7 +4278,7 @@ export class BranchServiceService implements OnModuleInit {
         .filter(Boolean);
       throw new RpcException(
         errorRes(
-          `Tanlangan buyurtmalar orasida manba filialga (HQ) tegishli bo'lmagan ${mismatchedIds.length} ta buyurtma bor: ${this.formatOrderIdsForMessage(mismatchedIds)}. ` +
+          `Tanlangan buyurtmalar orasida manba filialga (bosh ofis) tegishli bo'lmagan ${mismatchedIds.length} ta buyurtma bor: ${this.formatOrderIdsForMessage(mismatchedIds)}. ` +
             "Ularni tanlovdan olib tashlang va qayta jo'nating. Hech narsa jo'natilmadi",
           400,
           {
@@ -4336,7 +4340,7 @@ export class BranchServiceService implements OnModuleInit {
       throw new RpcException(
         errorRes(
           `${offendingIds.length} ta buyurtmani filialga jo'natib bo'lmaydi: ${this.formatOrderIdsForMessage(offendingIds)}. ` +
-            "Faqat HQ qabul qilgan (holati 'received') va kuryerga biriktirilmagan buyurtma jo'natiladi — yangi buyurtmani avval HQ qabul qilsin",
+            "Faqat bosh ofis qabul qilgan (holati 'received') va kuryerga biriktirilmagan buyurtma jo'natiladi — yangi buyurtmani avval bosh ofis qabul qilsin",
           400,
           {
             post_id: postId,
@@ -4469,6 +4473,16 @@ export class BranchServiceService implements OnModuleInit {
         moved_orders_count: eligibleOrderIds.length,
         moved_order_ids: eligibleOrderIds,
         post_deleted: shouldDeletePost,
+        // Ega 2026-12-11 (pochta cheki, A): buyurtmalar tushgan manzil
+        // pochta(lar)i — gateway ularni chek ma'lumoti bilan qaytaradi
+        // (`destination_posts`), FE «Pochta cheki»ni darhol chiqaradi.
+        destination_post_ids: [
+          ...new Set(
+            eligibleOrderIds
+              .map((orderId) => assignmentMap.get(orderId) ?? '')
+              .filter(Boolean),
+          ),
+        ],
       },
       200,
       'Post HQ dan branchga muvaffaqiyatli dispatch qilindi',
@@ -5438,18 +5452,18 @@ export class BranchServiceService implements OnModuleInit {
 
     if (type === BranchType.HQ) {
       if (parentId) {
-        this.badRequest("HQ filialning ota filiali (parent_id) bo'lmaydi");
+        this.badRequest("Bosh ofisning ota filiali (parent_id) bo'lmaydi");
       }
       const existingHq = await this.branchRepo.findOne({
         where: { type: BranchType.HQ, isDeleted: false },
       });
       if (existingHq) {
-        this.conflict("Tizimda faqat bitta HQ filial bo'lishi mumkin");
+        this.conflict("Tizimda faqat bitta bosh ofis bo'lishi mumkin");
       }
     } else {
       if (!parentId) {
         this.badRequest(
-          "HQ bo'lmagan filial uchun ota filial (parent_id) majburiy",
+          "Bosh ofis bo'lmagan filial uchun ota filial (parent_id) majburiy",
         );
       }
       const parent = await this.getParentBranchOrThrow(parentId);
@@ -5875,7 +5889,7 @@ export class BranchServiceService implements OnModuleInit {
       where: { type: BranchType.HQ, isDeleted: false },
     });
     if (!fallback) {
-      this.notFound('HQ filial topilmadi');
+      this.notFound('Bosh ofis topilmadi');
     }
     return successRes(fallback, 200, 'HQ branch');
   }
@@ -6456,7 +6470,7 @@ export class BranchServiceService implements OnModuleInit {
     // bor. HQ'ning legacy `manager_id` ko'rsatkichiga ham faqat null yozish
     // mumkin (eski qiymatni tozalash uchun).
     if (branch.type === BranchType.HQ && nextType !== BranchType.HQ) {
-      this.badRequest("HQ filial turini o'zgartirib bo'lmaydi");
+      this.badRequest("Bosh ofis turini o'zgartirib bo'lmaydi");
     }
     if (
       nextType === BranchType.HQ &&
@@ -6468,20 +6482,31 @@ export class BranchServiceService implements OnModuleInit {
 
     if (typeof dto?.code !== 'undefined') {
       const nextCode = this.normalizeBranchCode(dto.code);
+      // Ega 2026-12-11: bosh ofis kodi bilan topiladi (`BRANCH_HQ_CODE`; gateway
+      // superadmin jo'natmasida `HQ-TSHKNT` ni to'g'ridan-to'g'ri so'raydi) —
+      // kod o'zgarsa jo'natish va hisob-kitob bosh ofisni topa olmaydi. Nomni
+      // o'zgartirish mumkin, kodni — faqat tizim kutayotgan qiymatga.
+      if (
+        branch.type === BranchType.HQ &&
+        nextCode !== branch.code &&
+        nextCode !== this.hqCode
+      ) {
+        this.badRequest(HQ_CODE_LOCKED_MESSAGE);
+      }
       await this.ensureBranchCodeUnique(nextCode, branch.id);
       branch.code = nextCode;
     }
 
     if (nextType === BranchType.HQ) {
       if (nextParentId) {
-        this.badRequest("HQ filialning ota filiali (parent_id) bo'lmaydi");
+        this.badRequest("Bosh ofisning ota filiali (parent_id) bo'lmaydi");
       }
 
       const existingHq = await this.branchRepo.findOne({
         where: { type: BranchType.HQ, isDeleted: false },
       });
       if (existingHq && existingHq.id !== branch.id) {
-        this.conflict("Tizimda faqat bitta HQ filial bo'lishi mumkin");
+        this.conflict("Tizimda faqat bitta bosh ofis bo'lishi mumkin");
       }
 
       branch.parent_id = null;
@@ -6489,7 +6514,7 @@ export class BranchServiceService implements OnModuleInit {
     } else {
       if (!nextParentId) {
         this.badRequest(
-          "HQ bo'lmagan filial uchun ota filial (parent_id) majburiy",
+          "Bosh ofis bo'lmagan filial uchun ota filial (parent_id) majburiy",
         );
       }
 
@@ -6537,7 +6562,7 @@ export class BranchServiceService implements OnModuleInit {
       }
       if (nextType === BranchType.HQ && dto.cashbox_debt_enabled) {
         this.badRequest(
-          "HQ filial uchun «Kassa qarzga ishlaydi» yoqilmaydi — HQ o'ziga pul topshirmaydi",
+          "Bosh ofis uchun «Kassa qarzga ishlaydi» yoqilmaydi — bosh ofis o'ziga pul topshirmaydi",
         );
       }
       branch.cashbox_debt_enabled = dto.cashbox_debt_enabled;
@@ -6891,7 +6916,7 @@ export class BranchServiceService implements OnModuleInit {
     const money = moneyResult.value;
     if (money.payableTiyin > 0) {
       this.badRequest(
-        `Filialni o'chirib bo'lmaydi — filialning HQ'ga ${this.formatSomAmount(money.payableTiyin)} so'm qarzi bor (sotilgan, lekin HQ'ga topshirilmagan savdo). Avval hisob-kitob qiling.`,
+        `Filialni o'chirib bo'lmaydi — filialning bosh ofisga ${this.formatSomAmount(money.payableTiyin)} so'm qarzi bor (sotilgan, lekin bosh ofisga topshirilmagan savdo). Avval hisob-kitob qiling.`,
       );
     }
     const cashbox = money.cashbox;
@@ -6900,7 +6925,7 @@ export class BranchServiceService implements OnModuleInit {
       (cashbox.balance !== 0 || cashbox.cash !== 0 || cashbox.card !== 0)
     ) {
       this.badRequest(
-        `Filialni o'chirib bo'lmaydi — filial kassasida qoldiq bor: ${this.formatSomAmount(cashbox.balance)} so'm (naqd ${this.formatSomAmount(cashbox.cash)}, karta ${this.formatSomAmount(cashbox.card)}). Avval kassani nolga keltiring (HQ'ga topshiring).`,
+        `Filialni o'chirib bo'lmaydi — filial kassasida qoldiq bor: ${this.formatSomAmount(cashbox.balance)} so'm (naqd ${this.formatSomAmount(cashbox.cash)}, karta ${this.formatSomAmount(cashbox.card)}). Avval kassani nolga keltiring (bosh ofisga topshiring).`,
       );
     }
 
@@ -6978,7 +7003,7 @@ export class BranchServiceService implements OnModuleInit {
         branch.type !== BranchType.HYBRID
       ) {
         this.forbidden(
-          'Courier faqat HQ, REGIONAL yoki HYBRID branchga biriktirilishi mumkin',
+          'Courier faqat bosh ofis, viloyat yoki aralash branchga biriktirilishi mumkin',
         );
       }
 
@@ -7295,7 +7320,7 @@ export class BranchServiceService implements OnModuleInit {
       target.type !== BranchType.HYBRID
     ) {
       this.badRequest(
-        `Kuryer faqat HQ, REGIONAL yoki HYBRID filialga o'tkaziladi (tanlangan filial turi: ${target.type})`,
+        `Kuryer faqat bosh ofis, viloyat yoki aralash filialga o'tkaziladi (tanlangan filial turi: ${target.type})`,
       );
     }
     // Menejersiz filialda kuryerning keyingi pulini qonuniy qabul qiladigan

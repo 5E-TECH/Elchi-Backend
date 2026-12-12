@@ -423,7 +423,7 @@ describe('2026-11-13 — `new` ombor buyurtmasi: summa va mahsulot qulf', () => 
       }),
     );
     expect(error.message).toBe(
-      "HQ qabul qilgan buyurtmaning summasi va mahsulot sonini o'zgartirib bo'lmaydi",
+      "Bosh ofis qabul qilgan buyurtmaning summasi va mahsulot sonini o'zgartirib bo'lmaydi",
     );
   });
 });

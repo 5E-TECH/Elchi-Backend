@@ -91,7 +91,7 @@ describe('cancelled_post_returned — HQ bekor buyurtmani filialga qaytardi', ()
       to_status: Order_status.CANCELLED_SENT,
       action: CANCELLED_POST_RETURNED_TRACKING_ACTION,
       description:
-        'HQ bekor qilingan buyurtmani Samarqand (ID: 10) filialiga qaytardi',
+        'Bosh ofis bekor qilingan buyurtmani Samarqand (ID: 10) filialiga qaytardi',
       changed_by: '1',
       old_value: { canceled_post_id: '77', holder_type: 'HQ' },
       new_value: { canceled_post_id: '88', holder_branch_id: '10' },
@@ -204,7 +204,7 @@ describe('cancelled_post_returned — HQ bekor buyurtmani filialga qaytardi', ()
     expect(
       service.custody.createTrackingEvent.mock.calls[0][0].description,
     ).toBe(
-      'HQ bekor qilingan buyurtmani Samarqand (ID: 10) filialiga qaytardi',
+      'Bosh ofis bekor qilingan buyurtmani Samarqand (ID: 10) filialiga qaytardi',
     );
   });
 });

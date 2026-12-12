@@ -486,7 +486,7 @@ export class WarehouseService {
     if (!branch) rpcError(404, `Filial #${branchId} topilmadi`);
     if (!branch.can_host_warehouse) {
       badRequest(
-        "Ombor faqat faol filialda (HQ, REGIONAL yoki HYBRID) ochiladi — topshirish punktida ombor yo'q",
+        "Ombor faqat faol filialda (bosh ofis, viloyat yoki aralash) ochiladi — topshirish punktida ombor yo'q",
       );
     }
     const isHq = branch.is_hq;
@@ -548,7 +548,7 @@ export class WarehouseService {
       user_id: actor.id,
       user_role: actor.role,
       description: isHq
-        ? `Markaziy ombor #${saved.id} ochildi (HQ filiali #${branchId})`
+        ? `Markaziy ombor #${saved.id} ochildi (bosh ofis, filial #${branchId})`
         : `Ombor #${saved.id} ochildi (filial #${branchId})`,
     });
 

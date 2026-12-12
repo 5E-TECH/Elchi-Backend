@@ -182,7 +182,7 @@ describe('buildAdvisorDispatch (BE-5 §9.3)', () => {
         balance: 6400000,
         days_without_transfer: 4,
       },
-      "Urgut filiali kassasida 6 400 000 so'm — HQ'ga 4 kundan beri o'tkazma yo'q.",
+      "Urgut filiali kassasida 6 400 000 so'm — bosh ofisga 4 kundan beri o'tkazma yo'q.",
     ],
     [
       'R6',
