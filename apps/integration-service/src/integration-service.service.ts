@@ -119,6 +119,7 @@ import {
   buildPartialSaleFields,
   buildShipmentRemainderFields,
   collectProductIds,
+  hasPartnerRemaindersList,
   normalizePartnerItems,
   normalizePartnerRemainders,
   PARTNER_REMAINDER_EVENT,
@@ -3467,10 +3468,14 @@ export class IntegrationServiceService {
    * E6 — `GET /partner/shipments/:id` (va `POST /partner/shipments/status`)
    * uchun qolgan qism maydonlari (`buildShipmentRemainderFields`).
    *
-   * Fail-soft: order-service javob bermasa — `{}`: tana avvalgidek, faqat
-   * qo'shimcha maydonlarsiz (posilkaning asosiy holati baribir qaytadi;
-   * qolgan qism webhook bilan ham keladi). Buzilgan qo'shimcha o'qish
-   * solishtiruvchining butun so'rovini 502 ga aylantirmasin.
+   * Fail-soft: order-service javob bermasa (yoki javobda `remainders`
+   * massivi yo'q) — `{}`: tana avvalgidek, faqat qo'shimcha maydonlarsiz
+   * (posilkaning asosiy holati baribir qaytadi; qolgan qism webhook bilan
+   * ham keladi). Buzilgan qo'shimcha o'qish solishtiruvchining butun
+   * so'rovini 502 ga aylantirmasin.
+   *
+   * O'qish muvaffaqiyatli bo'lsa `remainders` HAR DOIM bor (bo'sh bo'lsa
+   * `[]`) — `buildShipmentRemainderFields` izohiga qarang.
    */
   private async loadShipmentRemainderFields(
     partnerId: string,
@@ -3484,7 +3489,7 @@ export class IntegrationServiceService {
         { order_id: shipmentId },
         3000,
       );
-      if (response === null) {
+      if (response === null || !hasPartnerRemaindersList(response)) {
         this.logger?.warn(
           `partner ${partnerId}: posilka ${shipmentId} qolgan qismlari o'qilmadi — ` +
             'GET javobi qisman sotuv maydonlarisiz',
@@ -3500,7 +3505,9 @@ export class IntegrationServiceService {
         !remainders.length &&
         (priceCutOriginalTotal === null || priceCutOriginalTotal === undefined)
       ) {
-        return {};
+        // Qisman sotilmagan (yoki hamma qolgan qism asl posilkaga qayta
+        // qo'shilgan) — mahsulot id'lari so'rovi kerak emas.
+        return { remainders: [] };
       }
       const soldItems = normalizePartnerItems(this.pluck(order, 'items'));
       const externalIds = await this.loadPartnerExternalProductIds(

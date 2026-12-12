@@ -1297,7 +1297,9 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   `isDeleted` va `external_id` li kirmaydi; pul — `resolvePartnerMoneyFields`)
   → `buildShipmentRemainderFields`: `remainders[]` + sotuv holatida qisman
   sotuv maydonlari (joriy holat; narx tushirishda
-  `partly_sell_original_total_price`). Fail-soft: o'qib bo'lmasa `{}`.
+  `partly_sell_original_total_price`). Fail-soft: o'qib bo'lmasa (null yoki
+  `remainders` massivi yo'q) `{}`; o'qilsa `remainders` HAR DOIM, bo'sh
+  bo'lsa `[]` (2026-12-12, Rizo: «hammasi qo'shilgan» ≠ «bilmaymiz»).
   Qolgan qism id'si bilan GET — ataylab 404. Migratsiya 293:
   `IDX_ORDERS_PARENT_ORDER_ID` (qism indeks).
   `parent_shipment_id` (2026-12-12, Rizo so'rovi): to'g'ridan-to'g'ri ota —
