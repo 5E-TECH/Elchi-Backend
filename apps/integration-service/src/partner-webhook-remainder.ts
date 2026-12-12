@@ -255,6 +255,19 @@ const moneyOrNull = (value: unknown): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+/**
+ * `order.partner_remainders` javobi o'qildimi: `remainders` massivi bormi
+ * (wrap/unwrap). Yo'q bo'lsa — buzilgan / eski javob, ya'ni o'qish
+ * muvaffaqiyatsiz (`[]` «qolgan qism yo'q» degani emas).
+ */
+export function hasPartnerRemaindersList(response: unknown): boolean {
+  const body = response as {
+    remainders?: unknown;
+    data?: { remainders?: unknown };
+  } | null;
+  return Array.isArray(body?.remainders ?? body?.data?.remainders);
+}
+
 /** `order.partner_remainders` javobi (wrap/unwrap) → tozalangan ro'yxat. */
 export function normalizePartnerRemainders(
   response: unknown,
@@ -289,11 +302,13 @@ export function normalizePartnerRemainders(
 }
 
 /**
- * `GET /partner/shipments/:id` ga QO'SHILADIGAN maydonlar. Qolgan qism ham,
- * narx tushirish ham bo'lmasa — `{}` (tana avvalgidek).
+ * `GET /partner/shipments/:id` ga QO'SHILADIGAN maydonlar (o'qish
+ * muvaffaqiyatli bo'lganda; xatoda chaqiruvchi `{}` beradi).
  *
- *  - `remainders[]` — har tirik qolgan qism (bola va nabira), tartib:
- *    yaratilish vaqti bo'yicha;
+ *  - `remainders[]` — HAR DOIM (Rizo, 2026-12-12): har tirik qolgan qism
+ *    (bola va nabira), tartib: yaratilish vaqti bo'yicha; tirik qolgan qism
+ *    yo'q bo'lsa `[]`. Maydon umuman yo'qligi = o'qib bo'lmadi — hamkor
+ *    «hammasi asl posilkaga qo'shilgan» bilan «bilmaymiz» ni ajratadi;
  *  - posilka sotilgan bo'lsa: `partial_sale`, `sold_items` (posilkadagi
  *    joriy mahsulotlar), `remaining_items` (barcha qolgan qismlar
  *    mahsulotlari), `remaining_total_price` (ular summasi),
@@ -361,6 +376,6 @@ export function buildShipmentRemainderFields(input: {
         ? direct[direct.length - 1].id
         : null;
   }
-  if (views.length) out.remainders = views;
+  out.remainders = views;
   return out;
 }

@@ -551,7 +551,8 @@ X-Api-Key: elp_...
     "cod_collected": 0,
     "total_price": 450000,
     "extra_cost": 0,
-    "tracking": "c0ae6c9e2b92c13cc05f5b2b"
+    "tracking": "c0ae6c9e2b92c13cc05f5b2b",
+    "remainders": []
   }
 }
 ```
@@ -559,9 +560,11 @@ X-Api-Key: elp_...
 `:id` sifatida **ikkalasi ham** ishlaydi: `shipment_id` (`124`) yoki sizning
 `external_order_id` (`ORD-2026-55123`).
 
-Kuryer posilkaning faqat bir qismini sotgan bo'lsa, javobga qisman sotuv
-maydonlari va `remainders[]` (qaytayotgan qolgan qism) qo'shiladi —
-§6.5.4, 4-band. Boshqa posilkalarda javob yuqoridagidek.
+`remainders` — posilkadan ajralgan, hali alohida yurgan qolgan qismlar
+(§6.5.4, 4-band); bunday qism bo'lmasa `[]`. Kuryer posilkaning faqat bir
+qismini sotgan bo'lsa, javobga qisman sotuv maydonlari ham qo'shiladi.
+`remainders` maydoni umuman kelmasa — Elchi qolgan qism ma'lumotini
+vaqtincha o'qiy olmagan (posilkaning o'z holati baribir to'g'ri).
 
 #### ⚠️ Pul maydonlarini aralashtirmang
 
@@ -1043,8 +1046,13 @@ qism hali kuryer qo'lida bo'lsa, u asl posilkaga **qayta qo'shiladi** va
 qolgan qism uchun `shipment.remainder_status_changed` keladi:
 `status: "merged"`, `merged_into_shipment_id` — qo'shilgan posilka (odatda
 `shipment_id`). Qolgan qism uchun ochgan qaytish yozuvingizni yoping —
-mahsulotlar endi asl posilkada. Qolgan qism allaqachon qaytish pochtasida
-bo'lsa u qo'shilmaydi va o'z zanjiri bilan davom etadi.
+mahsulotlar endi asl posilkada. Qolgan qism qaytish pochtasiga solingan
+yoki u bilan jo'natilgan bo'lsa (filial yoki bosh ofisda qabul qilingan
+bo'lsa ham) u qo'shilmaydi va o'z zanjiri bilan davom etadi; asl
+posilkaning `total_price` iga uning summasi qaytmaydi. Qaysi qolgan qism
+qo'shilganini faqat `merged` hodisasi bo'yicha aniqlang: pochtaga solingan,
+lekin hali jo'natilmagan qolgan qism uchun sizga `cancelled (sent)` hali
+kelmagan bo'lishi mumkin.
 
 **4) `GET` bilan so'rash** (§5.3). Hodisa yetkazilmasa ham solishtiruvchingiz
 qolgan qismni ko'radi: `GET /partner/shipments/:id` va
@@ -1054,7 +1062,7 @@ paytidagi emas):
 
 | Maydon | Qachon | Ma'nosi |
 |---|---|---|
-| `remainders[]` | Posilkadan ajralgan qolgan qism hali bor bo'lsa (posilka holati qanday bo'lmasin) | Har qolgan qism — `shipment.remainder_status_changed` tanasi kabi: `remaining_shipment_id`, `parent_shipment_id`, `status`, pul maydonlari, `total_price`, `extra_cost`, `remaining_items[]`, `remaining_qr_code_token` |
+| `remainders[]` | **Har doim** (posilka holati qanday bo'lmasin); tirik qolgan qism yo'q bo'lsa `[]`. Faqat o'qishda xato bo'lsa maydon yo'q | Har qolgan qism — `shipment.remainder_status_changed` tanasi kabi: `remaining_shipment_id`, `parent_shipment_id`, `status`, pul maydonlari, `total_price`, `extra_cost`, `remaining_items[]`, `remaining_qr_code_token` |
 | `partial_sale`, `original_total_price`, `sold_items[]`, `remaining_items[]`, `remaining_total_price`, `remaining_shipment_id` | Posilka `sold` / `paid` / `partly_paid` va qisman sotilgan bo'lsa | 1-banddagi ma'no, joriy holat bo'yicha |
 
 - `remainders[]` da **qolgan qismning qolgan qismi** ham bor (qolgan qism
@@ -1072,9 +1080,16 @@ paytidagi emas):
 - Qisman sotuv orqaga qaytarilib (3-band), qolgan qism asl posilkaga
   **qayta qo'shilsa** (`merged`), u `remainders[]` dan chiqadi —
   mahsulotlari endi asl posilkada.
-- Qisman sotilmagan posilkada javob avvalgidek, yangi maydon yo'q.
-- Qolgan qism ma'lumotini Elchi vaqtincha o'qiy olmasa, javob baribir
-  qaytadi, faqat bu qo'shimcha maydonlarsiz. Keyingi so'rovda ular keladi.
+- Qisman sotilmagan posilkada faqat `remainders: []` qo'shiladi.
+- `remainders: []` va maydon **yo'qligi** — har xil narsa:
+  - `[]` — Elchi'da hozir alohida yurgan qolgan qism yo'q: posilka qisman
+    sotilmagan yoki qolgan qismlar asl posilkaga qayta qo'shilgan. Sizda
+    ochiq qolgan qism bo'lsa-yu, u bu ro'yxatda yo'q bo'lsa — uni
+    `merged` hodisasi bo'yicha yoping (hodisa kelmagan bo'lsa, qo'lda
+    tekshiring).
+  - maydon yo'q — Elchi qolgan qism ma'lumotini vaqtincha o'qiy olmadi;
+    javob baribir qaytadi, faqat bu qo'shimcha maydonlarsiz. Bu holatda
+    qolgan qismlar haqida xulosa chiqarmang — keyingi so'rovda ular keladi.
 - ⚠️ `remaining_shipment_id` ning **o'zi** bilan so'rash hamon `404` /
   `not_found`. Bu ataylab: uning holatini (`cancelled`) asl posilka
   id'lari bilan qaytarsak, solishtiruvchi uni **sotilgan** asl posilkaga

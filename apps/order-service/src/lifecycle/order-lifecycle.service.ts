@@ -2717,6 +2717,27 @@ export class OrderLifecycleService {
    * rolled back afterwards. Money-bearing child statuses are intentionally not
    * merged here.
    */
+  /**
+   * Qaytish pochtasi bilan jo'natilgan (tarixda `cancelled (sent)`) qoldiqlar
+   * chiqariladi — `mergePartialChildrenBack` izohiga qarang.
+   */
+  private async withoutSentInCanceledPost(
+    manager: EntityManager,
+    children: Order[],
+  ): Promise<Order[]> {
+    if (!children.length) return children;
+    const sent = await manager.getRepository(OrderTracking).find({
+      where: {
+        order_id: In(children.map((child) => String(child.id))),
+        to_status: Order_status.CANCELLED_SENT,
+      },
+      select: { order_id: true },
+    });
+    if (!sent.length) return children;
+    const sentIds = new Set(sent.map((row) => String(row.order_id)));
+    return children.filter((child) => !sentIds.has(String(child.id)));
+  }
+
   private async mergePartialChildrenBack(
     manager: EntityManager,
     order: Order,
@@ -2735,7 +2756,7 @@ export class OrderLifecycleService {
     // buyurtma, keyin so'rov (aks holda qoldiqni sotish / tasdiqlash bilan
     // teskari tartib — deadlock). Qulf ostida parallel ochilgan so'rov ham
     // pastdagi `void` ga tushadi.
-    const children = await orderRepo.find({
+    const lockedChildren = await orderRepo.find({
       where: {
         parent_order_id: String(order.id),
         status: In([Order_status.CANCELLED, Order_status.WAITING]),
@@ -2753,6 +2774,19 @@ export class OrderLifecycleService {
       order: { createdAt: 'ASC', id: 'ASC' },
       lock: { mode: 'pessimistic_write' },
     });
+    /**
+     * ⚠️ Qaytish pochtasi QABUL qilingan qoldiq ham alohida qoladi
+     * (2026-12-12). `receiveCanceledPost` uni yana `cancelled` qiladi va
+     * `canceled_post_id` ni TOZALAYDI — yuqoridagi shart uni ushlamasdi va
+     * filial / bosh ofisdagi tovar kuryerdagi ota buyurtmaga qo'shilardi
+     * (hamkor esa uni alohida, qaytgan deb biladi). Belgi — tarixda
+     * `cancelled (sent)`: qoldiq qaytish pochtasi bilan jo'natilgan, ya'ni
+     * kuryer qo'lidan chiqqan.
+     */
+    const children = await this.withoutSentInCanceledPost(
+      manager,
+      lockedChildren,
+    );
 
     /**
      * Narx tushirib qisman sotuv (2026-11-07) bola ochmaydi — asl summa

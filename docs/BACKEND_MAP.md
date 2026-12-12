@@ -1297,7 +1297,9 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   `isDeleted` va `external_id` li kirmaydi; pul — `resolvePartnerMoneyFields`)
   → `buildShipmentRemainderFields`: `remainders[]` + sotuv holatida qisman
   sotuv maydonlari (joriy holat; narx tushirishda
-  `partly_sell_original_total_price`). Fail-soft: o'qib bo'lmasa `{}`.
+  `partly_sell_original_total_price`). Fail-soft: o'qib bo'lmasa (null yoki
+  `remainders` massivi yo'q) `{}`; o'qilsa `remainders` HAR DOIM, bo'sh
+  bo'lsa `[]` (2026-12-12, Rizo: «hammasi qo'shilgan» ≠ «bilmaymiz»).
   Qolgan qism id'si bilan GET — ataylab 404. Migratsiya 293:
   `IDX_ORDERS_PARENT_ORDER_ID` (qism indeks).
   `parent_shipment_id` (2026-12-12, Rizo so'rovi): to'g'ridan-to'g'ri ota —
@@ -2430,7 +2432,10 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   incl. WAITING, → 400 `order_not_receivable`) — a concurrent duplicate carrier
   scan treats that 400 as a plain re-scan (re-read, `received:false`); order-service
   `mergePartialChildrenBack` keys lines by product_id or product_name and skips
-  remainders already put into a return post. Admin: `/admin/carriers` (SA/ADMIN).
+  remainders already put into a return post (`canceled_post_id`) or ever sent
+  in one (`order_tracking.to_status = 'cancelled (sent)'` — after
+  `receiveCanceledPost` the id is cleared but the parcel is at the
+  branch/HQ, 2026-12-12). Admin: `/admin/carriers` (SA/ADMIN).
   Public contract: `docs/public/CARRIER_API.md` (doc↔DTO spec
   `carrier-api-docs-contract.spec.ts`).
 - **Olcha-style access (2026-11-27, owner):** the carrier half of
