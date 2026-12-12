@@ -41,6 +41,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
     postFindError?: Error;
     // HQ hudud NEW pochtalari (region_id bo'yicha topiladi)
     newPosts?: Row[];
+    // tumanlar (xizmat viloyati — `assigned_region ?? region_id`)
+    districts?: Row[];
   }) {
     const orderById = new Map(
       (options?.orders ?? []).map((order) => [String(order.id), order]),
@@ -168,10 +170,14 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       query: jest.fn(),
     };
 
+    const districtRepo = {
+      find: jest.fn(() => Promise.resolve(options?.districts ?? [])),
+    };
+
     const service = new LogisticsServiceService(
       postRepo as any,
       {} as any,
-      {} as any,
+      districtRepo as any,
       orderClient as any,
       branchClient as any,
       identityClient as any,
@@ -554,6 +560,151 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
           note: "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi",
         }),
       );
+    });
+
+    /**
+     * Hodisa 2026-12-12 (ega): HQ kuryerining «kelmagan» buyurtmasi tasdiqda
+     * HQ omboriga DISPATCH OLDIDAGI holatda — RECEIVED + xizmat viloyatining
+     * NEW pochtasi. Avval WAITING + pochtasiz qolib, «Yangi pochtalar»da ham,
+     * `/dispatch` da ham (HQ kuryeri faqat HQ viloyati) ko'rinmasdi.
+     */
+    const hqCourierRequest = (overrides: Row = {}): Row =>
+      flagged({
+        id: '104',
+        status: Order_status.WAITING,
+        holder_courier_id: '211',
+        branch_id: '1',
+        courier_id: '211',
+        post_id: '3166',
+        region_id: '1',
+        ...overrides,
+      });
+    const HQ_NEW_POST_NOTE =
+      "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi va viloyatning yangi pochtasiga qo'shildi (qayta jo'natish mumkin)";
+
+    it('A4c: ⭐ admin HQ kuryeri so‘rovi — RECEIVED + viloyatning NEW pochtasi (aniq DTO)', async () => {
+      const { service, postRepo, postUpdateQb, updateCalls } = setup({
+        orders: [hqCourierRequest()],
+        posts: [
+          { id: '3166', courier_id: '211', status: Post_status.RECEIVED },
+        ],
+        newPosts: [
+          {
+            id: '2914',
+            region_id: '1',
+            status: Post_status.NEW,
+            branch_id: null,
+          },
+        ],
+      });
+
+      await service.approveReturnRequests({ order_ids: ['104'] }, admin);
+
+      expect(updateCalls()).toEqual([
+        {
+          id: '104',
+          dto: {
+            status: Order_status.RECEIVED,
+            return_requested: false,
+            courier_id: null,
+            assigned_at: null,
+            post_id: '2914',
+            branch_id: '1',
+          },
+          requester: {
+            id: '2',
+            roles: ['admin'],
+            note: HQ_NEW_POST_NOTE,
+            return_request_review: {
+              post_id: '3166',
+              status: Order_status.WAITING,
+              source: 'courier',
+            },
+          },
+        },
+      ]);
+      // Mavjud NEW pochta ishlatiladi, yangisi yaratilmaydi.
+      expect(postRepo.create).not.toHaveBeenCalled();
+      // NEW pochta hisobi oshadi, manba (kuryer) pochtasi kamayadi.
+      const wheres = postUpdateQb.where.mock.calls.map(
+        ([, params]) => (params as { id?: string })?.id,
+      );
+      expect(wheres).toEqual(expect.arrayContaining(['2914', '3166']));
+    });
+
+    it('A4d: tuman boshqa viloyatga biriktirilgan — xizmat viloyati pochtasiga; NEW pochta yo‘q bo‘lsa yaratiladi', async () => {
+      const { service, postRepo, updateCalls } = setup({
+        orders: [hqCourierRequest({ region_id: '1', district_id: '77' })],
+        posts: [
+          { id: '3166', courier_id: '211', status: Post_status.RECEIVED },
+        ],
+        districts: [{ id: '77', region_id: '1', assigned_region: '2' }],
+        newPosts: [],
+      });
+
+      await service.approveReturnRequests({ order_ids: ['104'] }, admin);
+
+      expect(postRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          region_id: '2',
+          status: Post_status.NEW,
+          branch_id: null,
+          courier_id: '0',
+        }),
+      );
+      const [call] = updateCalls();
+      expect(call.dto).toEqual(
+        expect.objectContaining({
+          status: Order_status.RECEIVED,
+          post_id: '900',
+          branch_id: '1',
+        }),
+      );
+    });
+
+    it('A4e: viloyati aniqlanmagan HQ qatori — avvalgidek WAITING + pochtasiz', async () => {
+      const { service, postRepo, updateCalls } = setup({
+        orders: [hqCourierRequest({ region_id: null })],
+        posts: [
+          { id: '3166', courier_id: '211', status: Post_status.RECEIVED },
+        ],
+      });
+
+      await service.approveReturnRequests({ order_ids: ['104'] }, admin);
+
+      expect(postRepo.create).not.toHaveBeenCalled();
+      const [call] = updateCalls();
+      expect(call.dto).toEqual({
+        status: Order_status.WAITING,
+        return_requested: false,
+        courier_id: null,
+        assigned_at: null,
+        post_id: null,
+        branch_id: '1',
+      });
+      expect(call.requester).toEqual(
+        expect.objectContaining({
+          note: "Qaytarish so'rovi tasdiqlandi — buyurtma kuryerdan bosh ofis omboriga qaytarildi",
+        }),
+      );
+    });
+
+    it('A4f: HQ NEW pochtasini tayyorlashdagi xom DB xatosi — 503, hech narsa yozilmaydi', async () => {
+      const { service, postRepo, updateCalls } = setup({
+        orders: [hqCourierRequest()],
+        posts: [
+          { id: '3166', courier_id: '211', status: Post_status.RECEIVED },
+        ],
+      });
+      postRepo.findOne.mockImplementation(() =>
+        Promise.reject(new Error('db down')),
+      );
+
+      await expectRpcError(
+        service.approveReturnRequests({ order_ids: ['104'] }, admin),
+        503,
+      );
+      expect(updateCalls()).toHaveLength(0);
     });
 
     it('A5: kutilayotgan so‘rov yo‘q (belgisiz / sotilgan / kuryersiz) — 404', async () => {

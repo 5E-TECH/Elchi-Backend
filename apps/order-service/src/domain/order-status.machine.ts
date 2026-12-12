@@ -161,6 +161,32 @@ export function isValidTransferReturnStatusTransition(
 }
 
 /**
+ * Hodisa 2026-12-12 (ega) — FAQAT HQ «Qaytarish» tasdig'i, KURYER so'rovi
+ * (logistics `approveReturnRequests`, `return_request_review.source:
+ * 'courier'`, yangi ushlovchi HQ): «kelmagan» buyurtma HQ omboriga dispatch
+ * oldidagi holatida (`received`, xizmat viloyatining NEW pochtasida)
+ * qaytadi — HQ uni pochta bilan qayta jo'natadi. Kuryer so'rovi 2026-12-04
+ * dan `waiting` (eski qatorlar — `on the road`). Umumiy jadvalga
+ * QO'SHILMAYDI: oddiy PATCH «Kutilmoqda» buyurtmani «qabul qilingan» qila
+ * olmasin; ruxsat qulf ostidagi tekshiruv bilan birga.
+ */
+export const ORDER_COURIER_HQ_RETURN_EXTRA_TRANSITIONS: Partial<
+  Record<Order_status, Order_status[]>
+> = {
+  [Order_status.ON_THE_ROAD]: [Order_status.RECEIVED],
+  [Order_status.WAITING]: [Order_status.RECEIVED],
+};
+
+/** HQ kuryer qaytarish tasdig'i yo'lining tekshiruvi (umumiy mashina + yuqoridagi qirralar). */
+export function isValidCourierHqReturnStatusTransition(
+  from: Order_status,
+  to: Order_status,
+): boolean {
+  if (isValidStatusTransition(from, to)) return true;
+  return ORDER_COURIER_HQ_RETURN_EXTRA_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+/**
  * The status a brand-new order is recorded under on the tracking timeline: NEW
  * is normalised to CREATED so the timeline starts from a stable initial state.
  */
