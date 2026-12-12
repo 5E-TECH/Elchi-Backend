@@ -1010,6 +1010,7 @@ asl posilka), qolgan qism esa `remaining_shipment_id` da:
 |---|---|
 | `external_order_id`, `shipment_id` | Asl posilkangiz (sotilgan qism shu yerda) |
 | `remaining_shipment_id` | Qolgan qism posilkasi (Elchi id) |
+| `parent_shipment_id` | Qolgan qism **to'g'ridan-to'g'ri** qaysi posilkadan ajralgan (Elchi id): odatda `shipment_id` ga teng; «qolgan qismning qolgan qismi»da — o'sha qolgan qism (pastda). Elchi aniqlay olmasa `null` |
 | `status` | Qolgan qism holati — §6.5 jadvalidagi qiymatlar yoki `merged` (pastda) |
 | `partner_status` | Status lug'ati bo'lsa (§6.5.1) |
 | `total_price` | Qolgan qism summasi |
@@ -1024,6 +1025,17 @@ qabul qildi; takrorlanishi mumkin) → `returned_to_market` (sizga
 topshirildi). Elchi xodimi qolgan qismning bekorini qaytarib uni alohida
 sotsa — `waiting` → `sold` keladi va pul maydonlari **son** bo'ladi: bu
 asl posilka sotuviga **qo'shimcha** sotuv.
+
+**Qolgan qismning qolgan qismi.** Qayta ochilgan qolgan qism ham **qisman**
+sotilishi mumkin. Shunda undan yana bir qolgan qism ajraladi va uning
+hodisalari ham `shipment.remainder_status_changed` bilan keladi:
+`external_order_id` / `shipment_id` — hamon **asl** posilkangiz,
+`remaining_shipment_id` — yangi qolgan qism, `parent_shipment_id` — u
+ajralgan qolgan qism (`shipment_id` dan farqli). Uni asl posilkaning
+emas, `parent_shipment_id` dagi qolgan qismning bo'lagi sifatida yozing —
+aks holda asl posilkaning sotilgan mahsuloti noto'g'ri kamayadi. Ajralgan
+qolgan qismning o'ziga esa `sold` keladi (`total_price` — uning sotilgan
+qismi, `remaining_items` — undagi joriy, ya'ni sotilgan mahsulotlar).
 
 **3) Qisman sotuv orqaga qaytarildi** (§6.5.2). Asl posilkaga odatdagi
 `waiting` / `cancelled` keladi — `total_price` asl summaga tiklangan. Qolgan
@@ -1042,7 +1054,7 @@ paytidagi emas):
 
 | Maydon | Qachon | Ma'nosi |
 |---|---|---|
-| `remainders[]` | Posilkadan ajralgan qolgan qism hali bor bo'lsa (posilka holati qanday bo'lmasin) | Har qolgan qism — `shipment.remainder_status_changed` tanasi kabi: `remaining_shipment_id`, `status`, pul maydonlari, `total_price`, `extra_cost`, `remaining_items[]`, `remaining_qr_code_token` |
+| `remainders[]` | Posilkadan ajralgan qolgan qism hali bor bo'lsa (posilka holati qanday bo'lmasin) | Har qolgan qism — `shipment.remainder_status_changed` tanasi kabi: `remaining_shipment_id`, `parent_shipment_id`, `status`, pul maydonlari, `total_price`, `extra_cost`, `remaining_items[]`, `remaining_qr_code_token` |
 | `partial_sale`, `original_total_price`, `sold_items[]`, `remaining_items[]`, `remaining_total_price`, `remaining_shipment_id` | Posilka `sold` / `paid` / `partly_paid` va qisman sotilgan bo'lsa | 1-banddagi ma'no, joriy holat bo'yicha |
 
 - `remainders[]` da **qolgan qismning qolgan qismi** ham bor (qolgan qism
@@ -1090,7 +1102,7 @@ Misollar (`external_order_id` qisqartirilgan):
 
 // Qolgan qism: bekor (kuryerda) → … → sizga topshirildi
 { "event": "shipment.remainder_status_changed", "event_id": "…", "external_order_id": "ORD-1",
-  "shipment_id": "558", "remaining_shipment_id": "561", "status": "cancelled",
+  "shipment_id": "558", "remaining_shipment_id": "561", "parent_shipment_id": "558", "status": "cancelled",
   "cod_collected": 0, "market_paid_amount": 0,
   "collected_from_customer": null, "elchi_fee": null, "market_amount": null,
   "total_price": 150000, "extra_cost": 0,
@@ -1101,7 +1113,7 @@ Misollar (`external_order_id` qisqartirilgan):
 
 // Qisman sotuv qaytarildi — qolgan qism asl posilkaga qo'shildi
 { "event": "shipment.remainder_status_changed", "event_id": "…", "external_order_id": "ORD-1",
-  "shipment_id": "558", "remaining_shipment_id": "561", "status": "merged",
+  "shipment_id": "558", "remaining_shipment_id": "561", "parent_shipment_id": "558", "status": "merged",
   "cod_collected": 0, "market_paid_amount": 0,
   "collected_from_customer": null, "elchi_fee": null, "market_amount": null,
   "total_price": 150000, "extra_cost": 0,
@@ -1119,7 +1131,7 @@ Misollar (`external_order_id` qisqartirilgan):
   "remaining_items": [ { "external_product_id": "SKU-8891", "name": "Simsiz quloqchin", "quantity": 1 } ],
   "remaining_total_price": 150000, "remaining_shipment_id": "561",
   "remainders": [
-    { "remaining_shipment_id": "561", "status": "cancelled (sent)",
+    { "remaining_shipment_id": "561", "parent_shipment_id": "558", "status": "cancelled (sent)",
       "cod_collected": 0, "market_paid_amount": 0,
       "collected_from_customer": null, "elchi_fee": null, "market_amount": null,
       "total_price": 150000, "extra_cost": 0,

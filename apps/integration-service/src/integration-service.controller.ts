@@ -440,6 +440,7 @@ export class IntegrationServiceController {
       /** E6 — qisman sotuv / qolgan qism (`enqueuePartnerWebhook` izohi). */
       partial_sale?: Record<string, unknown> | null;
       remainder_of_order_id?: string | null;
+      remainder_parent_order_id?: string | null;
       remainder_items?: Array<Record<string, unknown>> | null;
       remainder_qr_code_token?: string | null;
       merged_into_order_id?: string | null;
