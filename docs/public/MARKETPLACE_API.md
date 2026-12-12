@@ -1052,8 +1052,9 @@ paytidagi emas):
   `remaining_total_price` — **barchasi** bo'yicha,
   `remaining_shipment_id` — eng so'nggi ajralgani. Odatdagi holatda (bitta
   qolgan qism) qiymatlar sotuv hodisasidagi bilan bir xil.
-- Rollbackda asl posilkaga **qo'shilgan** qolgan qism (`merged`)
-  `remainders[]` dan yo'qoladi — mahsulotlari endi asl posilkada.
+- Qisman sotuv orqaga qaytarilib (3-band), qolgan qism asl posilkaga
+  **qayta qo'shilsa** (`merged`), u `remainders[]` dan chiqadi —
+  mahsulotlari endi asl posilkada.
 - Qisman sotilmagan posilkada javob avvalgidek, yangi maydon yo'q.
 - Qolgan qism ma'lumotini Elchi vaqtincha o'qiy olmasa, javob baribir
   qaytadi, faqat bu qo'shimcha maydonlarsiz. Keyingi so'rovda ular keladi.
