@@ -189,3 +189,166 @@ export function buildPartialSaleFields(
     remaining_shipment_id: remainingId,
   };
 }
+
+/* ------------------------------------------------------------------------ *
+ * `GET /partner/shipments/:id` — qolgan qism (E6, 2026-12-12).
+ *
+ * MUAMMO. Qolgan qism faqat webhook bilan borardi. Hodisa yetkazilmasa
+ * hamkor solishtiruvchisi (`GET`, `POST /partner/shipments/status`)
+ * qaytayotgan molni ko'rmasdi, qisman sotilgan posilkada esa `total_price`
+ * «pasaygan» bo'lib qolardi (nomuvofiqlik).
+ *
+ * YECHIM (faqat QO'SHIMCHA maydonlar, to'liq sotuvda tana o'zgarmaydi):
+ *  - `remainders[]` — posilkadan ajralgan TIRIK qolgan qismlar, har biri
+ *    `shipment.remainder_status_changed` tanasi kabi (hodisa maydonlarisiz);
+ *  - posilka sotilgan bo'lsa (`sold` / `paid` / `partly_paid`) — qisman
+ *    sotuv maydonlari (`partial_sale`, `original_total_price`, …) JORIY
+ *    holat bo'yicha.
+ *
+ * ⚠️ Qolgan qism id'si bilan `GET` hamon 404: uning tanasini asl posilka
+ * `external_order_id` si bilan qaytarsak, hamkor `status: cancelled` ni
+ * SOTILGAN asl posilkaga yozib yuborardi (alohida hodisa turi sababi bilan
+ * ayni xavf).
+ * ------------------------------------------------------------------------ */
+
+/** Sotish amalidan o'tgan holatlar (`resolvePartnerMoneyFields` bilan ayni). */
+const PARTNER_SALE_STATUSES: ReadonlySet<string> = new Set([
+  'sold',
+  'paid',
+  'partly_paid',
+]);
+/** Javobdagi qolgan qismlar chegarasi (order-service ham 50 dan ortiq bermaydi). */
+const MAX_REMAINDERS = 50;
+
+/** order-service `order.partner_remainders` qatori. */
+export type PartnerRemainderInput = {
+  id?: string | number | null;
+  parent_order_id?: string | number | null;
+  status?: string | null;
+  total_price?: number | string | null;
+  extra_cost?: number | string | null;
+  paid_amount?: number | string | null;
+  collected_from_customer?: number | null;
+  elchi_fee?: number | null;
+  market_amount?: number | null;
+  qr_code_token?: string | null;
+  items?: PartnerItemInput[] | null;
+};
+
+export type NormalizedPartnerRemainder = {
+  id: string;
+  parent_order_id: string | null;
+  status: string;
+  total_price: number;
+  extra_cost: number;
+  paid_amount: number;
+  collected_from_customer: number | null;
+  elchi_fee: number | null;
+  market_amount: number | null;
+  qr_code_token: string | null;
+  items: NormalizedPartnerItem[];
+};
+
+const moneyOrNull = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+/** `order.partner_remainders` javobi (wrap/unwrap) → tozalangan ro'yxat. */
+export function normalizePartnerRemainders(
+  response: unknown,
+): NormalizedPartnerRemainder[] {
+  const body = response as {
+    remainders?: unknown;
+    data?: { remainders?: unknown };
+  } | null;
+  const raw = body?.remainders ?? body?.data?.remainders;
+  if (!Array.isArray(raw)) return [];
+  const out: NormalizedPartnerRemainder[] = [];
+  for (const entry of raw.slice(0, MAX_REMAINDERS)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as PartnerRemainderInput;
+    const id = textOrNull(row.id);
+    if (!id) continue;
+    out.push({
+      id,
+      parent_order_id: textOrNull(row.parent_order_id),
+      status: textOrNull(row.status) ?? '',
+      total_price: finiteOr(row.total_price, 0),
+      extra_cost: finiteOr(row.extra_cost, 0),
+      paid_amount: finiteOr(row.paid_amount, 0),
+      collected_from_customer: moneyOrNull(row.collected_from_customer),
+      elchi_fee: moneyOrNull(row.elchi_fee),
+      market_amount: moneyOrNull(row.market_amount),
+      qr_code_token: textOrNull(row.qr_code_token),
+      items: normalizePartnerItems(row.items),
+    });
+  }
+  return out;
+}
+
+/**
+ * `GET /partner/shipments/:id` ga QO'SHILADIGAN maydonlar. Qolgan qism ham,
+ * narx tushirish ham bo'lmasa — `{}` (tana avvalgidek).
+ *
+ *  - `remainders[]` — har tirik qolgan qism (bola va nabira), tartib:
+ *    yaratilish vaqti bo'yicha;
+ *  - posilka sotilgan bo'lsa: `partial_sale`, `sold_items` (posilkadagi
+ *    joriy mahsulotlar), `remaining_items` (barcha qolgan qismlar
+ *    mahsulotlari), `remaining_total_price` (ular summasi),
+ *    `original_total_price` (`= narx tushirishdan oldingi summa yoki
+ *    total_price` + `remaining_total_price`), `remaining_shipment_id`
+ *    (eng so'nggi to'g'ridan-to'g'ri qolgan qism; yo'q bo'lsa `null`).
+ */
+export function buildShipmentRemainderFields(input: {
+  shipmentId: string;
+  status: unknown;
+  totalPrice: unknown;
+  /** `partly_sell_original_total_price` — narx tushirib sotuvdan oldingi summa. */
+  priceCutOriginalTotal: unknown;
+  soldItems: NormalizedPartnerItem[];
+  remainders: NormalizedPartnerRemainder[];
+  externalIds: ReadonlyMap<string, string | null>;
+}): Record<string, unknown> {
+  const views = input.remainders.map((row) => ({
+    remaining_shipment_id: row.id,
+    status: row.status,
+    // Ma'nosi `shipment.remainder_status_changed` dagi bilan AYNI (§6.5.4).
+    cod_collected: row.paid_amount,
+    market_paid_amount: row.paid_amount,
+    collected_from_customer: row.collected_from_customer,
+    elchi_fee: row.elchi_fee,
+    market_amount: row.market_amount,
+    total_price: row.total_price,
+    extra_cost: row.extra_cost,
+    remaining_items: toPartnerItems(row.items, input.externalIds),
+    remaining_qr_code_token: row.qr_code_token,
+  }));
+
+  const priceCutOriginal = moneyOrNull(input.priceCutOriginalTotal);
+  const sold = PARTNER_SALE_STATUSES.has(textOrNull(input.status) ?? '');
+  const partial = sold && (priceCutOriginal !== null || views.length > 0);
+
+  const out: Record<string, unknown> = {};
+  if (partial) {
+    const remainingTotal = views.reduce(
+      (sum, view) => sum + view.total_price,
+      0,
+    );
+    const direct = input.remainders.filter(
+      (row) => row.parent_order_id === input.shipmentId,
+    );
+    out.partial_sale = true;
+    out.original_total_price =
+      (priceCutOriginal ?? finiteOr(input.totalPrice, 0)) + remainingTotal;
+    out.sold_items = toPartnerItems(input.soldItems, input.externalIds);
+    out.remaining_items = views.flatMap((view) => view.remaining_items);
+    out.remaining_total_price = remainingTotal;
+    out.remaining_shipment_id = direct.length
+      ? direct[direct.length - 1].id
+      : null;
+  }
+  if (views.length) out.remainders = views;
+  return out;
+}

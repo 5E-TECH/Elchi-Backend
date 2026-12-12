@@ -135,3 +135,43 @@ export function remainderItemsWithNames(
   }
   return out;
 }
+
+/**
+ * Tirik QOLGAN QISM — hamkor `GET /partner/shipments/:id` uchun
+ * (`order.partner_remainders`). Pul maydonlari qolgan qism webhooki
+ * (`queuePartnerRemainderSync`) bilan AYNI manbadan
+ * (`resolvePartnerMoneyFields`) — tortib olish va webhook ajralmasin.
+ */
+export type PartnerRemainderView = {
+  id: string;
+  /** Qaysi buyurtmadan ajralgan: bola — asl posilka, nabira — bola. */
+  parent_order_id: string | null;
+  status: string;
+  total_price: number;
+  extra_cost: number;
+  paid_amount: number;
+  collected_from_customer: number | null;
+  elchi_fee: number | null;
+  market_amount: number | null;
+  qr_code_token: string | null;
+  items: PartnerSaleItem[];
+};
+
+/**
+ * Qolgan qism qatorlari: nom bo'sh bo'lsa zanjirdagi (asl posilka, bola,
+ * nabira) ayni katalog mahsulotining nomli qatoridan olinadi.
+ */
+export function remainderItemsFromRows(
+  orderId: string,
+  itemRows: Array<{
+    order_id?: string | number | null;
+    product_id?: string | number | null;
+    product_name?: string | null;
+    quantity?: number | null;
+  }>,
+): PartnerSaleItem[] {
+  return remainderItemsWithNames(
+    itemRows.filter((row) => String(row.order_id) === orderId),
+    itemRows,
+  );
+}
