@@ -299,7 +299,8 @@ export function normalizePartnerRemainders(
  *    mahsulotlari), `remaining_total_price` (ular summasi),
  *    `original_total_price` (`= narx tushirishdan oldingi summa yoki
  *    total_price` + `remaining_total_price`), `remaining_shipment_id`
- *    (eng so'nggi to'g'ridan-to'g'ri qolgan qism; yo'q bo'lsa `null`).
+ *    (eng so'nggi to'g'ridan-to'g'ri qolgan qism; yo'q bo'lsa yoki joriy
+ *    sotuv narx tushirib sotuv bo'lsa `null`).
  */
 export function buildShipmentRemainderFields(input: {
   shipmentId: string;
@@ -347,9 +348,18 @@ export function buildShipmentRemainderFields(input: {
     out.sold_items = toPartnerItems(input.soldItems, input.externalIds);
     out.remaining_items = views.flatMap((view) => view.remaining_items);
     out.remaining_total_price = remainingTotal;
-    out.remaining_shipment_id = direct.length
-      ? direct[direct.length - 1].id
-      : null;
+    /**
+     * Narx tushirib sotuv (ustun to'la) bola OCHMAYDI — sotuv hodisasi ham
+     * `remaining_shipment_id: null` beradi. `remainders[]` dagi to'g'ridan-
+     * to'g'ri bola bu holda AVVALGI sotuvdan (orqaga qaytarishda qaytish
+     * pochtasida bo'lgani uchun qo'shilmagan) — uni joriy sotuvniki deb
+     * ko'rsatsak, hamkor narx tushirishni qisman sotuv deb yozardi. Ustun
+     * faqat narx tushirib sotuvda yoziladi va orqaga qaytarishda tozalanadi.
+     */
+    out.remaining_shipment_id =
+      priceCutOriginal === null && direct.length
+        ? direct[direct.length - 1].id
+        : null;
   }
   if (views.length) out.remainders = views;
   return out;
