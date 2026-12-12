@@ -62,6 +62,8 @@ function makeSvc(opts: {
   order: Record<string, unknown>;
   /** `undefined` — order-service javob bermadi (eski versiya / timeout). */
   remainders?: unknown[];
+  /** Berilsa — order-service javobi aynan shu (buzilgan / eski shakl). */
+  remaindersResponse?: unknown;
   remaindersFail?: boolean;
   productRefs?: Array<{
     elchi_product_id: string;
@@ -92,6 +94,9 @@ function makeSvc(opts: {
         if (pattern.cmd === 'order.partner_remainders') {
           if (opts.remaindersFail) {
             return throwError(() => new Error('no handler'));
+          }
+          if ('remaindersResponse' in opts) {
+            return of(opts.remaindersResponse);
           }
           return of(
             opts.remainders === undefined
@@ -132,13 +137,14 @@ const BASE_KEYS = [
 ];
 
 describe('E6 — GET /partner/shipments/:id: qolgan qism', () => {
-  it("⭐ to'liq sotuv — tana AVVALGIDEK (yangi maydon yo'q, mahsulot ref'lari o'qilmaydi)", async () => {
+  it("⭐ to'liq sotuv — tana avvalgidek + `remainders: []` (mahsulot ref'lari o'qilmaydi)", async () => {
     const svc = makeSvc({
       order: soldParent({ total_price: 450000 }),
       remainders: [],
     });
     const data = await get(svc);
-    expect(Object.keys(data)).toEqual(BASE_KEYS);
+    expect(Object.keys(data)).toEqual([...BASE_KEYS, 'remainders']);
+    expect(data.remainders).toEqual([]);
     expect(svc.partnerProductRefRepo.find).not.toHaveBeenCalled();
     expect(svc.orderClient.send).toHaveBeenCalledWith(
       { cmd: 'order.partner_remainders' },
@@ -202,7 +208,7 @@ describe('E6 — GET /partner/shipments/:id: qolgan qism', () => {
     expect(res.data.items[0].remainders).toHaveLength(1);
   });
 
-  it("narx tushirib sotuv (bola yo'q) — partial_sale, remaining bo'sh, remainders yo'q", async () => {
+  it("narx tushirib sotuv (bola yo'q) — partial_sale, remaining bo'sh, remainders []", async () => {
     const svc = makeSvc({
       order: soldParent({
         total_price: 350000,
@@ -218,8 +224,38 @@ describe('E6 — GET /partner/shipments/:id: qolgan qism', () => {
       remaining_total_price: 0,
       remaining_shipment_id: null,
     });
-    expect(data).not.toHaveProperty('remainders');
+    expect(data.remainders).toEqual([]);
   });
+
+  it('⭐ hamma qolgan qism asl posilkaga qayta qo`shilgan (waiting, tirik qolgan qism yo`q) — `remainders: []`, partial_sale yo`q', async () => {
+    const svc = makeSvc({
+      order: soldParent({
+        status: Order_status.WAITING,
+        sold_at: null,
+        sale_collectible_amount: null,
+      }),
+      remainders: [],
+    });
+    const data = await get(svc);
+    expect(Object.keys(data)).toEqual([...BASE_KEYS, 'remainders']);
+    expect(data.remainders).toEqual([]);
+  });
+
+  it.each([
+    ['remainders massivi yo`q', { order_id: '558' }],
+    ['remainders massiv emas', { order_id: '558', remainders: 'x' }],
+  ])(
+    '⭐ buzilgan javob (%s) — o`qilmadi deb hisoblanadi: `remainders` maydoni YO`Q',
+    async (_label, response) => {
+      const svc = makeSvc({
+        order: soldParent({ total_price: 450000 }),
+        remaindersResponse: response,
+      });
+      const data = await get(svc);
+      expect(Object.keys(data)).toEqual(BASE_KEYS);
+      expect(svc.logger.warn).toHaveBeenCalled();
+    },
+  );
 
   it("asl posilka rollbackdan keyin waiting, qolgan qism pochtada — faqat remainders[], partial_sale yo'q", async () => {
     const svc = makeSvc({
@@ -275,8 +311,8 @@ describe('E6 — buildShipmentRemainderFields (sof)', () => {
       ...over,
     });
 
-  it("qolgan qism ham narx tushirish ham yo'q — {}", () => {
-    expect(build({})).toEqual({});
+  it("qolgan qism ham narx tushirish ham yo'q — faqat `remainders: []`", () => {
+    expect(build({})).toEqual({ remainders: [] });
   });
 
   it('⭐ qolgan qism o`zi qisman sotildi (nabira) — summa va mahsulotlar zanjir bo`yicha, id — to`g`ridan-to`g`ri bola', () => {
