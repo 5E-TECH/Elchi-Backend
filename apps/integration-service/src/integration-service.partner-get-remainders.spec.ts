@@ -340,17 +340,27 @@ describe('E6 — buildShipmentRemainderFields (sof)', () => {
     });
   });
 
-  it('narx tushirish + oldingi sotuvdan qolgan qism — asl summa ustundagi + qolgan qism', () => {
+  it('⭐ narx tushirish + oldingi sotuvdan qolgan qism — remaining_shipment_id null (sotuv hodisasidagi kabi), qolgan qism remainders[] da', () => {
     const remainders = normalizePartnerRemainders({
       remainders: [remainderRow({ total_price: 150000 })],
     });
-    expect(
-      build({ totalPrice: 250000, priceCutOriginalTotal: 300000, remainders }),
-    ).toMatchObject({
+    const out = build({
+      totalPrice: 250000,
+      priceCutOriginalTotal: 300000,
+      remainders,
+    });
+    expect(out).toMatchObject({
+      partial_sale: true,
       original_total_price: 450000,
       remaining_total_price: 150000,
-      remaining_shipment_id: '561',
+      // Joriy sotuv bola ochmagan: 561 avvalgi sotuvniki.
+      remaining_shipment_id: null,
     });
+    expect(
+      (out.remainders as Array<Record<string, unknown>>).map(
+        (r) => r.remaining_shipment_id,
+      ),
+    ).toEqual(['561']);
   });
 
   it.each(['paid', 'partly_paid'])(

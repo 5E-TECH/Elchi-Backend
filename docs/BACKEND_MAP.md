@@ -1304,6 +1304,9 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   webhookda order-service `remainder_parent_order_id`, GET `remainders[]` da
   `parent_order_id`; nabirada bola id'si (ildiz `shipment_id` da). Kelmasa
   `null`.
+  Narx tushirib sotuvda (ustun to'la) GET `remaining_shipment_id` — `null`,
+  sotuv hodisasidagi kabi: `remainders[]` dagi bola avvalgi sotuvniki
+  (qaytish pochtasida bo'lgani uchun qo'shilmagan).
 - **Carrier API (2026-11-10):** `carrier_accounts` (migration 218) — an
   external delivery company works as ONE courier user. `CarrierAccountService`
   (`src/carrier/`): `integration.carrier.{validate_key,create,list,update,
