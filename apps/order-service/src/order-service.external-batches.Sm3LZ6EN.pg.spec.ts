@@ -338,6 +338,44 @@ type BatchRow = {
       });
     });
 
+    it('⭐ hajm qabuldan OLDIN bekor qilinganlarsiz: 3 tadan 2 tasi bekor, qolgani hajm 1 bilan qayta yuborilgan => 1', async () => {
+      // `cancelPreDeliveryOrder` — eski hajm (3) a'zoda qoladi.
+      await insert({ token: 'QOP-RS', size: 3, status: 'cancelled' });
+      await insert({ token: 'QOP-RS', size: 3, status: 'cancelled' });
+      // `applyPartnerResendBatch` → `batch_updated`: hajm 1.
+      await insert({ token: 'QOP-RS', size: 1 });
+      // Qabul qilingandan keyin bekor (pochtali) — hajm hisobida qoladi.
+      await insert({
+        token: 'QOP-POST',
+        size: 2,
+        status: 'cancelled',
+        post: '700',
+      });
+      await insert({ token: 'QOP-POST', size: 2 });
+      // Hamma a'zo qabuldan oldin bekor — hajm noma'lum.
+      await insert({ token: 'QOP-ALL', size: 4, status: 'cancelled' });
+
+      // Uchala qopda ham bekor a'zo bor — hammasi sahifaga tushadi (son esa
+      // status filtri bilan kesilmaydi).
+      const res = await list({ market_id: MARKET_A, status: 'cancelled' });
+
+      expect(batchOf(res.meta.batches, 'QOP-RS')).toMatchObject({
+        external_batch_size: 1,
+        received_count: 0,
+        pending_count: 1,
+      });
+      expect(batchOf(res.meta.batches, 'QOP-POST')).toMatchObject({
+        external_batch_size: 2,
+        received_count: 1,
+        pending_count: 1,
+      });
+      expect(batchOf(res.meta.batches, 'QOP-ALL')).toMatchObject({
+        external_batch_size: null,
+        received_count: 0,
+        pending_count: 0,
+      });
+    });
+
     it('`external_batch_size` a`zolarda farq qilsa eng kattasi olinadi', async () => {
       await insert({ token: 'QOP-SZ', size: 2 });
       await insert({ token: 'QOP-SZ', size: 5 });
