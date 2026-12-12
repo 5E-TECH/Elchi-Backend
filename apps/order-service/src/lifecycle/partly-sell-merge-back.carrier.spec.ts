@@ -1,6 +1,7 @@
 import { OrderLifecycleService } from './order-lifecycle.service';
 import { Order } from '../entities/order.entity';
 import { OrderItem } from '../entities/order-item.entity';
+import { OrderTracking } from '../entities/order-tracking.entity';
 
 /**
  * Carrier API ultracode review — qisman sotuv rollback'ida bola buyurtma
@@ -20,7 +21,12 @@ describe('mergePartialChildrenBack — katalogsiz qatorlar aralashmaydi', () => 
     quantity: number;
   };
 
-  function setup(parentItems: ItemRow[], childItems: ItemRow[]) {
+  function setup(
+    parentItems: ItemRow[],
+    childItems: ItemRow[],
+    /** Tarixda `cancelled (sent)` bo'lgan bola id'lari. */
+    sentInCanceledPost: string[] = [],
+  ) {
     const items = [...parentItems, ...childItems];
     const parent = {
       id: '900',
@@ -52,9 +58,20 @@ describe('mergePartialChildrenBack — katalogsiz qatorlar aralashmaydi', () => 
         return Promise.resolve(v);
       }),
     };
+    const trackingRepo = {
+      find: jest.fn(() =>
+        Promise.resolve(sentInCanceledPost.map((order_id) => ({ order_id }))),
+      ),
+    };
     const manager = {
       getRepository: (entity: unknown) =>
-        entity === Order ? orderRepo : entity === OrderItem ? itemRepo : null,
+        entity === Order
+          ? orderRepo
+          : entity === OrderItem
+            ? itemRepo
+            : entity === OrderTracking
+              ? trackingRepo
+              : null,
     };
     const svc = Object.create(OrderLifecycleService.prototype) as {
       mergePartialChildrenBack: (
@@ -70,7 +87,7 @@ describe('mergePartialChildrenBack — katalogsiz qatorlar aralashmaydi', () => 
     svc.syncOrderToSearch = jest.fn(() => Promise.resolve());
     // (hwTkXsGi) qoldiqdagi ochiq qo'shimcha xarajat yopilishi — bu yerda tekshirilmaydi.
     svc.voidOpenExtraCostApprovals = jest.fn(() => Promise.resolve());
-    return { svc, manager, parent, items, itemRepo, orderRepo };
+    return { svc, manager, parent, items, itemRepo, orderRepo, trackingRepo };
   }
 
   it('⭐ ikkita nomli (product_id null) qator — har biri O‘Z qatoriga qaytadi', async () => {
@@ -187,6 +204,84 @@ describe('mergePartialChildrenBack — katalogsiz qatorlar aralashmaydi', () => 
     ).where;
     // TypeORM IsNull() — FindOperator 'isNull'.
     expect(where.canceled_post_id).toMatchObject({ _type: 'isNull' });
+  });
+
+  it('⭐ qaytish pochtasi QABUL qilingan qoldiq (tarixda `cancelled (sent)`, `canceled_post_id` tozalangan) ota buyurtmaga QO‘SHILMAYDI', async () => {
+    const ctx = setup(
+      [
+        {
+          id: 'p1',
+          order_id: '900',
+          product_id: '41',
+          product_name: 'Quloqchin',
+          quantity: 1,
+        },
+      ],
+      [
+        {
+          id: 'c1',
+          order_id: '901',
+          product_id: '41',
+          product_name: 'Quloqchin',
+          quantity: 2,
+        },
+      ],
+      ['901'],
+    );
+    const merged = await ctx.svc.mergePartialChildrenBack(
+      ctx.manager,
+      ctx.parent,
+      REQUESTER,
+    );
+
+    expect(merged).toBe(0);
+    expect(ctx.trackingRepo.find).toHaveBeenCalledTimes(1);
+    const where = (
+      ctx.trackingRepo.find.mock.calls[0] as unknown as [
+        { where: Record<string, unknown> },
+      ]
+    )[0].where;
+    expect(where.to_status).toBe('cancelled (sent)');
+    expect(where.order_id).toMatchObject({ _type: 'in', _value: ['901'] });
+    // Ota mahsuloti va bola o'z joyida — hech narsa ko'chmadi, o'chmadi.
+    expect(
+      ctx.items.filter((i) => i.order_id === '900').map((i) => i.quantity),
+    ).toEqual([1]);
+    expect(ctx.svc.removeOrderFromSearch).not.toHaveBeenCalled();
+    expect(ctx.svc.voidOpenExtraCostApprovals).not.toHaveBeenCalled();
+  });
+
+  it('jo‘natilmagan qoldiq avvalgidek qo‘shiladi (tarix tekshiruvi to‘smaydi)', async () => {
+    const ctx = setup(
+      [
+        {
+          id: 'p1',
+          order_id: '900',
+          product_id: '41',
+          product_name: 'Quloqchin',
+          quantity: 1,
+        },
+      ],
+      [
+        {
+          id: 'c1',
+          order_id: '901',
+          product_id: '41',
+          product_name: 'Quloqchin',
+          quantity: 2,
+        },
+      ],
+    );
+    const merged = await ctx.svc.mergePartialChildrenBack(
+      ctx.manager,
+      ctx.parent,
+      REQUESTER,
+    );
+
+    expect(merged).toBe(1);
+    expect(
+      ctx.items.filter((i) => i.order_id === '900').map((i) => i.quantity),
+    ).toEqual([3]);
   });
 
   it('nom katta-kichik harfi farqli qatorlar alohida qoladi', async () => {

@@ -1043,8 +1043,13 @@ qism hali kuryer qo'lida bo'lsa, u asl posilkaga **qayta qo'shiladi** va
 qolgan qism uchun `shipment.remainder_status_changed` keladi:
 `status: "merged"`, `merged_into_shipment_id` — qo'shilgan posilka (odatda
 `shipment_id`). Qolgan qism uchun ochgan qaytish yozuvingizni yoping —
-mahsulotlar endi asl posilkada. Qolgan qism allaqachon qaytish pochtasida
-bo'lsa u qo'shilmaydi va o'z zanjiri bilan davom etadi.
+mahsulotlar endi asl posilkada. Qolgan qism qaytish pochtasiga solingan
+yoki u bilan jo'natilgan bo'lsa (filial yoki bosh ofisda qabul qilingan
+bo'lsa ham) u qo'shilmaydi va o'z zanjiri bilan davom etadi; asl
+posilkaning `total_price` iga uning summasi qaytmaydi. Qaysi qolgan qism
+qo'shilganini faqat `merged` hodisasi bo'yicha aniqlang: pochtaga solingan,
+lekin hali jo'natilmagan qolgan qism uchun sizga `cancelled (sent)` hali
+kelmagan bo'lishi mumkin.
 
 **4) `GET` bilan so'rash** (§5.3). Hodisa yetkazilmasa ham solishtiruvchingiz
 qolgan qismni ko'radi: `GET /partner/shipments/:id` va

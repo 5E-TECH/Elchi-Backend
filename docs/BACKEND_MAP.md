@@ -2430,7 +2430,10 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   incl. WAITING, → 400 `order_not_receivable`) — a concurrent duplicate carrier
   scan treats that 400 as a plain re-scan (re-read, `received:false`); order-service
   `mergePartialChildrenBack` keys lines by product_id or product_name and skips
-  remainders already put into a return post. Admin: `/admin/carriers` (SA/ADMIN).
+  remainders already put into a return post (`canceled_post_id`) or ever sent
+  in one (`order_tracking.to_status = 'cancelled (sent)'` — after
+  `receiveCanceledPost` the id is cleared but the parcel is at the
+  branch/HQ, 2026-12-12). Admin: `/admin/carriers` (SA/ADMIN).
   Public contract: `docs/public/CARRIER_API.md` (doc↔DTO spec
   `carrier-api-docs-contract.spec.ts`).
 - **Olcha-style access (2026-11-27, owner):** the carrier half of
