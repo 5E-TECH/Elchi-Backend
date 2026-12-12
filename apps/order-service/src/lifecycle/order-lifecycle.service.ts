@@ -96,6 +96,7 @@ import {
 import type { EntityManager } from 'typeorm';
 import { successRes } from '../../../../libs/common/helpers/response';
 import {
+  isValidCourierHqReturnStatusTransition,
   isValidPaymentReversalStatusTransition,
   isValidRollbackStatusTransition,
   isValidStatusTransition as isValidOrderStatusTransition,
@@ -17776,8 +17777,10 @@ export class OrderLifecycleService {
       /**
        * «Qaytarish» tasdig'i / radi (logistics): buyurtma hali o'qilgan so'rov
        * holatida bo'lsin (qulf ostida, aks holda 409). `branch_transfer`
-       * tasdig'i — yagona `on the road → received` ruxsati (HQ omboriga,
-       * qayta jo'natish uchun).
+       * tasdig'i — `on the road → received` ruxsati (HQ omboriga, qayta
+       * jo'natish uchun). Hodisa 2026-12-12: `courier` tasdig'i yangi
+       * ushlovchi HQ bo'lsa — `waiting / on the road → received` (HQ
+       * viloyatining yangi pochtasiga).
        */
       return_request_review?: {
         post_id?: string | null;
@@ -18023,7 +18026,13 @@ export class OrderLifecycleService {
           ? // HQ «Qaytarish» tasdig'i: filialga kelmagan buyurtma HQ
             // omboriga `received` (yuqorida va qulf ostida tekshirilgan).
             isValidTransferReturnStatusTransition(oldStatus, order.status)
-          : this.isValidStatusTransition(oldStatus, order.status);
+          : requester?.return_request_review?.source === 'courier' &&
+              order.holder_type === OrderHolderType.HQ
+            ? // Hodisa 2026-12-12: HQ kuryerining «kelmagan» buyurtmasi HQ
+              // omboriga `received` (viloyatning yangi pochtasida). Filial
+              // omboriga qaytgani (holder BRANCH) — avvalgidek `waiting`.
+              isValidCourierHqReturnStatusTransition(oldStatus, order.status)
+            : this.isValidStatusTransition(oldStatus, order.status);
     if (oldStatus !== order.status && !transitionAllowed) {
       // y2RarzlT: xabar foydalanuvchiga (toast) chiqadi — xom inglizcha emas.
       this.badRequest(
