@@ -16,6 +16,7 @@ import { Order_status, rmqSend as rmqSendFn } from '@app/common';
 import { OrderLifecycleService } from './order-lifecycle.service';
 import { Order } from '../entities/order.entity';
 import { OrderItem } from '../entities/order-item.entity';
+import { OrderTracking } from '../entities/order-tracking.entity';
 import {
   remainderItemsWithNames,
   splitPartlySellItems,
@@ -351,9 +352,17 @@ describe('E6 — mergePartialChildrenBack: qo`shilgan bolalar hamkor uchun yig`i
       create: jest.fn((v: Row) => ({ ...v })),
       save: jest.fn((v: Row) => Promise.resolve(v)),
     };
+    // Qaytish pochtasi bilan jo'natilgan qoldiq yo'q (tarixda `cancelled (sent)`).
+    const trackingRepo = { find: jest.fn(() => Promise.resolve([])) };
     const manager = {
       getRepository: (entity: unknown) =>
-        entity === Order ? orderRepo : entity === OrderItem ? itemRepo : null,
+        entity === Order
+          ? orderRepo
+          : entity === OrderItem
+            ? itemRepo
+            : entity === OrderTracking
+              ? trackingRepo
+              : null,
     };
     const svc = Object.create(OrderLifecycleService.prototype) as Record<
       string,

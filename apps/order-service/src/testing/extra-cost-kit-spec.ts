@@ -312,7 +312,14 @@ export function extraCostTrackingRepo(changedTo: string | null = null) {
       ),
     ),
   };
-  return { state, qb, createQueryBuilder: jest.fn(() => qb) };
+  return {
+    state,
+    qb,
+    createQueryBuilder: jest.fn(() => qb),
+    // `mergePartialChildrenBack`: tarixda `cancelled (sent)` yozuvi yo'q —
+    // qoldiq qaytish pochtasi bilan jo'natilmagan.
+    find: jest.fn(() => Promise.resolve([])),
+  };
 }
 
 /**
