@@ -151,6 +151,11 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   [SHIFT_SCHEDULE_CONFLICT]: ['times'],
   // (XtcEyQjb) to'xtatilgan omborga kirim — 409.
   [WAREHOUSE_ERROR_CODES.PAUSED]: [],
+  // (2026-11-13) band mahsulotni ombordan o'chirish — 409. FE
+  // `isWarehouseStockReservedError` shu kodga qaraydi; allowlist'da yo'qligi
+  // uchun poygada umumiy «Ma'lumot boshqa amal bilan o'zgargan» chiqardi
+  // (ombor auditi 2026-12-12 №10).
+  [WAREHOUSE_ERROR_CODES.STOCK_RESERVED]: ['product_id', 'reserved'],
   // (XtcEyQjb) market operatoriga «Ombordagi qoldiq» yopiq — 403.
   [WAREHOUSE_ERROR_CODES.STOCK_FORBIDDEN]: [],
   // (VkKDSNNn) Markaziy ombor buyurtmasi marketga topshirilmaydi — 409.

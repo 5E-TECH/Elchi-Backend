@@ -235,16 +235,28 @@ describe('XtcEyQjb — ombor ruxsatlari (gateway ↔ identity)', () => {
       {} as any,
     );
     transport = makeRmqTransport(identityController);
-    catalogSend = jest.fn((pattern: { cmd: string }) =>
-      pattern.cmd === WAREHOUSE_RPC.STOCK_IN
-        ? throwError(() => ({
-            statusCode: 409,
-            message: "Ombor to'xtatilgan — kirim qilib bo'lmaydi",
-            code: 'WAREHOUSE_PAUSED',
-            warehouse_id: '3',
-          }))
-        : of({ data: [], market_id: MARKET_A }),
-    );
+    catalogSend = jest.fn((pattern: { cmd: string }) => {
+      if (pattern.cmd === WAREHOUSE_RPC.STOCK_IN) {
+        return throwError(() => ({
+          statusCode: 409,
+          message: "Ombor to'xtatilgan — kirim qilib bo'lmaydi",
+          code: 'WAREHOUSE_PAUSED',
+          warehouse_id: '3',
+        }));
+      }
+      if (pattern.cmd === WAREHOUSE_RPC.REMOVE_PRODUCT) {
+        return throwError(() => ({
+          statusCode: 409,
+          message:
+            "«Soxta mahsulot»: 2 dona faol buyurtmalarda band — avval ular bekor qilinsin yoki kuryerga berilsin, keyin o'chiriladi",
+          code: 'WAREHOUSE_STOCK_RESERVED',
+          product_id: '9',
+          reserved: 2,
+          warehouse_id: '3',
+        }));
+      }
+      return of({ data: [], market_id: MARKET_A });
+    });
     branchSend = jest.fn(() => of({ data: { branch_id: '11' } }));
 
     const moduleRef = await Test.createTestingModule({
@@ -497,12 +509,42 @@ describe('XtcEyQjb — ombor ruxsatlari (gateway ↔ identity)', () => {
     expect(res.body).not.toHaveProperty('warehouse_id');
   });
 
-  it('PUBLIC_ERROR_CODES: ikkala kod ochiq, boshqa ombor kodlari — yo`q', () => {
+  it('⭐ band mahsulotni ombordan o`chirish: catalog 409 → HTTP 409 `{ code: "WAREHOUSE_STOCK_RESERVED", product_id, reserved }` (ombor auditi №10)', async () => {
+    const res = await http()
+      .delete('/warehouses/3/stock/9')
+      .set('x-test-user', asUser('2', 'admin'))
+      .expect(409);
+    expect(res.body).toMatchObject({
+      statusCode: 409,
+      code: 'WAREHOUSE_STOCK_RESERVED',
+      product_id: '9',
+      reserved: 2,
+    });
+    // Aniq sabab matni yetib boradi (umumiy «boshqa amal bilan o'zgargan» emas).
+    expect(String(res.body.message)).toContain('band');
+    // Ro'yxatda yo'q maydon (warehouse_id) konvertga chiqmaydi.
+    expect(res.body).not.toHaveProperty('warehouse_id');
+  });
+
+  it('PUBLIC_ERROR_CODES: uchala kod ochiq, boshqa ombor kodlari — yo`q', () => {
     expect(publicErrorFields({ code: 'WAREHOUSE_PAUSED' })).toEqual({
       code: 'WAREHOUSE_PAUSED',
     });
     expect(publicErrorFields({ code: 'WAREHOUSE_STOCK_FORBIDDEN' })).toEqual({
       code: 'WAREHOUSE_STOCK_FORBIDDEN',
+    });
+    expect(
+      publicErrorFields({
+        code: 'WAREHOUSE_STOCK_RESERVED',
+        product_id: '9',
+        reserved: 2,
+        warehouse_id: '3',
+        stack: 'x',
+      }),
+    ).toEqual({
+      code: 'WAREHOUSE_STOCK_RESERVED',
+      product_id: '9',
+      reserved: 2,
     });
     expect(publicErrorFields({ code: '23505' })).toEqual({});
   });

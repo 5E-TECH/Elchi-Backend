@@ -11,6 +11,7 @@ import { ScanGatewayController } from '../scan-gateway.controller';
 import { LogisticsGatewayController } from '../logistics-gateway.controller';
 import { BranchGatewayController } from '../branch-gateway.controller';
 import { IntegrationGatewayController } from '../integration-gateway.controller';
+import { WarehouseGatewayController } from '../warehouse-gateway.controller';
 import { gatewayValidationSchema } from '@app/common';
 import { ClientIpThrottlerGuard } from './client-ip-throttler.guard';
 import {
@@ -150,6 +151,11 @@ describe('skaner route’lari metama’lumoti (R6R8BLGA)', () => {
       'POST /integrations/:slug/scan-intake',
       handlerOf(IntegrationGatewayController, 'scanIntake'),
     ],
+    // Ombor auditi 2026-12-12 (№3): kirim/inventarizatsiyada har skan.
+    [
+      'GET /warehouses/:id/lookup',
+      handlerOf(WarehouseGatewayController, 'lookup'),
+    ],
   ];
 
   it.each(routes)(
@@ -166,6 +172,22 @@ describe('skaner route’lari metama’lumoti (R6R8BLGA)', () => {
       ).toBeUndefined();
     },
   );
+
+  it('ombor kontrollerida faqat lookup skaner limitida; kirim/inventarizatsiya va boshqalar — global', () => {
+    const withScanLimit = Object.getOwnPropertyNames(
+      WarehouseGatewayController.prototype,
+    ).filter((name) => {
+      const fn = Object.getOwnPropertyDescriptor(
+        WarehouseGatewayController.prototype,
+        name,
+      )?.value as unknown;
+      return (
+        typeof fn === 'function' &&
+        Reflect.getMetadata('THROTTLER:LIMITdefault', fn) !== undefined
+      );
+    });
+    expect(withScanLimit).toEqual(['lookup']);
+  });
 
   it('skaner kontrollerining boshqa route’lari global limitda qoladi', () => {
     const unrelated = Object.getOwnPropertyNames(
@@ -225,6 +247,19 @@ describe('global ClientIpThrottlerGuard bilan (haqiqiy hisoblagich)', () => {
     await expect(guard.canActivate(ctx(scan, '198.51.100.9'))).resolves.toBe(
       true,
     );
+  });
+
+  it('⭐ ombor skaneri (GET /warehouses/:id/lookup): bitta omborchi 61-skandan keyin ham 429 olmaydi', async () => {
+    const guard = await makeGuard();
+    const lookup = handlerOf(WarehouseGatewayController, 'lookup');
+    for (let i = 0; i < SCAN_THROTTLE.default.limit; i++) {
+      await expect(guard.canActivate(ctx(lookup, '203.0.113.8'))).resolves.toBe(
+        true,
+      );
+    }
+    await expect(
+      guard.canActivate(ctx(lookup, '203.0.113.8')),
+    ).rejects.toBeInstanceOf(ThrottlerException);
   });
 
   it('skaner bo‘lmagan route — global 60/IP o‘zgarmagan', async () => {
