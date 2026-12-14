@@ -67,6 +67,30 @@ import { cancelReturnStageSql } from '../cancel-return/cancel-return';
  * tasdiqlanganlar qoldig'i − kutayotganlarga oldindan berilgan pul
  * (`unconfirmed_paid`) − sotilmaganlar xarajati (`marketConfirmedDue`).
  * Kassa, `paid_amount` va buyurtma holatlari o'zgarmaydi — faqat ko'rsatkich.
+ *
+ * «BERILISHI KERAK» — MARKET KASSASIDAN (ega 2026-12-15, «Ha, kassadan qil»).
+ * Buyurtmalardagi `paid_amount` dan qayta hisob prod'da 151 marketdan 17
+ * tasida kassadan farq qildi (tekshiruv 2026-12-15, hammasi so'mma-so'm):
+ *   1. sotuvda market kassasi manfiy bo'lsa, sotuv «qarzdan to'landi» deb
+ *      belgilanadi (`computeSalePaymentState`, `debtBeforeSale`) — pul
+ *      ko'chmaydi, lekin hisob o'sha qarzni (0 so'mlik / arzon sotuv,
+ *      otkazning qo'shimcha xarajati) IKKI marta ayirardi;
+ *   2. HQ kassadagidan ko'p to'laganda FIFO eski ayirmalarni ko'rmay
+ *      buyurtmalarni yopadi, keyingi sotuv esa kassadagi minusni yana
+ *      «to'landi» deydi — o'sha ayirmalar ikki marta;
+ *   3. marketga puli berilgan sotuv rollback qilinsa kassa pulni marketdan
+ *      qaytarib oladi, buyurtmaning `paid_amount` i esa 0 bo'ladi — hisob
+ *      buni ko'rmasdi (karta kassadan KO'P).
+ * Endi: «Sotilgan» (`sold_net`) = market kassasi qoldig'i (ishorali, xuddi
+ * «Balans harakati · Hozir»); «Tasdiqlangan» = kassa − hali tasdiqlanmagan
+ * sotuvlarning TO'LIQ sof summasi (narx − pochta puli − qo'shimcha xarajat,
+ * to'langani hisobga olinmaydi — «1-yo'l» qoidasi o'zgarmagan), 0 dan kam
+ * emas va kassadan ko'p emas (`marketKassaConfirmedDue`). Kassa va
+ * buyurtmalar BITTA SQL so'rovda o'qiladi, lekin kassa oyog'i finance'ga
+ * outbox orqali (odatda 1–2 soniyada) yetadi: sotuv / rollback'dan keyingi
+ * shu qisqa oraliqda karta bir lahza farq qilishi mumkin. Market kassasi
+ * topilmasa — eski buyurtma hisobi (zaxira). «Jarayondagi buyurtmalar» va
+ * buyurtmalar soni o'zgarmagan.
  */
 
 export const MARKET_SALE_CONFIRM_HOURS = 48;
@@ -248,6 +272,64 @@ export function marketSaleUnpaidSql(alias = 'o'): string {
 }
 
 /**
+ * Market kassasi qoldig'i (`finance_schema.cashboxes`, `cashbox_type =
+ * 'markets'`) — korrelyatsiyasiz skalyar so'rov (parametr `:marketId`),
+ * buyurtmalar agregati bilan BITTA SQL so'rovda o'qiladi. O'chirilgan kassa
+ * olinmaydi; kassa yo'q — NULL (eski hisob). `(user_id, cashbox_type)` da
+ * UNIQUE yo'q (migratsiya 1716000000234: poygada ikkinchi qator paydo
+ * bo'lishi mumkin) va finance qatorni tartibsiz `findOne` bilan oladi —
+ * yozuvlar (har biri delta) takror qatorlarga bo'linishi mumkin. Shuning
+ * uchun qatorlar YIG'INDISI olinadi (finance `financialBalance` kabi):
+ * bitta qatorda bu aynan «Balans harakati · Hozir».
+ */
+export function marketKassaBalanceSql(): string {
+  return (
+    `(SELECT SUM(mkc.balance) FROM finance_schema.cashboxes mkc ` +
+    `WHERE mkc.user_id = CAST(:marketId AS bigint) ` +
+    `AND mkc.cashbox_type = 'markets' AND mkc.is_deleted = false)`
+  );
+}
+
+/**
+ * Sotuv market kassasiga AYNAN qancha ta'sir qilgani: yig'ilgan naqd
+ * (`sale_collectible_amount` — narx − onlayn to'langan qism, sotuvda snapshot;
+ * bo'sh — ustundan oldingi sotuv, oyoqlar `total_price` bilan yozilgan) −
+ * pochta puli − qo'shimcha xarajat. Sotuv / qisman sotuv / kargo oyoqlari va
+ * rollback shu summani yozadi (`order-lifecycle.service.ts`). Onlayn to'langan
+ * qism kassaga tushmaydi (pul to'g'ridan-to'g'ri marketda).
+ */
+export function marketKassaSaleNetSql(alias = 'o'): string {
+  return (
+    `(COALESCE(${alias}.sale_collectible_amount, ${alias}.total_price) ` +
+    `- COALESCE(${alias}.market_tariff, 0) - COALESCE(${alias}.extra_cost, 0))`
+  );
+}
+
+/**
+ * Hali TASDIQLANMAGAN sotuvlarning to'liq sof summasi (kassa asosidagi
+ * «Tasdiqlangan» uchun ayiriladigan qism; parametrlar `:amountSoldStatuses`,
+ * `:confirmNowMs`, `:defaultConfirmHours`):
+ *   - `sold_at` bor, sotgan filial muddati o'tmagan — sotuv kassaga tushirgan
+ *     sof summa (`marketKassaSaleNetSql`: yig'ilgan naqd − pochta puli −
+ *     qo'shimcha xarajat), to'langani hisobga OLINMAYDI: muddatidan oldin
+ *     berilgan pul avval tasdiqlangandan ayriladi («1-yo'l»);
+ *   - `sold_at` yo'q eski qator (sotilgan / qisman to'langan) — eski hisobdagi
+ *     kabi tasdiqlanmagan: faqat berilmagan qoldig'i (`marketSaleUnpaidSql`);
+ *     `paid` va `sold_at` yo'q — to'liq yopilgan, kirmaydi.
+ */
+export function marketPendingConfirmSql(alias = 'o'): string {
+  const isSold = `${alias}.status IN (:...amountSoldStatuses)`;
+  const full = marketKassaSaleNetSql(alias);
+  return (
+    `COALESCE(SUM(CASE WHEN ${alias}.sold_at IS NULL ` +
+    `THEN ${marketSaleUnpaidSql(alias)} ELSE ${full} END) ` +
+    `FILTER (WHERE ${isSold} ` +
+    `AND NOT (${alias}.sold_at IS NULL AND ${alias}.status = '${Order_status.PAID}') ` +
+    `AND (${alias}.sold_at IS NULL OR NOT (${marketSaleConfirmedSql(alias)}))), 0)`
+  );
+}
+
+/**
  * Market summalari uchun ustunlar (parametrlar: `:notInProcessStatuses`,
  * `:unpaidSoldStatuses`, `:refusedStatuses`, `:centerTariff`, `:homeTariff`,
  * `:amountSoldStatuses`, `:confirmNowMs`, `:defaultConfirmHours`).
@@ -306,6 +388,8 @@ export function marketAmountSelects(alias = 'o'): Array<[string, string]> {
       `COALESCE(SUM(COALESCE(${alias}.extra_cost, 0)) FILTER (WHERE NOT (${isSold})), 0)`,
       'other_extra_cost',
     ],
+    // Kassa asosidagi «Tasdiqlangan» uchun (ega 2026-12-15).
+    [marketPendingConfirmSql(alias), 'pending_confirm'],
   ];
 }
 
@@ -322,17 +406,20 @@ export interface MarketSaleAmounts {
   in_process_net: number | null;
   in_process_count: number;
   /**
-   * Sotilgan buyurtmalar: narx − Elchi tarifi − qo'shimcha xarajat, marketga
-   * berilgan pul ayrilgan (sotilmagan buyurtmalarning qo'shimcha xarajati ham).
+   * «Berilishi kerak · sotilgan» — market kassasi qoldig'i (ishorali; ega
+   * 2026-12-15). Kassa topilmasa — eski hisob: sotilganlar narxi − Elchi
+   * tarifi − qo'shimcha xarajat − marketga berilgan pul (sotilmaganlar
+   * xarajati ham).
    */
   sold_net: number;
   /** Puli hali to'liq berilmagan sotilgan buyurtmalar soni. */
   sold_count: number;
   /**
-   * «Berilishi kerak · tasdiqlangan»: sotilganiga sotgan filial muddatidan
-   * (`confirm_hours_min` … `confirm_hours_max`) ko'p soat o'tgan qism; marketga
-   * berilgan pul AVVAL shundan ayriladi (kutayotgan buyurtmaga yozilgan
-   * bo'lsa ham), manfiy emas (`marketConfirmedDue`).
+   * «Berilishi kerak · tasdiqlangan»: kassa minus sotgan filial muddati
+   * (`confirm_hours_min` … `confirm_hours_max`) hali o'tmagan sotuvlarning
+   * to'liq sof summasi; manfiy emas, kassadan ko'p emas
+   * (`marketKassaConfirmedDue`, ega 2026-12-15). Kassa topilmasa — eski hisob
+   * (`marketConfirmedDue`).
    */
   confirmed: number;
   /**
@@ -375,6 +462,23 @@ export function marketConfirmedDue(input: {
     input.confirmedUnpaid - input.unconfirmedPaid - input.otherExtraCost,
   );
   return due > 0 ? due : 0;
+}
+
+/**
+ * Kassa asosidagi «Berilishi kerak · tasdiqlangan» (ega 2026-12-15):
+ * kassa − hali tasdiqlanmagan sotuvlarning to'liq sof summasi, 0 dan kam emas
+ * va kassadan (musbat qismidan) ko'p emas. Tasdiqlanmagan sotuv zararli
+ * bo'lsa (0 so'mlik qisman sotuv — manfiy), u «Tasdiqlangan»ni kassadan
+ * oshirmaydi; kassa manfiy (market qarzdor / ortiqcha to'langan) — 0.
+ */
+export function marketKassaConfirmedDue(input: {
+  kassa: number;
+  pending: number;
+}): number {
+  const cap = input.kassa > 0 ? toAmount(input.kassa) : 0;
+  const due = toAmount(input.kassa - input.pending);
+  if (!(due > 0)) return 0;
+  return due < cap ? due : cap;
 }
 
 /** numeric(14,2) yig'indisini songa (2 xona) o'tkazadi; buzuq qiymat — 0. */
