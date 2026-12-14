@@ -1,4 +1,4 @@
-import { marketConfirmedDue } from './sale-amounts';
+import { marketConfirmedDue, marketKassaConfirmedDue } from './sale-amounts';
 
 /**
  * «Berilishi kerak · tasdiqlangan» — berilgan pul AVVAL tasdiqlangandan
@@ -136,5 +136,37 @@ describe('marketConfirmedDue — berilgan pul avval tasdiqlangandan (1-yo`l)', (
         otherExtraCost: 0.2,
       }),
     ).toBe(0);
+  });
+});
+
+describe('marketKassaConfirmedDue — «Berilishi kerak» market kassasidan (2026-12-15)', () => {
+  it('⭐ prod Yasinshop: kassa 1 368 000, kutayotgan 445 000 va −40 000 — tasdiqlangan 963 000', () => {
+    expect(
+      marketKassaConfirmedDue({ kassa: 1_368_000, pending: 445_000 - 40_000 }),
+    ).toBe(963_000);
+  });
+
+  it('kutayotgan manfiy (0 so`mlik qisman sotuv) — tasdiqlangan kassadan oshmaydi', () => {
+    expect(marketKassaConfirmedDue({ kassa: 923_000, pending: -40_000 })).toBe(
+      923_000,
+    );
+  });
+
+  it('hammasi kutmoqda yoki kassa ≤ 0 — 0', () => {
+    expect(marketKassaConfirmedDue({ kassa: 445_000, pending: 445_000 })).toBe(
+      0,
+    );
+    expect(marketKassaConfirmedDue({ kassa: 100_000, pending: 445_000 })).toBe(
+      0,
+    );
+    expect(marketKassaConfirmedDue({ kassa: -172_000, pending: 0 })).toBe(0);
+    expect(marketKassaConfirmedDue({ kassa: -172_000, pending: -40_000 })).toBe(
+      0,
+    );
+    expect(marketKassaConfirmedDue({ kassa: 0, pending: -40_000 })).toBe(0);
+  });
+
+  it('tiyinlar yaxlitlanadi', () => {
+    expect(marketKassaConfirmedDue({ kassa: 100.3, pending: 0.1 })).toBe(100.2);
   });
 });

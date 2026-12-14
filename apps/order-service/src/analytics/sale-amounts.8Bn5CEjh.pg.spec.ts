@@ -58,6 +58,10 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
   const HOURS_MARKET = '13';
   /** Berilgan pul avval tasdiqlangandan (2026-12-11, «1-yo'l»). */
   const FIFO_MARKET = '14';
+  /** Kassa asosidagi summa (2026-12-15) — prod Yasinshop holati. */
+  const KASSA_MARKET = '15';
+  /** Kassa: onlayn to'langan sotuv, filial muddatlari, eski qatorlar, takror kassa. */
+  const KASSA_EDGE_MARKET = '16';
   const MARKET_SETTINGS: Record<string, { sale_confirm_enabled?: boolean }> =
     {};
   /** Market tariflari (identity) — sotilmaganlarning pochta puli. */
@@ -158,9 +162,26 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     url.pathname = `/${dbName}`;
     const bootstrap = new DataSource({ type: 'postgres', url: url.toString() });
     await bootstrap.initialize();
-    for (const schema of ['order_schema', 'branch_schema']) {
+    for (const schema of ['order_schema', 'branch_schema', 'finance_schema']) {
       await bootstrap.query(`CREATE SCHEMA "${schema}"`);
     }
+    // Market kassasi (finance) — prod jadvali tuzilishi (baseline migratsiya +
+    // numeric balans); kassasi yo'q market — eski buyurtma hisobi.
+    await bootstrap.query(
+      `CREATE TYPE finance_schema.cashboxes_cashbox_type_enum
+         AS ENUM ('main', 'couriers', 'markets', 'branch')`,
+    );
+    await bootstrap.query(
+      `CREATE TABLE finance_schema.cashboxes (
+         id BIGSERIAL PRIMARY KEY,
+         "createdAt" timestamptz NOT NULL DEFAULT now(),
+         "updatedAt" timestamptz NOT NULL DEFAULT now(),
+         is_deleted boolean NOT NULL DEFAULT false,
+         balance numeric(20,2) NOT NULL DEFAULT 0,
+         cashbox_type finance_schema.cashboxes_cashbox_type_enum NOT NULL DEFAULT 'main',
+         user_id bigint NOT NULL
+       )`,
+    );
     await bootstrap.destroy();
     db = new DataSource({
       type: 'postgres',
@@ -689,5 +710,277 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
         [XORAZM],
       );
     }
+  });
+
+  it('⭐ kassadan (2026-12-15, prod Yasinshop): eski ayirmalar ikki marta ayrilmaydi, karta = kassa', async () => {
+    const T = 40_000;
+    // To'lov bilan allaqachon yopilgan eski ayirmalar (kassadan o'z vaqtida yechilgan):
+    // 0 so'mlik qisman sotuvlar (#457, #5137) va otkazlar xarajati (#157, #3335, #2931).
+    await insert({
+      market: KASSA_MARKET,
+      status: 'paid',
+      total: 0,
+      tariff: T,
+      soldHoursAgo: 37 * 24,
+    });
+    await insert({
+      market: KASSA_MARKET,
+      status: 'paid',
+      total: 0,
+      tariff: T,
+      soldHoursAgo: 13 * 24,
+    });
+    await insert({
+      market: KASSA_MARKET,
+      status: 'cancelled',
+      total: 230_000,
+      holder: 'MARKET',
+      extraCost: 25_000,
+    });
+    await insert({
+      market: KASSA_MARKET,
+      status: 'returned_to_market',
+      total: 230_000,
+      holder: 'MARKET',
+      marketHandoverAt: true,
+      extraCost: 30_000,
+    });
+    await insert({
+      market: KASSA_MARKET,
+      status: 'cancelled',
+      total: 230_000,
+      holder: 'MARKET',
+      extraCost: 20_000,
+    });
+    // Eski to'langan sotuv (#2935) — to'liq yopilgan.
+    await insert({
+      market: KASSA_MARKET,
+      status: 'paid',
+      total: 385_000,
+      tariff: T,
+      paidAmount: 345_000,
+      soldHoursAgo: 6 * 24,
+    });
+    // 10.12 dagi ortiqcha to'lov (172 000) keyingi sotuvdan «qarzdan» yopilgan (#14352).
+    await insert({
+      market: KASSA_MARKET,
+      status: 'partly_paid',
+      total: 485_000,
+      tariff: T,
+      paidAmount: 172_000,
+      soldHoursAgo: 83,
+    });
+    await insert({
+      market: KASSA_MARKET,
+      status: 'sold',
+      total: 385_000,
+      tariff: T,
+      soldHoursAgo: 54,
+    }); // #9211
+    await insert({
+      market: KASSA_MARKET,
+      status: 'sold',
+      total: 385_000,
+      tariff: T,
+      soldHoursAgo: 51,
+    }); // #14355
+    // 31 soat oldingi 0 so'mlik qisman sotuv (#14986) — hali tasdiqlanmagan, −40 000.
+    await insert({
+      market: KASSA_MARKET,
+      status: 'sold',
+      total: 0,
+      tariff: T,
+      soldHoursAgo: 31,
+    });
+    // 1 soat oldingi sotuv (#15022).
+    const fresh = await insert({
+      market: KASSA_MARKET,
+      status: 'sold',
+      total: 485_000,
+      tariff: T,
+      soldHoursAgo: 1,
+    });
+
+    const read = async () => {
+      const amounts = await analytics.getMarketSaleAmounts(KASSA_MARKET);
+      return { sold: amounts.sold_net, confirmed: amounts.confirmed };
+    };
+
+    // Kassasi yo'q — eski buyurtma hisobi: prod kartasidagi xato raqamlar.
+    expect(await read()).toEqual({ sold: 1_213_000, confirmed: 808_000 });
+
+    // Market kassasi (prod: «Hozir 1 368 000»).
+    await db.query(
+      `INSERT INTO finance_schema.cashboxes (user_id, cashbox_type, balance)
+       VALUES ($1, 'markets', 1368000), ($1, 'couriers', 999)`,
+      [KASSA_MARKET],
+    );
+    // Sotilgan = kassa; tasdiqlangan = 273 000 + 345 000 + 345 000
+    // (kassa − kutayotganlar: 445 000 va −40 000).
+    expect(await read()).toEqual({ sold: 1_368_000, confirmed: 963_000 });
+    const stat = await analytics.getMarketStat(
+      KASSA_MARKET,
+      undefined,
+      undefined,
+      true,
+    );
+    expect(stat.amounts).toEqual(
+      await analytics.getMarketSaleAmounts(KASSA_MARKET),
+    );
+
+    // Dilshod skrinshoti payti (#15022 hali sotilmagan, kassa 923 000): kutayotgan
+    // faqat −40 000 — «Tasdiqlangan» kassadan oshmaydi.
+    await db.query(
+      `UPDATE order_schema.orders SET status = 'waiting', sold_at = NULL WHERE id = $1`,
+      [fresh],
+    );
+    await db.query(
+      `UPDATE finance_schema.cashboxes SET balance = 923000
+        WHERE user_id = $1 AND cashbox_type = 'markets'`,
+      [KASSA_MARKET],
+    );
+    expect(await read()).toEqual({ sold: 923_000, confirmed: 923_000 });
+
+    // #15022 sotildi va muddatidan oldin to'liq to'landi (1-yo'l): avans
+    // tasdiqlangandan ayriladi — 963 000 − 445 000.
+    await db.query(
+      `UPDATE order_schema.orders
+          SET status = 'paid', paid_amount = 445000, sold_at = $2 WHERE id = $1`,
+      [fresh, String(Date.now() - HOUR)],
+    );
+    expect(await read()).toEqual({ sold: 923_000, confirmed: 518_000 });
+
+    // Ortiqcha to'lov — kassa manfiy: sotilgan manfiy (kassa kabi), tasdiqlangan 0.
+    await db.query(
+      `UPDATE finance_schema.cashboxes SET balance = -172000
+        WHERE user_id = $1 AND cashbox_type = 'markets'`,
+      [KASSA_MARKET],
+    );
+    expect(await read()).toEqual({ sold: -172_000, confirmed: 0 });
+
+    // O'chirilgan kassa olinmaydi — eski hisob.
+    await db.query(
+      `UPDATE finance_schema.cashboxes SET is_deleted = true
+        WHERE user_id = $1 AND cashbox_type = 'markets'`,
+      [KASSA_MARKET],
+    );
+    const fallback = await analytics.getMarketSaleAmounts(KASSA_MARKET);
+    expect(fallback.sold_net).toBe(1_213_000 - 445_000 + 0);
+  });
+
+  it('⭐ kassadan: kutayotgan sotuv kassaga TUSHGAN naqd bilan (onlayn qism kirmaydi), filial muddati, eski qatorlar, takror kassa', async () => {
+    const M = KASSA_EDGE_MARKET;
+    const setCash = (id: string, online: number, collectible: number | null) =>
+      db.query(
+        `UPDATE order_schema.orders
+            SET paid_online_amount = $2, sale_collectible_amount = $3
+          WHERE id = $1`,
+        [id, online, collectible],
+      );
+    // Tasdiqlangan (48 soatdan oshgan) — pending'ga kirmaydi.
+    await insert({
+      market: M,
+      status: 'sold',
+      total: 300_000,
+      tariff: 30_000,
+      soldHoursAgo: 100,
+    });
+    // HQ filiali 24 soat: 30 soat oldin — tasdiqlangan.
+    await insert({
+      market: M,
+      status: 'sold',
+      total: 150_000,
+      tariff: 15_000,
+      soldHoursAgo: 30,
+      branch: HQ_BRANCH,
+    });
+    // Xorazm 72 soat: 50 soat oldin — hali kutmoqda (+180 000).
+    await insert({
+      market: M,
+      status: 'sold',
+      total: 200_000,
+      tariff: 20_000,
+      soldHoursAgo: 50,
+      branch: XORAZM,
+    });
+    // To'liq onlayn to'langan (naqd 0): kassaga −30 000 tushgan (pochta puli).
+    const prepaid = await insert({
+      market: M,
+      status: 'sold',
+      total: 500_000,
+      tariff: 30_000,
+      soldHoursAgo: 1,
+    });
+    await setCash(prepaid, 500_000, 0);
+    // Qisman onlayn: naqd 300 000 → kassaga +270 000.
+    const partOnline = await insert({
+      market: M,
+      status: 'sold',
+      total: 400_000,
+      tariff: 30_000,
+      soldHoursAgo: 2,
+    });
+    await setCash(partOnline, 100_000, 300_000);
+    // Snapshot ustunidan oldingi sotuv (NULL) — oyoqlar total_price bilan: +180 000.
+    const legacy = await insert({
+      market: M,
+      status: 'sold',
+      total: 200_000,
+      tariff: 20_000,
+      soldHoursAgo: 3,
+    });
+    await setCash(legacy, 50_000, null);
+    // `sold_at` yo'q eski sotuv — berilmagan qoldig'i (90 000 − 20 000 = 70 000).
+    await insert({
+      market: M,
+      status: 'sold',
+      total: 100_000,
+      tariff: 10_000,
+      paidAmount: 20_000,
+    });
+    // `sold_at` yo'q va paid — to'liq yopilgan, kirmaydi.
+    await insert({
+      market: M,
+      status: 'paid',
+      total: 100_000,
+      tariff: 10_000,
+      paidAmount: 90_000,
+    });
+
+    const read = async () => {
+      const amounts = await analytics.getMarketSaleAmounts(M);
+      return { sold: amounts.sold_net, confirmed: amounts.confirmed };
+    };
+
+    // pending = 180 000 − 30 000 + 270 000 + 180 000 + 70 000 = 670 000.
+    await db.query(
+      `INSERT INTO finance_schema.cashboxes (user_id, cashbox_type, balance)
+       VALUES ($1, 'markets', 1200000)`,
+      [M],
+    );
+    expect(await read()).toEqual({ sold: 1_200_000, confirmed: 530_000 });
+
+    // Poygada paydo bo'lgan ikkinchi kassa qatori (0) — yig'indi o'zgarmaydi.
+    await db.query(
+      `INSERT INTO finance_schema.cashboxes (user_id, cashbox_type, balance)
+       VALUES ($1, 'markets', 0)`,
+      [M],
+    );
+    expect(await read()).toEqual({ sold: 1_200_000, confirmed: 530_000 });
+    // Finance tartibsiz `findOne` bilan keyingi deltani ikkinchi qatorga
+    // yozdi (+50 000) — kassa = qatorlar yig'indisi.
+    await db.query(
+      `UPDATE finance_schema.cashboxes SET balance = 50000
+        WHERE user_id = $1 AND cashbox_type = 'markets' AND balance = 0`,
+      [M],
+    );
+    expect(await read()).toEqual({ sold: 1_250_000, confirmed: 580_000 });
+    // O'chirilgan qator yig'indiga kirmaydi.
+    await db.query(
+      `UPDATE finance_schema.cashboxes SET is_deleted = true
+        WHERE user_id = $1 AND cashbox_type = 'markets' AND balance = 50000`,
+      [M],
+    );
+    expect(await read()).toEqual({ sold: 1_200_000, confirmed: 530_000 });
   });
 });

@@ -39,6 +39,8 @@ import {
   branchSaleNetSql,
   marketAmountSelects,
   marketConfirmedDue,
+  marketKassaBalanceSql,
+  marketKassaConfirmedDue,
   saleConfirmCutoffMs,
   soldAmountSelects,
   toAmount,
@@ -3022,6 +3024,10 @@ export class OrderAnalyticsService {
    * (`branches.sale_confirm_hours`, bo'sh — 48) keyin (ega 2026-12-11).
    * `confirm_enabled` — market toggle'i (identity `sale_confirm_enabled`,
    * o'qib bo'lmasa TRUE).
+   *
+   * «Sotilgan» va «Tasdiqlangan» — MARKET KASSASIDAN (ega 2026-12-15): kassa
+   * qoldig'i shu SQL so'rovning o'zida (`marketKassaBalanceSql`) o'qiladi;
+   * kassa topilmasa — eski buyurtma hisobi. Sabab `sale-amounts.ts` boshida.
    */
   async getMarketSaleAmounts(marketId: string): Promise<MarketSaleAmounts> {
     const tariffOf = (value: unknown): number => {
@@ -3043,6 +3049,8 @@ export class OrderAnalyticsService {
     for (const [sql, alias] of marketAmountSelects('o')) {
       qb.addSelect(sql, alias);
     }
+    // Market kassasi — buyurtmalar bilan bitta SQL so'rovda (ega 2026-12-15).
+    qb.addSelect(marketKassaBalanceSql(), 'kassa_balance');
     const raw = await qb
       .setParameter('notInProcessStatuses', NOT_IN_PROCESS_STATUSES)
       .setParameter('unpaidSoldStatuses', MARKET_UNPAID_SOLD_STATUSES)
@@ -3063,18 +3071,34 @@ export class OrderAnalyticsService {
     };
     const confirmHoursMin = hoursOf(raw?.confirm_hours_min);
     const confirmHoursMax = hoursOf(raw?.confirm_hours_max);
+    // Kassa — «Sotilgan» / «Tasdiqlangan» manbasi (ega 2026-12-15). Topilmasa
+    // (kassasiz market) — eski buyurtma hisobi.
+    const kassaRaw = raw?.kassa_balance;
+    const kassa =
+      kassaRaw != null && kassaRaw !== '' && Number.isFinite(Number(kassaRaw))
+        ? toAmount(kassaRaw)
+        : null;
+    const soldNet =
+      kassa ?? toAmount(toAmount(raw?.sold_unpaid) - otherExtraCost);
+    const confirmed =
+      kassa != null
+        ? marketKassaConfirmedDue({
+            kassa,
+            pending: toAmount(raw?.pending_confirm),
+          })
+        : // Berilgan pul avval tasdiqlangandan ayriladi (ega 2026-12-11, «1-yo'l»).
+          marketConfirmedDue({
+            confirmedUnpaid: toAmount(raw?.confirmed_unpaid),
+            unconfirmedPaid: toAmount(raw?.unconfirmed_paid),
+            otherExtraCost,
+          });
     return {
       in_process: toAmount(raw?.in_process),
       in_process_net: market ? toAmount(raw?.in_process_net) : null,
       in_process_count: toCount(raw?.in_process_count),
-      sold_net: toAmount(toAmount(raw?.sold_unpaid) - otherExtraCost),
+      sold_net: soldNet,
       sold_count: toCount(raw?.sold_count),
-      // Berilgan pul avval tasdiqlangandan ayriladi (ega 2026-12-11, «1-yo'l»).
-      confirmed: marketConfirmedDue({
-        confirmedUnpaid: toAmount(raw?.confirmed_unpaid),
-        unconfirmedPaid: toAmount(raw?.unconfirmed_paid),
-        otherExtraCost,
-      }),
+      confirmed,
       confirm_hours: confirmHoursMax,
       confirm_hours_min: confirmHoursMin,
       confirm_hours_max: confirmHoursMax,

@@ -466,6 +466,8 @@ export class FinanceGatewayController {
    * (2026-12-11) `confirm_hours_min/max` — sotgan filial muddatlari (Xorazm 72,
    * Andijon 48, …); `confirm_enabled: false` — market toggle'i o'chiq, karta
    * «Tasdiqlangan»siz (katta son — «Sotilgan»).
+   * (2026-12-15) `sold_net` — market kassasi qoldig'i (ishorali), `confirmed` —
+   * kassa − hali tasdiqlanmagan sotuvlar; kassa yo'q — eski buyurtma hisobi.
    */
   private async loadMarketSaleAmounts(marketId: string): Promise<{
     sold_net: number;

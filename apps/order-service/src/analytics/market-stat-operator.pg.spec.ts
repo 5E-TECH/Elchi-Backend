@@ -49,9 +49,30 @@ describePg(
         url: url.toString(),
       });
       await bootstrap.initialize();
-      for (const schema of ['order_schema', 'branch_schema']) {
+      for (const schema of [
+        'order_schema',
+        'branch_schema',
+        'finance_schema',
+      ]) {
         await bootstrap.query(`CREATE SCHEMA "${schema}"`);
       }
+      // Market kassasi (2026-12-15: «Berilishi kerak» kassadan) — bu specda
+      // kassa yo'q, summalar eski buyurtma hisobidan.
+      await bootstrap.query(
+        `CREATE TYPE finance_schema.cashboxes_cashbox_type_enum
+           AS ENUM ('main', 'couriers', 'markets', 'branch')`,
+      );
+      await bootstrap.query(
+        `CREATE TABLE finance_schema.cashboxes (
+           id BIGSERIAL PRIMARY KEY,
+           "createdAt" timestamptz NOT NULL DEFAULT now(),
+           "updatedAt" timestamptz NOT NULL DEFAULT now(),
+           is_deleted boolean NOT NULL DEFAULT false,
+           balance numeric(20,2) NOT NULL DEFAULT 0,
+           cashbox_type finance_schema.cashboxes_cashbox_type_enum NOT NULL DEFAULT 'main',
+           user_id bigint NOT NULL
+         )`,
+      );
       await bootstrap.destroy();
       db = new DataSource({
         type: 'postgres',
@@ -249,6 +270,38 @@ describePg(
         profit: 0,
         successRate: 0,
       });
+    });
+
+    // 2026-12-15: «Berilishi kerak» market kassasidan — operator doirasida
+    // summa yo'q (kassa butun marketniki), butun market kartasi = kassa.
+    it('market kassasi bor — operatorda `amounts` yo`q, butun marketda sold_net = kassa', async () => {
+      await db.query(
+        `INSERT INTO finance_schema.cashboxes (user_id, cashbox_type, balance)
+         VALUES ($1, 'markets', 777000)`,
+        [MARKET],
+      );
+      try {
+        const scoped = await analytics.getMarketStat(
+          MARKET,
+          undefined,
+          undefined,
+          true,
+          OPERATOR_A,
+        );
+        expect(scoped.amounts).toBeUndefined();
+        const whole = await analytics.getMarketStat(
+          MARKET,
+          undefined,
+          undefined,
+          true,
+        );
+        expect(whole.amounts?.sold_net).toBe(777_000);
+      } finally {
+        await db.query(
+          `DELETE FROM finance_schema.cashboxes WHERE user_id = $1`,
+          [MARKET],
+        );
+      }
     });
 
     // 2026-11-20: market «Operatorlar → To'lovlar» — har operator buyurtmalari

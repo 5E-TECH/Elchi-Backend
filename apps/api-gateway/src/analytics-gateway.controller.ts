@@ -79,10 +79,13 @@ export class AnalyticsGatewayController {
       'confirm_hours_max, confirm_enabled} — marketga BERILGAN ' +
       'PUL AYRILGAN (2026-12-10). in_process: «Jarayondagi buyurtmalar» narxi (Yangi emas, paid emas, «Marketga topshirildi» emas), ' +
       "qisman to'langanning paid_amount i ayrilgan; in_process_net: xuddi shu, pochta puli ham ayrilgan (sotilgan — market_tariff, " +
-      "sotilmagan — marketning markaz/uy tarifi, otkaz — 0; tarif o'qilmasa null); sold_net: sotilganlarning berilmagan qoldig'i " +
-      '(narx − market_tariff − extra_cost − paid_amount) minus bekor/qaytganlarning extra_cost i; sold_count: sold + partly_paid; ' +
-      "confirmed: shundan sotilganiga SOTGAN FILIAL muddatidan (orders.branch_id → branches.sale_confirm_hours, bo'sh — 48; " +
-      "2026-12-11) ko'p soat o'tgani (market operatorida yo'q); confirm_hours_min/max — puli berilmagan sotuvlardagi muddatlar " +
+      "sotilmagan — marketning markaz/uy tarifi, otkaz — 0; tarif o'qilmasa null); sold_net (2026-12-15): MARKET KASSASI qoldig'i " +
+      "(finance cashboxes, markets; ishorali — manfiy bo'lishi mumkin; kassa yo'q — eski hisob: sotilganlarning berilmagan qoldig'i " +
+      'narx − market_tariff − extra_cost − paid_amount, minus bekor/qaytganlarning extra_cost i); sold_count: sold + partly_paid ' +
+      "(puli to'liq berilmagan sotuvlar soni); confirmed: kassa − SOTGAN FILIAL muddati (orders.branch_id → " +
+      "branches.sale_confirm_hours, bo'sh — 48) hali o'tmagan sotuvlarning kassaga tushgan sof summasi (yig'ilgan naqd − " +
+      "market_tariff − extra_cost), 0 dan kam va kassadan ko'p emas (kassa yo'q — eski hisob; market operatorida yo'q); " +
+      'confirm_hours_min/max — puli berilmagan sotuvlardagi muddatlar ' +
       "(sotuv yo'q — 48), confirm_hours = max; confirm_enabled — market toggle'i sale_confirm_enabled (false — FE " +
       "«Tasdiqlangan»ni yashiradi). HQ «Marketga to'lov» kartasi " +
       '(GET finance/cashbox/user/:id, SA/admin, markets) sale_amounts da AYNI sold_net/confirmed/confirm_*. branchDashboard.cards.amounts ' +
