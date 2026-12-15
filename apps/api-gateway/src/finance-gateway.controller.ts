@@ -1754,8 +1754,8 @@ export class FinanceGatewayController {
    * so'ralmaydi: filiallar — `all-info` bilan AYNI manba (`branch.find_all`,
    * faol, HQ bo'lmagan, `olinishi_kerak > 0`), HQ kuryerlari — `hq-couriers`
    * oynasi bilan AYNI to'plam (HQ filialidagi COURIER, kassasi musbat),
-   * marketlar — `berilishi_kerak` bilan AYNI qoida (faqat musbat kassalar,
-   * audit M16), SQL COUNT/SUM + top N. Faqat o'qish.
+   * marketlar — `berilishi_kerak` bilan AYNI son (barcha market kassalarining
+   * imzoli yig'indisi, 2026-12-15), SQL COUNT/SUM + top N. Faqat o'qish.
    */
   @Get('cashbox/payments-meta')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -1767,8 +1767,12 @@ export class FinanceGatewayController {
     description:
       'uzWcMR1C. `receivable.branches` — `all-info.branch_managers_receivable` bilan bir manba (Σ amount teng); ' +
       "`receivable.hq_couriers` — `GET /finance/cashbox/hq-couriers` ro'yxati bilan bir to'plam (count == total); " +
-      '`payable` — `all-info.berilishi_kerak` bilan bir qoida (faqat musbat market kassalari): ' +
-      '`markets_count`, `amount`, `top_markets[]` (kamayish tartibida, `share` — % ulush), `others` («Yana N ta»). ' +
+      "`payable` — `amount` == `all-info.berilishi_kerak` (barcha market kassalarining imzoli yig'indisi: " +
+      "avans / qarzdor marketlar ham ayriladi); `markets_count` — summaga kirgan (nol bo'lmagan) market kassalari soni; " +
+      "`top_markets[]` — eng katta musbat kassalar (kamayish tartibida); " +
+      "`others` («Yana N ta») — qolgan barcha nol bo'lmagan kassalar, manfiylari bilan " +
+      '(top + others == amount, top soni + others.count == markets_count). ' +
+      "`share` — segbar ulushi (%): top + max(others, 0) ga nisbatan; manfiy `others` ulushi 0. " +
       'Manba javob bermasa tegishli blok `null` (sahifa ishlayveradi).',
   })
   @ApiOkResponse({
@@ -3142,14 +3146,15 @@ export class FinanceGatewayController {
       financeResponse.data.kassadagi_summa = Number(
         financeResponse.data.mainCashboxTotal ?? 0,
       );
-      // Audit M16: "Berilishi kerak" — faqat MUSBAT market kassalari (HQ
-      // to'lashi kerak). Imzoli `marketCashboxTotal` HQ'ga qarzdor marketlarni
-      // boshqa marketlarga qarzdan ayirib, kartani kam ko'rsatardi. Eski
-      // finance javobida maydon bo'lmasa — avvalgi qiymat.
+      // "Berilishi kerak" — barcha market kassalarining IMZOLI yig'indisi
+      // (2026-12-15, Dilshod: «minus bo'lsa ham ayrilishi kerak»): marketga
+      // to'lov kassasi 0 / minusga tushsa ham kartadan to'liq ayriladi,
+      // avans va marketlar qarzi ham ayriladi. Moliyaviy balans market
+      // qarzi va payments-meta `payable.amount` bilan AYNI son. Avval
+      // (audit M16) faqat musbat kassalar edi — u `marketPayableTotal` da
+      // o'zgarishsiz qaytadi (to'lanadigan marketlar ro'yxati yig'indisi).
       financeResponse.data.berilishi_kerak = Number(
-        financeResponse.data.marketPayableTotal ??
-          financeResponse.data.marketCashboxTotal ??
-          0,
+        financeResponse.data.marketCashboxTotal ?? 0,
       );
       financeResponse.data.branch_managers_receivable =
         branchManagersReceivable;

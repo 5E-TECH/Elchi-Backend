@@ -537,22 +537,72 @@ describePg('qzjTMWPb — kunlik balans snapshot va agregat (Postgres)', () => {
       hq_courier_ids: ['201', 'x', '999'],
       top: 1,
     });
+    // 2026-12-15: `amount` — imzoli yig'indi (500 − 50 + 300, o'chirilgan
+    // 999 kirmaydi) == all-info `berilishi_kerak`; `markets_count` — nol
+    // bo'lmagan kassalar (3 ta); «yana N ta» — qolgan nol bo'lmagan kassalar
+    // (manfiy mB ham): top + others == amount, 1 + 2 == markets_count.
     expect(res.data).toEqual({
       payable: {
-        markets_count: 2,
-        amount: 800,
+        markets_count: 3,
+        amount: 750,
         top_markets: [
           {
             market_id: '101',
             cashbox_id: ids.mA,
             name: 'Market 101',
             amount: 500,
-            share: 62.5,
+            share: 66.7,
           },
         ],
-        others: { count: 1, amount: 300, share: 37.5 },
+        others: { count: 2, amount: 250, share: 33.3 },
       },
       hq_couriers: { count: 1, amount: 400 },
     });
+  });
+
+  it('2026-12-15 — katta avans (bo`sh marketga to`lov) kartadan to`liq ayriladi; 0 kassa sanalmaydi', async () => {
+    // Bo'sh marketga avans −700 (kassasi 0 edi) va nol balansli kassa.
+    await addCashbox('mAdvance', '105', 'markets', -700);
+    await addCashbox('mZero', '106', 'markets', 0);
+    try {
+      const res = await meta.paymentsMeta({ top: 2 });
+      // 500 − 50 + 300 − 700 + 0 = 50; nol bo'lmagan kassalar 4 ta (0 sanalmaydi).
+      expect(res.data.payable).toEqual({
+        markets_count: 4,
+        amount: 50,
+        // Ulush — segbar bo'yicha (faqat musbat bo'laklar: 500 + 300).
+        top_markets: [
+          expect.objectContaining({ market_id: '101', amount: 500, share: 62.5 }),
+          expect.objectContaining({ market_id: '103', amount: 300, share: 37.5 }),
+        ],
+        // Qolgan nol bo'lmagan kassalar: mB (−50) va avans (−700); 0 kirmaydi.
+        others: { count: 2, amount: -750, share: 0 },
+      });
+      const shown = res.data.payable;
+      const sum =
+        shown.top_markets.reduce((s, m) => s + m.amount, 0) +
+        shown.others.amount;
+      expect(sum).toBe(shown.amount);
+
+      // Jami manfiy — summa manfiy ko'rsatiladi (0 ga qisilmaydi); chiziqda
+      // faqat top bo'lak (100 %), manfiy «yana N ta» ulushi 0.
+      await db.query(
+        `UPDATE ${t(Cashbox)} SET "balance" = -2000 WHERE "id" = $1`,
+        [ids.mAdvance],
+      );
+      const negative = await meta.paymentsMeta({ top: 1 });
+      expect(negative.data.payable.amount).toBe(-1250);
+      expect(negative.data.payable.markets_count).toBe(4);
+      expect(negative.data.payable.top_markets[0].share).toBe(100);
+      expect(negative.data.payable.others).toEqual({
+        count: 3,
+        amount: -1750,
+        share: 0,
+      });
+    } finally {
+      await db.query(`DELETE FROM ${t(Cashbox)} WHERE "id" = ANY($1::bigint[])`, [
+        [ids.mAdvance, ids.mZero],
+      ]);
+    }
   });
 });

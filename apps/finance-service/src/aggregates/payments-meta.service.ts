@@ -23,8 +23,15 @@ const quote = (tablePath: string) =>
  * eng katta N ta qator.
  *
  * Qoidalar mavjud kartalar bilan AYNI:
- *   • market — «Berilishi kerak» = faqat MUSBAT market kassalari (audit M16,
- *     `marketPayableTotal`): Σ amount == `berilishi_kerak`;
+ *   • market — «Berilishi kerak» = barcha faol market kassalarining IMZOLI
+ *     yig'indisi (2026-12-15, Dilshod: «minus bo'lsa ham ayrilsin»; avval
+ *     audit M16 bo'yicha faqat musbat edi): `amount` == all-info
+ *     `berilishi_kerak` == Moliyaviy balans market qarzi. Taqsimot shu
+ *     summaga yig'iladi: top marketlar (faqat musbat kassalar — HQ
+ *     to'laydiganlar) + «yana N ta» = qolgan barcha nol bo'lmagan kassalar
+ *     (avans / qarzdor marketlar ham shu yerda ayriladi). `markets_count` —
+ *     summaga kirgan (nol bo'lmagan) kassalar soni == top + «yana N ta» ==
+ *     «Berilishi kerak» oynasidagi «N ta market»;
  *   • HQ kuryeri — `GET /finance/cashbox/hq-couriers` oynasi bilan bir xil
  *     to'plam: HQ filialiga COURIER sifatida biriktirilgan va kuryer kassasi
  *     MUSBAT (id'larni gateway beradi).
@@ -69,10 +76,13 @@ export class PaymentsMetaService {
 
     type TotalsRow = { cnt: string | number; total: string };
     type TopRow = { cashbox_id: string; user_id: string; balance: string };
+    // Imzoli jami (finance `sumCashboxBalanceByType` bilan AYNI filtr) va
+    // summaga kirgan — nol bo'lmagan — kassalar soni, bitta so'rovda.
     const marketTotalsQuery: Promise<TotalsRow[]> = this.dataSource.query(
-      `SELECT COUNT(*) AS cnt, COALESCE(SUM("balance"), 0) AS total
+      `SELECT COUNT(*) FILTER (WHERE "balance" <> 0) AS cnt,
+              COALESCE(SUM("balance"), 0) AS total
          FROM ${cashboxes}
-        WHERE "cashbox_type"::text = $1 AND "is_deleted" = false AND "balance" > 0`,
+        WHERE "cashbox_type"::text = $1 AND "is_deleted" = false`,
       [Cashbox_type.FOR_MARKET],
     );
     const topQuery: Promise<TopRow[]> =
@@ -104,6 +114,18 @@ export class PaymentsMetaService {
     const names = await this.marketNames(topRows.map((row) => row.user_id));
     const marketsCount = Number(marketTotals?.[0]?.cnt ?? 0);
     const marketsAmount = money(marketTotals?.[0]?.total);
+    const topAmount = money(
+      topRows.reduce((sum, row) => sum + money(row.balance), 0),
+    );
+    const othersAmount = money(marketsAmount - topAmount);
+    // Ulush — segbar chizig'iga mos: chiziq faqat musbat bo'laklardan iborat
+    // (FE manfiy bo'lakni 0 kenglikda chizadi). «Yana N ta» musbat bo'lsa
+    // maxraj == `amount`; avanslar top'dan ham katta bo'lsa — faqat top.
+    const barTotal = topAmount + Math.max(othersAmount, 0);
+    const shareOf = (value: number) =>
+      barTotal > 0 && value > 0
+        ? Math.round((value / barTotal) * 1000) / 10
+        : 0;
     const topMarkets = topRows.map((row) => {
       const amount = money(row.balance);
       return {
@@ -111,14 +133,9 @@ export class PaymentsMetaService {
         cashbox_id: String(row.cashbox_id),
         name: names.get(String(row.user_id)) ?? null,
         amount,
-        share:
-          marketsAmount > 0
-            ? Math.round((amount / marketsAmount) * 1000) / 10
-            : 0,
+        share: shareOf(amount),
       };
     });
-    const topAmount = topMarkets.reduce((sum, row) => sum + row.amount, 0);
-    const othersAmount = money(marketsAmount - topAmount);
 
     return {
       statusCode: 200,
@@ -128,13 +145,12 @@ export class PaymentsMetaService {
           markets_count: marketsCount,
           amount: marketsAmount,
           top_markets: topMarkets,
+          // Qolgan barcha nol bo'lmagan kassalar (manfiylari ham): top + others
+          // == amount (kartadagi summa), soni ham markets_count ga yig'iladi.
           others: {
             count: Math.max(marketsCount - topMarkets.length, 0),
             amount: othersAmount,
-            share:
-              marketsAmount > 0
-                ? Math.round((othersAmount / marketsAmount) * 1000) / 10
-                : 0,
+            share: shareOf(othersAmount),
           },
         },
         hq_couriers: {
