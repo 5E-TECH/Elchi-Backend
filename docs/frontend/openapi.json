@@ -9362,9 +9362,9 @@
                           }
                         ],
                         "others": {
-                          "count": 3,
-                          "amount": 3200000,
-                          "share": 23.8
+                          "count": 5,
+                          "amount": 8658000,
+                          "share": 64.3
                         }
                       }
                     }
@@ -9379,7 +9379,7 @@
             "bearer": []
           }
         ],
-        "summary": "To'lovlar KPI meta: filiallar / HQ kuryerlari / qarzdor marketlar soni, top-market taqsimoti",
+        "summary": "To'lovlar KPI meta: filiallar / HQ kuryerlari soni, market kassalari (nol bo'lmagan) soni, top-market taqsimoti",
         "tags": [
           "Finance"
         ],

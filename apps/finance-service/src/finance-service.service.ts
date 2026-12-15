@@ -868,14 +868,15 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Faqat MUSBAT balanslar yig'indisi (audit M16) — "berilishi kerak": HQ
-   * marketlarga haqiqatan to'lashi kerak bo'lgan summa.
+   * Faqat MUSBAT balanslar yig'indisi — kassasi musbat marketlarga jami
+   * to'lanadigan summa, avanslar ayrilmagan (`marketPayableTotal`, kunlik
+   * snapshot `market_payable_total`).
    *
-   * Imzoli SUM (`sumCashboxBalanceByType`) manfiy kassalarni (market bizga
-   * qarzdor: onlayn to'lov, 0 so'mlik buyurtma, qo'shimcha xarajat) boshqa
-   * marketlarga qarzdan AYIRARDI — A marketga 1 000 000, B market −200 000
-   * bo'lsa karta 800 000 ko'rsatardi, holbuki A ga to'liq 1 000 000 to'lanadi.
-   * Imzoli yig'indi kompaniya holati (`financialBalance`) uchun qoladi.
+   * Bu /payments «Berilishi kerak» kartasi EMAS: 2026-12-15 dan (Dilshod:
+   * «minus bo'lsa ham ayrilsin») karta — imzoli `sumCashboxBalanceByType`
+   * (Moliyaviy balans bilan bir xil). Avval (audit M16, 2026-10-01) karta shu
+   * musbat yig'indi edi; uni qaytarmang — bo'sh marketga avans kartani
+   * kamaytirmay qolardi.
    */
   private async sumPositiveCashboxBalanceByType(
     cashboxType: Cashbox_type,

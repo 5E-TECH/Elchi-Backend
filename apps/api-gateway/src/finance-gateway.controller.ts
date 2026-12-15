@@ -1763,7 +1763,7 @@ export class FinanceGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      "To'lovlar KPI meta: filiallar / HQ kuryerlari / qarzdor marketlar soni, top-market taqsimoti",
+      "To'lovlar KPI meta: filiallar / HQ kuryerlari soni, market kassalari (nol bo'lmagan) soni, top-market taqsimoti",
     description:
       'uzWcMR1C. `receivable.branches` — `all-info.branch_managers_receivable` bilan bir manba (Σ amount teng); ' +
       "`receivable.hq_couriers` — `GET /finance/cashbox/hq-couriers` ro'yxati bilan bir to'plam (count == total); " +
@@ -1786,6 +1786,7 @@ export class FinanceGatewayController {
             branches: { count: 5, amount: 8770000 },
             hq_couriers: { count: 2, amount: 1100000 },
           },
+          // top + others == amount; 1 + others.count == markets_count.
           payable: {
             markets_count: 6,
             amount: 13458000,
@@ -1798,7 +1799,7 @@ export class FinanceGatewayController {
                 share: 35.7,
               },
             ],
-            others: { count: 3, amount: 3200000, share: 23.8 },
+            others: { count: 5, amount: 8658000, share: 64.3 },
           },
         },
       },

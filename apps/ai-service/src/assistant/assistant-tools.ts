@@ -631,8 +631,9 @@ const TOOL_SPECS: readonly AssistantToolSpec[] = [
     description:
       'Marketlar bilan hisob-kitob (market kassalari). balance musbat — marketga qarzmiz, manfiy — market bizga qarzdor. IKKI jami: ' +
       "market_payable_net — IMZOLI sof yig'indi (To'lovlar sahifasidagi «Berilishi kerak» kartasi va Moliyaviy holat sahifasi, kompaniya holati formulasi; " +
-      "avans va marketlar qarzi ayrilgan); market_payable_positive_only — faqat musbat qoldiqlar (kassasi musbat marketlarga jami to'lanadigan summa, " +
-      "«Berilishi kerak» oynasidagi marketlar ro'yxati yig'indisi). ALOHIDA ro'yxatlar: top_positive (biz qarzdor, kamayish) va " +
+      "«Berilishi kerak» oynasidagi «jami» ham shu; avans va marketlar qarzi ayrilgan); market_payable_positive_only — faqat musbat qoldiqlar " +
+      "(kassasi musbat marketlarga jami to'lanadigan summa, avanslar ayrilmagan; hech bir ekranda «Berilishi kerak» sifatida ko'rsatilmaydi). " +
+      "ALOHIDA ro'yxatlar: top_positive (biz qarzdor, kamayish) va " +
       "top_negative (market qarzdor, eng manfiysi birinchi), 15 tagacha. «Marketlarga qancha to'lashimiz kerak» savolida chaqiring. Joriy holat.",
     input_schema: {
       type: 'object',
@@ -663,7 +664,8 @@ const TOOL_SPECS: readonly AssistantToolSpec[] = [
           // = /financial-balance marketPayable = all-info marketCashboxTotal
           // = all-info berilishi_kerak (/payments «Berilishi kerak», 2026-12-15).
           market_payable_net: net,
-          // = all-info marketPayableTotal (musbat kassalar ro'yxati yig'indisi).
+          // = all-info marketPayableTotal (faqat musbat kassalar; 2026-12-15 dan
+          // «Berilishi kerak» kartasi ham, oynasi ham emas — ular imzoli).
           market_payable_positive_only: split.positive_total,
           // Marketlar bizga qarzi (manfiy qoldiqlar, musbat son sifatida).
           markets_owe_us_total:

@@ -23,6 +23,27 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-15 — /payments «Berilishi kerak»: market kassalarining IMZOLI yig'indisi
+
+Deploy: **api-gateway**, **finance-service**. Migratsiya yo'q. FE (Elchi-Frontend 8be9c1ab) shu bilan birga.
+
+- ✏️ [gateway] `GET /finance/cashbox/all-info` → `berilishi_kerak` endi
+  `marketCashboxTotal` — barcha o'chirilmagan market kassalarining IMZOLI
+  yig'indisi (Moliyaviy balans market qarzi bilan bir xil). Avans / ortiqcha
+  to'lov (manfiy kassa) ham ayriladi, jami **manfiy bo'lishi mumkin**. Avvalgi
+  «faqat musbat kassalar» qiymati `marketPayableTotal` da o'zgarishsiz qoladi.
+- ✏️ [finance] `GET /finance/cashbox/payments-meta` → `payable`:
+  `amount` == `berilishi_kerak` (imzoli, manfiy bo'lishi mumkin);
+  `markets_count` — nol bo'lmagan market kassalari soni (avval: musbatlari);
+  `top_markets` — eng katta musbat kassalar (o'zgarmadi); `others` — qolgan
+  barcha nol bo'lmagan kassalar, manfiylari bilan (`amount` manfiy bo'lishi
+  mumkin). Doim: Σtop + `others.amount` == `amount`, top soni + `others.count`
+  == `markets_count`. `share` — segbar ulushi: Σtop + max(`others.amount`, 0)
+  ga nisbatan; manfiy `others` ulushi 0.
+- 🔧 FE: summa ≥ 0 deb faraz qilinmasin (karta, «Kassa holati», «Berilishi
+  kerak» oynasi «jami», segbar) — Elchi-Frontend 8be9c1ab da qilingan.
+- 🟢 Kunlik snapshot `market_payable_total` (faqat musbat) o'zgarmadi.
+
 ### 2026-12-11 — Market «Tasdiqlangan»: berilgan pul avval tasdiqlangandan ayriladi
 
 Deploy: **order-service**. Migratsiya yo'q. Frontend PR shart emas.
@@ -3492,7 +3513,7 @@ oqimlar bor). O'chirish: `FINANCE_DAILY_SNAPSHOT_DISABLED=true`.
   `receivable.branches {count, amount}` (all-info `branch_managers_receivable` bilan bir manba),
   `receivable.hq_couriers {count, amount}` (`hq-couriers` oynasi bilan bir to'plam), `payable {markets_count,
   amount, top_markets[{market_id, name, amount, share}], others{count, amount, share}}` (`berilishi_kerak`
-  bilan bir qoida — faqat musbat kassalar). Manba javob bermasa blok `null`. → «5 ta filial · 2 ta HQ
+  bilan bir qoida — faqat musbat kassalar; 2026-12-15 dan imzoli, yuqoridagi yozuvga qarang). Manba javob bermasa blok `null`. → «5 ta filial · 2 ta HQ
   kuryeri», «6 ta marketga» va top-market segbar (10 000 lik ro'yxatsiz).
 - [2026-10-26] 🟢 [gateway] — gShYHHGj: LOGIST uchun barcha moliya marshrutlari (finance/*, kassa,
   settlement, to'lovlar, investor, analytics, ai-usage) 403 — metadata'dan avtomatik olinadigan test bilan
