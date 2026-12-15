@@ -119,8 +119,8 @@ export class PaymentsMetaService {
     );
     const othersAmount = money(marketsAmount - topAmount);
     // Ulush — segbar chizig'iga mos: chiziq faqat musbat bo'laklardan iborat
-    // (FE manfiy bo'lakni 0 kenglikda chizadi). «Yana N ta» musbat bo'lsa
-    // maxraj == `amount`; avanslar top'dan ham katta bo'lsa — faqat top.
+    // (FE manfiy «yana N ta» ni chiziqqa qo'ymaydi, faqat izohda yozadi).
+    // «Yana N ta» musbat bo'lsa maxraj == `amount`; aks holda — faqat top.
     const barTotal = topAmount + Math.max(othersAmount, 0);
     const shareOf = (value: number) =>
       barTotal > 0 && value > 0
