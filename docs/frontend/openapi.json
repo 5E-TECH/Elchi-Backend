@@ -9314,7 +9314,7 @@
     },
     "/finance/cashbox/payments-meta": {
       "get": {
-        "description": "uzWcMR1C. `receivable.branches` — `all-info.branch_managers_receivable` bilan bir manba (Σ amount teng); `receivable.hq_couriers` — `GET /finance/cashbox/hq-couriers` ro'yxati bilan bir to'plam (count == total); `payable` — `all-info.berilishi_kerak` bilan bir qoida (faqat musbat market kassalari): `markets_count`, `amount`, `top_markets[]` (kamayish tartibida, `share` — % ulush), `others` («Yana N ta»). Manba javob bermasa tegishli blok `null` (sahifa ishlayveradi).",
+        "description": "uzWcMR1C. `receivable.branches` — `all-info.branch_managers_receivable` bilan bir manba (Σ amount teng); `receivable.hq_couriers` — `GET /finance/cashbox/hq-couriers` ro'yxati bilan bir to'plam (count == total); `payable` — `amount` == `all-info.berilishi_kerak` (barcha market kassalarining imzoli yig'indisi: avans / qarzdor marketlar ham ayriladi); `markets_count` — summaga kirgan (nol bo'lmagan) market kassalari soni; `top_markets[]` — eng katta musbat kassalar (kamayish tartibida); `others` («Yana N ta») — qolgan barcha nol bo'lmagan kassalar, manfiylari bilan (top + others == amount, top soni + others.count == markets_count). `share` — segbar ulushi (%): top + max(others, 0) ga nisbatan; manfiy `others` ulushi 0. Manba javob bermasa tegishli blok `null` (sahifa ishlayveradi).",
         "operationId": "FinanceGatewayController_paymentsMeta",
         "parameters": [
           {

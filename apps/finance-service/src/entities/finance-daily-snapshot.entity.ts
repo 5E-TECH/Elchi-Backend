@@ -79,7 +79,11 @@ export class FinanceDailySnapshot extends BaseEntity {
   })
   market_cashbox_total!: number;
 
-  /** Faqat MUSBAT market kassalari — «Berilishi kerak» (audit M16). */
+  /**
+   * Faqat MUSBAT market kassalari (audit M16). 2026-12-15 dan /payments
+   * «Berilishi kerak» kartasi imzoli `market_cashbox_total` ga o'tdi; bu
+   * maydon tarix uchun o'zgarishsiz qoladi (musbat kassalar yig'indisi).
+   */
   @Column({
     type: 'numeric',
     precision: 20,

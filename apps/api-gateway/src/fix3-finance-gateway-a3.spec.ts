@@ -1195,7 +1195,10 @@ describe('M16 — SA "Berilishi kerak" kartasi', () => {
     return env;
   }
 
-  it('faqat musbat market kassalari yig`indisi (marketPayableTotal)', async () => {
+  // 2026-12-15 (Dilshod: «minus bo'lsa ham ayrilishi kerak»): karta — barcha
+  // market kassalarining IMZOLI yig'indisi; manfiy kassa (avans / qarzdor
+  // market) ham ayriladi. Musbat yig'indi `marketPayableTotal` da qoladi.
+  it('imzoli market kassalari yig`indisi (marketCashboxTotal), musbat yig`indi emas', async () => {
     const env = allInfoEnv({
       mainCashboxTotal: 5_000_000,
       marketCashboxTotal: 800_000,
@@ -1207,15 +1210,19 @@ describe('M16 — SA "Berilishi kerak" kartasi', () => {
       superadmin,
     );
 
-    expect(res.data.berilishi_kerak).toBe(1_000_000);
-    // Imzoli yig'indi o'zgarishsiz qoladi.
+    expect(res.data.berilishi_kerak).toBe(800_000);
+    // Ikkala yig'indi ham o'zgarishsiz uzatiladi.
     expect(res.data.marketCashboxTotal).toBe(800_000);
+    expect(res.data.marketPayableTotal).toBe(1_000_000);
   });
 
-  it('eski finance javobi (maydon yo`q) — avvalgi qiymat', async () => {
+  it('500 000 000 avans (bo`sh marketga to`lov) kartadan to`liq ayriladi', async () => {
+    // Musbat kassalar 1 218 682 000, bo'sh marketga to'lov −500 000 000 va
+    // boshqa manfiylar −29 423 000 → imzoli 689 259 000 (prod 12-15).
     const env = allInfoEnv({
-      mainCashboxTotal: 0,
-      marketCashboxTotal: 800_000,
+      mainCashboxTotal: 78_725_000,
+      marketCashboxTotal: 689_259_000,
+      marketPayableTotal: 1_218_682_000,
     });
 
     const res: any = await env.controller.allCashboxesInfo(
@@ -1223,7 +1230,33 @@ describe('M16 — SA "Berilishi kerak" kartasi', () => {
       superadmin,
     );
 
-    expect(res.data.berilishi_kerak).toBe(800_000);
+    expect(res.data.berilishi_kerak).toBe(689_259_000);
+  });
+
+  it('jami manfiy bo`lsa — manfiy son (ko`rsatiladi, 0 ga qisilmaydi)', async () => {
+    const env = allInfoEnv({
+      mainCashboxTotal: 0,
+      marketCashboxTotal: -150_000,
+      marketPayableTotal: 50_000,
+    });
+
+    const res: any = await env.controller.allCashboxesInfo(
+      {} as any,
+      superadmin,
+    );
+
+    expect(res.data.berilishi_kerak).toBe(-150_000);
+  });
+
+  it('finance maydonsiz javobi — 0', async () => {
+    const env = allInfoEnv({ mainCashboxTotal: 0 });
+
+    const res: any = await env.controller.allCashboxesInfo(
+      {} as any,
+      superadmin,
+    );
+
+    expect(res.data.berilishi_kerak).toBe(0);
   });
 });
 

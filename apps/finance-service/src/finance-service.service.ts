@@ -8137,9 +8137,11 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         {
           mainCashboxTotal: Number(mainCashbox.balance),
           courierCashboxTotal,
-          // Imzoli yig'indi (sof holat) — avvalgidek.
+          // Imzoli yig'indi (sof holat) — 2026-12-15 dan /payments «Berilishi
+          // kerak» kartasi shu (gateway `berilishi_kerak`).
           marketCashboxTotal,
-          // Faqat musbat kassalar — HQ marketlarga to'lashi kerak (audit M16).
+          // Faqat musbat kassalar (audit M16) — kassasi musbat marketlarga jami
+          // to'lanadigan summa; endi kartada emas, ro'yxat yig'indisi.
           marketPayableTotal,
           ...(periodTotals ?? {}),
           // 63HO6cBU — `branch_leg` (qatorlarda `cashbox` relation bor).
