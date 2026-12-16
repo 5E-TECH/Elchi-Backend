@@ -59,9 +59,16 @@ export type StockMovementRefType = (typeof STOCK_MOVEMENT_REF_TYPES)[number];
 
 /**
  * Buyurtma bandi (`stock_reservations.status`):
- *   RESERVED → (bekor) RELEASED
- *   RESERVED → (kuryerga berildi) OUT → (filialga qaytdi) RETURNED
+ *   RESERVED → (bekor, tovar omborda) RELEASED
+ *   RESERVED → (kuryerga berildi / filialda sotildi / uydan tashqarida
+ *              bekor — ombor auditi 2026-12-12) OUT → (filialga qaytdi) RETURNED
  * OUT qatorida `returned_qty < qty` — qisman qaytgan (qisman sotuv).
+ *
+ * `catalog.warehouse.return` + `items` + `lenient: true` — qisman sotuv
+ * bolasining qaytishi (order-service outbox'i): ota hali RESERVED bo'lsa
+ * avval OUT (ota sotilgan; keyingi `out` — no-op), son ota chiqimi
+ * qoldig'idan oshsa (ota oldin qaytgan) — 400 o'rniga kesiladi
+ * (`unreturned`). `lenient` siz — avvalgidek qat'iy (400).
  */
 export const STOCK_RESERVATION_STATUSES = [
   'RESERVED',
@@ -285,11 +292,7 @@ export function warehouseStockLevel(
 }
 
 export type WarehouseCodeFormat =
-  | 'ELC'
-  | 'EAN-13'
-  | 'EAN-8'
-  | 'GTIN-14'
-  | 'TEXT';
+  'ELC' | 'EAN-13' | 'EAN-8' | 'GTIN-14' | 'TEXT';
 
 /**
  * Ekrandagi kod: zavod shtrix kodi bo'lsa o'sha (qaror 11), aks holda Elchi

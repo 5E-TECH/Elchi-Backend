@@ -17267,6 +17267,15 @@ export class OrderLifecycleService {
           },
           cancelledCustodyRepo,
         );
+        // Ombor auditi 2026-12-12 №5: bola hook'siz yaratiladi — ombor
+        // buyurtmasining qolgan qismi ombor joyida (menejer sotuvi) bo'lsa
+        // darhol omborga qaytadi va bola yopiladi (qidiruv indeksidan OLDIN —
+        // u yangi holatni ko'rsin).
+        await this.orderWarehouse?.onPartialSaleRemainderCreated(
+          cancelledOrder,
+          requester,
+          tx,
+        );
         await this.syncOrderToSearch(cancelledOrder, tx);
         remainderOrder = cancelledOrder;
       }

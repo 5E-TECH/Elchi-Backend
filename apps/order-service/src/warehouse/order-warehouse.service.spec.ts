@@ -544,6 +544,8 @@ describe('6kHnNH9j — OrderWarehouseService', () => {
         items: [{ product_id: '142', quantity: 1 }],
         idempotency_key: 'child-order-950',
         ref_order_id: '950',
+        // Ombor auditi 2026-12-12 №5: bola qaytishi catalog'da lenient.
+        lenient: true,
         actor: { id: null, role: 'system' },
         note: 'Buyurtma #950 bekor — omborga qaytdi',
       });
@@ -565,7 +567,7 @@ describe('6kHnNH9j — OrderWarehouseService', () => {
       expect(outbox.enqueue).not.toHaveBeenCalled();
     });
 
-    it('boshqa filialga (yoki HQ`ga) qabul qilingan bekor posilka — qaytish yo`q (mahsulot omborda emas)', async () => {
+    it('boshqa filialga (yoki HQ`ga) qabul qilingan bekor posilka — qaytish yo`q (mahsulot omborda emas), chiqim lenient (ombor auditi №2)', async () => {
       const { service, outbox, manager, updateOrder } = make();
       for (const holder of [
         { holder_type: OrderHolderType.BRANCH, holder_branch_id: '12' },
@@ -583,7 +585,8 @@ describe('6kHnNH9j — OrderWarehouseService', () => {
           manager,
         );
       }
-      // Kuryer qo'lidagi bekor (hali qaytmagan) — ham yo'q.
+      // Kuryer qo'lidagi bekor (hali qaytmagan) — hech narsa (chiqim kuryerga
+      // berishda yozilgan).
       await service.onOrderWritten(
         {
           order: warehouseOrder({
@@ -595,8 +598,271 @@ describe('6kHnNH9j — OrderWarehouseService', () => {
         },
         manager,
       );
-      expect(outbox.enqueue).not.toHaveBeenCalled();
+      // Bekor posilka marketga ketadi — band hali RESERVED bo'lsa chiqim;
+      // kuryerda allaqachon OUT bo'lsa catalog'da no-op (lenient).
+      expect(
+        outbox.enqueue.mock.calls.map((call) => [call[1], call[2]]),
+      ).toEqual(
+        [1, 2].map(() => [
+          WAREHOUSE_RPC.OUT,
+          {
+            order_id: '900',
+            actor: { id: null, role: 'system' },
+            lenient: true,
+            note: 'Buyurtma #900 uy filialidan tashqarida bekor qilindi — omborga qaytmaydi',
+          },
+        ]),
+      );
       expect(updateOrder).not.toHaveBeenCalled();
+    });
+
+    describe('ombor auditi 2026-12-12 — qotgan bandlar (№1, №2)', () => {
+      const MANAGER_REQ = { id: '31', roles: ['manager'] };
+      const run = async (
+        order: Record<string, unknown>,
+        oldStatus: Order_status,
+        previousHolderType: OrderHolderType = OrderHolderType.BRANCH,
+        lookup?: { getHqBranchId: jest.Mock },
+      ) => {
+        const ctx = make({}, lookup);
+        await ctx.service.onOrderWritten(
+          {
+            order: warehouseOrder(order),
+            oldStatus,
+            previousHolderType,
+            requester: MANAGER_REQ,
+          },
+          ctx.manager,
+        );
+        return ctx;
+      };
+
+      it('⭐ №1: menejer filialda (kuryersiz) sotdi — sold / partly_paid / paid → out (lenient) «sotildi»', async () => {
+        for (const status of [
+          Order_status.SOLD,
+          Order_status.PARTLY_PAID,
+          Order_status.PAID,
+        ]) {
+          const { outbox, updateOrder } = await run(
+            { status },
+            Order_status.WAITING,
+          );
+          expect(outbox.enqueue.mock.calls.map((call) => call[1])).toEqual([
+            WAREHOUSE_RPC.OUT,
+          ]);
+          expect(outbox.enqueue.mock.calls[0][2]).toEqual({
+            order_id: '900',
+            actor: MANAGER_REQ,
+            lenient: true,
+            note: 'Buyurtma #900 sotildi',
+          });
+          expect(updateOrder).not.toHaveBeenCalled();
+        }
+      });
+
+      it('№1: kuryer sotuvi ham out (catalog`da no-op); sotuv ichidagi o`tish (sold → paid), bola va rollback (sold → waiting) — hech narsa', async () => {
+        const courierSale = await run(
+          {
+            status: Order_status.SOLD,
+            holder_type: OrderHolderType.COURIER,
+            holder_courier_id: '301',
+          },
+          Order_status.WAITING,
+          OrderHolderType.COURIER,
+        );
+        expect(outboxPatterns(courierSale.outbox)).toEqual([WAREHOUSE_RPC.OUT]);
+        for (const [order, oldStatus] of [
+          [{ status: Order_status.PAID }, Order_status.SOLD],
+          [{ status: Order_status.PARTLY_PAID }, Order_status.SOLD],
+          [
+            { status: Order_status.SOLD, id: '951', parent_order_id: '900' },
+            Order_status.WAITING,
+          ],
+          [{ status: Order_status.WAITING }, Order_status.SOLD],
+        ] as Array<[Record<string, unknown>, Order_status]>) {
+          const { outbox } = await run(order, oldStatus);
+          expect(outbox.enqueue).not.toHaveBeenCalled();
+        }
+      });
+
+      it('⭐ №2: menejer uy filialida bekor qildi (waiting → cancelled) → return + buyurtma yopiladi', async () => {
+        const { outbox, updateOrder, custody } = await run(
+          { status: Order_status.CANCELLED },
+          Order_status.WAITING,
+        );
+        expect(outbox.enqueue.mock.calls.map((call) => call[1])).toEqual([
+          WAREHOUSE_RPC.RETURN,
+        ]);
+        expect(outbox.enqueue.mock.calls[0][2]).toEqual({
+          order_id: '900',
+          actor: MANAGER_REQ,
+          note: 'Buyurtma #900 bekor — omborga qaytdi',
+        });
+        expect(updateOrder).toHaveBeenCalledWith(
+          { id: '900' },
+          expect.objectContaining({
+            status: Order_status.RETURNED_TO_MARKET,
+            holder_type: OrderHolderType.MARKET,
+          }),
+        );
+        expect(custody.createTrackingEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            from_status: Order_status.CANCELLED,
+            to_status: Order_status.RETURNED_TO_MARKET,
+            action: 'warehouse_returned',
+          }),
+          expect.anything(),
+        );
+      });
+
+      it('⭐ №2: rollback «sotilgan → bekor» uy filialida — yopilmaydi, harakat yo`q (moliya teskari yozuvi `cancelled` ga qaraydi; chiqim sotuvda)', async () => {
+        for (const oldStatus of [
+          Order_status.SOLD,
+          Order_status.PAID,
+          Order_status.PARTLY_PAID,
+        ]) {
+          const { outbox, updateOrder } = await run(
+            { status: Order_status.CANCELLED },
+            oldStatus,
+          );
+          expect(outbox.enqueue).not.toHaveBeenCalled();
+          expect(updateOrder).not.toHaveBeenCalled();
+        }
+      });
+
+      it('⭐ №2: uydan tashqarida bekor — jo`natilgan bo`lsa out, jo`natilmagan (created/new/received) bo`lsa release; ikkalasi lenient', async () => {
+        const sent = await run(
+          {
+            status: Order_status.CANCELLED,
+            holder_branch_id: '12',
+          },
+          Order_status.WAITING,
+        );
+        expect(sent.outbox.enqueue.mock.calls[0].slice(1, 3)).toEqual([
+          WAREHOUSE_RPC.OUT,
+          {
+            order_id: '900',
+            actor: MANAGER_REQ,
+            lenient: true,
+            note: 'Buyurtma #900 uy filialidan tashqarida bekor qilindi — omborga qaytmaydi',
+          },
+        ]);
+        for (const oldStatus of [
+          Order_status.CREATED,
+          Order_status.NEW,
+          Order_status.RECEIVED,
+        ]) {
+          const early = await run(
+            {
+              status: Order_status.CANCELLED,
+              holder_type: OrderHolderType.HQ,
+              holder_branch_id: null,
+            },
+            oldStatus,
+            OrderHolderType.HQ,
+          );
+          expect(early.outbox.enqueue.mock.calls[0].slice(1, 3)).toEqual([
+            WAREHOUSE_RPC.RELEASE,
+            {
+              order_id: '900',
+              actor: MANAGER_REQ,
+              lenient: true,
+              note: "Buyurtma #900 jo'natilmasdan bekor qilindi",
+            },
+          ]);
+          expect(early.updateOrder).not.toHaveBeenCalled();
+        }
+      });
+
+      it('№2: uydan tashqarida bekor — bola (chiqim otada) va HQ id noma`lum (lookup bor, null) — harakat yo`q', async () => {
+        const child = await run(
+          {
+            id: '951',
+            parent_order_id: '900',
+            status: Order_status.CANCELLED,
+            holder_branch_id: '12',
+          },
+          Order_status.WAITING,
+        );
+        expect(child.outbox.enqueue).not.toHaveBeenCalled();
+        const unknownHq = await run(
+          { status: Order_status.CANCELLED, holder_branch_id: '12' },
+          Order_status.WAITING,
+          OrderHolderType.BRANCH,
+          { getHqBranchId: jest.fn(() => Promise.resolve(null)) },
+        );
+        expect(unknownHq.outbox.enqueue).not.toHaveBeenCalled();
+      });
+
+      it('takroriy yozuv (cancelled → cancelled, masalan HQ`ning filialga qaytargani) — hech narsa', async () => {
+        const { outbox, updateOrder } = await run(
+          { status: Order_status.CANCELLED, holder_branch_id: '12' },
+          Order_status.CANCELLED,
+        );
+        expect(outbox.enqueue).not.toHaveBeenCalled();
+        expect(updateOrder).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('onPartialSaleRemainderCreated (ombor auditi №5)', () => {
+      const child = (extra: Record<string, unknown> = {}) =>
+        warehouseOrder({
+          id: '950',
+          parent_order_id: '900',
+          status: Order_status.CANCELLED,
+          ...extra,
+        });
+
+      it('⭐ menejer uy filialida qisman sotdi — bola darhol ota bandiga qaytadi (faqat bola qatorlari, lenient) va yopiladi', async () => {
+        const { service, outbox, manager, updateOrder } = make();
+        await service.onPartialSaleRemainderCreated(
+          child(),
+          { id: '31', roles: ['manager'] },
+          manager,
+        );
+        expect(outbox.enqueue).toHaveBeenCalledTimes(1);
+        expect(outbox.enqueue.mock.calls[0].slice(1, 3)).toEqual([
+          WAREHOUSE_RPC.RETURN,
+          {
+            order_id: '900',
+            items: [{ product_id: '142', quantity: 1 }],
+            idempotency_key: 'child-order-950',
+            ref_order_id: '950',
+            lenient: true,
+            actor: { id: '31', roles: ['manager'] },
+            note: 'Buyurtma #950 bekor — omborga qaytdi',
+          },
+        ]);
+        expect(updateOrder).toHaveBeenCalledWith(
+          { id: '950' },
+          expect.objectContaining({
+            status: Order_status.RETURNED_TO_MARKET,
+            holder_type: OrderHolderType.MARKET,
+          }),
+        );
+      });
+
+      it('kuryer qo`lida, boshqa filialda, HQ manbali yoki ota yo`q — hech narsa', async () => {
+        const { service, outbox, manager, updateOrder } = make();
+        for (const order of [
+          child({
+            holder_type: OrderHolderType.COURIER,
+            holder_courier_id: '301',
+          }),
+          child({ holder_branch_id: '12' }),
+          child({ fulfillment_source: 'HQ', warehouse_id: null }),
+          child({ parent_order_id: null }),
+          child({ status: Order_status.WAITING }),
+        ]) {
+          await service.onPartialSaleRemainderCreated(
+            order,
+            undefined,
+            manager,
+          );
+        }
+        expect(outbox.enqueue).not.toHaveBeenCalled();
+        expect(updateOrder).not.toHaveBeenCalled();
+      });
     });
 
     it('o`chirish (kuryerga berilmagan) → release (lenient); HQ buyurtma — hech narsa', async () => {
@@ -991,6 +1257,72 @@ describe('VkKDSNNn — markaziy ombor (OrderWarehouseService)', () => {
       }
     });
 
+    it('⭐ ombor auditi №1: HQ`da kuryersiz sotildi → out (lenient) «sotildi»; bola — yo`q', async () => {
+      const { service, outbox, manager } = make({}, hqLookup());
+      await service.onOrderWritten(
+        {
+          order: hqOrder({ status: Order_status.SOLD }),
+          oldStatus: Order_status.WAITING,
+          previousHolderType: OrderHolderType.HQ,
+          previousHolderBranchId: null,
+          requester: MANAGER,
+        },
+        manager,
+      );
+      await service.onOrderWritten(
+        {
+          order: hqOrder({
+            id: '951',
+            parent_order_id: '900',
+            status: Order_status.SOLD,
+          }),
+          oldStatus: Order_status.WAITING,
+          previousHolderType: OrderHolderType.HQ,
+          previousHolderBranchId: null,
+        },
+        manager,
+      );
+      expect(outbox.enqueue).toHaveBeenCalledTimes(1);
+      expect(outbox.enqueue.mock.calls[0].slice(1, 3)).toEqual([
+        WAREHOUSE_RPC.OUT,
+        {
+          order_id: '900',
+          actor: MANAGER,
+          lenient: true,
+          note: 'Buyurtma #900 sotildi',
+        },
+      ]);
+    });
+
+    it('⭐ ombor auditi №5: HQ`da qisman sotuv bolasi → Markaziy omborga qaytadi (HQ va BRANCH/HQ); viloyatda — yo`q', async () => {
+      const { service, outbox, manager } = make({}, hqLookup());
+      for (const holder of [
+        { holder_type: OrderHolderType.HQ, holder_branch_id: null },
+        { holder_type: OrderHolderType.BRANCH, holder_branch_id: HQ_ID },
+        { holder_type: OrderHolderType.BRANCH, holder_branch_id: '12' },
+      ]) {
+        await service.onPartialSaleRemainderCreated(
+          hqOrder({
+            id: '950',
+            parent_order_id: '900',
+            status: Order_status.CANCELLED,
+            ...holder,
+          }),
+          MANAGER,
+          manager,
+        );
+      }
+      expect(outbox.enqueue.mock.calls.map((call) => call[2].note)).toEqual([
+        'Buyurtma #950 markaziy omborga qaytdi',
+        'Buyurtma #950 markaziy omborga qaytdi',
+      ]);
+      expect(outbox.enqueue.mock.calls[0][2]).toMatchObject({
+        order_id: '900',
+        lenient: true,
+        idempotency_key: 'child-order-950',
+      });
+    });
+
     it('HQ`da turgan buyurtma to`g`ridan bekor (WAITING → CANCELLED) → return', async () => {
       const { service, outbox, manager } = make({}, hqLookup());
       await service.onOrderWritten(
@@ -1126,7 +1458,9 @@ describe('VkKDSNNn — markaziy ombor (OrderWarehouseService)', () => {
         },
         dispatch.manager,
       );
-      // HQ'da qabul — viloyat qoidasida qaytish yo'q (egalik HQ).
+      expect(dispatch.outbox.enqueue).not.toHaveBeenCalled();
+      // HQ'da qabul — viloyat qoidasida qaytish yo'q (egalik HQ); ombor
+      // auditi №2: uydan tashqaridagi bekor — faqat lenient chiqim.
       await dispatch.service.onOrderWritten(
         {
           order: hqOrder({ status: Order_status.CANCELLED }),
@@ -1135,7 +1469,8 @@ describe('VkKDSNNn — markaziy ombor (OrderWarehouseService)', () => {
         },
         dispatch.manager,
       );
-      expect(dispatch.outbox.enqueue).not.toHaveBeenCalled();
+      expect(outboxPatterns(dispatch.outbox)).toEqual([WAREHOUSE_RPC.OUT]);
+      expect(dispatch.updateOrder).not.toHaveBeenCalled();
 
       // Kuryerga berish — bugungi qoida bilan out.
       const courier = make();

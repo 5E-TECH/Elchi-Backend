@@ -91,6 +91,31 @@ const RETURN_BATCH_SKIP_STATUSES: Order_status[] = [
   Order_status.CLOSED,
 ];
 
+/**
+ * Ombor auditi 2026-12-12 (№1): sotuv holatlari — moliya
+ * (`enqueueFinanceOnStatusChange`) bilan AYNI to'plam. `closed` kirmaydi:
+ * u bekordan keyin ham keladi (eski «marketga topshirildi»).
+ */
+const SALE_STATUSES: Order_status[] = [
+  Order_status.SOLD,
+  Order_status.PAID,
+  Order_status.PARTLY_PAID,
+];
+
+/**
+ * Ombor auditi 2026-12-12 (№2): posilka hali ombor bosqichidan chiqmagan
+ * holatlar — uydan tashqarida (masalan HQ'da) shu holatdan bekor bo'lsa
+ * tovar hali tokchada: band bo'shaydi (qaror 7), chiqim emas.
+ */
+const PRE_DISPATCH_STATUSES: Order_status[] = [
+  Order_status.CREATED,
+  Order_status.NEW,
+  Order_status.RECEIVED,
+];
+
+const enteredSale = (oldStatus: Order_status, status: Order_status) =>
+  SALE_STATUSES.includes(status) && !SALE_STATUSES.includes(oldStatus);
+
 export interface WarehouseCreatePlan {
   warehouse_id: string;
   warehouse_name: string | null;
@@ -538,11 +563,24 @@ export class OrderWarehouseService {
    * `updateFull` → `writeOrderChanges` ichida (buyurtma saqlangandan va
    * tracking/custody yozilgandan keyin), FAQAT `WAREHOUSE` buyurtmada:
    *   - posilka kuryerga o'tdi (egalik → COURIER) → `out` (outbox);
-   *   - bekor posilka kuryerdan o'z ombori filialiga qabul qilindi
-   *     (`cancelled (sent)` → `cancelled`, egalik — ombor filiali) →
-   *     `return` (o'sha omborga) va buyurtma yopiladi: `returned_to_market`,
-   *     egalik MARKET (mahsulot marketning ombordagi qoldig'iga qaytdi; HQ
-   *     qaytarish oqimi va marketga topshirish yo'q).
+   *   - ombor auditi 2026-12-12 №1: sotuv holatiga o'tdi (kuryersiz —
+   *     menejer filialda sotdi) → `out` (lenient; kuryerda allaqachon
+   *     chiqim bo'lgan bo'lsa — no-op);
+   *   - o'z ombori filialida `cancelled` ga o'tdi — bekor posilka kuryerdan
+   *     qabul qilindi (`cancelled (sent)` → `cancelled`) YOKI №2: menejer
+   *     filialda turgan buyurtmani bekor qildi (`waiting` → `cancelled`) →
+   *     `return` (o'sha omborga: band bo'shaydi yoki chiqim qaytadi) va
+   *     buyurtma yopiladi: `returned_to_market`, egalik MARKET (mahsulot
+   *     marketning ombordagi qoldig'iga qaytdi; HQ qaytarish oqimi va marketga
+   *     topshirish yo'q). Istisno — rollback «sotilgan → bekor»: moliya
+   *     teskari yozuvi `cancelled` holatga qaraydi, buyurtma oddiy bekor
+   *     yo'lida qoladi (chiqim sotuvda yozilgan);
+   *   - №2: uy filialidan TASHQARIDA (boshqa filial / HQ) `cancelled` ga
+   *     o'tdi → tovar omborga qaytmaydi (bekor pochta → HQ → market):
+   *     `out` (lenient); posilka hali jo'natilmagan bo'lsa (`created`/`new`/
+   *     `received` dan) — `release` (lenient, qaror 7). Kuryer qo'lida —
+   *     chiqim kuryerga berishda yozilgan.
+   * Qisman sotuvning bolasi — chiqim/band ota buyurtmada (faqat uyda qaytish).
    * Takroriy yozuv (o'tish yo'q) — hech narsa yozilmaydi.
    *
    * VkKDSNNn — Markaziy ombor buyurtmasi (`home_branch_id = HQ id`). HQ'da
@@ -582,12 +620,13 @@ export class OrderWarehouseService {
       return;
     }
     const actor = this.actorOf(ctx.requester ?? null);
+    const isChild = text(order.parent_order_id) !== '';
 
     const handedToCourier =
       order.holder_type === OrderHolderType.COURIER &&
       ctx.previousHolderType !== OrderHolderType.COURIER;
     // Qisman sotuvning bekor bolasi ota buyurtma bandida — chiqim otada.
-    if (handedToCourier && !order.parent_order_id) {
+    if (handedToCourier && !isChild) {
       await this.enqueue(manager, WAREHOUSE_RPC.OUT, {
         order_id: String(order.id),
         actor,
@@ -596,17 +635,120 @@ export class OrderWarehouseService {
       });
     }
 
-    const homeBranchId = text(order.home_branch_id);
-    const returnedToWarehouseBranch =
-      ctx.oldStatus === Order_status.CANCELLED_SENT &&
+    // Ombor auditi 2026-12-12 №1: filialda (kuryersiz) sotuv ham chiqim —
+    // aks holda band abadiy qotib, bo'sh qoldiq kamayardi va inventarizatsiya
+    // / o'chirish 409 bilan to'xtardi. Kuryer sotuvida — no-op (allaqachon OUT).
+    if (
+      !isChild &&
+      !handedToCourier &&
+      enteredSale(ctx.oldStatus, order.status)
+    ) {
+      await this.enqueue(manager, WAREHOUSE_RPC.OUT, {
+        order_id: String(order.id),
+        actor,
+        lenient: true,
+        note: `Buyurtma #${order.id} sotildi`,
+      });
+    }
+
+    const enteredCancelled =
       order.status === Order_status.CANCELLED &&
+      ctx.oldStatus !== Order_status.CANCELLED;
+    if (!enteredCancelled) return;
+
+    const homeBranchId = text(order.home_branch_id);
+    const atHome =
       order.holder_type === OrderHolderType.BRANCH &&
       homeBranchId !== '' &&
       text(order.holder_branch_id) === homeBranchId;
-    if (returnedToWarehouseBranch) {
+    if (atHome) {
+      // Rollback «sotilgan → bekor»: moliya teskari yozuvi shu yozuvda
+      // `cancelled` holatga qaraydi — buyurtma yopilmaydi (oddiy bekor yo'li,
+      // chiqim sotuvda yozilgan).
+      if (SALE_STATUSES.includes(ctx.oldStatus)) return;
       await this.returnToWarehouse(
         order,
         ctx.requester ?? null,
+        manager,
+        'REGIONAL',
+      );
+      return;
+    }
+
+    // №2: uydan tashqarida bekor. Bola — chiqim otada; kuryer qo'lida (yoki
+    // marketda) — chiqim kuryerga berishda yozilgan.
+    if (
+      isChild ||
+      (order.holder_type !== OrderHolderType.BRANCH &&
+        order.holder_type !== OrderHolderType.HQ)
+    ) {
+      return;
+    }
+    if (!hqId && this.lookup) {
+      // HQ id noma'lum — bu Markaziy ombor buyurtmasi (HQ'da bekor → Markaziy
+      // omborga qaytish) bo'lishi mumkin: chiqim yozilmaydi (fail-closed).
+      this.logger.warn(
+        `Buyurtma #${order.id}: HQ id noma'lum — uydan tashqaridagi bekor uchun ombor harakati yozilmadi`,
+      );
+      return;
+    }
+    const preDispatch = PRE_DISPATCH_STATUSES.includes(ctx.oldStatus);
+    await this.enqueue(
+      manager,
+      preDispatch ? WAREHOUSE_RPC.RELEASE : WAREHOUSE_RPC.OUT,
+      {
+        order_id: String(order.id),
+        actor,
+        lenient: true,
+        note: preDispatch
+          ? `Buyurtma #${order.id} jo'natilmasdan bekor qilindi`
+          : `Buyurtma #${order.id} uy filialidan tashqarida bekor qilindi — omborga qaytmaydi`,
+      },
+    );
+  }
+
+  /**
+   * Ombor auditi 2026-12-12 №5: qisman sotuvning bekor bolasi
+   * (`partlySellOrder` uni hook'siz `repository.save` bilan yaratadi) —
+   * yaratilgan zahoti, o'sha tranzaksiyada. Bola ombor joyida yaratilsa
+   * (menejer filialda qisman sotdi: viloyat — uy filiali, Markaziy — HQ)
+   * qolgan qism darhol omborga qaytadi (ota bandiga, faqat bola qatorlari)
+   * va bola yopiladi. Kuryer qo'lidagi bola — keyin bekor posilka sifatida
+   * uyga kelganda (`onOrderWritten`); boshqa filialdagi — qaytmaydi (chiqim
+   * otada, tovar bekor pochta bilan marketga).
+   */
+  async onPartialSaleRemainderCreated(
+    child: Order,
+    requester: Requester | undefined,
+    manager: EntityManager,
+  ): Promise<void> {
+    if (
+      child.fulfillment_source !== 'WAREHOUSE' ||
+      !text(child.parent_order_id) ||
+      child.status !== Order_status.CANCELLED
+    ) {
+      return;
+    }
+    const homeBranchId = text(child.home_branch_id);
+    if (!homeBranchId) return;
+    const hqId = await this.hqBranchId();
+    if (hqId && homeBranchId === hqId) {
+      const atHq =
+        child.holder_type === OrderHolderType.HQ ||
+        (child.holder_type === OrderHolderType.BRANCH &&
+          text(child.holder_branch_id) === hqId);
+      if (atHq) {
+        await this.returnToWarehouse(child, requester ?? null, manager, 'HQ');
+      }
+      return;
+    }
+    if (
+      child.holder_type === OrderHolderType.BRANCH &&
+      text(child.holder_branch_id) === homeBranchId
+    ) {
+      await this.returnToWarehouse(
+        child,
+        requester ?? null,
         manager,
         'REGIONAL',
       );
@@ -672,15 +814,20 @@ export class OrderWarehouseService {
     const toCourier =
       order.holder_type === OrderHolderType.COURIER &&
       ctx.previousHolderType !== OrderHolderType.COURIER;
+    // Ombor auditi 2026-12-12 №1 (Markaziy ombor uchun ham): HQ'da kuryersiz
+    // sotuv — chiqim (kuryer/jo'natishda allaqachon bo'lsa — no-op).
+    const sold = enteredSale(ctx.oldStatus, order.status);
     // Qisman sotuvning bolasi — chiqim ota buyurtmada.
-    if ((leftHq || toCourier) && !order.parent_order_id) {
+    if ((leftHq || toCourier || sold) && !order.parent_order_id) {
       await this.enqueue(manager, WAREHOUSE_RPC.OUT, {
         order_id: String(order.id),
         actor: this.actorOf(ctx.requester ?? null),
         lenient: true,
         note: leftHq
           ? `Buyurtma #${order.id} markaziy ombordan jo'natildi`
-          : `Buyurtma #${order.id} kuryerga berildi`,
+          : toCourier
+            ? `Buyurtma #${order.id} kuryerga berildi`
+            : `Buyurtma #${order.id} sotildi`,
       });
     }
 
@@ -798,6 +945,10 @@ export class OrderWarehouseService {
       ...(items ? { items, idempotency_key: `child-order-${order.id}` } : {}),
       // hfkhYrGk: jurnal sarlavhasi bola buyurtmani ko'rsatsin (band — otada).
       ...(parentId ? { ref_order_id: String(order.id) } : {}),
+      // Ombor auditi 2026-12-12 №5: bola qaytishi — ota hali RESERVED bo'lsa
+      // (otaning `out` i keyin yetadi) avval chiqim, qaytariladigan son ota
+      // chiqimi qoldig'idan oshsa (ota oldin qaytgan) — 400 o'rniga kesiladi.
+      ...(parentId ? { lenient: true } : {}),
       actor: this.actorOf(requester),
       note:
         kind === 'HQ'

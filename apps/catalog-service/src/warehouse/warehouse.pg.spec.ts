@@ -184,8 +184,8 @@ const pgCode = async (promise: Promise<unknown>) => {
       }),
       getBranchManagerIds: jest.fn(() => Promise.resolve(['31'])),
       // XtcEyQjb: mas'ul xodim tanlanmasa — birinchi faol menejer.
-      getFirstActiveBranchManagerId: jest.fn(
-        (): Promise<string | null> => Promise.resolve('31'),
+      getFirstActiveBranchManagerId: jest.fn((): Promise<string | null> =>
+        Promise.resolve('31'),
       ),
       regionForDistrict: jest.fn((id: string) =>
         Promise.resolve(id === '700' ? REGION_SAM : null),
@@ -1460,6 +1460,173 @@ const pgCode = async (promise: Promise<unknown>) => {
           expect(
             state.reservations.find((r) => r.product_id === a.id),
           ).toMatchObject({ qty: 3, returned_qty: 2 });
+        });
+
+        describe('ombor auditi 2026-12-12 №5 — qisman sotuv bolasi (`items` + `lenient`)', () => {
+          const movementsOf = async (orderId: string) =>
+            (
+              await db.query(
+                `SELECT type, qty, ref_id::text AS ref_id FROM "${CATALOG}".stock_movements
+                  WHERE ref_type = 'order' AND (ref_id = $1 OR idempotency_key LIKE $2)
+                  ORDER BY id`,
+                [orderId, `order:${orderId}:%`],
+              )
+            ).map((row: Record<string, unknown>) => ({
+              type: row.type,
+              qty: Number(row.qty),
+              ref_id: row.ref_id,
+            }));
+
+          it('⭐ ota hali RESERVED (out keyin yetadi): band BO`SHATILMAYDI — avval OUT, keyin bola qatorlari RETURN; kechikkan out — no-op', async () => {
+            const { w, a, b } = await setup(10);
+            await stock.reserve({
+              order_id: '500',
+              warehouse_id: w.id,
+              items: [
+                { product_id: a.id, quantity: 3 },
+                { product_id: b.id, quantity: 1 },
+              ],
+            });
+            const result = await stock.return({
+              order_id: '500',
+              items: [{ product_id: a.id, quantity: 1 }],
+              idempotency_key: 'child-order-501',
+              ref_order_id: '501',
+              lenient: true,
+            });
+            expect(result).toMatchObject({
+              changed: true,
+              status: 'OUT',
+              released: [],
+              unreturned: [],
+            });
+            expect(result.out).toHaveLength(2);
+            expect(result.returned).toEqual([
+              expect.objectContaining({ product_id: a.id, quantity: 1 }),
+            ]);
+            // Ota to'liq chiqdi (3 + 1), bola qatori (1) qaytdi.
+            expect(await stockRow(w.id, a.id)).toEqual({
+              on_hand: 8,
+              reserved: 0,
+            });
+            expect(await stockRow(w.id, b.id)).toEqual({
+              on_hand: 9,
+              reserved: 0,
+            });
+            // Otaning kechikkan `out` hodisasi — no-op (AYNI kalit).
+            await expect(
+              stock.out({ order_id: '500', lenient: true }),
+            ).resolves.toMatchObject({ changed: false, status: 'OUT' });
+            // Bola qaytishining takrori — skipped.
+            const dup = await stock.return({
+              order_id: '500',
+              items: [{ product_id: a.id, quantity: 1 }],
+              idempotency_key: 'child-order-501',
+              ref_order_id: '501',
+              lenient: true,
+            });
+            expect(dup).toMatchObject({ changed: false, returned: [] });
+            expect(await stockRow(w.id, a.id)).toEqual({
+              on_hand: 8,
+              reserved: 0,
+            });
+            expect(await movementsOf('500')).toEqual([
+              { type: 'RESERVE', qty: 3, ref_id: '500' },
+              { type: 'RESERVE', qty: 1, ref_id: '500' },
+              { type: 'OUT', qty: -3, ref_id: '500' },
+              { type: 'OUT', qty: -1, ref_id: '500' },
+              // hfkhYrGk: jurnal sarlavhasi — bola buyurtma.
+              { type: 'RETURN', qty: 1, ref_id: '501' },
+            ]);
+          });
+
+          it('⭐ ota oldin to`liq qaytgan (rollback-10): bola kelganda 400 emas — qaytadigan narsa yo`q, `unreturned`; qisman bo`lsa — qolgani qaytadi', async () => {
+            const { w, a } = await setup(10);
+            await stock.reserve({
+              order_id: '510',
+              warehouse_id: w.id,
+              items: [{ product_id: a.id, quantity: 3 }],
+            });
+            await stock.out({ order_id: '510' });
+            await stock.return({ order_id: '510' });
+            expect(await stockRow(w.id, a.id)).toEqual({
+              on_hand: 10,
+              reserved: 0,
+            });
+            const late = await stock.return({
+              order_id: '510',
+              items: [{ product_id: a.id, quantity: 1 }],
+              idempotency_key: 'child-order-511',
+              lenient: true,
+            });
+            expect(late).toMatchObject({
+              changed: false,
+              returned: [],
+              unreturned: [{ product_id: a.id, quantity: 1 }],
+            });
+            expect(await stockRow(w.id, a.id)).toEqual({
+              on_hand: 10,
+              reserved: 0,
+            });
+
+            // Qisman: 3 chiqdi, 2 qaytgan, bola 2 so'raydi → 1 qaytadi, 1 kesiladi.
+            await stock.reserve({
+              order_id: '520',
+              warehouse_id: w.id,
+              items: [{ product_id: a.id, quantity: 3 }],
+            });
+            await stock.out({ order_id: '520' });
+            await stock.return({
+              order_id: '520',
+              items: [{ product_id: a.id, quantity: 2 }],
+              idempotency_key: 'first-520',
+            });
+            const clamped = await stock.return({
+              order_id: '520',
+              items: [{ product_id: a.id, quantity: 2 }],
+              idempotency_key: 'child-order-521',
+              lenient: true,
+            });
+            expect(clamped.returned).toEqual([
+              expect.objectContaining({ product_id: a.id, quantity: 1 }),
+            ]);
+            expect(clamped.unreturned).toEqual([
+              { product_id: a.id, quantity: 1 },
+            ]);
+            expect(await stockRow(w.id, a.id)).toEqual({
+              on_hand: 10,
+              reserved: 0,
+            });
+          });
+
+          it('`lenient` siz yoki `items` siz — avvalgidek: ortiqcha 400, to`liq qaytishda RESERVED bo`shaydi', async () => {
+            const { w, a } = await setup(5);
+            await stock.reserve({
+              order_id: '530',
+              warehouse_id: w.id,
+              items: [{ product_id: a.id, quantity: 2 }],
+            });
+            expect(
+              await errorOf(
+                stock.return({
+                  order_id: '530',
+                  items: [{ product_id: a.id, quantity: 1 }],
+                }),
+              ),
+            ).toMatchObject({ statusCode: 400 });
+            // 400 tranzaksiyani qaytardi — band joyida.
+            expect(await stockRow(w.id, a.id)).toEqual({
+              on_hand: 5,
+              reserved: 2,
+            });
+            const full = await stock.return({ order_id: '530', lenient: true });
+            expect(full.released).toHaveLength(1);
+            expect(full.out).toEqual([]);
+            expect(await stockRow(w.id, a.id)).toEqual({
+              on_hand: 5,
+              reserved: 0,
+            });
+          });
         });
 
         it('⭐ chala qoldiq — 409, HECH NARSA band qilinmaydi (bo`linmaydi)', async () => {

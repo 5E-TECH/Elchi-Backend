@@ -244,6 +244,8 @@ export class WarehouseController {
         ref_order_id: data?.ref_order_id,
         actor: data?.actor ?? data?.requester,
         note: data?.note,
+        // Ombor auditi 2026-12-12 №5: qisman sotuv bolasi (order-service outbox).
+        lenient: data?.lenient === true,
       }),
     );
   }

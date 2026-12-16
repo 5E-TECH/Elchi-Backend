@@ -1314,53 +1314,71 @@ export class WarehouseStockService {
         }
         return { order_id: orderId, status, changed: false, items: [] };
       }
-      const warehouseId = reserved[0].warehouse_id;
-      await this.lockWarehouse(manager, warehouseId);
-      const stock = await this.lockStockRows(
-        manager,
-        warehouseId,
-        reserved.map((row) => row.product_id),
-      );
-      const items: Array<{
-        product_id: string;
-        quantity: number;
-        on_hand: number;
-        reserved: number;
-      }> = [];
-      for (const row of reserved) {
-        const stockRow = stock.get(row.product_id)!;
-        const movement = await this.applyMovement(
-          manager,
-          warehouseId,
-          stockRow,
-          {
-            type: 'OUT',
-            qty: -row.qty,
-            onHandDelta: -row.qty,
-            reservedDelta: -row.qty,
-            refType: 'order',
-            refId: orderId,
-            actor,
-            note,
-            key: `order:${orderId}:out:${row.id}`,
-          },
-        );
-        await this.setReservationStatus(manager, row.id, 'OUT');
-        items.push({
-          product_id: row.product_id,
-          quantity: row.qty,
-          on_hand: movement.on_hand,
-          reserved: movement.reserved,
-        });
-      }
+      const items = await this.outRows(manager, orderId, reserved, actor, note);
       return {
         order_id: orderId,
-        warehouse_id: warehouseId,
+        warehouse_id: reserved[0].warehouse_id,
         status: 'OUT' as const,
         changed: true,
         items,
       };
     });
+  }
+
+  /**
+   * RESERVED qatorlarni chiqim qiladi (`on_hand −n`, `reserved −n`). `out` va
+   * qisman sotuv bolasining `return`i (ota hali RESERVED) shu yerdan; harakat
+   * kaliti ikkalasida AYNI — keyingi `out` takror yozmaydi.
+   */
+  private async outRows(
+    manager: EntityManager,
+    orderId: string,
+    rows: ReservationRow[],
+    actor: WarehouseActor,
+    note: string | null,
+  ) {
+    if (!rows.length) return [];
+    const warehouseId = rows[0].warehouse_id;
+    await this.lockWarehouse(manager, warehouseId);
+    const stock = await this.lockStockRows(
+      manager,
+      warehouseId,
+      rows.map((row) => row.product_id),
+    );
+    const items: Array<{
+      product_id: string;
+      quantity: number;
+      on_hand: number;
+      reserved: number;
+    }> = [];
+    for (const row of rows) {
+      const stockRow = stock.get(row.product_id)!;
+      const movement = await this.applyMovement(
+        manager,
+        warehouseId,
+        stockRow,
+        {
+          type: 'OUT',
+          qty: -row.qty,
+          onHandDelta: -row.qty,
+          reservedDelta: -row.qty,
+          refType: 'order',
+          refId: orderId,
+          actor,
+          note,
+          key: `order:${orderId}:out:${row.id}`,
+        },
+      );
+      await this.setReservationStatus(manager, row.id, 'OUT');
+      row.status = 'OUT';
+      items.push({
+        product_id: row.product_id,
+        quantity: row.qty,
+        on_hand: movement.on_hand,
+        reserved: movement.reserved,
+      });
+    }
+    return items;
   }
 
   /**
@@ -1371,6 +1389,14 @@ export class WarehouseStockService {
    * qolgan hammasi. Takroriy chaqiruv no-op: harakat kaliti
    * `order:{id}:return:{qator}:{idempotency_key|full}`. Bir buyurtmada bir
    * necha qisman qaytish bo'lsa — har biriga alohida `idempotency_key`.
+   *
+   * Ombor auditi 2026-12-12 №5 — `items` + `lenient` (qisman sotuv bolasi,
+   * order-service outbox'i): ota buyurtma sotilgan, ya'ni tovar chiqqan.
+   *   - ota hali RESERVED (otaning `out` hodisasi keyin yetadi) — band
+   *     BO'SHATILMAYDI, avval chiqim (OUT, `out` bilan AYNI kalit);
+   *   - so'ralgan son ota chiqimi qoldig'idan oshsa (ota oldin to'liq
+   *     qaytgan — rollback-10) — 400 (abadiy qayta urinish) o'rniga qolgan
+   *     qismi qaytadi, ortig'i `unreturned` da.
    */
   async return(input: ReturnInput) {
     const orderId = toId(input?.order_id, 'order_id');
@@ -1381,6 +1407,8 @@ export class WarehouseStockService {
     const suffix = optionalIdempotencyKey(input?.idempotency_key) ?? 'full';
     const refOrderId =
       toOptionalId(input?.ref_order_id, 'ref_order_id') ?? orderId;
+    // Ombor auditi 2026-12-12 №5: qisman sotuv bolasi (yuqoridagi izoh).
+    const childLenient = input?.lenient === true && requested.length > 0;
 
     return this.tx(async (manager) => {
       const t = this.tables(manager);
@@ -1392,22 +1420,30 @@ export class WarehouseStockService {
           status: 'NONE' as const,
           changed: false,
           released: [],
+          out: [],
           returned: [],
           skipped: [],
+          unreturned: [],
         };
       }
 
       const reserved = rows.filter((row) => row.status === 'RESERVED');
-      const released = await this.releaseRows(
-        manager,
-        orderId,
-        reserved,
-        actor,
-        note,
-      );
+      const released = childLenient
+        ? []
+        : await this.releaseRows(manager, orderId, reserved, actor, note);
+      const promotedOut = childLenient
+        ? await this.outRows(
+            manager,
+            orderId,
+            reserved,
+            actor,
+            `Buyurtma #${orderId} qisman sotilgan — chiqim (qolgan qism qaytishidan oldin)`,
+          )
+        : [];
 
       const outRows = rows.filter((row) => row.status === 'OUT');
       const plan: Array<{ row: ReservationRow; quantity: number }> = [];
+      const unreturned: Array<{ product_id: string; quantity: number }> = [];
       if (requested.length) {
         for (const item of requested) {
           const row = outRows.find(
@@ -1415,9 +1451,18 @@ export class WarehouseStockService {
           );
           const remaining = row ? row.qty - row.returned_qty : 0;
           if (!row || item.quantity > remaining) {
-            badRequest(
-              `Mahsulot #${item.product_id}: qaytariladigan ${item.quantity} dona kuryerga berilgan qoldiqdan (${remaining}) ko'p`,
-            );
+            if (!childLenient) {
+              badRequest(
+                `Mahsulot #${item.product_id}: qaytariladigan ${item.quantity} dona kuryerga berilgan qoldiqdan (${remaining}) ko'p`,
+              );
+            }
+            const quantity = Math.max(remaining, 0);
+            if (row && quantity > 0) plan.push({ row, quantity });
+            unreturned.push({
+              product_id: item.product_id,
+              quantity: item.quantity - quantity,
+            });
+            continue;
           }
           plan.push({ row, quantity: item.quantity });
         }
@@ -1512,10 +1557,13 @@ export class WarehouseStockService {
         order_id: orderId,
         warehouse_id: rows[rows.length - 1].warehouse_id,
         status: this.orderStatus(rows),
-        changed: released.length > 0 || returned.length > 0,
+        changed:
+          released.length > 0 || promotedOut.length > 0 || returned.length > 0,
         released,
+        out: promotedOut,
         returned,
         skipped,
+        unreturned,
       };
     });
   }
