@@ -133,6 +133,7 @@ describe('MWYaqprw — scan-assign javobida buyurtma xulosasi', () => {
       id: '53',
       order_number: 'EL-100053',
       status: 'on the road',
+      display_status: 'on the road',
       total_price: 10000,
       address: "Navoiy ko'chasi 1",
       district: 'Andijon shahri',

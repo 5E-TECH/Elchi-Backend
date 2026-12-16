@@ -39,6 +39,14 @@ Deploy: **order-service** (migratsiya 1716000000294), **api-gateway**. Ega qaror
 - ✏️ GET /orders/status-counts → yangi `returned_to_warehouse` (yuqori daraja va `by_status`).
   `by_status.returned_to_market` ularsiz; `all` o'zgarmadi.
 - ✏️ Menejer/filial paneli (`orders_card`) → `returned_to_warehouse` (`returned` ichidagi qism; `returned` o'zgarmadi).
+- ✏️ `display_status` qo'lda yig'iladigan javoblarda ham bor:
+  - skaner kartasi (`scan` xulosasi);
+  - pochta QR skani (`orders[]`);
+  - filial partiyasi (`items[].order`, `ScanOrderSummaryRef`);
+  - `order.summary_by_ids` (u yerda `returned_to_warehouse_at` ham);
+  - almashtirish qatorlari.
+- 🟢 Bot (mavjud matnlar, yangi xabar yo'q): kuryer kartasi, /ishim ro'yxati va market guruhi kartasi
+  «Omborga qaytdi» 🏬 ko'rsatadi («Marketga qaytdi» emas).
 - 🟢 Excel: «Omborga qaytdi» (avvalgidek, endi `display_status` dan ham).
 - 🟢 Tarix (tracking): `action: 'warehouse_returned'` — avvalgidek.
 

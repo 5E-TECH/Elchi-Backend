@@ -50,6 +50,7 @@ import {
   Order_status,
   buildOrderStatusFilterSql,
   isOrderListStatusFilterValue,
+  resolveOrderDisplayStatus,
   ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE,
   OutboxService,
   Roles,
@@ -3506,6 +3507,12 @@ export class OrderServiceService {
           id: String(order.id),
           order_number: order.order_number,
           status: order.status,
+          // Ega 2026-12-16: «Omborga qaytdi» (skan va pochta kartalari).
+          display_status: resolveOrderDisplayStatus(
+            order.status,
+            order.returned_to_warehouse_at,
+          ),
+          returned_to_warehouse_at: order.returned_to_warehouse_at ?? null,
           total_price: Number(order.total_price ?? 0),
           customer_name: text(customer.name),
           customer_phone: text(customer.phone_number),

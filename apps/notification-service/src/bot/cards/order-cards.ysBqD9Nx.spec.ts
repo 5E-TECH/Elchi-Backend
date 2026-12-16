@@ -93,6 +93,20 @@ Holati: <b>Yangi</b>
     expect(text).not.toContain('1234512');
   });
 
+  it('⭐ ega 2026-12-16: omborga qaytgan buyurtma — «Omborga qaytdi» (display_status), «Marketga qaytdi» emas', () => {
+    const text = groupCardText(
+      cardData({
+        status: 'returned_to_market',
+        display_status: 'returned_to_warehouse',
+      }),
+    );
+    expect(text).toContain('Holati: <b>Omborga qaytdi</b>');
+    expect(text).not.toContain('Marketga qaytdi');
+    expect(groupCardText(cardData({ status: 'returned_to_market' }))).toContain(
+      'Holati: <b>Marketga qaytdi</b>',
+    );
+  });
+
   it('⭐ ✅/❌ tasdiq tugmalari YO‘Q — faqat "Kabinetda ochish" (url, callback emas)', () => {
     expect(groupCardKeyboard('https://admin.elchi.test', '81')).toEqual([
       [

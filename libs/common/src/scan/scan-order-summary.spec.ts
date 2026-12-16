@@ -25,6 +25,7 @@ describe('toScanOrderSummaryRef', () => {
       id: '700',
       order_number: 'EL-100700',
       status: 'on the road',
+      display_status: 'on the road',
       total_price: 65000,
       region: 'Buxoro viloyati',
       district: null,

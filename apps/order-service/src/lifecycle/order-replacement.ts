@@ -1,6 +1,6 @@
 import { RpcException } from '@nestjs/microservices';
 import { In, type EntityManager } from 'typeorm';
-import { Order_status } from '@app/common';
+import { Order_status, resolveOrderDisplayStatus } from '@app/common';
 import { Order, OrderReplacementState } from '../entities/order.entity';
 import { OrderItem } from '../entities/order-item.entity';
 
@@ -220,6 +220,7 @@ export interface ReplaceableOrdersQuery {
 export interface ReplacementOrderRow {
   id: string;
   status: Order_status;
+  display_status: string;
   market_id: string;
   customer_id: string;
   total_price: number;
@@ -238,6 +239,11 @@ function toRow(order: Order): ReplacementOrderRow {
   return {
     id: String(order.id),
     status: order.status,
+    // Ega 2026-12-16: «Omborga qaytdi».
+    display_status: resolveOrderDisplayStatus(
+      order.status,
+      order.returned_to_warehouse_at,
+    ),
     market_id: String(order.market_id),
     customer_id: String(order.customer_id),
     total_price: Number(order.total_price ?? 0),

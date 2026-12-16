@@ -14,6 +14,7 @@ export const STATUS_EMOJI: Record<string, string> = {
   cancelled: '❌',
   'cancelled (sent)': '❌',
   returned_to_market: '↩️',
+  returned_to_warehouse: '🏬',
   paid: '💰',
   partly_paid: '💸',
   closed: '🔒',
