@@ -1,0 +1,31 @@
+{
+  "id": "replacement-qayta-xarid-false",
+  "category": [
+    "replacement"
+  ],
+  "source": "synthetic",
+  "note": "EL-113477 (2026-12-16): market shabloni, «Qayta xarid!» — takroriy xarid, almashtirish EMAS",
+  "input": {
+    "text": "Qayta xarid!\nMalika\n90 000 12 34\nNarxi: 550 ming\nManzil: Farg'ona vil Quva\nMahsulot: krem 1upk\nIzoh: Uygacha yetkazilsin\nJo'natuvchi: krem.uz\nMutaxassis: Nodira"
+  },
+  "expected": {
+    "orders": [
+      {
+        "customer_name": "Malika",
+        "phone_number": "+998900001234",
+        "region_name": "Farg'ona",
+        "district_name": "Quva",
+        "items": [
+          {
+            "name": "krem",
+            "quantity": 1
+          }
+        ],
+        "total_price": 550000,
+        "where_deliver": "address",
+        "is_replacement": false,
+        "operator": "Nodira"
+      }
+    ]
+  }
+}

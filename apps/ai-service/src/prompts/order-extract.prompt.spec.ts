@@ -171,7 +171,7 @@ describe('ORDER_EXTRACT_SYSTEM (yxwpN5h5 / 32fNx0Ci / HD5zOyBp)', () => {
     const prose = ORDER_EXTRACT_SYSTEM.replace(/"[^"]*"/g, '""');
     expect(prose).not.toMatch(/[\u0400-\u04FF]/);
     expect(ORDER_EXTRACT_SYSTEM).toMatch(/[\u0400-\u04FF]/);
-    expect(ORDER_EXTRACT_PROMPT_VERSION).toBe('2026-12-07.1');
+    expect(ORDER_EXTRACT_PROMPT_VERSION).toBe('2026-12-16.1');
   });
 
   it("bo'limlar belgilangan tartibda: rol -> QOIDALAR -> XAVFSIZLIK -> TEL -> KO'P BUYURTMA -> RASM -> MISOLLAR", () => {
@@ -255,6 +255,12 @@ describe('ORDER_EXTRACT_SYSTEM (yxwpN5h5 / 32fNx0Ci / HD5zOyBp)', () => {
     for (const kw of ['almashtirish', 'kafolat', 'brak', 'nosoz', 'buzuq']) {
       expect(rules).toContain(`"${kw}"`);
     }
+    // EL-113477: takroriy xarid va mo'ljal nomi almashtirish EMAS.
+    for (const kw of ['Qayta', 'Qayta!!!', 'qayta xarid', 'Кайта харид']) {
+      expect(rules).toContain(`"${kw}"`);
+    }
+    expect(rules).toContain('bu ALMASHTIRISH EMAS -> false');
+    expect(rules).toContain('("Kafolat savdo markazi") ham almashtirish EMAS');
     // where_deliver: address faqat aniq aytilsa, center olib ketsa, aks holda null.
     expect(rules).toContain(
       '"address" FAQAT matnda uyga/eshikkacha/manzilga yetkazish aniq aytilsa',
@@ -312,10 +318,11 @@ describe('ORDER_EXTRACT_SYSTEM (yxwpN5h5 / 32fNx0Ci / HD5zOyBp)', () => {
   describe('MISOLLAR', () => {
     const examples = parseExamples();
 
-    it("aynan 8 ta misol (karta: 5–8), har birida bitta 'Diqqat:' izohi", () => {
-      expect(examples.map((e) => e.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-      expect(ORDER_EXTRACT_SYSTEM.match(/^ {3}Diqqat: /gm)).toHaveLength(8);
-      expect(ORDER_EXTRACT_SYSTEM.match(/Diqqat:/g)).toHaveLength(8);
+    // Karta 5–8 misol so'ragan; 9-misol — EL-113477 (ega 2026-12-16).
+    it("aynan 9 ta misol, har birida bitta 'Diqqat:' izohi", () => {
+      expect(examples.map((e) => e.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(ORDER_EXTRACT_SYSTEM.match(/^ {3}Diqqat: /gm)).toHaveLength(9);
+      expect(ORDER_EXTRACT_SYSTEM.match(/Diqqat:/g)).toHaveLength(9);
     });
 
     it("har Chiqish sxemaga mos: {orders:[14 maydon]}, where_deliver enum'da, ID yo'q, telefon [TEL_n]", () => {
@@ -449,6 +456,24 @@ describe('ORDER_EXTRACT_SYSTEM (yxwpN5h5 / 32fNx0Ci / HD5zOyBp)', () => {
       });
       expect(examples[7].text).toContain('1,5 млн');
       expect(examples[7].text).toContain('120 yoki 150 ming');
+      // #9 (EL-113477): market shabloni, "Qayta xarid!" — takroriy xarid,
+      // almashtirish EMAS; "Kafolat savdo markazi" — mo'ljal (address).
+      const e9 = examples[8].order;
+      expect(e9).toMatchObject({
+        is_replacement: false,
+        region_name: "Farg'ona",
+        district_name: 'Quva',
+        address: 'Kafolat savdo markazi yonida',
+        items: [{ name: 'krem', quantity: 2 }],
+        total_price: 750000,
+        where_deliver: 'address',
+        comment: null,
+        operator: 'Nodira',
+        warnings: [],
+      });
+      expect(examples[8].text).toMatch(/^Qayta xarid!\n/);
+      expect(examples[8].text).toContain('Kafolat savdo markazi');
+      expect(examples[8].note).toContain('almashtirish EMAS');
     });
   });
 });

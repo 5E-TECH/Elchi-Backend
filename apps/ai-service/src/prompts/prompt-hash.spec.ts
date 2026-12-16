@@ -34,9 +34,11 @@ const LOCKED = {
   // nullable, warnings[]. PR #649 (2026-11-14.1): total_price = mahsulot +
   // dostavka, oldindan to'lov ayirilmaydi. Ega 2026-12-07 (2026-12-07.1):
   // ASL YOZUV — ism, manzil, izoh, operator, mahsulot nomi matndagi alifboda.
-  ORDER_EXTRACT_PROMPT_VERSION: '2026-12-07.1',
+  // Ega 2026-12-16 (2026-12-16.1, EL-113477): «Qayta xarid» / mo'ljal nomi
+  // almashtirish EMAS, 9-misol (market shabloni).
+  ORDER_EXTRACT_PROMPT_VERSION: '2026-12-16.1',
   ORDER_EXTRACT_SYSTEM:
-    '5ad15fe33c3a127ae2adcaf07e42c6e014774b8b76413664f1a3f91a70d76b24',
+    'd70d9fdefa36126ad7a3ffcf4f3c3f662b67c49ee69c0ec613c23f4412aca487',
   ORDER_EXTRACT_SCHEMA:
     '45777b5c1fbedb1491ff65a3243f3dd25eb403dc8f920d6573622183f0b3a8e8',
   PRODUCT_DISAMBIG_SYSTEM:
