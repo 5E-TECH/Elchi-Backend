@@ -15,8 +15,11 @@ import {
 import {
   CashAssistantGatewayController,
   counterpartySearchTerms,
+  inferMethodFromText,
+  isStrongNameMatch,
   ourReceiptSides,
   receiptChecks,
+  resolveCounterpartyOperation,
 } from './cash-assistant-gateway.controller';
 
 /**
@@ -207,8 +210,15 @@ describe('CashAssistantGatewayController — himoya', () => {
 describe('CashAssistantGatewayController — parse', () => {
   afterEach(() => setSharpForTesting(undefined));
 
-  it('⭐ matn: AI ga kategoriya/karta ro`yxati; xarajatda nomzod qidiruvi yo`q; finance faqat o`qiladi', async () => {
-    const { controller, finance, identity, ai } = make({});
+  it('⭐ matn: AI ga kategoriya/karta ro`yxati; finance faqat o`qiladi; xarajatda nom topilmasa — not_found', async () => {
+    const empty = () => ({ data: { items: [] } });
+    const { controller, finance, identity, ai } = make({
+      identity: {
+        'identity.market.find_all': empty,
+        'identity.courier.find_all': empty,
+      },
+      branch: { 'branch.find_all': empty },
+    });
     const res: any = await controller.parse(
       { user },
       { text: 'Baraka MChJ ga ijara 2 mln naqd' },
@@ -224,6 +234,11 @@ describe('CashAssistantGatewayController — parse', () => {
       ai_error: null,
       receipt: null,
       candidates: [],
+      counterparty_match: {
+        kind: 'not_found',
+        operation: 'expense',
+        types: [],
+      },
       checks: {
         duplicate_photo: false,
         amount_mismatch: false,
@@ -277,7 +292,158 @@ describe('CashAssistantGatewayController — parse', () => {
       file_sha256: null,
       receipt_reference: null,
     });
-    expect(identity.send).not.toHaveBeenCalled();
+    // Kontragent qidiruvi — faqat o'qish (market, kuryer, filial).
+    expect(
+      calls(identity.send, 'identity.market.find_all')[0][1].query,
+    ).toMatchObject({ search: 'Baraka MChJ' });
+    expect(calls(identity.send, 'identity.courier.find_all')).not.toHaveLength(
+      0,
+    );
+  });
+
+  it('⭐ «8810 firmaga … naqd berildi»: nom market ro`yxatida — xarajat → marketga to`lov (yo`nalish chiqim)', async () => {
+    const precheckOps: string[] = [];
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'expense',
+          amount: 5_400_000,
+          method: 'cash',
+          category_id: null,
+          counterparty_name: '8810',
+          comment: null,
+        }),
+      identity: {
+        'identity.market.find_all': () => ({
+          data: { items: [{ id: '88', name: '8810' }] },
+        }),
+        // Telefon raqami bo'yicha topilgan kuryer — nomi mos emas.
+        'identity.courier.find_all': () => ({
+          data: { items: [{ id: '5', name: 'Jasur' }] },
+        }),
+      },
+      branch: { 'branch.find_all': () => ({ data: { items: [] } }) },
+      finance: {
+        'finance.cash_assistant.precheck': (p: any) => {
+          precheckOps.push(p.operation);
+          return precheckOk;
+        },
+        'finance.cashbox.find_by_users': () => ({
+          data: { items: [{ user_id: '88', balance: -1_200_000 }] },
+        }),
+      },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: '8810 firmaga 5 mln 400 naqd berildi' },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'market_payment',
+      amount: 5_400_000,
+      method: 'cash',
+      category_id: null,
+    });
+    expect(res.data.counterparty_match).toEqual({
+      kind: 'switched',
+      operation: 'market_payment',
+      types: ['market'],
+    });
+    // Yakuniy tur avval; boshqa turdagi (telefon bo'yicha) — keyin.
+    expect(res.data.candidates).toEqual([
+      { type: 'market', id: '88', name: '8810', balance: -1_200_000 },
+      { type: 'courier', id: '5', name: 'Jasur', balance: null },
+    ]);
+    // Takroriy amal tekshiruvi yakuniy amal bilan.
+    expect(precheckOps).toEqual(['market_payment']);
+  });
+
+  it('⭐ xarajat + nom kuryerda — chiqim kirimga AYLANMAYDI (izoh); AI usulni bermasa — matndan «naqd»', async () => {
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'expense',
+          method: null,
+          category_id: null,
+          counterparty_name: 'Jasur',
+        }),
+      identity: {
+        'identity.market.find_all': () => ({ data: { items: [] } }),
+        'identity.courier.find_all': () => ({
+          data: { items: [{ id: '5', name: 'Jasur Aliyev' }] },
+        }),
+      },
+      branch: { 'branch.find_all': () => ({ data: { items: [] } }) },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: 'Jasurga 300 ming naqd berildi' },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'expense',
+      method: 'cash',
+    });
+    expect(res.data.counterparty_match).toEqual({
+      kind: 'other_type',
+      operation: 'expense',
+      types: ['courier'],
+    });
+    expect(res.data.candidates).toEqual([
+      { type: 'courier', id: '5', name: 'Jasur Aliyev', balance: null },
+    ]);
+  });
+
+  it('kuryerdan qabul, nom filialda — filialdan qabul (ikkalasi kirim); o`z turida topilsa — boshqasi qidirilmaydi', async () => {
+    const moved = make({
+      ai: () =>
+        okProposal({
+          operation: 'courier_receive',
+          category_id: null,
+          counterparty_name: 'Chilonzor',
+        }),
+      identity: {
+        'identity.courier.find_all': () => ({ data: { items: [] } }),
+        'identity.market.find_all': () => ({ data: { items: [] } }),
+      },
+      branch: {
+        'branch.find_all': () => ({
+          data: { items: [{ id: '3', name: 'Chilonzor filiali' }] },
+        }),
+      },
+    });
+    const r1: any = await moved.controller.parse(
+      { user },
+      { text: 'Chilonzordan 900 ming' },
+      undefined,
+    );
+    expect(r1.data.proposal.operation).toBe('branch_receive');
+    expect(r1.data.counterparty_match).toMatchObject({ kind: 'switched' });
+
+    const own = make({
+      ai: () =>
+        okProposal({
+          operation: 'courier_receive',
+          category_id: null,
+          counterparty_name: 'Jasur',
+        }),
+      identity: {
+        'identity.courier.find_all': () => ({
+          data: { items: [{ id: '5', name: 'Jasur' }] },
+        }),
+      },
+    });
+    const r2: any = await own.controller.parse(
+      { user },
+      { text: 'Jasur 2 mln topshirdi' },
+      undefined,
+    );
+    expect(r2.data.proposal.operation).toBe('courier_receive');
+    expect(r2.data.counterparty_match).toBeNull();
+    expect(calls(own.identity.send, 'identity.market.find_all')).toHaveLength(
+      0,
+    );
+    expect(calls(own.branch.send, 'branch.find_all')).toHaveLength(0);
   });
 
   it('⭐ chek rasmi: sha256 (EXIF tozalangan), summa farqi, kartamiz mos → card_id to`ldiriladi; kuryer nomzodlari qoldiq bilan', async () => {
@@ -578,6 +744,85 @@ describe('CashAssistantGatewayController — candidates (bot tahririda qidiruv)'
   });
 });
 
+describe('kontragent nomi → amal turi (ega 2026-12-17)', () => {
+  it('isStrongNameMatch: yaxlit so`z, qo`shimchasiz, umumiy so`zsiz; telefon bo`yicha topilgani — mos emas', () => {
+    expect(isStrongNameMatch('8810', '8810')).toBe(true);
+    expect(isStrongNameMatch('8810 firmaga', '8810 Market')).toBe(true);
+    expect(isStrongNameMatch('8810ga', '8810')).toBe(true);
+    expect(isStrongNameMatch('Jasurdan', 'Jasur Aliyev')).toBe(true);
+    expect(isStrongNameMatch('«Alion»', 'alion')).toBe(true);
+    expect(isStrongNameMatch('8810', 'Jasur')).toBe(false);
+    expect(isStrongNameMatch('Jas', 'Jasur')).toBe(false);
+    expect(isStrongNameMatch('', 'Jasur')).toBe(false);
+    expect(isStrongNameMatch('market', 'Alion market')).toBe(false);
+  });
+
+  it('⭐ resolveCounterpartyOperation: yo`nalish saqlanadi', () => {
+    const r = (
+      operation: any,
+      strong: any[],
+      over: { category_id?: string | null; searched?: boolean } = {},
+    ) =>
+      resolveCounterpartyOperation({
+        operation,
+        category_id: over.category_id ?? null,
+        strong,
+        searched: over.searched ?? true,
+      });
+    // chiqim → chiqim
+    expect(r('expense', ['market']).operation).toBe('market_payment');
+    // AI kategoriya tanlagan xarajat — o'zgarmaydi, izoh
+    expect(r('expense', ['market'], { category_id: '11' })).toEqual({
+      operation: 'expense',
+      match: { kind: 'other_type', operation: 'expense', types: ['market'] },
+    });
+    // chiqim kirimga aylanmaydi
+    expect(r('expense', ['courier']).operation).toBe('expense');
+    expect(r('expense', ['branch']).operation).toBe('expense');
+    expect(r('market_payment', ['courier'])).toMatchObject({
+      operation: 'market_payment',
+      match: { kind: 'other_type' },
+    });
+    // kirim ↔ kirim
+    expect(r('courier_receive', ['branch']).operation).toBe('branch_receive');
+    expect(r('branch_receive', ['courier']).operation).toBe('courier_receive');
+    // noma'lum — topilgan tur
+    expect(r('unknown', ['courier']).operation).toBe('courier_receive');
+    // bir nechta tur — o'zgarmaydi
+    expect(r('expense', ['market', 'courier'])).toEqual({
+      operation: 'expense',
+      match: {
+        kind: 'ambiguous',
+        operation: 'expense',
+        types: ['market', 'courier'],
+      },
+    });
+    // o'z turida bor — izohsiz
+    expect(r('market_payment', ['market', 'courier']).match).toBeNull();
+    // topilmadi: faqat xarajatda va qidiruv xatosiz bo'lsa
+    expect(r('expense', []).match).toEqual({
+      kind: 'not_found',
+      operation: 'expense',
+      types: [],
+    });
+    expect(r('expense', [], { searched: false }).match).toBeNull();
+    expect(r('market_payment', []).match).toBeNull();
+  });
+
+  it('inferMethodFromText: faqat bitta aniq so`z', () => {
+    expect(inferMethodFromText('Ofis uchun suv 150 ming naqd', 'expense')).toBe(
+      'cash',
+    );
+    expect(inferMethodFromText('Alionga kartadan 300k', 'market_payment')).toBe(
+      'card',
+    );
+    expect(inferMethodFromText('click orqali', 'courier_receive')).toBe('card');
+    expect(inferMethodFromText('kartadan naqd yechdim', 'expense')).toBeNull();
+    expect(inferMethodFromText('naqd', 'card_convert')).toBeNull();
+    expect(inferMethodFromText('ijara 2 mln', 'expense')).toBeNull();
+  });
+});
+
 describe('cash-assistant yordamchi funksiyalar', () => {
   it('counterpartySearchTerms', () => {
     expect(counterpartySearchTerms('Jasur kuryer')).toEqual(['Jasur']);
@@ -590,6 +835,9 @@ describe('cash-assistant yordamchi funksiyalar', () => {
     expect(counterpartySearchTerms('kuryer')).toEqual(['kuryer']);
     expect(counterpartySearchTerms('50%_off')).toEqual(['50 off', 'off']);
     expect(counterpartySearchTerms(null)).toEqual([]);
+    // bitta so'z — qo'shimchasiz o'zak oxirida
+    expect(counterpartySearchTerms('Jasurdan')).toEqual(['Jasurdan', 'Jasur']);
+    expect(counterpartySearchTerms('8810ga')).toEqual(['8810ga', '8810']);
   });
 
   it('ourReceiptSides', () => {
