@@ -250,6 +250,13 @@ ma'lumot bo'ladi.
 - `APP_ENV=staging` va `SENTRY_ENVIRONMENT=staging` compose override'da
   majburiy — `.env.staging` xato to'ldirilsa ham SMS/Telegram/push faqat
   allowlist'ga (bo'sh = hech kimga), AI faqat `STAGING_AI_ENABLED=true` bilan.
+- (2026-12-16, ega) `docker-compose.staging.yml` ikkitasini statik ochadi:
+  notification-service'da `STAGING_TELEGRAM_CHAT_ALLOWLIST='*'` (test botiga
+  o'zi /start bosgan har chat; eski bog'lamalar anonimlashda o'chadi, `*`
+  SMS/push'da yaroqsiz) va ai-service'da `STAGING_AI_ENABLED='true'` (kunlik
+  shift `STAGING_AI_DAILY_USD_CAP`, sukut 2 USD). `.env.staging` dagi shu
+  ikki qiymat endi e'tiborga olinmaydi. Yopish — compose'dagi qatorni olib
+  tashlash (PR). Test boti tokeni prod tokeni bilan almashtirilmasin (§4.3).
 - `TUNNEL_TOKEN`, `R2_*`, `BACKUP_S3_TARGET` staging'da e'tiborga olinmaydi —
   faqat `STAGING_TUNNEL_TOKEN`, `STAGING_R2_*`, `STAGING_BACKUP_S3_TARGET`.
   R2 off-site nusxa sukut o'chiq; yoqilsa — alohida bucket va token.

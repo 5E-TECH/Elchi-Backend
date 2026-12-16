@@ -88,13 +88,27 @@ export function splitAllowlist(raw: unknown): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Telegram allowlist'idagi `*` — test botiga O'ZI /start bosgan har chatga
+ * ruxsat. Telegram boti faqat o'zini ishga tushirgan chatga yoza oladi,
+ * staging'da esa eski bog'lamalar anonimlashda o'chiriladi — demak `*`
+ * prod'dagi mijoz/xodimlarga yo'l ochmaydi (test boti prod tokeni bilan
+ * almashtirilmasa — docs/ops/staging.md §4.3). SMS va push'da `*` YO'Q.
+ */
+export const STAGING_ALLOW_ALL = '*';
+
+const allowsAll = (channel: StagingChannel, raw: unknown): boolean =>
+  channel === 'telegram' && splitAllowlist(raw).includes(STAGING_ALLOW_ALL);
+
 /** Yaroqsiz elementlar (Joi boot'da shular bilan rad etadi). */
 export function invalidAllowlistEntries(
   channel: StagingChannel,
   raw: unknown,
 ): string[] {
   return splitAllowlist(raw).filter(
-    (part) => normalizeStagingTarget(channel, part) === null,
+    (part) =>
+      !(channel === 'telegram' && part === STAGING_ALLOW_ALL) &&
+      normalizeStagingTarget(channel, part) === null,
   );
 }
 
@@ -141,6 +155,7 @@ export function checkStagingOutbound(
 ): StagingOutboundDecision {
   if (!isStagingEnv(env)) return { allowed: true, reason: null };
   const envName = STAGING_ALLOWLIST_ENV[channel];
+  if (allowsAll(channel, env[envName])) return { allowed: true, reason: null };
   const allowlist = parseStagingAllowlist(channel, env);
   if (allowlist.size === 0) {
     return {
