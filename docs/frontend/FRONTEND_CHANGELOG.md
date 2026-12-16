@@ -25,10 +25,11 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 ### 2026-12-16 — «Omborga qaytdi»: ombor buyurtmasi omborga qaytganda «Marketga topshirildi» emas
 
-Deploy: **order-service** (migratsiya 1716000000294), **api-gateway**. Ega qarori: B varianti, «faqat ekranda».
+Deploy: **order-service** (migratsiya 1716000000294), **api-gateway**, **notification-service** (bot matni),
+**logistics-service**, **branch-service** (skan xulosasi). Ega qarori: B varianti, «faqat ekranda». FE jufti — Elchi-Frontend #519.
 
 - Holat o'zgarmaydi: ichkarida `returned_to_market` qoladi. Pul, hisob-kitob, hamkor webhook va holat
-  katalogiga tegilmadi. Bot xabari yo'q.
+  katalogiga tegilmadi. Yangi bot xabari yo'q (mavjud kartalar matni — pastda).
 - ✏️ [order] Buyurtma obyektiga (GET /orders, GET /orders/:id, qidiruv, market/menejer ro'yxatlari) qo'shildi:
   - `returned_to_warehouse_at: string | null` — omborga qaytgan payt;
   - `display_status: string` — `status`, faqat omborga qaytganida `'returned_to_warehouse'`.
