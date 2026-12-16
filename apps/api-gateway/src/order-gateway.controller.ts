@@ -367,7 +367,8 @@ type OrderListFilters = {
   cancel_stage?: string | string[];
   /**
    * onXzDc5n: kuryerdagi buyurtmalar — `any` | `near_48` (36–48 soat) |
-   * `over_48` (48–72) | `over_72` (≥ 72). Faqat SA/admin, menejer, kuryer,
+   * `over_48` (48–72) | `over_72` (≥ 72). E01: `none` — ochiq, lekin kuryer
+   * qo'lida emas («Qaytgan» chipi). Faqat SA/admin, menejer, kuryer,
    * market — boshqa rol 403; noto'g'ri qiymat 400.
    */
   courier_hold?: string | string[];

@@ -11,12 +11,15 @@ import {
   courierHoldBucketOf,
   courierHoldHours,
   courierHoldInQuiet,
+  courierHoldNoneSql,
   courierHoldRange,
   courierHoldSql,
+  isCourierHeldFilter,
   readCourierHoldWarnConfig,
   type CourierHoldDueOrder,
 } from './courier-hold';
 import { CourierHoldWarningScheduler } from './courier-hold.scheduler';
+import { OrderServiceService } from '../order-service.service';
 import type { CourierHoldService } from './courier-hold.service';
 
 /**
@@ -114,6 +117,65 @@ describe('onXzDc5n — filtr va oraliqlar', () => {
     expect(sql).toContain('order.deleted_at IS NULL');
     expect(sql).toContain('order.last_handover_at IS NOT NULL');
     expect(sql).not.toMatch(/sold|cancelled|closed|paid/);
+  });
+});
+
+describe('E01 (ega 2026-12-17) — courier_hold=none, «Qaytgan» chipi', () => {
+  it('⭐ parse: `none` — ma`lum qiymat', () => {
+    expect(parseCourierHoldFilter('NONE')).toEqual({
+      filter: 'none',
+      invalid: false,
+    });
+  });
+
+  it('⭐ SQL: o`sha 3 ochiq holat, kuryer qo`lida EMAS (`courierHoldSql` inkori), o`chirilmagan', () => {
+    const sql = courierHoldNoneSql('order');
+    expect(sql).toContain(
+      "order.status IN ('on the road', 'waiting', 'waiting_customer')",
+    );
+    expect(sql).toContain(
+      "(order.holder_type IS DISTINCT FROM 'COURIER' OR order.last_handover_at IS NULL)",
+    );
+    expect(sql).toContain('order.is_deleted = false');
+    expect(sql).toContain('order.deleted_at IS NULL');
+    expect(sql).not.toMatch(/received/);
+  });
+
+  it('⭐ ro`yxat tartibi: `none` — oddiy (yangisi tepada), `any` — eng uzoq kuryerda turgani birinchi', () => {
+    const orderOf = (filter: 'none' | 'any') => {
+      const calls: Array<[string, string]> = [];
+      const qb = {
+        orderBy: (field: string, dir: string) => {
+          calls.push([field, dir]);
+          return qb;
+        },
+        addOrderBy: (field: string, dir: string) => {
+          calls.push([field, dir]);
+          return qb;
+        },
+      };
+      const service = Object.create(OrderServiceService.prototype) as {
+        applyOrderListSort: (q: unknown, s: null, f: string) => void;
+      };
+      service.applyOrderListSort(qb, null, filter);
+      return calls;
+    };
+    expect(orderOf('none')).toEqual([
+      ['order.createdAt', 'DESC'],
+      ['order.id', 'DESC'],
+    ]);
+    expect(orderOf('any')).toEqual([
+      ['order.last_handover_at', 'ASC'],
+      ['order.id', 'ASC'],
+    ]);
+  });
+
+  it('⭐ oraliq chegarasiz; `last_handover_at` saralashi faqat kuryerdagilarga', () => {
+    expect(courierHoldRange('none', new Date())).toEqual({});
+    expect(isCourierHeldFilter('none')).toBe(false);
+    expect(isCourierHeldFilter('any')).toBe(true);
+    expect(isCourierHeldFilter('over_72')).toBe(true);
+    expect(isCourierHeldFilter(undefined)).toBe(false);
   });
 });
 

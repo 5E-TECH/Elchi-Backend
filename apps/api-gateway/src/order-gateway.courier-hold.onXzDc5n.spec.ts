@@ -171,6 +171,32 @@ describe('onXzDc5n — GET /orders courier_hold filtri', () => {
     });
   });
 
+  it('⭐ E01 `none` («Qaytgan» chipi) — `any` bilan bir xil: qiymat o`tadi, rol doirasi saqlanadi, ruxsatsiz rol 403', async () => {
+    const { resolve } = makeController();
+    await expect(
+      resolve(
+        {
+          courier_hold: 'none',
+          status: 'on the road,waiting,waiting_customer',
+        },
+        manager,
+      ),
+    ).resolves.toMatchObject({
+      kind: 'query',
+      query: { courier_hold: 'none', branch_id: '13' },
+    });
+    await expect(
+      resolve({ courier_hold: 'NONE' }, market),
+    ).resolves.toMatchObject({
+      query: { courier_hold: 'none', market_id: '37' },
+    });
+    for (const user of [registrator, marketOperator, logist, operator]) {
+      await expect(
+        resolve({ courier_hold: 'none' }, user),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+  });
+
   it('handler → find_all_enriched: courier_hold so`rovda (oxirgi parametr)', async () => {
     const { controller, orderClient } = makeController();
     // findAll: 25 ta pozitsion parametr, `courier_hold` — oxirgi.

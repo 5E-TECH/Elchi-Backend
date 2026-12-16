@@ -9,7 +9,8 @@ import { OrderCustodyEvent } from '../entities/order-custody-event.entity';
 import { Branch } from '../entities/branch.entity';
 import { CourierHoldWarning1716000000254 } from '../../../../migrations/1716000000254-CourierHoldWarning';
 import { CourierHoldService } from './courier-hold.service';
-import { courierHoldRange, courierHoldSql } from './courier-hold';
+import { applyCourierHoldFilter, isCourierHeldFilter } from './courier-hold';
+import type { CourierHoldFilter } from './courier-hold';
 
 /**
  * onXzDc5n — kuryerdagi buyurtmalar HAQIQIY Postgres'da:
@@ -99,26 +100,14 @@ const hoursAgo = (h: number) => new Date(NOW.getTime() - h * HOUR);
         outbox ?? new OutboxService(db.getRepository(OutboxEvent)),
       );
 
-    /** GET /orders filtrining o'zi (`buildOrderListQuery` dagi kabi). */
-    const listIds = async (
-      filter: 'any' | 'near_48' | 'over_48' | 'over_72',
-    ): Promise<string[]> => {
-      const qb = db
-        .getRepository(Order)
-        .createQueryBuilder('order')
-        .where(courierHoldSql('order'));
-      const range = courierHoldRange(filter, NOW);
-      if (range.before) {
-        qb.andWhere('order.last_handover_at <= :courier_hold_before', {
-          courier_hold_before: range.before,
-        });
+    /** GET /orders filtrining o'zi (`buildOrderListQuery` chaqiradigan funksiya). */
+    const listIds = async (filter: CourierHoldFilter): Promise<string[]> => {
+      const qb = db.getRepository(Order).createQueryBuilder('order');
+      applyCourierHoldFilter(qb, filter, NOW, 'order');
+      if (isCourierHeldFilter(filter)) {
+        qb.orderBy('order.last_handover_at', 'ASC');
       }
-      if (range.after) {
-        qb.andWhere('order.last_handover_at > :courier_hold_after', {
-          courier_hold_after: range.after,
-        });
-      }
-      qb.orderBy('order.last_handover_at', 'ASC').addOrderBy('order.id', 'ASC');
+      qb.addOrderBy('order.id', 'ASC');
       return (await qb.getMany()).map((o) => String(o.id));
     };
 
@@ -229,22 +218,44 @@ const hoursAgo = (h: number) => new Date(NOW.getTime() - h * HOUR);
           last_handover_at: hoursAgo(90),
         });
         // Kirmaydiganlar: sotilgan, to'langan, HQ'da, filialda, o'chirilgan, custody vaqtisiz.
-        await insertOrder({ status: 'sold', last_handover_at: hoursAgo(90) });
+        ids.sold = await insertOrder({
+          status: 'sold',
+          last_handover_at: hoursAgo(90),
+        });
         await insertOrder({ status: 'paid', last_handover_at: hoursAgo(90) });
-        await insertOrder({
+        ids.hqWaiting = await insertOrder({
           holder_type: 'HQ',
           holder_courier_id: null,
           status: 'waiting',
           last_handover_at: hoursAgo(90),
         });
-        await insertOrder({
+        ids.branchReceived = await insertOrder({
           holder_type: 'BRANCH',
           holder_courier_id: null,
           status: 'received',
           last_handover_at: hoursAgo(90),
         });
-        await insertOrder({ is_deleted: true, last_handover_at: hoursAgo(90) });
-        await insertOrder({ last_handover_at: null });
+        ids.deleted = await insertOrder({
+          is_deleted: true,
+          last_handover_at: hoursAgo(90),
+        });
+        ids.noHandover = await insertOrder({ last_handover_at: null });
+        // E01 «Qaytgan»: kuryer qaytargan — filialda kutilmoqda (pochtasiz)
+        // va yo'lda (filiallararo).
+        ids.branchWaiting = await insertOrder({
+          holder_type: 'BRANCH',
+          holder_courier_id: null,
+          courier_id: null,
+          post_id: null,
+          status: 'waiting',
+          last_handover_at: hoursAgo(5),
+        });
+        ids.branchOnRoad = await insertOrder({
+          holder_type: 'BRANCH',
+          holder_courier_id: null,
+          status: 'on the road',
+          last_handover_at: hoursAgo(5),
+        });
       });
 
       it('⭐ near_48 = 36 ≤ soat < 48; over_48 = 48–72; over_72 ≥ 72 (eng eskisi birinchi); any — hammasi', async () => {
@@ -262,6 +273,41 @@ const hoursAgo = (h: number) => new Date(NOW.getTime() - h * HOUR);
           ids.h35,
           ids.h10,
         ]);
+      });
+
+      it('⭐ E01 none — ochiq, lekin kuryerda emas; any + none = ochiq buyurtmalarning hammasi, kesishma yo‘q', async () => {
+        const held = await listIds('any');
+        const returned = await listIds('none');
+        expect(returned).toEqual(
+          [
+            ids.hqWaiting,
+            ids.noHandover,
+            ids.branchWaiting,
+            ids.branchOnRoad,
+          ].sort((a, b) => Number(a) - Number(b)),
+        );
+        expect(returned.filter((id) => held.includes(id))).toEqual([]);
+
+        const open = (
+          await q(
+            `SELECT "id"::text AS "id" FROM "${ORDER}"."orders"
+              WHERE "status" IN ('on the road', 'waiting', 'waiting_customer')
+                AND "is_deleted" = false AND "deleted_at" IS NULL`,
+          )
+        ).map((row) => String(row.id));
+        const byNumber = (a: string, b: string) => Number(a) - Number(b);
+        expect([...held, ...returned].sort(byNumber)).toEqual(
+          open.sort(byNumber),
+        );
+        // `received`, sotilgan, bekor va o'chirilgan — hech biriga kirmaydi.
+        for (const id of [
+          ids.branchReceived,
+          ids.sold,
+          ids.cancelHeld,
+          ids.deleted,
+        ]) {
+          expect([...held, ...returned]).not.toContain(id);
+        }
       });
 
       it('⭐ jamlama: kuryer bo‘yicha oraliqlar, bekor-qaytarilmagan, eng eski birinchi', async () => {
