@@ -435,6 +435,7 @@ export class BotRouterService implements OnModuleDestroy {
           text,
           parse_mode: extra?.parse_mode,
           reply_markup: extra?.reply_markup,
+          reply_to_message_id: extra?.reply_to_message_id,
           source: 'bot.reply',
         }),
     };

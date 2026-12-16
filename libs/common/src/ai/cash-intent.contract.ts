@@ -108,6 +108,12 @@ export type AiCashIntentResponse =
       to_card_id: string | null;
       /** Firma / market / kuryer / filial nomi — matnda yozilganidek. */
       counterparty_name: string | null;
+      /**
+       * (2026-12-17) «Marketga o'tkazma»: kuryer / filial pulni to'g'ridan-
+       * to'g'ri MARKET kartasiga o'tkazgan — o'sha market nomi («Farg'ona -
+       * 8810» → «8810»). Aks holda null.
+       */
+      market_name: string | null;
       comment: string | null;
       /** Rasm yo'q yoki chek emas — null. */
       receipt: AiCashIntentReceipt | null;

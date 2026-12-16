@@ -1,9 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 import { CASH_INTENT_TEXT_MAX_CHARS } from '@app/common';
@@ -38,9 +42,23 @@ export class CashAssistantCandidatesQueryDto {
   @IsIn(['market', 'courier', 'branch'])
   type!: 'market' | 'courier' | 'branch';
 
-  @ApiProperty({ minLength: 2, maxLength: 60, example: 'Baraka' })
+  @ApiPropertyOptional({
+    minLength: 2,
+    maxLength: 60,
+    example: 'Baraka',
+    description: "Bo'lmasa — ro'yxat (`page` bo'yicha, sahifada 8 ta).",
+  })
+  @IsOptional()
   @IsString()
   @MinLength(2)
   @MaxLength(60)
-  search!: string;
+  search?: string;
+
+  @ApiPropertyOptional({ minimum: 1, example: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  page?: number;
 }
