@@ -995,8 +995,13 @@ export class OrderWarehouseService {
       // chiqimi qoldig'idan oshsa (ota oldin qaytgan) — 400 o'rniga kesiladi.
       ...(parentId ? { lenient: true } : {}),
       actor: this.actorOf(requester),
-      note:
-        kind === 'HQ'
+      // e2e I02 (ega): qisman sotuv qoldig'i «bekor» emas — jurnalda ota
+      // buyurtma va qoldiq aniq ko'rinsin.
+      note: parentId
+        ? `Buyurtma #${parentId} qisman sotildi — qoldiq (#${order.id}) ${
+            kind === 'HQ' ? 'markaziy omborga' : 'omborga'
+          } qaytdi`
+        : kind === 'HQ'
           ? `Buyurtma #${order.id} markaziy omborga qaytdi`
           : `Buyurtma #${order.id} bekor — omborga qaytdi`,
     });

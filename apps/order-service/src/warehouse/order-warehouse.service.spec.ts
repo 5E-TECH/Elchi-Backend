@@ -556,7 +556,7 @@ describe('6kHnNH9j — OrderWarehouseService', () => {
         // Ombor auditi 2026-12-12 №5: bola qaytishi catalog'da lenient.
         lenient: true,
         actor: { id: null, role: 'system' },
-        note: 'Buyurtma #950 bekor — omborga qaytdi',
+        note: 'Buyurtma #900 qisman sotildi — qoldiq (#950) omborga qaytdi',
       });
 
       outbox.enqueue.mockClear();
@@ -608,7 +608,7 @@ describe('6kHnNH9j — OrderWarehouseService', () => {
         ref_order_id: '960',
         lenient: true,
         actor: { id: null, role: 'system' },
-        note: 'Buyurtma #960 bekor — omborga qaytdi',
+        note: 'Buyurtma #950 qisman sotildi — qoldiq (#960) omborga qaytdi',
       });
       expect(findOneOrder.mock.calls.map(([q]) => q.where.id)).toEqual([
         '950',
@@ -904,7 +904,7 @@ describe('6kHnNH9j — OrderWarehouseService', () => {
             ref_order_id: '950',
             lenient: true,
             actor: { id: '31', roles: ['manager'] },
-            note: 'Buyurtma #950 bekor — omborga qaytdi',
+            note: 'Buyurtma #900 qisman sotildi — qoldiq (#950) omborga qaytdi',
           },
         ]);
         expect(updateOrder).toHaveBeenCalledWith(
@@ -1387,8 +1387,8 @@ describe('VkKDSNNn — markaziy ombor (OrderWarehouseService)', () => {
         );
       }
       expect(outbox.enqueue.mock.calls.map((call) => call[2].note)).toEqual([
-        'Buyurtma #950 markaziy omborga qaytdi',
-        'Buyurtma #950 markaziy omborga qaytdi',
+        'Buyurtma #900 qisman sotildi — qoldiq (#950) markaziy omborga qaytdi',
+        'Buyurtma #900 qisman sotildi — qoldiq (#950) markaziy omborga qaytdi',
       ]);
       expect(outbox.enqueue.mock.calls[0][2]).toMatchObject({
         order_id: '900',

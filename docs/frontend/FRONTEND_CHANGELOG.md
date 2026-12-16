@@ -23,6 +23,27 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-16 — «Marketga topshirildi» va «Omborga qaytdi» bir-birini to'ldiradi
+
+Deploy: **order-service**, **api-gateway**. Migratsiya, env yo'q (mig 294 belgisiga tayanadi). FE o'zgarishi shart emas.
+
+- 🐛 `cancel_stage=market` («Marketga topshirildi» tabi, uning soni `returned_to_market`, dashboard «Jarayondagi») endi omborga qaytganni faqat `returned_to_warehouse_at` bo'yicha chiqaradi — `display_status` va `status=returned_to_warehouse` bilan aynan bir xil.
+  - Ilgari taxmin edi: ombor buyurtmasi + `market_handover_at` bo'sh. Eski (BG2 ustunisiz) haqiqiy marketga topshirishlar ikki tabning hech biriga tushmasdi, faqat «Barchasi»da qolardi (D10, staging №56/№103).
+  - Har bir `returned_to_market` buyurtma endi aniq bitta tabda.
+- Excel «Holati»: `display_status` bor bo'lsa faqat u hal qiladi («Omborga qaytdi» yoki bosqich) — tab bilan bir xil.
+
+### 2026-12-16 — Ombor buyurtmasi boshqa viloyatga o'tkazilmaydi; qisman sotuv qoldig'i jurnalda aniq
+
+Deploy: **order-service**. Migratsiya, env yo'q.
+
+- 🐛 Viloyat ombori buyurtmasida (`fulfillment_source = WAREHOUSE`, Markaziy ombor emas) «Manzilni tahrirlash»da boshqa viloyat tanlansa — endi **400**:
+  «Mahsulotlar viloyat omborida band qilingan — buyurtmani boshqa viloyatga o'tkazib bo'lmaydi. Kerak bo'lsa buyurtmani bekor qilib, yangi viloyat uchun qaytadan yarating».
+  - Ilgari 200 qaytardi, band esa eski viloyat omborida qolardi, buyurtma kuryerga biriktirilmay qotardi (ombor auditi №9).
+  - Shu viloyat ichida tuman va manzil avvalgidek o'zgaradi. Markaziy ombor va oddiy buyurtmalarga ta'sir yo'q.
+  - `region_id` yuborilmasa, viloyat yangi tumandan aniqlanadi; aniqlab bo'lmasa — 503.
+  - FE uchun tavsiya: ombor buyurtmasida tahrir oynasida viloyat tanlovini qulflash (faqat tuman).
+- Ombor tarixi: qisman sotuv qoldig'i qaytganda izoh endi «Buyurtma #622 qisman sotildi — qoldiq (#623) omborga qaytdi» (ilgari «#623 bekor — omborga qaytdi»). Yangi yozuvlar uchun; eskilari o'zgarmaydi.
+
 ### 2026-12-16 — Menejer «kelmagan» tasdig'idan keyingi buyurtmani filialda sotadi/bekor qiladi
 
 Deploy: **order-service**. Migratsiya, env yo'q. FE o'zgarishi shart emas (tugmalar endi ishlaydi).

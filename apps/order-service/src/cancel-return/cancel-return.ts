@@ -182,6 +182,12 @@ export interface CancelReturnStageInput {
   /** Ombor buyurtmasi omborga qaytganda ham `returned_to_market` bo'ladi — bu marketga topshirish EMAS. */
   fulfillment_source?: unknown;
   market_handover_at?: unknown;
+  /**
+   * «Omborga qaytdi» belgisi (mig 294, ega 2026-12-16). To'ldirilgan bo'lsa
+   * `returned_to_market` — omborga qaytish; bo'sh bo'lsa — marketga topshirish.
+   * `undefined` (ustun tanlanmagan eski qator) — avvalgi taxmin.
+   */
+  returned_to_warehouse_at?: unknown;
 }
 
 const text = (value: unknown): string =>
@@ -195,6 +201,27 @@ const realId = (value: unknown): string | null => {
   return /^\d+$/.test(id) && id !== '0' ? id : null;
 };
 
+/**
+ * `returned_to_market` qatori omborga qaytishmi (marketga topshirish emas).
+ *
+ * D10 (ombor-fe, 2026-12-16): ilgari taxmin edi — `WAREHOUSE` va
+ * `market_handover_at` bo'sh. U eski (BG2 ustunisiz) haqiqiy marketga
+ * topshirishlarni ham «ombor» deb olardi, mig 294 dan keyin esa ular
+ * «Marketga topshirildi»ga ham, «Omborga qaytdi»ga ham tushmasdi. Endi
+ * `returned_to_warehouse_at` hal qiladi — `display_status` va
+ * `status=returned_to_warehouse` filtri bilan aynan bir xil, ikki tab bir-
+ * birini to'ldiradi. `omborga qaytish` har doim `warehouse_returned` izini
+ * yozgan (2026-10-25 dan), mig 294 shu izdan to'ldirgan.
+ */
+const isWarehouseReturnRow = (order: CancelReturnStageInput): boolean => {
+  const marker = order.returned_to_warehouse_at;
+  if (marker !== undefined) return marker !== null && marker !== '';
+  return (
+    text(order.fulfillment_source).toUpperCase() === 'WAREHOUSE' &&
+    (order.market_handover_at == null || order.market_handover_at === '')
+  );
+};
+
 export function resolveCancelReturnStage(
   order: CancelReturnStageInput | null | undefined,
 ): CancelReturnStage | null {
@@ -204,11 +231,8 @@ export function resolveCancelReturnStage(
 
   if (status === STATUS_RETURNED_TO_MARKET) {
     // Ombor buyurtmasi bekor bo'lib omborga qaytgan (order-warehouse) — marketga
-    // topshirilmagan: market_handover_* bo'sh. «Olganlarim»ga tushmasin.
-    const warehouseReturn =
-      text(order.fulfillment_source).toUpperCase() === 'WAREHOUSE' &&
-      (order.market_handover_at == null || order.market_handover_at === '');
-    return warehouseReturn ? null : 'market';
+    // topshirilmagan. «Olganlarim»ga tushmasin.
+    return isWarehouseReturnRow(order) ? null : 'market';
   }
   if (status === STATUS_CLOSED && holder === 'MARKET') return 'market';
   if (status !== STATUS_CANCELLED && status !== STATUS_CANCELLED_SENT) {
@@ -412,7 +436,7 @@ export function cancelReturnStageSql(
     case 'hq':
       return `(${a}.status = 'cancelled' AND ${a}.holder_type = 'HQ' AND (${a}.post_id IS NOT NULL OR ${a}.canceled_post_id IS NOT NULL))`;
     case 'market':
-      return `((${a}.status = 'returned_to_market' AND NOT (${a}.fulfillment_source = 'WAREHOUSE' AND ${a}.market_handover_at IS NULL)) OR (${a}.status IN ('closed', 'cancelled', 'cancelled (sent)') AND ${a}.holder_type = 'MARKET'))`;
+      return `((${a}.status = 'returned_to_market' AND ${a}.returned_to_warehouse_at IS NULL) OR (${a}.status IN ('closed', 'cancelled', 'cancelled (sent)') AND ${a}.holder_type = 'MARKET'))`;
   }
 }
 
