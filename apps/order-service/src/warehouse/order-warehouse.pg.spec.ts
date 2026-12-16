@@ -768,6 +768,75 @@ const MARKET_CREATOR = { id: MARKET_ID, roles: ['market'] };
       expect(await stockRow()).toEqual({ on_hand: 4, reserved: 0 });
     });
 
+    it('⭐ ombor auditi №7 (e2e H05): nabira (bolaning qolgan qismi) — ILDIZ bandiga qaytadi, qoldiq tiklanadi', async () => {
+      const root = await createOrder(2);
+      await assign(root.id);
+      await deliver();
+      expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+      const repo = orderDb.getRepository(Order);
+      const inherited = lifecycle.orderWarehouse.inheritedFields(
+        await repo.findOneByOrFail({ id: root.id }),
+      );
+      const derived = (parentId: string, status: Order_status) =>
+        repo.save(
+          repo.create({
+            market_id: MARKET_ID,
+            customer_id: '801',
+            total_price: 50000,
+            status,
+            branch_id: BRANCH_SAM,
+            home_branch_id: BRANCH_SAM,
+            courier_id: COURIER_ID,
+            holder_type: OrderHolderType.COURIER,
+            holder_branch_id: BRANCH_SAM,
+            holder_courier_id: COURIER_ID,
+            parent_order_id: parentId,
+            qr_code_token: `CANCEL-${parentId}-${Date.now()}`,
+            ...inherited,
+          }),
+        );
+      // Bola (ildizning qolgan qismi) yana qisman sotildi — nabira bolaning bolasi.
+      const child = await derived(root.id, Order_status.PARTLY_PAID);
+      const grandchild = await derived(child.id, Order_status.CANCELLED);
+      await orderDb.query(
+        `INSERT INTO "${ORDER}".order_items (order_id, product_id, quantity) VALUES ($1, $2, 1)`,
+        [grandchild.id, productId],
+      );
+      await lifecycle.updateFull(
+        grandchild.id,
+        {
+          status: Order_status.CANCELLED_SENT,
+          canceled_post_id: '9101',
+          branch_id: BRANCH_SAM,
+          courier_id: null,
+        },
+        { id: COURIER_ID, roles: ['courier'] },
+      );
+      await lifecycle.updateFull(
+        grandchild.id,
+        { status: Order_status.CANCELLED, canceled_post_id: null },
+        MANAGER,
+      );
+      const [event] = await pendingCatalog();
+      expect(event.payload).toMatchObject({
+        order_id: root.id,
+        items: [{ product_id: productId, quantity: 1 }],
+        idempotency_key: `child-order-${grandchild.id}`,
+        ref_order_id: String(grandchild.id),
+      });
+      await deliver();
+      expect(await stockRow()).toEqual({ on_hand: 4, reserved: 0 });
+      const returns = await catalogDb.query(
+        `SELECT ref_id FROM "${CATALOG}".stock_movements
+          WHERE type = 'RETURN' AND ref_type = 'order' ORDER BY id`,
+      );
+      expect(returns.map((row: Row) => String(row.ref_id))).toEqual([
+        String(grandchild.id),
+      ]);
+      await redeliverAll(root.id);
+      expect(await stockRow()).toEqual({ on_hand: 4, reserved: 0 });
+    });
+
     describe('ombor auditi 2026-12-12 — qotgan bandlar (№1, №2, №5)', () => {
       const OTHER_BRANCH = '12';
 
