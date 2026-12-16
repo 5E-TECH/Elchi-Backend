@@ -5945,6 +5945,39 @@ export class OrderLifecycleService {
    * Posilka KURYER QO'LIDAMI (custody). `'0'` — tayinlanmagan pochta
    * sentineli, kuryer emas.
    */
+  /**
+   * Ega 2026-12-16 (e2e H06) — POCHTA TALABI KURYER AMALI UCHUN.
+   *
+   * «Kelmagan» tasdig'i (logistics `approveReturnRequests`, filial doirasi)
+   * buyurtmani kuryer pochtasidan ajratadi: WAITING, holder BRANCH,
+   * `post_id` yo'q — eski kuryer nomidan kutilayotgan sotuv/bekor tasdig'i
+   * keyin ishlab ketmasin deb. Posilka filialda turibdi; menejer esa
+   * filialda turgan buyurtmani o'z pul modeli bilan sotadi/bekor qiladi va
+   * unga pochta kerak emas (pochta faqat kuryerni aniqlash uchun o'qiladi).
+   * Ilgari bu yerda 400 «hech qaysi pochtada emas» chiqib, buyurtma faqat
+   * qayta /dispatch bilan chiqardi. Kuryer, superadmin va kuryer qo'lidagi
+   * buyurtma uchun talab o'zgarmaydi.
+   */
+  private assertOrderPostForSaleOrCancel(
+    order: {
+      post_id?: string | null;
+      holder_type?: OrderHolderType | string | null;
+      holder_courier_id?: string | null;
+      courier_id?: string | null;
+    },
+    requester: { roles?: string[] },
+  ): void {
+    if (String(order.post_id ?? '').trim()) return;
+    const isManagerRequester =
+      this.hasRole(requester, Roles.MANAGER) &&
+      !this.hasRole(requester, Roles.COURIER);
+    const branchHeld =
+      String(order.holder_type ?? '').toUpperCase() ===
+        String(OrderHolderType.BRANCH) && !this.isHeldByCourier(order);
+    if (isManagerRequester && branchHeld) return;
+    this.badRequest('Buyurtma hech qaysi pochtada emas');
+  }
+
   private isHeldByCourier(order: {
     holder_type?: OrderHolderType | string | null;
     holder_courier_id?: string | null;
@@ -6093,6 +6126,10 @@ export class OrderLifecycleService {
     post: { id: string; courier_id?: string | null } | undefined;
     postLookupFailed: boolean;
   }> {
+    // Pochtasiz buyurtma (menejer sotuvi, e2e H06) — so'rov yuborilmaydi.
+    if (!String(postId ?? '').trim()) {
+      return { post: undefined, postLookupFailed: false };
+    }
     try {
       const response = await rmqSend<{
         data?: { id: string; courier_id?: string | null };
@@ -14036,9 +14073,7 @@ export class OrderLifecycleService {
         'Buyurtma topilmadi yoki kutilmoqda (waiting) holatida emas',
       );
     }
-    if (!order.post_id) {
-      this.badRequest('Buyurtma hech qaysi pochtada emas');
-    }
+    this.assertOrderPostForSaleOrCancel(order, requester);
     if (marketPaidAtSale > 0 && String(order.external_id ?? '').trim()) {
       // Hamkor (BeePost) o'z daftarini faqat `settlement.payment` webhooki
       // bilan yuritadi — u faqat /finance/cashbox/payment/market da chiqadi.
@@ -14906,9 +14941,7 @@ export class OrderLifecycleService {
         'Buyurtma topilmadi yoki kutilmoqda (waiting) holatida emas',
       );
     }
-    if (!order.post_id) {
-      this.badRequest('Buyurtma hech qaysi pochtada emas');
-    }
+    this.assertOrderPostForSaleOrCancel(order, requester);
 
     // (hwTkXsGi) Pochta o'qilmasa — kuryer tekshiruvi 503 beradi, 400 emas.
     const { post, postLookupFailed } = await this.readOrderPost(order.post_id);
@@ -16452,9 +16485,7 @@ export class OrderLifecycleService {
         'Buyurtma topilmadi yoki kutilmoqda (waiting) holatida emas',
       );
     }
-    if (!order.post_id) {
-      this.badRequest('Buyurtma hech qaysi pochtada emas');
-    }
+    this.assertOrderPostForSaleOrCancel(order, requester);
     // (lQjt6sKP) Qisman sotuv ham AYNI darvozadan o'tadi — aks holda
     // "eskisini oldim" tasdig'ini chetlab o'tishning tayyor yo'li qolardi.
     const isReplacementSale = assertReplacementSaleAllowed(
