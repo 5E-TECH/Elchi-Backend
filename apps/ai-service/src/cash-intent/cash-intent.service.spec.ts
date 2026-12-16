@@ -181,6 +181,51 @@ describe('CashIntentService', () => {
     ]);
   });
 
+  it('⭐ matn maydonlari: model bilmaganda bo`sh satr "" qaytaradi → null (union chegarasi uchun nullable emas)', async () => {
+    const { service } = make({
+      ok: true,
+      model: 'm',
+      data: {
+        ...empty,
+        operation: 'card_transfer',
+        amount: 200000,
+        counterparty_name: '',
+        comment: '  ',
+        receipt_found: true,
+        receipt_amount: 200000,
+        receipt_currency: '',
+        receipt_date: '',
+        receipt_recipient_name: '',
+        receipt_recipient_card_last4: '',
+        receipt_payer_name: '',
+        receipt_payer_card_last4: '',
+        receipt_bank: '',
+        receipt_reference: '',
+      },
+    });
+    const res = await service.extract({
+      ...base,
+      image_base64: 'aGVsbG8=',
+      media_type: 'image/png',
+    });
+    expect(res).toMatchObject({
+      ok: true,
+      counterparty_name: null,
+      comment: null,
+      receipt: {
+        amount: 200000,
+        currency: null,
+        date: null,
+        recipient_name: null,
+        recipient_card_last4: null,
+        payer_name: null,
+        payer_card_last4: null,
+        bank: null,
+        reference: null,
+      },
+    });
+  });
+
   it('chek: receipt_found=false yoki rasm yo`q — receipt null (model to`qisa ham)', async () => {
     const withImage = make({
       ok: true,

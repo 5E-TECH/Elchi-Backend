@@ -40,7 +40,7 @@ import {
  */
 export const CASH_INTENT_SYSTEM = [
   "Sen Elchi pochta xizmati bosh ofisi (HQ) kassasining yordamchisisan. Admin o'zbek yoki rus tilida (lotin yoki kirill) qisqa yozadi: kimga qancha pul berdi yoki kimdan qancha oldi. Ba'zan to'lov cheki / bank ilovasi skrinshoti ham bo'ladi.",
-  "Vazifa: bitta kassa amalini aniqlab, maydonlarni to'ldir. Bilmagan maydon — null. TAXMIN QILMA.",
+  'Vazifa: bitta kassa amalini aniqlab, maydonlarni to\'ldir. Bilmagan son yoki tanlov maydoni — null, bilmagan matn maydoni (counterparty_name, comment, receipt_* matnlari) — bo\'sh satr "". TAXMIN QILMA.',
   'operation:',
   "- expense — kassamizdan firma, odam yoki xizmatga to'lov (ijara, yoqilg'i, kommunal, ta'mir, xizmat haqi va h.k.);",
   "- market_payment — MARKETga (Elchi orqali sotadigan do'kon) pul berildi / o'tkazildi;",
@@ -67,7 +67,16 @@ const nullable = (schema: Record<string, unknown>) => ({
 /**
  * Structured outputs sxemasi: `*_id` YO'Q — kategoriya/karta faqat ro'yxat
  * tartib raqami (`*_choice`), ID'ni kod qo'yadi. min/max yo'q (sanitize kodda).
+ *
+ * ⚠️ Anthropic structured outputs: sxemada union (`anyOf` / `type:[…]`) li
+ * parametrlar ≤ 16 (`CASH_INTENT_MAX_UNION_PARAMS`), aks holda HAR so'rov 400
+ * «too many parameters with union types» (2026-12-16 staging: 18 ta edi —
+ * bot «AI javob bermadi»). Shu sabab matn maydonlari nullable EMAS: bilmagan
+ * qiymat — bo'sh satr, sanitize uni `null` ga aylantiradi.
  */
+export const CASH_INTENT_MAX_UNION_PARAMS = 16;
+const text = () => ({ type: 'string' });
+
 export const CASH_INTENT_SCHEMA: Record<string, unknown> = Object.freeze({
   type: 'object',
   additionalProperties: false,
@@ -83,18 +92,18 @@ export const CASH_INTENT_SCHEMA: Record<string, unknown> = Object.freeze({
     card_choice: nullable({ type: 'integer' }),
     from_card_choice: nullable({ type: 'integer' }),
     to_card_choice: nullable({ type: 'integer' }),
-    counterparty_name: nullable({ type: 'string' }),
-    comment: nullable({ type: 'string' }),
+    counterparty_name: text(),
+    comment: text(),
     receipt_found: { type: 'boolean' },
     receipt_amount: nullable({ type: 'number' }),
-    receipt_currency: nullable({ type: 'string' }),
-    receipt_date: nullable({ type: 'string' }),
-    receipt_recipient_name: nullable({ type: 'string' }),
-    receipt_recipient_card_last4: nullable({ type: 'string' }),
-    receipt_payer_name: nullable({ type: 'string' }),
-    receipt_payer_card_last4: nullable({ type: 'string' }),
-    receipt_bank: nullable({ type: 'string' }),
-    receipt_reference: nullable({ type: 'string' }),
+    receipt_currency: text(),
+    receipt_date: text(),
+    receipt_recipient_name: text(),
+    receipt_recipient_card_last4: text(),
+    receipt_payer_name: text(),
+    receipt_payer_card_last4: text(),
+    receipt_bank: text(),
+    receipt_reference: text(),
     confidence: { type: 'number' },
   },
   required: [
