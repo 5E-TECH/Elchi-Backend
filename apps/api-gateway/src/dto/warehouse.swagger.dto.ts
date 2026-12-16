@@ -861,6 +861,82 @@ export class WarehouseActorDto {
   role!: string | null;
 }
 
+/** Ega 2026-12-16 (ombor tarixi): qatorning odam o'qiydigan sababi. */
+export class WarehouseMovementReasonDto {
+  @ApiProperty({
+    enum: [
+      'stock_in',
+      'inventory',
+      'remove',
+      'order_out',
+      'order_return',
+      'partial_return',
+      'reserve',
+      'release',
+      'move',
+      'other',
+    ],
+    example: 'order_return',
+    description:
+      'stock_in — Kirim; inventory — Inventarizatsiya; remove — Ombordan o‘chirildi; order_out — buyurtmaga chiqdi; order_return — bekor buyurtmadan qaytdi; partial_return — qisman sotuv qoldig‘i qaytdi (`parent_order_id` — ota); reserve/release — band (qoldiqni o‘zgartirmaydi); move — ko‘chirish; other — boshqa',
+  })
+  code!: string;
+
+  @ApiProperty({ example: 'Bekor buyurtma #10241 dan qaytdi' })
+  label!: string;
+}
+
+/** Davr jami — butun filtrlangan to'plam bo'yicha (sahifadan qat'i nazar). */
+export class WarehouseMovementSummaryDto {
+  @ApiProperty({ example: 120, description: 'Kirim (IN), dona' })
+  in!: number;
+
+  @ApiProperty({
+    example: 34,
+    description: 'Chiqim (OUT) — buyurtmalarga ketgan, musbat dona',
+  })
+  out!: number;
+
+  @ApiProperty({
+    example: 5,
+    description: 'Bekor buyurtmalardan qaytgan (RETURN), dona',
+  })
+  returned!: number;
+
+  @ApiProperty({ example: 2, description: 'Inventarizatsiya +, dona' })
+  adjust_plus!: number;
+
+  @ApiProperty({
+    example: 3,
+    description: 'Inventarizatsiya − va ombordan o‘chirish, musbat dona',
+  })
+  adjust_minus!: number;
+
+  @ApiProperty({
+    example: 90,
+    description:
+      'Sof o‘zgarish: in − out + returned + adjust_plus − adjust_minus',
+  })
+  net!: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: 10,
+    description:
+      'Faqat `product_id` bilan: davr boshidagi qoldiq (`from` gacha; `from` yo‘q — 0)',
+  })
+  opening_on_hand!: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: 100,
+    description: 'Faqat `product_id` bilan: davr oxiridagi qoldiq (`to` gacha)',
+  })
+  closing_on_hand!: number | null;
+}
+
 export class WarehouseMovementDto {
   @ApiProperty({ example: '901' })
   id!: string;
@@ -906,6 +982,18 @@ export class WarehouseMovementDto {
   @ApiPropertyOptional({
     type: String,
     nullable: true,
+    example: '10240',
+    description:
+      'Qisman sotuv qoldig‘i qaytganda — ota buyurtma (`order_id` — bola)',
+  })
+  parent_order_id!: string | null;
+
+  @ApiProperty({ type: WarehouseMovementReasonDto })
+  reason!: WarehouseMovementReasonDto;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
     description: 'Kirim izohi / inventarizatsiya sababi',
   })
   note!: string | null;
@@ -929,6 +1017,9 @@ export class WarehouseMovementListResponseDto {
 
   @ApiProperty({ type: [WarehouseMovementDto] })
   data!: WarehouseMovementDto[];
+
+  @ApiProperty({ type: WarehouseMovementSummaryDto })
+  summary!: WarehouseMovementSummaryDto;
 
   @ApiProperty({ example: 86 })
   total!: number;
@@ -986,11 +1077,9 @@ export class WarehouseStockInLineResultDto {
   @ApiProperty() product_name!: string;
   @ApiProperty() market_id!: string;
   @ApiPropertyOptional({ type: String, nullable: true }) sku_code!:
-    | string
-    | null;
+    string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) barcode!:
-    | string
-    | null;
+    string | null;
   @ApiProperty({ example: 40 }) qty!: number;
   @ApiProperty({ example: 49, description: 'Kirimdan keyingi qoldiq' })
   on_hand!: number;
@@ -1084,11 +1173,9 @@ export class WarehouseCandidateDto {
   @ApiProperty({ example: '11' }) branch_id!: string;
   @ApiProperty({ example: 'Samarqand filiali' }) branch_name!: string;
   @ApiPropertyOptional({ type: String, nullable: true }) region_id!:
-    | string
-    | null;
+    string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) region_name!:
-    | string
-    | null;
+    string | null;
 }
 
 export class WarehouseSourceItemDto {
@@ -1199,8 +1286,7 @@ export class WarehouseAvailabilityItemDto {
 
 export class WarehouseAvailabilityResponseDto {
   @ApiPropertyOptional({ type: String, nullable: true }) region_id!:
-    | string
-    | null;
+    string | null;
 
   @ApiPropertyOptional({
     type: WarehouseCandidateDto,
