@@ -181,13 +181,11 @@ const lowerText = (value: unknown): string =>
  * qaytgan. Backend bosqichi bunday qatorda `null` (marketga topshirish emas).
  */
 const isWarehouseReturn = (order: Record<string, unknown>): boolean => {
-  // Ega 2026-12-16: order-service ko'rsatish holati (`returned_to_warehouse_at`).
-  if (
-    lowerText(order.display_status) ===
-    ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE
-  ) {
-    return true;
-  }
+  // Ega 2026-12-16: order-service ko'rsatish holati (`returned_to_warehouse_at`)
+  // bor bo'lsa — faqat u hal qiladi (tablar bilan bir xil, D10). Quyidagi
+  // taxmin — `display_status` siz eski javob uchun.
+  const display = lowerText(order.display_status);
+  if (display) return display === ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE;
   if (lowerText(order.fulfillment_source) !== 'warehouse') return false;
   const stage = lowerText(order.return_stage);
   return (

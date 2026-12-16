@@ -23,6 +23,15 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-16 — «Marketga topshirildi» va «Omborga qaytdi» bir-birini to'ldiradi
+
+Deploy: **order-service**, **api-gateway**. Migratsiya, env yo'q (mig 294 belgisiga tayanadi). FE o'zgarishi shart emas.
+
+- 🐛 `cancel_stage=market` («Marketga topshirildi» tabi, uning soni `returned_to_market`, dashboard «Jarayondagi») endi omborga qaytganni faqat `returned_to_warehouse_at` bo'yicha chiqaradi — `display_status` va `status=returned_to_warehouse` bilan aynan bir xil.
+  - Ilgari taxmin edi: ombor buyurtmasi + `market_handover_at` bo'sh. Eski (BG2 ustunisiz) haqiqiy marketga topshirishlar ikki tabning hech biriga tushmasdi, faqat «Barchasi»da qolardi (D10, staging №56/№103).
+  - Har bir `returned_to_market` buyurtma endi aniq bitta tabda.
+- Excel «Holati»: `display_status` bor bo'lsa faqat u hal qiladi («Omborga qaytdi» yoki bosqich) — tab bilan bir xil.
+
 ### 2026-12-16 — Ombor buyurtmasi boshqa viloyatga o'tkazilmaydi; qisman sotuv qoldig'i jurnalda aniq
 
 Deploy: **order-service**. Migratsiya, env yo'q.

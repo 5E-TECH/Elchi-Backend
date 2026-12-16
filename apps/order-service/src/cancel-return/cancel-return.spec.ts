@@ -551,10 +551,44 @@ describe('review 2026-10-25 — ombor buyurtmasining omborga qaytishi marketga t
       }),
     ).toBe('market');
   });
-  it('SQL market sharti ombor qaytishini chiqarib tashlaydi', () => {
+  it('SQL market sharti ombor qaytishini chiqarib tashlaydi (`returned_to_warehouse_at`, D10)', () => {
     expect(cancelReturnStageSql('market')).toContain(
-      "fulfillment_source = 'WAREHOUSE' AND order.market_handover_at IS NULL",
+      "order.status = 'returned_to_market' AND order.returned_to_warehouse_at IS NULL",
     );
+    expect(cancelReturnStageSql('market')).not.toContain('fulfillment_source');
+  });
+});
+
+describe('D10 (ombor-fe 2026-12-16) — «Marketga topshirildi» = «Omborga qaytdi» ning to`ldiruvchisi', () => {
+  it('⭐ eski ombor buyurtmasi marketga topshirilgan (BG2 ustunisiz, ombor belgisi yo`q) → market', () => {
+    expect(
+      resolveCancelReturnStage({
+        status: 'returned_to_market',
+        holder_type: 'MARKET',
+        fulfillment_source: 'WAREHOUSE',
+        market_handover_at: null,
+        returned_to_warehouse_at: null,
+      }),
+    ).toBe('market');
+  });
+  it('⭐ omborga qaytgan (belgi bor) → null, marketga topshirish emas', () => {
+    expect(
+      resolveCancelReturnStage({
+        status: 'returned_to_market',
+        holder_type: 'MARKET',
+        fulfillment_source: 'WAREHOUSE',
+        market_handover_at: null,
+        returned_to_warehouse_at: new Date('2026-12-16T10:00:00Z'),
+      }),
+    ).toBeNull();
+  });
+  it('belgi ISO matn ko`rinishida ham — null', () => {
+    expect(
+      resolveCancelReturnStage({
+        status: 'returned_to_market',
+        returned_to_warehouse_at: '2026-12-16T10:00:00.000Z',
+      }),
+    ).toBeNull();
   });
 });
 
