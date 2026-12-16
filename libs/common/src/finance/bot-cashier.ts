@@ -4,7 +4,8 @@
  * bot MAVJUD kassa endpointini adminning o'z Telegram JWT'si bilan chaqiradi.
  *
  * Yoqish: `identity_schema.admins.bot_cashier_enabled` (faqat SUPERADMIN,
- * faqat admin/superadmin xodimga). Bot tokeni (`identity.auth.telegram_actor`)
+ * faqat admin/superadmin xodimga). Superadmin uchun sukut YOQIQ (ega
+ * 2026-12-16, mig 295 + identity seed); admin uchun sukut o'chiq. Bot tokeni (`identity.auth.telegram_actor`)
  * shu holatni `BOT_CASHIER_CLAIM` claim'ida olib yuradi; gateway pul
  * endpointlarida Telegram tokeni bilan kelgan so'rovni shu claim'siz
  * o'tkazmaydi (`BotCashierGuard`) — bot kodi xato qilsa ham.
