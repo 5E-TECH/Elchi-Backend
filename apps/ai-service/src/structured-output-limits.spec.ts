@@ -53,7 +53,7 @@ describe('structured outputs — union parametrlar chegarasi (≤ 16)', () => {
 
   it.each([
     ['cash_intent (bot kassir)', CASH_INTENT_SCHEMA],
-    ['order_extract', ORDER_EXTRACT_SCHEMA],
+    ['buyurtma ajratish (ORDER_EXTRACT_SCHEMA)', ORDER_EXTRACT_SCHEMA],
     ['receipt_extract', RECEIPT_EXTRACT_SCHEMA],
     ['balance_screenshot', BALANCE_SCREENSHOT_SCHEMA],
     ['district_pick', DISTRICT_PICK_SCHEMA],
