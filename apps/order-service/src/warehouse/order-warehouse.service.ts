@@ -21,6 +21,9 @@ import { OrderCustodyEvent } from '../entities/order-custody-event.entity';
 import { OrderCustodyService } from '../custody/order-custody.service';
 import { OrderLookupService } from '../lookup/order-lookup.service';
 
+/** Ombor auditi №7: ildiz bandini qidirishda `parent_order_id` zanjiri chegarasi. */
+const RESERVATION_ROOT_MAX_DEPTH = 20;
+
 /**
  * 6kHnNH9j — ombor ↔ buyurtma oqimi (order-service tomoni).
  *
@@ -928,6 +931,31 @@ export class OrderWarehouseService {
     }
   }
 
+  /**
+   * Ombor auditi 2026-12-12 №7 (e2e H05): qisman sotuv qoldig'i yana qisman
+   * sotilsa, nabiraning `parent_order_id` si — bola, band (catalog) esa ILDIZ
+   * buyurtmada. `parent_order_id` zanjiri bo'ylab ildizga chiqiladi (sikl va
+   * chuqurlik himoyasi bilan); topilmasa — oxirgi ma'lum ota.
+   */
+  private async reservationRootId(
+    parentId: string,
+    manager: EntityManager,
+  ): Promise<string> {
+    const seen = new Set<string>();
+    let current = parentId;
+    for (let depth = 0; depth < RESERVATION_ROOT_MAX_DEPTH; depth += 1) {
+      seen.add(current);
+      const row = await manager.getRepository(Order).findOne({
+        where: { id: current },
+        select: { id: true, parent_order_id: true },
+      });
+      const next = text(row?.parent_order_id);
+      if (!next || seen.has(next)) return current;
+      current = next;
+    }
+    return current;
+  }
+
   private async returnToWarehouse(
     order: Order,
     requester: Requester,
@@ -938,6 +966,11 @@ export class OrderWarehouseService {
     // doim `cancelled`; partiya yo'lida — `received`/`new`).
     const fromStatus = order.status;
     const parentId = text(order.parent_order_id);
+    // Ombor auditi №7 (e2e H05): nabiraning otasi — bola; band esa ILDIZ
+    // buyurtmada. Qaytish ildiz bandiga (aks holda catalog'da no-op).
+    const reservationOrderId = parentId
+      ? await this.reservationRootId(parentId, manager)
+      : '';
     const items = parentId
       ? (
           await manager
@@ -953,7 +986,7 @@ export class OrderWarehouseService {
     await this.enqueue(manager, WAREHOUSE_RPC.RETURN, {
       // Qisman sotuvning bolasi — band ota buyurtmada, faqat bola qatorlari
       // (alohida kalit: ota buyurtmaning boshqa qaytishlari bilan aralashmaydi).
-      order_id: parentId || String(order.id),
+      order_id: reservationOrderId || String(order.id),
       ...(items ? { items, idempotency_key: `child-order-${order.id}` } : {}),
       // hfkhYrGk: jurnal sarlavhasi bola buyurtmani ko'rsatsin (band — otada).
       ...(parentId ? { ref_order_id: String(order.id) } : {}),
