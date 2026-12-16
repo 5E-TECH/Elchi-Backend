@@ -15,6 +15,8 @@ export interface ScanOrderSummaryRef {
   id: string;
   order_number: string | null;
   status: string | null;
+  /** Ega 2026-12-16: `returned_to_warehouse` — «Omborga qaytdi» (bo'lmasa `status`). */
+  display_status: string | null;
   total_price: number | null;
   region: string | null;
   district: string | null;
@@ -66,6 +68,7 @@ export function toScanOrderSummaryRef(
     id,
     order_number: text(row.order_number),
     status: text(row.status),
+    display_status: text(row.display_status) ?? text(row.status),
     total_price: Number.isFinite(price) ? price : null,
     region: text(row.region_name),
     district: text(row.district_name),

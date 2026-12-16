@@ -48,6 +48,7 @@ import {
 import type { WarehouseDirectoryService } from '../../../catalog-service/src/warehouse/warehouse-directory.service';
 import { WarehouseModule1716000000143 } from '../../../../migrations/1716000000143-WarehouseModule';
 import { OrderFulfillmentSource1716000000153 } from '../../../../migrations/1716000000153-OrderFulfillmentSource';
+import { OrderReturnedToWarehouseAt1716000000294 } from '../../../../migrations/1716000000294-OrderReturnedToWarehouseAt';
 
 /**
  * 6kHnNH9j — ombor ↔ buyurtma oqimi HAQIQIY Postgres'da, ikki servis bilan:
@@ -768,6 +769,75 @@ const MARKET_CREATOR = { id: MARKET_ID, roles: ['market'] };
       expect(await stockRow()).toEqual({ on_hand: 4, reserved: 0 });
     });
 
+    it('⭐ ombor auditi №7 (e2e H05): nabira (bolaning qolgan qismi) — ILDIZ bandiga qaytadi, qoldiq tiklanadi', async () => {
+      const root = await createOrder(2);
+      await assign(root.id);
+      await deliver();
+      expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+      const repo = orderDb.getRepository(Order);
+      const inherited = lifecycle.orderWarehouse.inheritedFields(
+        await repo.findOneByOrFail({ id: root.id }),
+      );
+      const derived = (parentId: string, status: Order_status) =>
+        repo.save(
+          repo.create({
+            market_id: MARKET_ID,
+            customer_id: '801',
+            total_price: 50000,
+            status,
+            branch_id: BRANCH_SAM,
+            home_branch_id: BRANCH_SAM,
+            courier_id: COURIER_ID,
+            holder_type: OrderHolderType.COURIER,
+            holder_branch_id: BRANCH_SAM,
+            holder_courier_id: COURIER_ID,
+            parent_order_id: parentId,
+            qr_code_token: `CANCEL-${parentId}-${Date.now()}`,
+            ...inherited,
+          }),
+        );
+      // Bola (ildizning qolgan qismi) yana qisman sotildi — nabira bolaning bolasi.
+      const child = await derived(root.id, Order_status.PARTLY_PAID);
+      const grandchild = await derived(child.id, Order_status.CANCELLED);
+      await orderDb.query(
+        `INSERT INTO "${ORDER}".order_items (order_id, product_id, quantity) VALUES ($1, $2, 1)`,
+        [grandchild.id, productId],
+      );
+      await lifecycle.updateFull(
+        grandchild.id,
+        {
+          status: Order_status.CANCELLED_SENT,
+          canceled_post_id: '9101',
+          branch_id: BRANCH_SAM,
+          courier_id: null,
+        },
+        { id: COURIER_ID, roles: ['courier'] },
+      );
+      await lifecycle.updateFull(
+        grandchild.id,
+        { status: Order_status.CANCELLED, canceled_post_id: null },
+        MANAGER,
+      );
+      const [event] = await pendingCatalog();
+      expect(event.payload).toMatchObject({
+        order_id: root.id,
+        items: [{ product_id: productId, quantity: 1 }],
+        idempotency_key: `child-order-${grandchild.id}`,
+        ref_order_id: String(grandchild.id),
+      });
+      await deliver();
+      expect(await stockRow()).toEqual({ on_hand: 4, reserved: 0 });
+      const returns = await catalogDb.query(
+        `SELECT ref_id FROM "${CATALOG}".stock_movements
+          WHERE type = 'RETURN' AND ref_type = 'order' ORDER BY id`,
+      );
+      expect(returns.map((row: Row) => String(row.ref_id))).toEqual([
+        String(grandchild.id),
+      ]);
+      await redeliverAll(root.id);
+      expect(await stockRow()).toEqual({ on_hand: 4, reserved: 0 });
+    });
+
     describe('ombor auditi 2026-12-12 — qotgan bandlar (№1, №2, №5)', () => {
       const OTHER_BRANCH = '12';
 
@@ -1211,6 +1281,122 @@ const MARKET_CREATOR = { id: MARKET_ID, roles: ['market'] };
       ).resolves.toMatchObject({
         warehouse: { id: warehouseId, branch_id: BRANCH_SAM },
       });
+    });
+
+    it('⭐ ega 2026-12-16 «Omborga qaytdi»: holat `returned_to_market` qoladi, `returned_to_warehouse_at` + `display_status`; virtual filtr, status-counts, migratsiya 294 backfill', async () => {
+      const back = await createOrder(1);
+      await assign(back.id);
+      await deliver();
+      await cancelAndReturnToBranch(back.id);
+      await deliver();
+      // Oddiy (HQ) buyurtma — marketga odatdagidek topshirilgan.
+      const plain = await createOrder(1, { fulfillment: 'hq' });
+      await orderDb.query(
+        `UPDATE "${ORDER}".orders SET status = 'returned_to_market', market_handover_at = now()
+          WHERE id = $1`,
+        [plain.id],
+      );
+      const active = await createOrder(1);
+
+      const stamp: Row[] = await orderDb.query(
+        `SELECT o.status::text, o.returned_to_warehouse_at IS NOT NULL AS stamped,
+                abs(extract(epoch FROM o.returned_to_warehouse_at - t.created_at)) < 5 AS same_as_tracking
+           FROM "${ORDER}".orders o
+           JOIN "${ORDER}".order_tracking t
+             ON t.order_id = o.id AND t.action = 'warehouse_returned'
+          WHERE o.id = $1`,
+        [back.id],
+      );
+      expect(stamp).toEqual([
+        { status: 'returned_to_market', stamped: true, same_as_tracking: true },
+      ]);
+
+      const service = Object.create(
+        OrderServiceService.prototype,
+      ) as OrderServiceService & Row;
+      const empty = { send: jest.fn(() => of({ data: [] })) };
+      Object.assign(service, {
+        logger: { warn: jest.fn(), log: jest.fn(), error: jest.fn() },
+        orderRepo: orderDb.getRepository(Order),
+        identityClient: empty,
+        logisticsClient: empty,
+        catalogClient: empty,
+        orderWarehouse: lifecycle.orderWarehouse,
+        loadPostCourierIds: jest.fn(() => Promise.resolve(new Map())),
+        loadCourierSummaries: jest.fn(() => Promise.resolve(new Map())),
+      });
+      const ids = async (status: string) =>
+        ((await service.findAll({ status })).data as Row[])
+          .map((row) => row.id)
+          .sort();
+
+      expect(await ids('returned_to_warehouse')).toEqual([back.id]);
+      expect(await ids('returned_to_market')).toEqual([plain.id]);
+      expect(await ids('returned_to_market,returned_to_warehouse')).toEqual(
+        [back.id, plain.id].sort(),
+      );
+      expect(
+        await ids(`returned_to_warehouse,${Order_status.RECEIVED}`),
+      ).toEqual([back.id, active.id].sort());
+      await expect(
+        service.findAll({ status: 'omborda' }),
+      ).rejects.toBeInstanceOf(RpcException);
+
+      const all = (await service.findAll({})).data as Row[];
+      const byId = new Map(all.map((row) => [row.id, row]));
+      expect(byId.get(back.id)).toMatchObject({
+        status: Order_status.RETURNED_TO_MARKET,
+        display_status: 'returned_to_warehouse',
+      });
+      expect(byId.get(back.id)?.returned_to_warehouse_at).toBeInstanceOf(Date);
+      expect(byId.get(plain.id)).toMatchObject({
+        display_status: Order_status.RETURNED_TO_MARKET,
+        returned_to_warehouse_at: null,
+      });
+      expect(byId.get(active.id)).toMatchObject({
+        display_status: Order_status.RECEIVED,
+      });
+      await expect(service.findByIdEnriched(back.id)).resolves.toMatchObject({
+        display_status: 'returned_to_warehouse',
+      });
+
+      const counts = (await service.statusCounts({ query: {} })) as Row;
+      expect(counts.by_status).toMatchObject({
+        returned_to_warehouse: 1,
+        returned_to_market: 1,
+        [Order_status.RECEIVED]: 1,
+      });
+      expect(counts.total).toBe(3);
+
+      // Migratsiya 294: ustun bo'shatilsa — tracking'dan tiklanadi; ikki
+      // marta yurgizish xatosiz; marketga topshirilgan oddiy buyurtma tegilmaydi.
+      await orderDb.query(
+        `UPDATE "${ORDER}".orders SET returned_to_warehouse_at = NULL`,
+      );
+      const runner = orderDb.createQueryRunner();
+      try {
+        const migration = new OrderReturnedToWarehouseAt1716000000294(ORDER);
+        await migration.up(runner);
+        await migration.up(runner);
+      } finally {
+        await runner.release();
+      }
+      expect(
+        await orderDb.query(
+          `SELECT id::text, returned_to_warehouse_at IS NOT NULL AS stamped
+             FROM "${ORDER}".orders WHERE id = ANY($1::bigint[]) ORDER BY id`,
+          [[back.id, plain.id, active.id]],
+        ),
+      ).toEqual(
+        [
+          { id: back.id, stamped: true },
+          { id: plain.id, stamped: false },
+          { id: active.id, stamped: false },
+        ].sort((a, b) => Number(a.id) - Number(b.id)),
+      );
+      expect(
+        () => new OrderReturnedToWarehouseAt1716000000294('x"; --'),
+      ).toThrow();
     });
 
     it('migratsiya 153: up ikki marta, eski qatorlar HQ, CHECK, down — ustunlar yo`q', async () => {

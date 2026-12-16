@@ -234,6 +234,7 @@ describe('ysBqD9Nx #3 — order.telegram_card (guruh kartasi ma’lumoti)', () =
       order_number: 'EL-100081',
       market_id: '5',
       status: Order_status.NEW,
+      display_status: Order_status.NEW,
       total_price: 150000,
       district_name: 'Asaka',
       operator: 'Operator Olim',

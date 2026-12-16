@@ -60,6 +60,15 @@ describe('9Bp7VtVj — eksport «Holati»: bekor bosqichi va omborga qaytish = e
       'Omborga qaytdi',
     ],
     [
+      'ega 2026-12-16: order-service `display_status` = returned_to_warehouse',
+      {
+        status: 'returned_to_market',
+        display_status: 'returned_to_warehouse',
+        return_stage: null,
+      },
+      'Omborga qaytdi',
+    ],
+    [
       'bosqichsiz bekor (qabulgacha) — holat nomi',
       { status: 'cancelled', return_stage: null },
       'Bekor qilingan',

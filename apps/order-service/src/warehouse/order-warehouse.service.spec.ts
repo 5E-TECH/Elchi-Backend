@@ -78,6 +78,10 @@ const make = (
     ]),
   );
   const findOrders = jest.fn<Promise<any[]>, [any]>(() => Promise.resolve([]));
+  // Ombor auditi №7: `parent_order_id` zanjiri (sukut — ota topilmadi).
+  const findOneOrder = jest.fn<Promise<any>, [any]>(() =>
+    Promise.resolve(null),
+  );
   const repos = new Map<unknown, unknown>([
     [OutboxEvent, { delete: deleteOutbox }],
   ]);
@@ -85,7 +89,11 @@ const make = (
     getRepository: jest.fn((entity: { name?: string }) => {
       if (repos.has(entity)) return repos.get(entity);
       if (entity?.name === 'Order') {
-        return { update: updateOrder, find: findOrders };
+        return {
+          update: updateOrder,
+          find: findOrders,
+          findOne: findOneOrder,
+        };
       }
       if (entity?.name === 'OrderItem') return { find: findItems };
       return {};
@@ -107,6 +115,7 @@ const make = (
     updateOrder,
     findItems,
     findOrders,
+    findOneOrder,
   };
 };
 
@@ -565,6 +574,71 @@ describe('6kHnNH9j — OrderWarehouseService', () => {
         manager,
       );
       expect(outbox.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('⭐ ombor auditi №7 (e2e H05): nabira (bolaning qolgan qismi) — return ILDIZ bandiga, kalit va sarlavha nabiraniki', async () => {
+      const { service, outbox, manager, findOneOrder } = make();
+      const parents: Record<string, string | null> = {
+        '950': '900',
+        '900': null,
+      };
+      findOneOrder.mockImplementation(({ where }: any) =>
+        Promise.resolve(
+          where.id in parents
+            ? { id: where.id, parent_order_id: parents[where.id] }
+            : null,
+        ),
+      );
+      await service.onOrderWritten(
+        {
+          order: warehouseOrder({
+            id: '960',
+            parent_order_id: '950',
+            status: Order_status.CANCELLED,
+          }),
+          oldStatus: Order_status.CANCELLED_SENT,
+          previousHolderType: OrderHolderType.BRANCH,
+        },
+        manager,
+      );
+      expect(outbox.enqueue.mock.calls[0][2]).toEqual({
+        order_id: '900',
+        items: [{ product_id: '142', quantity: 1 }],
+        idempotency_key: 'child-order-960',
+        ref_order_id: '960',
+        lenient: true,
+        actor: { id: null, role: 'system' },
+        note: 'Buyurtma #960 bekor — omborga qaytdi',
+      });
+      expect(findOneOrder.mock.calls.map(([q]) => q.where.id)).toEqual([
+        '950',
+        '900',
+      ]);
+    });
+
+    it('ombor auditi №7: buzilgan zanjir (sikl) — osilmaydi, oxirgi ma`lum ota', async () => {
+      const { service, outbox, manager, findOneOrder } = make();
+      const parents: Record<string, string> = { '950': '951', '951': '950' };
+      findOneOrder.mockImplementation(({ where }: any) =>
+        Promise.resolve({ id: where.id, parent_order_id: parents[where.id] }),
+      );
+      await service.onOrderWritten(
+        {
+          order: warehouseOrder({
+            id: '960',
+            parent_order_id: '950',
+            status: Order_status.CANCELLED,
+          }),
+          oldStatus: Order_status.CANCELLED_SENT,
+          previousHolderType: OrderHolderType.BRANCH,
+        },
+        manager,
+      );
+      expect(outbox.enqueue.mock.calls[0][2]).toMatchObject({
+        order_id: '951',
+        ref_order_id: '960',
+      });
+      expect(findOneOrder).toHaveBeenCalledTimes(2);
     });
 
     it('boshqa filialga (yoki HQ`ga) qabul qilingan bekor posilka — qaytish yo`q (mahsulot omborda emas), chiqim lenient (ombor auditi №2)', async () => {
@@ -1676,12 +1750,31 @@ describe('VkKDSNNn — markaziy ombor (OrderWarehouseService)', () => {
         isDeleted: false,
       });
       expect(where.id.value).toEqual(['900', '901', '902', '903', '904']);
-      expect(outboxPatterns(h.outbox)).toEqual([WAREHOUSE_RPC.RETURN]);
+      // Ega 2026-12-16: qaytgan buyurtma global qidiruvda «Omborga qaytdi»
+      // (partiya qabuli indeksni o'zi yangilamaydi) — AYNI tranzaksiyada.
+      expect(outboxPatterns(h.outbox)).toEqual([
+        WAREHOUSE_RPC.RETURN,
+        'search.index.upsert',
+      ]);
       expect(h.outbox.enqueue.mock.calls[0][2]).toEqual({
         order_id: '900',
         actor: { id: '41', roles: ['manager'] },
         note: 'Buyurtma #900 markaziy omborga qaytdi',
       });
+      const [target, , doc, options] = h.outbox.enqueue.mock.calls[1];
+      expect(target).toBe('SEARCH');
+      expect(options).toEqual({ manager: h.manager });
+      expect(doc).toMatchObject({
+        source: 'order',
+        type: 'order',
+        sourceId: '900',
+        metadata: {
+          status: Order_status.RETURNED_TO_MARKET,
+          display_status: 'returned_to_warehouse',
+          holder_type: OrderHolderType.MARKET,
+        },
+      });
+      expect(doc.metadata.returned_to_warehouse_at).toBeInstanceOf(Date);
       expect(h.updateOrder).toHaveBeenCalledTimes(1);
       expect(h.updateOrder).toHaveBeenCalledWith(
         { id: '900' },

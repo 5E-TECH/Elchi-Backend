@@ -38,6 +38,8 @@ export const STATUS_LABEL_UZ: Record<string, string> = {
   cancelled: 'Bekor qilindi',
   'cancelled (sent)': 'Bekor (jo‘natilgan)',
   returned_to_market: 'Marketga qaytdi',
+  // Ega 2026-12-16: ombor buyurtmasi omborga qaytgan (`display_status`).
+  returned_to_warehouse: 'Omborga qaytdi',
   closed: 'Yopildi',
 };
 
@@ -111,6 +113,11 @@ export function formatSum(value: unknown): string {
 export interface CourierOrderView {
   id: string;
   status: string;
+  /**
+   * Ega 2026-12-16: ko'rsatish holati (order-service `display_status`) —
+   * yorliq shundan («Omborga qaytdi»); amallar `status` dan.
+   */
+  display_status: string;
   total_price: unknown;
   district: string | null;
   customer_name: string | null;
@@ -165,9 +172,11 @@ export function toCourierOrderView(row: unknown): CourierOrderView | null {
   const conditions = Array.isArray(market?.expense_proof_conditions)
     ? (market.expense_proof_conditions as unknown[]).map((item) => text(item))
     : [];
+  const status = text(order.status);
   return {
     id,
-    status: text(order.status),
+    status,
+    display_status: text(order.display_status) || status,
     total_price: order.total_price,
     district: text(district?.name) || null,
     customer_name: text(customer?.name) || null,
@@ -205,9 +214,10 @@ export function courierCardText(
   order: CourierOrderView,
   note?: string,
 ): string {
-  const emoji = STATUS_EMOJI[order.status] ?? '•';
+  const shown = order.display_status || order.status;
+  const emoji = STATUS_EMOJI[shown] ?? STATUS_EMOJI[order.status] ?? '•';
   const lines = [
-    `${emoji} <b>#${escapeTelegramHtml(order.id)}</b> — ${escapeTelegramHtml(STATUS_LABEL_UZ[order.status] ?? order.status)}`,
+    `${emoji} <b>#${escapeTelegramHtml(order.id)}</b> — ${escapeTelegramHtml(STATUS_LABEL_UZ[shown] ?? shown)}`,
     `📍 ${escapeTelegramHtml(order.district ?? "Tuman ko'rsatilmagan")}`,
     `💰 ${formatSum(order.total_price)}`,
   ];

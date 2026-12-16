@@ -9,6 +9,8 @@ export interface GroupCardData {
   order_number?: string | null;
   market_id?: string | null;
   status: string;
+  /** Ega 2026-12-16: «Omborga qaytdi» — yorliq shundan (bo'lmasa `status`). */
+  display_status?: string | null;
   total_price?: number | string | null;
   district_name?: string | null;
   operator?: string | null;
@@ -47,11 +49,12 @@ const field = (value: unknown, max = 120) =>
  */
 export function groupCardText(card: GroupCardData): string {
   const status = String(card.status ?? '');
+  const shown = String(card.display_status ?? '') || status;
   const number = clip(card.order_number, 20) || `#${clip(card.id, 20)}`;
   const lines = [
-    `${STATUS_EMOJI[status] ?? '•'} <b>Buyurtma ${escapeTelegramHtml(number.startsWith('#') ? number : `#${number}`)}</b>`,
+    `${STATUS_EMOJI[shown] ?? STATUS_EMOJI[status] ?? '•'} <b>Buyurtma ${escapeTelegramHtml(number.startsWith('#') ? number : `#${number}`)}</b>`,
     ...(status === GROUP_CONFIRM_STATUS ? [GROUP_CONFIRM_PENDING_LINE] : []),
-    `Holati: <b>${escapeTelegramHtml(STATUS_LABEL_UZ[status] ?? status)}</b>`,
+    `Holati: <b>${escapeTelegramHtml(STATUS_LABEL_UZ[shown] ?? shown)}</b>`,
     `📍 Tuman: ${field(card.district_name)}`,
     `💰 Summa: ${escapeTelegramHtml(formatSum(card.total_price ?? 0))}`,
     `👨‍💼 Operator: ${field(card.operator)}`,

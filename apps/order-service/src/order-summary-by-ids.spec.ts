@@ -56,6 +56,8 @@ describe('findSummariesByIds', () => {
         id: '1001',
         order_number: '1001',
         status: 'waiting',
+        display_status: 'waiting',
+        returned_to_warehouse_at: null,
         total_price: 150000,
         customer_name: 'Ali',
         customer_phone: '+998901234567',

@@ -3207,6 +3207,7 @@
             "name": "status",
             "required": false,
             "in": "query",
+            "description": "Ega 2026-12-16: `returned_to_warehouse` — virtual «Omborga qaytdi» (holat `returned_to_market`, `returned_to_warehouse_at` bilan); `returned_to_market` endi ularsiz.",
             "schema": {
               "type": "array",
               "items": {
@@ -3224,7 +3225,8 @@
                   "paid",
                   "partly_paid",
                   "cancelled (sent)",
-                  "closed"
+                  "closed",
+                  "returned_to_warehouse"
                 ]
               }
             }
@@ -4034,6 +4036,7 @@
             "name": "status",
             "required": false,
             "in": "query",
+            "description": "Ega 2026-12-16: `returned_to_warehouse` — virtual «Omborga qaytdi» (holat `returned_to_market`, `returned_to_warehouse_at` bilan); `returned_to_market` endi ularsiz.",
             "schema": {
               "type": "array",
               "items": {
@@ -4051,7 +4054,8 @@
                   "paid",
                   "partly_paid",
                   "cancelled (sent)",
-                  "closed"
+                  "closed",
+                  "returned_to_warehouse"
                 ]
               }
             }
@@ -4085,7 +4089,7 @@
     },
     "/orders/status-counts": {
       "get": {
-        "description": "GaBIPi3Z. Filters and role scope are EXACTLY those of GET /orders (same query params except `status`/`page`/`limit`/`sort_*`/`fetch_all`, which are ignored). One GROUP BY status query. `all` = GET /orders total without status; `paid` = paid + partly_paid; `returned_to_market` = «Marketga topshirildi» tab = total of GET /orders?cancel_stage=market (no status; returned_to_market except warehouse orders returned to the warehouse, plus pre-F4 closed/cancelled held by the market — same as the row `return_stage`); `cancelled` = cancelled + \"cancelled (sent)\" — for branch staff / HQ registrator / courier it is the total of their own cancelled tab (GET /orders?status=cancelled,cancelled (sent) — inventory / courier cancelled tab). `new_incoming` — «Qabul va yaratish» badge: NEW orders not yet received into a batch, scoped like GET /orders/markets/new (branch staff — own branch; SA/admin — all except orders created at a non-HQ branch; market — own); it ignores the list filters; `null` for roles without that section (operator, courier, logist, customer). `by_status` — raw count per status. Logist with no regions — all zeros. No money fields.",
+        "description": "GaBIPi3Z. Filters and role scope are EXACTLY those of GET /orders (same query params except `status`/`page`/`limit`/`sort_*`/`fetch_all`, which are ignored). One GROUP BY status query. `all` = GET /orders total without status; `paid` = paid + partly_paid; `returned_to_market` = «Marketga topshirildi» tab = total of GET /orders?cancel_stage=market (no status; returned_to_market except warehouse orders returned to the warehouse, plus pre-F4 closed/cancelled held by the market — same as the row `return_stage`); `cancelled` = cancelled + \"cancelled (sent)\" — for branch staff / HQ registrator / courier it is the total of their own cancelled tab (GET /orders?status=cancelled,cancelled (sent) — inventory / courier cancelled tab). `new_incoming` — «Qabul va yaratish» badge: NEW orders not yet received into a batch, scoped like GET /orders/markets/new (branch staff — own branch; SA/admin — all except orders created at a non-HQ branch; market — own); it ignores the list filters; `null` for roles without that section (operator, courier, logist, customer). `by_status` — raw count per status. Logist with no regions — all zeros. No money fields. Owner 2026-12-16: `returned_to_warehouse` (top level and `by_status`) — warehouse orders returned to the warehouse («Omborga qaytdi»; status stays returned_to_market); `by_status.returned_to_market` excludes them.",
         "operationId": "OrderGatewayController_statusCounts",
         "parameters": [
           {
@@ -31698,7 +31702,7 @@
     },
     "/warehouses/{id}/movements": {
       "get": {
-        "description": "Kirim, band, chiqim, qaytish, tuzatish — eng yangisi tepada, sahifalash. `order_id` — «Buyurtma №…».",
+        "description": "Kirim, band, chiqim, qaytish, tuzatish — eng yangisi tepada, sahifalash. `order_id` — «Buyurtma №…». Ega 2026-12-16: har qatorda `reason` (kod + o'zbekcha yorliq: «Buyurtma #N ga chiqdi», «Bekor buyurtma #N dan qaytdi», «Qisman sotuv qoldig'i …») va `parent_order_id`; javobda `summary` — filtrlangan davr bo'yicha kirim, chiqim, qaytish, tuzatish ± va sof o'zgarish (`product_id` bilan — davr boshidagi/oxiridagi qoldiq). `physical=true` — band (RESERVE/RELEASE) yozuvlarisiz.",
         "operationId": "WarehouseGatewayController_listMovements",
         "parameters": [
           {
@@ -31793,6 +31797,33 @@
               "example": 20,
               "type": "number"
             }
+          },
+          {
+            "name": "order_id",
+            "required": false,
+            "in": "query",
+            "description": "Buyurtma bo‘yicha (qisman sotuv bolalarining qaytishi ham kiradi)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "physical",
+            "required": false,
+            "in": "query",
+            "description": "true — faqat qoldiqni o‘zgartiruvchi yozuvlar (IN, OUT, RETURN, ADJUST); band yozuvlari yashiriladi",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Mahsulot nomi, ELC-P kodi yoki shtrix kod",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -31812,7 +31843,7 @@
             "bearer": []
           }
         ],
-        "summary": "Harakatlar jurnali",
+        "summary": "Harakatlar jurnali (ombor tarixi)",
         "tags": [
           "Warehouses"
         ],
@@ -35539,6 +35570,33 @@
               "cancelled (sent)",
               "closed"
             ]
+          },
+          "display_status": {
+            "type": "string",
+            "example": "returned_to_warehouse",
+            "enum": [
+              "created",
+              "new",
+              "received",
+              "on the road",
+              "waiting",
+              "waiting_customer",
+              "sold",
+              "cancelled",
+              "returned_to_market",
+              "paid",
+              "partly_paid",
+              "cancelled (sent)",
+              "closed",
+              "returned_to_warehouse"
+            ],
+            "description": "Ega 2026-12-16: ko'rsatish holati — `status`, faqat ombor buyurtmasi omborga qaytganida `returned_to_warehouse` («Omborga qaytdi»; holat `returned_to_market` qoladi — pul, hisob-kitob va hamkor o'zgarmaydi). Badge/matn shu maydondan."
+          },
+          "returned_to_warehouse_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Ega 2026-12-16: ombor buyurtmasi omborga qaytgan payt (`null` — qaytmagan)."
           },
           "operator": {
             "type": "string",
@@ -49744,6 +49802,36 @@
           "facets"
         ]
       },
+      "WarehouseMovementReasonDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "stock_in",
+              "inventory",
+              "remove",
+              "order_out",
+              "order_return",
+              "partial_return",
+              "reserve",
+              "release",
+              "move",
+              "other"
+            ],
+            "example": "order_return",
+            "description": "stock_in — Kirim; inventory — Inventarizatsiya; remove — Ombordan o‘chirildi; order_out — buyurtmaga chiqdi; order_return — bekor buyurtmadan qaytdi; partial_return — qisman sotuv qoldig‘i qaytdi (`parent_order_id` — ota); reserve/release — band (qoldiqni o‘zgartirmaydi); move — ko‘chirish; other — boshqa"
+          },
+          "label": {
+            "type": "string",
+            "example": "Bekor buyurtma #10241 dan qaytdi"
+          }
+        },
+        "required": [
+          "code",
+          "label"
+        ]
+      },
       "WarehouseMovementProductDto": {
         "type": "object",
         "properties": {
@@ -49844,6 +49932,15 @@
             "example": "10241",
             "description": "«Buyurtma №…»"
           },
+          "parent_order_id": {
+            "type": "string",
+            "nullable": true,
+            "example": "10240",
+            "description": "Qisman sotuv qoldig‘i qaytganda — ota buyurtma (`order_id` — bola)"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/WarehouseMovementReasonDto"
+          },
           "note": {
             "type": "string",
             "nullable": true,
@@ -49875,9 +49972,65 @@
           "qty",
           "on_hand_after",
           "reserved_after",
+          "reason",
           "created_at",
           "product",
           "market"
+        ]
+      },
+      "WarehouseMovementSummaryDto": {
+        "type": "object",
+        "properties": {
+          "in": {
+            "type": "number",
+            "example": 120,
+            "description": "Kirim (IN), dona"
+          },
+          "out": {
+            "type": "number",
+            "example": 34,
+            "description": "Chiqim (OUT) — buyurtmalarga ketgan, musbat dona"
+          },
+          "returned": {
+            "type": "number",
+            "example": 5,
+            "description": "Bekor buyurtmalardan qaytgan (RETURN), dona"
+          },
+          "adjust_plus": {
+            "type": "number",
+            "example": 2,
+            "description": "Inventarizatsiya +, dona"
+          },
+          "adjust_minus": {
+            "type": "number",
+            "example": 3,
+            "description": "Inventarizatsiya − va ombordan o‘chirish, musbat dona"
+          },
+          "net": {
+            "type": "number",
+            "example": 90,
+            "description": "Sof o‘zgarish: in − out + returned + adjust_plus − adjust_minus"
+          },
+          "opening_on_hand": {
+            "type": "number",
+            "nullable": true,
+            "example": 10,
+            "description": "Faqat `product_id` bilan: davr boshidagi qoldiq (`from` gacha; `from` yo‘q — 0)"
+          },
+          "closing_on_hand": {
+            "type": "number",
+            "nullable": true,
+            "example": 100,
+            "description": "Faqat `product_id` bilan: davr oxiridagi qoldiq (`to` gacha)"
+          }
+        },
+        "required": [
+          "in",
+          "out",
+          "returned",
+          "adjust_plus",
+          "adjust_minus",
+          "net"
         ]
       },
       "WarehouseMovementListResponseDto": {
@@ -49891,6 +50044,9 @@
             "items": {
               "$ref": "#/components/schemas/WarehouseMovementDto"
             }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/WarehouseMovementSummaryDto"
           },
           "total": {
             "type": "number",
@@ -49908,6 +50064,7 @@
         "required": [
           "warehouse",
           "data",
+          "summary",
           "total",
           "page",
           "limit"

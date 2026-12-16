@@ -23,6 +23,75 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-16 — Menejer «kelmagan» tasdig'idan keyingi buyurtmani filialda sotadi/bekor qiladi
+
+Deploy: **order-service**. Migratsiya, env yo'q. FE o'zgarishi shart emas (tugmalar endi ishlaydi).
+
+- 🐛 Kuryer «Bu buyurtma kelmagan» → menejer tasdiqlaydi → buyurtma «Kutilmoqda», filialda, pochtasiz.
+  Ilgari menejer «Sotish» / «Qisman sotish» / «Bekor qilish» bossa — 400 «Buyurtma hech qaysi pochtada emas».
+  Endi o'tadi — menejer pul modeli bilan (naqd filial kassasiga), boshqa filialda turgan buyurtma kabi.
+- Pochta talabi kuryer, superadmin va kuryer qo'lidagi buyurtma uchun o'zgarmadi (o'sha 400).
+- Ombor buyurtmasi uy filialida bekor qilinsa — avvalgidek omborga qaytadi.
+
+### 2026-12-16 — «Omborga qaytdi»: ombor buyurtmasi omborga qaytganda «Marketga topshirildi» emas
+
+Deploy: **order-service** (migratsiya 1716000000294), **api-gateway**, **notification-service** (bot matni),
+**logistics-service**, **branch-service** (skan xulosasi). Ega qarori: B varianti, «faqat ekranda». FE jufti — Elchi-Frontend #519.
+
+- Holat o'zgarmaydi: ichkarida `returned_to_market` qoladi. Pul, hisob-kitob, hamkor webhook va holat
+  katalogiga tegilmadi. Yangi bot xabari yo'q (mavjud kartalar matni — pastda).
+- ✏️ [order] Buyurtma obyektiga (GET /orders, GET /orders/:id, qidiruv, market/menejer ro'yxatlari) qo'shildi:
+  - `returned_to_warehouse_at: string | null` — omborga qaytgan payt;
+  - `display_status: string` — `status`, faqat omborga qaytganida `'returned_to_warehouse'`.
+  - 🔧 FE: badge va matn `display_status` dan: `returned_to_warehouse` → «Omborga qaytdi».
+    Kuryer/filial/menejer/registratorga `paid`/`partly_paid` → `sold` niqobi bu maydonga ham qo'llanadi.
+- ✏️ [gateway] Filtr `status=returned_to_warehouse` — virtual qiymat (GET /orders, status-counts, Excel eksport;
+  vergul bilan aralashtirsa bo'ladi). ⚠️ `status=returned_to_market` endi omborga qaytganlarni CHIQARMAYDI.
+- ✏️ GET /orders/status-counts → yangi `returned_to_warehouse` (yuqori daraja va `by_status`).
+  `by_status.returned_to_market` ularsiz; `all` o'zgarmadi.
+  `by_status` da 0 li kalit kelmaydi; yuqori darajadagi `returned_to_warehouse` esa doim son (0 ham).
+- ✏️ Menejer/filial paneli (`orders_card`) → `returned_to_warehouse` (`returned` ichidagi qism; `returned` o'zgarmadi).
+- ✏️ `display_status` qo'lda yig'iladigan javoblarda ham bor:
+  - skaner kartasi (`scan` xulosasi);
+  - pochta QR skani (`orders[]`);
+  - filial partiyasi (`items[].order`, `ScanOrderSummaryRef`);
+  - `order.summary_by_ids` (u yerda `returned_to_warehouse_at` ham);
+  - almashtirish qatorlari.
+- ✏️ `display_status` — jonli maydon: mutatsiya javobida (sotish, bekor …) ham yangi holat, eski qiymat qolmaydi.
+- ✏️ GET /search (global qidiruv) → `metadata.display_status` va `metadata.returned_to_warehouse_at`.
+  - Faqat deploydan keyin yangilangan hujjatlarda; eskilarida yo'q — `metadata.status` ga qarang.
+  - LOGIST javobida `metadata` umuman yo'q (avvalgidek).
+- 🟢 Bot (mavjud matnlar, yangi xabar yo'q): kuryer kartasi, /ishim ro'yxati va market guruhi kartasi
+  «Omborga qaytdi» 🏬 ko'rsatadi («Marketga qaytdi» emas).
+- 🟢 Excel: «Omborga qaytdi» (avvalgidek, endi `display_status` dan ham).
+- 🟢 Tarix (tracking): `action: 'warehouse_returned'` — avvalgidek.
+
+### 2026-12-16 — Ombor tarixi: sabab, davr jami, band yozuvlarisiz ko'rinish
+
+Deploy: **api-gateway**, **catalog-service**. Migratsiya yo'q. Eski maydonlar o'zgarmadi (qo'shimcha xolos).
+Ega so'rovi: «qachon qancha kirim, qancha chiqim, qaysi buyurtmaga nechta mahsulot ketdi va qaysi bekor
+buyurtmadan nechta kirib keldi — bir ko'rishda».
+
+- ✏️ [gateway] `GET /warehouses/:id/movements` — yangi query:
+  - `physical=true` — faqat qoldiqni o'zgartiruvchi yozuvlar (IN, OUT, RETURN, ADJUST). Ega: band
+    (RESERVE/RELEASE) yozuvlari sukut bo'yicha yashirin, ya'ni FE sukut bo'yicha `physical=true` yuboradi;
+    «Barchasi» tanlansa — yubormaydi.
+  - `order_id` — buyurtma bo'yicha (otaning qisman sotuv bolalari qaytishi ham kiradi).
+  - `q` — mahsulot nomi, ELC-P kodi yoki shtrix kod.
+- ✏️ Har qatorda:
+  - `reason: { code, label }` — `label` tayyor o'zbekcha matn. `code` qiymatlari: `stock_in` «Kirim»,
+    `inventory` «Inventarizatsiya», `remove` «Ombordan o'chirildi», `order_out` «Buyurtma #N ga chiqdi»,
+    `order_return` «Bekor buyurtma #N dan qaytdi», `partial_return` «Qisman sotuv qoldig'i #N (ota #M) qaytdi»,
+    `reserve`, `release`, `move`, `other`.
+  - `parent_order_id: string | null` — qisman sotuv qoldig'i qaytganda ota buyurtma (`order_id` — bola).
+- ✏️ Javobda `summary` — butun filtrlangan to'plam bo'yicha (sahifadan qat'i nazar):
+  `{ in, out, returned, adjust_plus, adjust_minus, net, opening_on_hand, closing_on_hand }`.
+  - `in`, `out`, `returned`, `adjust_plus`, `adjust_minus` — musbat dona. `net` — imzoli sof o'zgarish.
+  - `opening_on_hand` / `closing_on_hand` — faqat `product_id` berilganda (davr boshidagi va oxiridagi
+    qoldiq), aks holda `null`.
+- 🔧 FE: tarix jadvalida «Sabab» ustuni (`reason.label`, #N — buyurtmaga havola); tepada davr jami
+  kartochkalari (`summary`); «Band yozuvlarini ko'rsatish» tugmasi (sukut — o'chiq → `physical=true`).
+
 ### 2026-12-16 — Ombor: registratorga kirim va inventarizatsiya (faqat o'z filiali ombori)
 
 Deploy: **api-gateway**. Migratsiya va env yo'q. FE jufti — «ombor-fe» sessiyasi.

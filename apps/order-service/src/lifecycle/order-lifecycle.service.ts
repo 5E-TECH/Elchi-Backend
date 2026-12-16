@@ -17,6 +17,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { Order, OrderReplacementState } from '../entities/order.entity';
+import { orderSearchDocument } from './order-search-document';
 import { OrderItem } from '../entities/order-item.entity';
 import {
   OrderCreatedVia,
@@ -1313,44 +1314,7 @@ export class OrderLifecycleService {
       await this.outbox.enqueue(
         'SEARCH',
         'search.index.upsert',
-        {
-          source: 'order',
-          type: 'order',
-          sourceId: order.id,
-          title: `Order #${order.id}`,
-          content: [
-            order.status,
-            order.address,
-            order.comment,
-            order.market_id,
-            order.customer_id,
-          ]
-            .filter(Boolean)
-            .join(' '),
-          tags: ['order', order.status, order.where_deliver].filter(Boolean),
-          metadata: {
-            status: order.status,
-            source: order.source,
-            market_id: order.market_id,
-            customer_id: order.customer_id,
-            post_id: order.post_id,
-            canceled_post_id: order.canceled_post_id,
-            branch_id: order.branch_id,
-            current_batch_id: order.current_batch_id,
-            courier_id: order.courier_id,
-            holder_type: order.holder_type,
-            holder_branch_id: order.holder_branch_id,
-            holder_courier_id: order.holder_courier_id,
-            last_handover_at: order.last_handover_at,
-            last_handover_by: order.last_handover_by,
-            assigned_at: order.assigned_at,
-            return_reason: order.return_reason,
-            region_id: order.region_id,
-            district_id: order.district_id,
-            total_price: order.total_price,
-            isDeleted: order.isDeleted,
-          },
-        },
+        orderSearchDocument(order),
         { manager },
       );
     } catch (err) {
@@ -5981,6 +5945,39 @@ export class OrderLifecycleService {
    * Posilka KURYER QO'LIDAMI (custody). `'0'` — tayinlanmagan pochta
    * sentineli, kuryer emas.
    */
+  /**
+   * Ega 2026-12-16 (e2e H06) — POCHTA TALABI KURYER AMALI UCHUN.
+   *
+   * «Kelmagan» tasdig'i (logistics `approveReturnRequests`, filial doirasi)
+   * buyurtmani kuryer pochtasidan ajratadi: WAITING, holder BRANCH,
+   * `post_id` yo'q — eski kuryer nomidan kutilayotgan sotuv/bekor tasdig'i
+   * keyin ishlab ketmasin deb. Posilka filialda turibdi; menejer esa
+   * filialda turgan buyurtmani o'z pul modeli bilan sotadi/bekor qiladi va
+   * unga pochta kerak emas (pochta faqat kuryerni aniqlash uchun o'qiladi).
+   * Ilgari bu yerda 400 «hech qaysi pochtada emas» chiqib, buyurtma faqat
+   * qayta /dispatch bilan chiqardi. Kuryer, superadmin va kuryer qo'lidagi
+   * buyurtma uchun talab o'zgarmaydi.
+   */
+  private assertOrderPostForSaleOrCancel(
+    order: {
+      post_id?: string | null;
+      holder_type?: OrderHolderType | string | null;
+      holder_courier_id?: string | null;
+      courier_id?: string | null;
+    },
+    requester: { roles?: string[] },
+  ): void {
+    if (String(order.post_id ?? '').trim()) return;
+    const isManagerRequester =
+      this.hasRole(requester, Roles.MANAGER) &&
+      !this.hasRole(requester, Roles.COURIER);
+    const branchHeld =
+      String(order.holder_type ?? '').toUpperCase() ===
+        String(OrderHolderType.BRANCH) && !this.isHeldByCourier(order);
+    if (isManagerRequester && branchHeld) return;
+    this.badRequest('Buyurtma hech qaysi pochtada emas');
+  }
+
   private isHeldByCourier(order: {
     holder_type?: OrderHolderType | string | null;
     holder_courier_id?: string | null;
@@ -6129,6 +6126,10 @@ export class OrderLifecycleService {
     post: { id: string; courier_id?: string | null } | undefined;
     postLookupFailed: boolean;
   }> {
+    // Pochtasiz buyurtma (menejer sotuvi, e2e H06) — so'rov yuborilmaydi.
+    if (!String(postId ?? '').trim()) {
+      return { post: undefined, postLookupFailed: false };
+    }
     try {
       const response = await rmqSend<{
         data?: { id: string; courier_id?: string | null };
@@ -14072,9 +14073,7 @@ export class OrderLifecycleService {
         'Buyurtma topilmadi yoki kutilmoqda (waiting) holatida emas',
       );
     }
-    if (!order.post_id) {
-      this.badRequest('Buyurtma hech qaysi pochtada emas');
-    }
+    this.assertOrderPostForSaleOrCancel(order, requester);
     if (marketPaidAtSale > 0 && String(order.external_id ?? '').trim()) {
       // Hamkor (BeePost) o'z daftarini faqat `settlement.payment` webhooki
       // bilan yuritadi — u faqat /finance/cashbox/payment/market da chiqadi.
@@ -14942,9 +14941,7 @@ export class OrderLifecycleService {
         'Buyurtma topilmadi yoki kutilmoqda (waiting) holatida emas',
       );
     }
-    if (!order.post_id) {
-      this.badRequest('Buyurtma hech qaysi pochtada emas');
-    }
+    this.assertOrderPostForSaleOrCancel(order, requester);
 
     // (hwTkXsGi) Pochta o'qilmasa — kuryer tekshiruvi 503 beradi, 400 emas.
     const { post, postLookupFailed } = await this.readOrderPost(order.post_id);
@@ -16488,9 +16485,7 @@ export class OrderLifecycleService {
         'Buyurtma topilmadi yoki kutilmoqda (waiting) holatida emas',
       );
     }
-    if (!order.post_id) {
-      this.badRequest('Buyurtma hech qaysi pochtada emas');
-    }
+    this.assertOrderPostForSaleOrCancel(order, requester);
     // (lQjt6sKP) Qisman sotuv ham AYNI darvozadan o'tadi — aks holda
     // "eskisini oldim" tasdig'ini chetlab o'tishning tayyor yo'li qolardi.
     const isReplacementSale = assertReplacementSaleAllowed(

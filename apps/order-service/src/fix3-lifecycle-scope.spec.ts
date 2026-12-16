@@ -860,6 +860,78 @@ describe('LC-04 — menejer kuryer qo`lidagi buyurtmani KURYER NOMIDAN sotadi (2
     );
   });
 
+  describe('e2e H06 (2026-12-16) — «kelmagan» tasdig`idan keyin pochtasiz, filialda turgan buyurtma', () => {
+    /** logistics `approveReturnRequests` (filial doirasi) natijasi. */
+    const NOT_ARRIVED_APPROVED: Row = {
+      post_id: null,
+      holder_type: OrderHolderType.BRANCH,
+      holder_branch_id: '77',
+      holder_courier_id: null,
+      courier_id: null,
+    };
+
+    it('⭐ menejer sotadi — o`z pul modeli (filial kassasi), pochta so`ralmaydi', async () => {
+      const h = makeSellHarness(NOT_ARRIVED_APPROVED);
+      const m = internals(h.s);
+
+      await expect(h.s.sellOrder(MANAGER, '7001', {})).resolves.toMatchObject({
+        statusCode: 200,
+      });
+      expect(m.logisticsClient.send).not.toHaveBeenCalled();
+      expect(m.lookup.getCouriersByIds).not.toHaveBeenCalled();
+      expect(m.lookup.getCashboxByUser).not.toHaveBeenCalledWith(
+        expect.anything(),
+        Cashbox_type.FOR_COURIER,
+      );
+      expect(h.mocks.createQueryRunner).toHaveBeenCalled();
+    });
+
+    it('⭐ menejer bekor qiladi — pochta so`ralmaydi, bekor o`tadi', async () => {
+      const h = makeSellHarness(NOT_ARRIVED_APPROVED);
+
+      await expect(
+        h.s.cancelOrder(MANAGER, '7001', { reason: 'CUSTOMER_REFUSED' }),
+      ).resolves.toMatchObject({ statusCode: 200 });
+      expect(internals(h.s).logisticsClient.send).not.toHaveBeenCalled();
+      expect(h.mocks.createQueryRunner).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['kuryer sotuvi', COURIER, {}],
+      [
+        'menejer, lekin buyurtma kuryer qo`lida',
+        MANAGER,
+        { holder_type: OrderHolderType.COURIER, holder_courier_id: '289' },
+      ],
+    ])('%s — pochta talabi o`zgarmaydi (400)', async (_label, actor, over) => {
+      const h = makeSellHarness({ ...NOT_ARRIVED_APPROVED, ...over });
+
+      const error = await rpcError(h.s.sellOrder(actor, '7001', {}));
+
+      expect(error.statusCode).toBe(400);
+      expect(error.message).toBe('Buyurtma hech qaysi pochtada emas');
+      expect(h.mocks.createQueryRunner).not.toHaveBeenCalled();
+    });
+
+    it('qisman sotuv ham pochta darvozasidan o`tadi (menejer, filialda)', async () => {
+      const h = makeSellHarness(NOT_ARRIVED_APPROVED);
+
+      const result = await h.s
+        .partlySellOrder(MANAGER, '7001', {
+          order_item_info: [{ product_id: '4', quantity: 1 }],
+          totalPrice: 100000,
+        })
+        .then(
+          () => null,
+          (error: unknown) => error,
+        );
+      // Pochta darvozasidan o'tdi — keyingi (soni) tekshiruvigacha yetdi.
+      expect(result).toMatchObject({
+        message: 'Qisman sotish soni asl sondan oshmasligi kerak',
+      });
+    });
+  });
+
   it('⭐ menejer can_sell_cancel=false bo`lsa sotolmaydi — 403 (#4)', async () => {
     const h = makeSellHarness({ courier_id: '0' });
     internals(h.s).lookup.getUserById.mockResolvedValue({
