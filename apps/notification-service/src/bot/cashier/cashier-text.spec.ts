@@ -10,6 +10,7 @@ import {
   formatSum,
   isSalaryCategory,
   isSalaryRejection,
+  looksLikeNewOperation,
   missingFields,
   needsAmountChoice,
   parseReceiptDate,
@@ -18,7 +19,9 @@ import {
   proposalFromParse,
   parseFromResponse,
   receiptKindFor,
+  renderDone,
   renderPreview,
+  splitOperations,
   suspicionReasons,
   withOperation,
   type CashierParse,
@@ -587,6 +590,75 @@ describe('kontragent nomi ro‘yxatda (ega 2026-12-17)', () => {
       types: ['market'],
     });
     expect(counterpartyNote(base(), undefined)).toBeNull();
+  });
+});
+
+describe('bir nechta amal va tasdiqlangan karta (ega 2026-12-17)', () => {
+  it('splitOperations: har qatorda summa bo‘lsa — bo‘linadi; summa bitta qatorda — yo‘q', () => {
+    expect(
+      splitOperations("Farg'ona - 8810 500 ming\nAndijon - Alion 300 ming"),
+    ).toEqual(["Farg'ona - 8810 500 ming", 'Andijon - Alion 300 ming']);
+    expect(splitOperations("Farg'ona - 8810\n500 ming click")).toEqual([
+      "Farg'ona - 8810\n500 ming click",
+    ]);
+    expect(splitOperations('Baraka 1 500 000\nJasur 200000')).toHaveLength(2);
+    expect(splitOperations('Ofis uchun suv 150 ming naqd')).toHaveLength(1);
+  });
+
+  it('looksLikeNewOperation: nom («8810», «Jasur Aliyev») — yo‘q; summa bilan — ha', () => {
+    expect(looksLikeNewOperation('8810')).toBe(false);
+    expect(looksLikeNewOperation('Jasur Aliyev')).toBe(false);
+    expect(looksLikeNewOperation("Farg'ona - 8810 500 ming")).toBe(true);
+    expect(looksLikeNewOperation('Alion 300000')).toBe(true);
+  });
+
+  it('⭐ «Marketga o‘tkazma»: market AI nomidan avtomatik, kartada ikkala hisob izohi', () => {
+    const data = {
+      proposal: {
+        operation: 'courier_receive',
+        amount: 300_000,
+        method: 'card_to_market',
+        counterparty_name: 'Jasur',
+        market_name: 'Alion',
+      },
+      candidates: [{ type: 'courier', id: '5', name: 'Jasur', balance: 0 }],
+      market_candidates: [
+        { type: 'market', id: '8', name: 'Alion', balance: -50_000 },
+        { type: 'courier', id: '9', name: 'notog‘ri tur', balance: 0 },
+      ],
+    };
+    const parsed = parseFromResponse(data);
+    expect(parsed.market_candidates).toHaveLength(1);
+    const p = proposalFromParse(data, parsed);
+    expect(p.market).toEqual({ id: '8', title: 'Alion', balance: -50_000 });
+    const html = renderPreview({ proposal: p, parse: parsed, hasPhoto: false });
+    expect(html).toContain('Pul tushgan market: Alion');
+    expect(html).toContain(
+      "Kuryer «Jasur» hisobidan ayiriladi va «Alion» marketiga to'langan deb yoziladi — ikkala hisobda ham.",
+    );
+    // market tanlanmagan — AI nomi bilan so'raladi
+    const unpicked = proposalFromParse(data, {
+      ...parsed,
+      market_candidates: [],
+    });
+    expect(
+      renderPreview({ proposal: unpicked, parse: parsed, hasPhoto: false }),
+    ).toContain('Pul tushgan market: ❓ «Alion» — tanlang');
+  });
+
+  it('⭐ tasdiqlangan karta: usul, karta, firma, chek, vaqt (Toshkent)', () => {
+    const html = renderDone({
+      proposal: base({ method: 'card', card_id: '11' }),
+      parse: parse(),
+      amount: 2_000_000,
+      receiptAttached: true,
+      doneAt: new Date('2026-12-16T20:05:00Z'),
+    });
+    expect(html).toContain('Usul: 💳 Karta — Humo');
+    expect(html).toContain('Kategoriya: Ijara');
+    expect(html).toContain('Kimga: Baraka MChJ');
+    expect(html).toContain('📎 Chek biriktirildi');
+    expect(html).toContain('🕒 17.12.2026, 01:05');
   });
 });
 

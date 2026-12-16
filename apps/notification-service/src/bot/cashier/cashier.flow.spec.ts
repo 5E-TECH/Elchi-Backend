@@ -324,6 +324,167 @@ describe('Bot kassir — oqim', () => {
     });
   });
 
+  it('⭐ «Farg`ona - 8810 500 ming click»: filialdan qabul, marketga o`tkazma — ikkala hisob; tasdiqlangan karta tafsiloti bilan qoladi', async () => {
+    const t = setup({
+      parse: {
+        proposal: {
+          operation: 'branch_receive',
+          amount: 500_000,
+          method: 'card_to_market',
+          category_id: null,
+          counterparty_name: "Farg'ona",
+          market_name: '8810',
+          comment: null,
+        },
+        candidates: [
+          {
+            type: 'branch',
+            id: '3',
+            name: 'Fargʻona filiali',
+            balance: 900000,
+          },
+        ],
+        market_candidates: [
+          { type: 'market', id: '88', name: '8810', balance: -1200000 },
+        ],
+        counterparty_match: {
+          kind: 'switched',
+          operation: 'branch_receive',
+          types: ['branch'],
+        },
+      },
+    });
+    await t.send("Farg'ona - 8810 500 ming click");
+    const preview = t.card();
+    expect(preview.text).toContain('Filial: Fargʻona filiali');
+    expect(preview.text).toContain('Pul tushgan market: 8810');
+    expect(preview.text).toContain(
+      "Filial «Fargʻona filiali» hisobidan ayiriladi va «8810» marketiga to'langan deb yoziladi",
+    );
+    await t.press('✅ Tasdiqlash');
+    const [call] = t.calls('/finance/cashbox/payment/branch-to-main');
+    expect(call[3]).toMatchObject({
+      branch_id: '3',
+      market_id: '88',
+      amount: 500_000,
+      payment_method: 'click_to_market',
+    });
+    const done = t.card();
+    expect(done.text).toContain('✅ <b>Kassaga yozildi</b>');
+    expect(done.text).toContain("Usul: 🏪 Marketga o'tkazma");
+    expect(done.text).toContain('Filial: Fargʻona filiali');
+    expect(done.text).toContain('Pul tushgan market: 8810');
+    expect(done.text).toMatch(/🕒 \d{2}\.\d{2}\.\d{4}/);
+    expect(Object.keys(done.buttons)).toHaveLength(0);
+  });
+
+  it('⭐ filial nomi xato yozilsa — qayta yozdirmaydi: ro`yxat chiqadi, tugma bilan tanlanadi', async () => {
+    const lists: string[] = [];
+    const t = setup({
+      parse: {
+        proposal: {
+          operation: 'branch_receive',
+          amount: 900_000,
+          method: 'cash',
+          category_id: null,
+          counterparty_name: 'Fargana',
+          comment: null,
+        },
+        candidates: [],
+      },
+      route: (_m, path) => {
+        if (!path.startsWith('/finance/cash-assistant/candidates')) return;
+        if (path.includes('search=')) {
+          return { status: 200, body: { data: { items: [] } } };
+        }
+        lists.push(path);
+        return {
+          status: 200,
+          body: {
+            data: {
+              items: [
+                { type: 'branch', id: '4', name: 'Andijon', balance: 0 },
+                {
+                  type: 'branch',
+                  id: '3',
+                  name: 'Fargʻona filiali',
+                  balance: 900000,
+                },
+              ],
+              page: 1,
+              has_more: false,
+            },
+          },
+        };
+      },
+    });
+    await t.send('Farganadan 900 ming naqd');
+    expect(t.card().buttons["📋 Ro'yxatdan tanlash"]).toBeDefined();
+    await t.press('🔎 Filial nomini yozish');
+    await t.send('Fargonna', 5);
+    const list = t.card();
+    expect(list.text).toContain("«Fargonna» topilmadi — ro'yxatdan tanlang");
+    expect(list.text).toContain('📋 Filiallar (1-sahifa)');
+    expect(lists[0]).toBe(
+      '/finance/cash-assistant/candidates?type=branch&page=1',
+    );
+    await t.press('Fargʻona filiali · 900 000');
+    expect(t.card().text).toContain('Filial: Fargʻona filiali');
+    await t.press('✅ Tasdiqlash');
+    expect(
+      t.calls('/finance/cashbox/payment/branch-to-main')[0][3],
+    ).toMatchObject({
+      branch_id: '3',
+      amount: 900_000,
+      payment_method: 'cash',
+    });
+  });
+
+  it('⭐ nom kutilganda yangi amal yozilsa — nom deb olinmaydi, yangi karta (chalkashmaydi)', async () => {
+    const t = setup({
+      parse: {
+        proposal: {
+          operation: 'market_payment',
+          amount: 500_000,
+          category_id: null,
+          counterparty_name: 'Baraka',
+        },
+      },
+    });
+    await t.send('Baraka ga 500 ming naqd');
+    await t.press('🔎 Market nomini yozish');
+    await t.send("Farg'ona - 8810 300 ming click", 5);
+    expect(t.ctx.cashierDrafts.rows.size).toBe(2);
+    const parses = t.calls('/finance/cash-assistant/parse');
+    expect(parses).toHaveLength(2);
+  });
+
+  it('⭐ bir xabarda 2 amal (har qatorda summa) — 2 alohida karta, har biri xabarga javob', async () => {
+    const t = setup();
+    await t.ctx.router.dispatch(
+      'elchi',
+      textUpdate("Farg'ona - 8810 500 ming\nAndijon - Alion 300 ming", {
+        chatId: CHAT,
+        updateId: 9,
+        messageId: 77,
+      }),
+    );
+    await t.ctx.cashierService?.idle();
+    expect(t.ctx.cashierDrafts.rows.size).toBe(2);
+    const texts = t
+      .calls('/finance/cash-assistant/parse')
+      .map(([, , , body]) => (body as FormData).get('text') as string);
+    expect(texts.sort()).toEqual([
+      'Andijon - Alion 300 ming',
+      "Farg'ona - 8810 500 ming",
+    ]);
+    const working = t.ctx.outbox.send.mock.calls
+      .map(([m]) => m as { text?: string; reply_to_message_id?: number })
+      .filter((m) => m.text === CASHIER_WORKING_TEXT);
+    expect(working).toHaveLength(2);
+    expect(working.every((m) => m.reply_to_message_id === 77)).toBe(true);
+  });
+
   it('⭐ server rad etdi (400) — karta qaytadi, server matni; keyingi urinish YANGI kalit bilan', async () => {
     let first = true;
     const t = setup({

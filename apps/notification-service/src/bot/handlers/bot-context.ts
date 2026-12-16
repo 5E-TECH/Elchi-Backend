@@ -21,7 +21,12 @@ export interface BotContext {
   /** Javob — outbox orqali (avval DB, keyin Telegram). */
   reply(
     text: string,
-    extra?: { parse_mode?: 'HTML'; reply_markup?: InlineKeyboardMarkup },
+    extra?: {
+      parse_mode?: 'HTML';
+      reply_markup?: InlineKeyboardMarkup;
+      /** Shu xabarga javob (iqtibos). */
+      reply_to_message_id?: number;
+    },
   ): Promise<OutboxSendResult>;
 }
 

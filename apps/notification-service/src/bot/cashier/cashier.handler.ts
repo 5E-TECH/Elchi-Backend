@@ -3,6 +3,7 @@ import { CASH_INTENT_TEXT_MAX_CHARS, Roles } from '@app/common';
 import type { TelegramBotAction } from '../../entities/telegram-bot-action.entity';
 import type { BotActor } from '../bot-actor.service';
 import { pickPhotoSize } from '../bot-media';
+import { splitOperations } from './cashier-text';
 import type {
   BotActionHandler,
   BotContext,
@@ -61,7 +62,12 @@ export class CashierHandler implements BotMessageHandler {
       await ctx.reply(CASHIER_TEXT_TOO_LONG_TEXT);
       return true;
     }
-    await this.cashier.start(ctx, actor.user_id, { text });
+    // (ega 2026-12-17) Bir xabarda bir nechta amal (har qatorda summa) —
+    // har biri alohida karta, chalkashmaydi.
+    const parts = splitOperations(text);
+    for (const [index, part] of parts.entries()) {
+      await this.cashier.start(ctx, actor.user_id, { text: part }, index);
+    }
     return true;
   }
 

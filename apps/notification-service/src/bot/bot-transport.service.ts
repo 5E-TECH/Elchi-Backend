@@ -648,6 +648,12 @@ export class BotTransportService {
       parse_mode?: TelegramParseMode;
       reply_markup?: InlineKeyboardMarkup;
       disable_web_page_preview?: boolean;
+      /**
+       * (2026-12-17) Shu xabarga javob (iqtibos) — bir nechta xabar
+       * yuborilganda qaysi javob qaysi xabarniki ekani ko'rinsin. Asl xabar
+       * o'chirilgan bo'lsa ham yuboriladi.
+       */
+      reply_to_message_id?: number;
     } = {},
     options: Omit<BotCallOptions, 'chatId'> & {
       /**
@@ -674,6 +680,14 @@ export class BotTransportService {
           ...(extra.parse_mode ? { parse_mode: extra.parse_mode } : {}),
           ...(extra.disable_web_page_preview !== undefined
             ? { disable_web_page_preview: extra.disable_web_page_preview }
+            : {}),
+          ...(i === 0 && extra.reply_to_message_id
+            ? {
+                reply_parameters: {
+                  message_id: extra.reply_to_message_id,
+                  allow_sending_without_reply: true,
+                },
+              }
             : {}),
           ...(isLast && extra.reply_markup
             ? { reply_markup: extra.reply_markup }

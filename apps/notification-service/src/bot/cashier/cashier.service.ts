@@ -53,6 +53,7 @@ import {
   receiptKindFor,
   receiptRequired,
   refOf,
+  looksLikeNewOperation,
   renderDone,
   renderPreview,
   serverMessage,
@@ -191,6 +192,12 @@ const COUNTERPARTY_PATH: Record<CashierCounterpartyType, string> = {
   branch: 'branch',
 };
 
+const LIST_TITLES: Record<CashierCounterpartyType, string> = {
+  market: 'Marketlar',
+  courier: 'Kuryerlar',
+  branch: 'Filiallar',
+};
+
 const ALL_OPERATIONS: CashierOperation[] = [
   'expense',
   'market_payment',
@@ -260,17 +267,23 @@ export class CashierService implements OnModuleDestroy {
     ctx: BotContext,
     actorUserId: string,
     input: TelegramCashierDraftInput,
+    /** Bitta xabardagi nechanchi amal (`splitOperations`) — 0 dan. */
+    part = 0,
   ): Promise<void> {
     const id = deterministicUuid(
-      `telegram-cashier-draft:${ctx.chatId}:${str(ctx.update?.update_id)}`,
+      `telegram-cashier-draft:${ctx.chatId}:${str(ctx.update?.update_id)}${part ? `:${part}` : ''}`,
     );
+    // Karta adminning aynan shu xabariga javob bo'lib chiqadi (bir nechta
+    // xabar / chek yuborilsa — qaysi karta qaysi xabarniki, chalkashmaydi).
+    const sourceId = Number(ctx.update?.message?.message_id);
+    const source = Number.isInteger(sourceId) && sourceId > 0 ? sourceId : null;
     try {
       await this.drafts.insert({
         id,
         chat_id: ctx.chatId,
         actor_user_id: actorUserId,
         status: 'parsing',
-        input,
+        input: source ? { ...input, message_id: source } : input,
       } as never);
     } catch (error) {
       if (isUniqueViolation(error)) return;
@@ -278,7 +291,10 @@ export class CashierService implements OnModuleDestroy {
     }
     // Yangi xabar — oldingi qoralamaning kutilgan kiritishi bekor.
     await this.clearInput(ctx);
-    const working = await ctx.reply(CASHIER_WORKING_TEXT);
+    const working = await ctx.reply(
+      CASHIER_WORKING_TEXT,
+      source ? { reply_to_message_id: source } : undefined,
+    );
     const messageId = working.result?.message_id;
     if (messageId) {
       await this.drafts.update({ id }, { message_id: String(messageId) });
@@ -354,6 +370,7 @@ export class CashierService implements OnModuleDestroy {
           text,
           parse_mode: extra?.parse_mode,
           reply_markup: extra?.reply_markup,
+          reply_to_message_id: extra?.reply_to_message_id,
           source: 'bot.cashier',
         }),
     } as BotContext;
@@ -665,6 +682,7 @@ export class CashierService implements OnModuleDestroy {
         await b(`🔎 ${COUNTERPARTY_LABELS[type]} nomini yozish`, 'input', {
           f: 'who',
         }),
+        await b("📋 Ro'yxatdan tanlash", 'edit', { f: 'list', v: 'who:1' }),
       ]);
     }
     if (missing.includes('method')) {
@@ -682,7 +700,10 @@ export class CashierService implements OnModuleDestroy {
           await b(this.candidateLabel(c), 'pick', { f: 'mk', v: c.id }),
         ]);
       }
-      rows.push([await b('🔎 Marketni yozish', 'input', { f: 'mk' })]);
+      rows.push([
+        await b('🔎 Marketni yozish', 'input', { f: 'mk' }),
+        await b("📋 Marketlar ro'yxati", 'edit', { f: 'list', v: 'mk:1' }),
+      ]);
     }
     if (missing.includes('category') || missing.includes('salary')) {
       const label = missing.includes('salary')
@@ -782,6 +803,17 @@ export class CashierService implements OnModuleDestroy {
         );
       }
       await this.show(ctx, draft, '🔀 Amal turini tanlang:', [...rows, back]);
+      return;
+    }
+    if (f === 'list') {
+      // v: «who:2» / «mk:1» — kimdan / pul tushgan market, sahifa.
+      const [target, page] = str(value).split(':');
+      await this.showList(
+        ctx,
+        draft,
+        target === 'mk' ? 'mk' : 'who',
+        Number(page) || 1,
+      );
       return;
     }
     if (f === 'method') {
@@ -986,13 +1018,18 @@ export class CashierService implements OnModuleDestroy {
     const p = { ...this.proposalOf(draft) };
     const parse = this.parseOf(draft);
     const id = str(value);
+    const listed = parse.list_candidates ?? [];
     if (str(field) === 'mk') {
-      const c = (parse.market_candidates ?? []).find((x) => x.id === id);
+      const c = [...(parse.market_candidates ?? []), ...listed].find(
+        (x) => x.type === 'market' && x.id === id,
+      );
       await this.saveAndShow(ctx, draft, c ? { ...p, market: refOf(c) } : p);
       return;
     }
     const type = COUNTERPARTY_TYPE[p.operation];
-    const c = parse.candidates.find((x) => x.type === type && x.id === id);
+    const c = [...parse.candidates, ...listed].find(
+      (x) => x.type === type && x.id === id,
+    );
     await this.saveAndShow(
       ctx,
       draft,
@@ -1057,6 +1094,12 @@ export class CashierService implements OnModuleDestroy {
       await ctx.reply(CASHIER_INPUT_CANCELLED_TEXT);
       return true;
     }
+    // (ega 2026-12-17) Nom kutilganda yangi amal yozildi («Farg'ona - 8810
+    // 500 ming») — nom deb olinmaydi: kutish bekor, yangi karta ochiladi.
+    if (input.f !== 'amount' && looksLikeNewOperation(text)) {
+      await this.clearInput(ctx);
+      return false;
+    }
     const draft = await this.drafts.findOne({ where: { id: input.draft_id } });
     if (
       !draft ||
@@ -1101,6 +1144,91 @@ export class CashierService implements OnModuleDestroy {
     return true;
   }
 
+  /**
+   * (ega 2026-12-17) «📋 Ro'yxatdan tanlash»: filial / kuryer / market
+   * ro'yxati nom bo'yicha, sahifada 8 ta — nom xato yozilsa qayta yozdirmaydi.
+   */
+  private async showList(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+    field: 'who' | 'mk',
+    page: number,
+    notice?: string,
+  ): Promise<void> {
+    const p = this.proposalOf(draft);
+    const type: CashierCounterpartyType | undefined =
+      field === 'mk' ? 'market' : COUNTERPARTY_TYPE[p.operation];
+    if (!type) {
+      await this.showPreview(ctx, draft);
+      return;
+    }
+    const current = Math.min(Math.max(Math.trunc(page) || 1, 1), 100);
+    let items: CashierCandidate[] = [];
+    let hasMore = false;
+    try {
+      const res = await this.gateway.request(
+        ctx.fromId ?? ctx.chatId,
+        'GET',
+        `/finance/cash-assistant/candidates?type=${COUNTERPARTY_PATH[type]}&page=${current}`,
+        undefined,
+        { timeoutMs: SEARCH_TIMEOUT_MS },
+      );
+      if (res.status >= 400) throw new Error(`status ${res.status}`);
+      const data = (
+        res.body as { data?: { items?: unknown; has_more?: unknown } } | null
+      )?.data;
+      items = candidatesOf(data?.items).filter((c) => c.type === type);
+      hasMore = data?.has_more === true;
+    } catch (error) {
+      if (error instanceof BotPasswordChangeRequiredError) {
+        await ctx.reply(BOT_PASSWORD_CHANGE_TEXT);
+        return;
+      }
+      this.logger.warn(
+        `cashier draft ${draft.id}: ro'yxat — ${error instanceof Error ? error.message : 'error'}`,
+      );
+    }
+    if (!items.length) {
+      await this.showPreview(ctx, draft, CASHIER_SEARCH_FAILED_TEXT);
+      return;
+    }
+    const parse = { ...this.parseOf(draft), list_candidates: items };
+    await this.drafts.update(
+      { id: draft.id, status: 'preview' },
+      { parse: parse as never, updated_at: new Date() },
+    );
+    draft.parse = parse;
+    const b = (
+      text: string,
+      action: keyof typeof CASHIER_ACTIONS,
+      extra: Record<string, unknown> = {},
+    ) => this.button(ctx, draft, text, action, extra);
+    const rows: InlineKeyboardButton[][] = [];
+    for (const c of items) {
+      rows.push([
+        await b(this.candidateLabel(c), 'pick', { f: field, v: c.id }),
+      ]);
+    }
+    const nav: InlineKeyboardButton[] = [];
+    if (current > 1) {
+      nav.push(
+        await b('⬅️', 'edit', { f: 'list', v: `${field}:${current - 1}` }),
+      );
+    }
+    if (hasMore) {
+      nav.push(
+        await b('➡️', 'edit', { f: 'list', v: `${field}:${current + 1}` }),
+      );
+    }
+    if (nav.length) rows.push(nav);
+    rows.push([
+      await b('🔎 Nomini yozish', 'input', { f: field }),
+      await b('↩️ Orqaga', 'back'),
+    ]);
+    const title = `📋 ${LIST_TITLES[type]} (${current}-sahifa) — tanlang:`;
+    await this.show(ctx, draft, notice ? `${notice}\n\n${title}` : title, rows);
+  }
+
   /** Nom bo'yicha qidiruv → nomzodlar (bitta bo'lsa — darhol tanlanadi). */
   private async searchInput(
     ctx: BotContext,
@@ -1142,7 +1270,16 @@ export class CashierService implements OnModuleDestroy {
       return null;
     }
     if (!found.length) {
-      await ctx.reply(CASHIER_NOT_FOUND_TEXT);
+      // (ega 2026-12-17) Qayta yozdirmaymiz — ro'yxatdan tanlash.
+      await this.clearInput(ctx);
+      await this.dropCard(ctx, draft);
+      await this.showList(
+        ctx,
+        draft,
+        field,
+        1,
+        `🔎 «${search}» topilmadi — ro'yxatdan tanlang:`,
+      );
       return null;
     }
     const parse = { ...this.parseOf(draft) };
@@ -1318,7 +1455,13 @@ export class CashierService implements OnModuleDestroy {
       await this.show(
         ctx,
         draft,
-        renderDone({ proposal: p, parse, amount }),
+        renderDone({
+          proposal: p,
+          parse,
+          amount,
+          receiptAttached: Boolean(receiptId),
+          doneAt: new Date(),
+        }),
         [],
         'HTML',
       );
@@ -1662,9 +1805,13 @@ export class CashierService implements OnModuleDestroy {
           .catch(() => false)
       : false;
     if (!edited) {
+      const source = Number(draft.input?.message_id);
       const sent = await ctx.reply(text, {
         ...(parseMode ? { parse_mode: parseMode } : {}),
         ...(rows.length ? { reply_markup: markup } : {}),
+        ...(Number.isInteger(source) && source > 0
+          ? { reply_to_message_id: source }
+          : {}),
       });
       messageId = sent.result?.message_id ? String(sent.result.message_id) : '';
       if (messageId) {

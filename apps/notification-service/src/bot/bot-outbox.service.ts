@@ -27,6 +27,8 @@ export interface OutboxMessage {
   parse_mode?: TelegramParseMode;
   reply_markup?: InlineKeyboardMarkup;
   disable_web_page_preview?: boolean;
+  /** (2026-12-17) Shu xabarga javob (iqtibos) — transport `reply_parameters`. */
+  reply_to_message_id?: number;
   /** Kim yubordi (`notification.send`, `bot.reply`, …) — kuzatuv uchun. */
   source: string;
   maxAttempts?: number;
@@ -200,6 +202,9 @@ export class BotOutboxService implements OnModuleDestroy {
     if (message.disable_web_page_preview !== undefined) {
       payload.disable_web_page_preview = message.disable_web_page_preview;
     }
+    if (message.reply_to_message_id) {
+      payload.reply_to_message_id = message.reply_to_message_id;
+    }
     const maxAttempts = Math.max(1, message.maxAttempts ?? OUTBOX_MAX_ATTEMPTS);
     const notificationIds = message.notificationIds?.length
       ? message.notificationIds.map(String)
@@ -276,6 +281,7 @@ export class BotOutboxService implements OnModuleDestroy {
       parse_mode?: TelegramParseMode;
       reply_markup?: InlineKeyboardMarkup;
       disable_web_page_preview?: boolean;
+      reply_to_message_id?: number;
     };
     try {
       const result = (await this.transport.sendMessage(
@@ -285,6 +291,9 @@ export class BotOutboxService implements OnModuleDestroy {
           parse_mode: payload.parse_mode,
           reply_markup: payload.reply_markup,
           disable_web_page_preview: payload.disable_web_page_preview,
+          ...(payload.reply_to_message_id
+            ? { reply_to_message_id: payload.reply_to_message_id }
+            : {}),
         },
         {
           // Outbox o'zi qayta uradi — so'rov ichida 60 s kutib turilmaydi.
@@ -314,7 +323,7 @@ export class BotOutboxService implements OnModuleDestroy {
           last_error: null,
           // (BOT-2 #4) Yuborilgan xabar matni (mijoz PII, summalar) bazada
           // saqlanmaydi — qator faqat holat / vaqt uchun qoladi.
-          payload: {} as never,
+          payload: {},
         },
       );
       if (row.card_order_id && result?.message_id) {
