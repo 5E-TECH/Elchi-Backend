@@ -125,6 +125,30 @@ describe('staging outbound guard — yadro', () => {
       expect(checkStagingOutbound('push', '27', env).allowed).toBe(false);
     });
 
+    it('staging: Telegram «*» — test botiga /start bosgan har chat; SMS/push’da «*» yo‘q', () => {
+      const env = {
+        ...STAGING,
+        STAGING_TELEGRAM_CHAT_ALLOWLIST: '*',
+        STAGING_SMS_ALLOWLIST: '*',
+        STAGING_PUSH_USER_ALLOWLIST: '*',
+      };
+      expect(checkStagingOutbound('telegram', '42', env)).toEqual({
+        allowed: true,
+        reason: null,
+      });
+      expect(checkStagingOutbound('telegram', -100555, env).allowed).toBe(true);
+      expect(checkStagingOutbound('sms', '+998901234567', env).allowed).toBe(
+        false,
+      );
+      expect(checkStagingOutbound('push', '25', env).allowed).toBe(false);
+      expect(
+        checkStagingOutbound('telegram', '43', {
+          ...STAGING,
+          STAGING_TELEGRAM_CHAT_ALLOWLIST: '42, *',
+        }).allowed,
+      ).toBe(true);
+    });
+
     it('development: cheklovsiz (lokal ishlab chiqish)', () => {
       expect(
         checkStagingOutbound('sms', '+998901234567', {
@@ -195,6 +219,16 @@ describe('staging outbound guard — yadro', () => {
       ).toBeUndefined();
       expect(
         validate({ STAGING_PUSH_USER_ALLOWLIST: '25, x' }).error,
+      ).toBeDefined();
+    });
+
+    it('«*» — faqat Telegram allowlist’ida yaroqli', () => {
+      expect(
+        validate({ STAGING_TELEGRAM_CHAT_ALLOWLIST: '*' }).error,
+      ).toBeUndefined();
+      expect(validate({ STAGING_SMS_ALLOWLIST: '*' }).error).toBeDefined();
+      expect(
+        validate({ STAGING_PUSH_USER_ALLOWLIST: '*' }).error,
       ).toBeDefined();
     });
 

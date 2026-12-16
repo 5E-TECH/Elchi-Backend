@@ -173,7 +173,13 @@ services:
   notification-service:
     <<: *stg-svc-limits
     env_file: !override .env.staging
-    environment: *stg-env
+    environment:
+      <<: *stg-env
+      # Telegram: test botiga O'ZI /start bosgan har chat (outbound-guard.ts,
+      # STAGING_ALLOW_ALL). Eski bog'lamalar anonimlashda o'chiriladi, bot esa
+      # faqat o'zini ishga tushirganga yoza oladi — prod odamlariga yo'l yo'q.
+      # SMS va push allowlist'lari .env.staging da qoladi (bo'sh = yopiq).
+      STAGING_TELEGRAM_CHAT_ALLOWLIST: '*'
 
   integration-service:
     <<: *stg-svc-limits
@@ -219,4 +225,10 @@ services:
       - .env.staging
       - path: .env.staging.ai-secrets
         required: false
-    environment: *stg-env
+    environment:
+      <<: *stg-env
+      # AI staging'da yoqiq (bot kassir va AI buyurtma sinovi uchun); kunlik
+      # shift STAGING_AI_DAILY_USD_CAP (sukut 2 USD) o'zgarmaydi. Kalit —
+      # .env.staging.ai-secrets yoki «AI kalit va modellar» (alohida staging
+      # kaliti, prod kaliti emas). O'chirish: shu qatorni olib tashlash.
+      STAGING_AI_ENABLED: 'true'
