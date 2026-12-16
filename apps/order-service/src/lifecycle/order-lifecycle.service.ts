@@ -1826,6 +1826,57 @@ export class OrderLifecycleService {
         "Branchga jo'natilgan buyurtmaning manzili va mijozini o'zgartirib bo'lmaydi",
       );
     }
+    await this.assertWarehouseRegionUnchanged(order, dto);
+  }
+
+  /**
+   * Ombor auditi 2026-12-12 №9 (e2e D12): VILOYAT OMBORI buyurtmasining
+   * viloyati o'zgarmaydi. Manba ombor va band yaratishda shu viloyat uchun
+   * tanlangan; boshqa viloyatga o'tkazilsa band eski omborda qoladi, kuryerga
+   * biriktirish esa 403 «Boshqa viloyat buyurtmasi» beradi — buyurtma
+   * «Chiqadigan» kartasida qotadi. Shu viloyat ichidagi tuman/manzil tahriri
+   * ochiq. Markaziy ombor (HQ) buyurtmasi tekshirilmaydi — HQ hamma
+   * viloyatga jo'natadi. Yangi viloyat: `region_id` berilsa — u, aks holda
+   * yangi tumandan (`resolveRegionIdForDistrict`, yaratishdagi qoida).
+   */
+  private async assertWarehouseRegionUnchanged(
+    order: Order,
+    dto: { district_id?: string | null; region_id?: string | null },
+  ): Promise<void> {
+    if (order.fulfillment_source !== 'WAREHOUSE') return;
+    const currentRegion = String(order.region_id ?? '').trim();
+    if (!currentRegion) return;
+    const nextDistrict = String(dto.district_id ?? '').trim();
+    const districtChanged =
+      nextDistrict !== '' &&
+      nextDistrict !== String(order.district_id ?? '').trim();
+    // Yaratishdagi qoida (`order-create-content.ts`): viloyat berilgan bo'lsa
+    // — u, aks holda tumandan.
+    const givenRegion = String(dto.region_id ?? '').trim();
+    if (givenRegion === currentRegion) return;
+    if (!givenRegion && !districtChanged) return;
+
+    const hqId = await this.lookup.getHqBranchId();
+    if (hqId && String(order.home_branch_id ?? '') === String(hqId)) return;
+
+    let nextRegion = givenRegion;
+    if (!nextRegion) {
+      const districtRegion =
+        await this.lookup.resolveRegionIdForDistrict(nextDistrict);
+      if (!districtRegion) {
+        throw new RpcException({
+          statusCode: 503,
+          message:
+            "Tumanning viloyatini tekshirib bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+        });
+      }
+      nextRegion = districtRegion;
+    }
+    if (nextRegion === currentRegion) return;
+    this.badRequest(
+      "Mahsulotlar viloyat omborida band qilingan — buyurtmani boshqa viloyatga o'tkazib bo'lmaydi. " +
+        "Kerak bo'lsa buyurtmani bekor qilib, yangi viloyat uchun qaytadan yarating",
+    );
   }
 
   private async resolveHolderFromState(

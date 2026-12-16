@@ -427,3 +427,102 @@ describe('2026-11-13 — `new` ombor buyurtmasi: summa va mahsulot qulf', () => 
     );
   });
 });
+
+describe('ombor auditi №9 (e2e D12) — viloyat ombori buyurtmasining viloyati o`zgarmaydi', () => {
+  const HQ = '1';
+  const make = (districtRegions: Record<string, string | null> = {}) => {
+    const s = Object.create(OrderLifecycleService.prototype) as Record<
+      string,
+      any
+    >;
+    s.lookup = {
+      getHqBranchId: jest.fn().mockResolvedValue(HQ),
+      resolveRegionIdForDistrict: jest.fn((id: string) =>
+        Promise.resolve(id in districtRegions ? districtRegions[id] : null),
+      ),
+    };
+    return s;
+  };
+  const order = (over: Row = {}) => ({
+    id: '625',
+    status: Order_status.NEW,
+    fulfillment_source: 'WAREHOUSE',
+    home_branch_id: '7',
+    region_id: '3',
+    district_id: '30',
+    ...over,
+  });
+  const run = (s: Record<string, any>, row: Row, dto: Row) =>
+    (s.assertWarehouseRegionUnchanged(row, dto) as Promise<void>).then(
+      () => null,
+      (error: unknown) =>
+        error instanceof RpcException ? (error.getError() as RpcBody) : error,
+    );
+
+  it('⭐ boshqa viloyatga (region_id) — 400, bekor qilib qayta yaratish aytiladi', async () => {
+    const error = await run(make(), order(), { region_id: '9' });
+    expect(error).toMatchObject({ statusCode: 400 });
+    expect((error as RpcBody).message).toContain(
+      "boshqa viloyatga o'tkazib bo'lmaydi",
+    );
+  });
+
+  it('⭐ manzil tahriri (`assertDeliveryDetailsEditable`, PATCH /orders/:id/full) shu qo`riqchidan o`tadi', async () => {
+    const s = make();
+    s.wasSentFromHqToBranch = jest.fn().mockResolvedValue(false);
+    await expect(
+      (
+        s.assertDeliveryDetailsEditable(order(), {
+          region_id: '9',
+          district_id: '90',
+        }) as Promise<void>
+      ).catch((error: unknown) =>
+        error instanceof RpcException ? error.getError() : error,
+      ),
+    ).resolves.toMatchObject({ statusCode: 400 });
+  });
+
+  it('⭐ faqat tuman yuborildi, lekin u boshqa viloyatniki — 400', async () => {
+    const s = make({ '90': '9' });
+    const error = await run(s, order(), { district_id: '90' });
+    expect(error).toMatchObject({ statusCode: 400 });
+    expect(s.lookup.resolveRegionIdForDistrict).toHaveBeenCalledWith('90');
+  });
+
+  it('shu viloyat ichida tuman o`zgaradi (viloyat ham yuborildi) — o`tadi, lookup kerak emas', async () => {
+    const s = make();
+    await expect(
+      run(s, order(), { district_id: '31', region_id: '3' }),
+    ).resolves.toBeNull();
+    expect(s.lookup.resolveRegionIdForDistrict).not.toHaveBeenCalled();
+  });
+
+  it('faqat tuman yuborildi, u shu viloyatniki — o`tadi', async () => {
+    const s = make({ '31': '3' });
+    await expect(run(s, order(), { district_id: '31' })).resolves.toBeNull();
+    expect(s.lookup.resolveRegionIdForDistrict).toHaveBeenCalledWith('31');
+  });
+
+  it('tumanning viloyati aniqlanmasa — 503 (tekshiruvsiz o`tkazilmaydi)', async () => {
+    const error = await run(make(), order(), { district_id: '99' });
+    expect(error).toMatchObject({ statusCode: 503 });
+  });
+
+  it.each([
+    ['Markaziy ombor (uyi — HQ)', { home_branch_id: HQ }],
+    ['oddiy (HQ) buyurtma', { fulfillment_source: 'HQ' }],
+    ['viloyati yo`q eski buyurtma', { region_id: null }],
+  ])('%s — tekshirilmaydi', async (_label, over) => {
+    const s = make();
+    await expect(run(s, order(over), { region_id: '9' })).resolves.toBeNull();
+    expect(s.lookup.resolveRegionIdForDistrict).not.toHaveBeenCalled();
+  });
+
+  it('o`zgarish yo`q (o`sha tuman/viloyat) — lookup ham chaqirilmaydi', async () => {
+    const s = make();
+    await expect(
+      run(s, order(), { district_id: '30', region_id: '3' }),
+    ).resolves.toBeNull();
+    expect(s.lookup.getHqBranchId).not.toHaveBeenCalled();
+  });
+});
