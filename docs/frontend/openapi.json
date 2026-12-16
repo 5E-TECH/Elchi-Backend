@@ -31829,7 +31829,7 @@
     },
     "/warehouses/{id}/lookup": {
       "get": {
-        "description": "`ELC-P-…` yoki zavod shtrix kodi. Topilmasa `data: []` (404 emas): zavod kodi bo'lsa «Mahsulotga bog'lash» — `PATCH /product/:id { barcode }`, so'ng kirim. `stock: null` — omborda hali yo'q.",
+        "description": "`ELC-P-…` yoki zavod shtrix kodi. Topilmasa `data: []` (404 emas): zavod kodi bo'lsa «Mahsulotga bog'lash» — `PATCH /product/:id { barcode }`, so'ng kirim. `stock: null` — omborda hali yo'q. Registrator — faqat o'z filiali ombori (begonasi 404).",
         "operationId": "WarehouseGatewayController_lookup",
         "parameters": [
           {
@@ -31881,13 +31881,14 @@
         ],
         "x-roles": [
           "superadmin",
-          "admin"
+          "admin",
+          "registrator"
         ]
       }
     },
     "/warehouses/{id}/stock-in": {
       "post": {
-        "description": "Qaror 3: darhol qoldiqqa, filial tasdig'isiz. To'xtatilgan omborga kirim YO'Q — 409 `{ code: \"WAREHOUSE_PAUSED\" }`. Qatorlar `product_id` yoki skaner `code` bilan; biror qator hal qilinmasa — 400, hech narsa yozilmaydi. `Idempotency-Key` MAJBURIY: AYNI kalit + AYNI tarkib — avvalgi natija (`replayed: true`), boshqa tarkib — 409.",
+        "description": "Qaror 3: darhol qoldiqqa, filial tasdig'isiz. To'xtatilgan omborga kirim YO'Q — 409 `{ code: \"WAREHOUSE_PAUSED\" }`. Qatorlar `product_id` yoki skaner `code` bilan; biror qator hal qilinmasa — 400, hech narsa yozilmaydi. `Idempotency-Key` MAJBURIY: AYNI kalit + AYNI tarkib — avvalgi natija (`replayed: true`), boshqa tarkib — 409. Ega 2026-12-16: superadmin, admin va registrator — registrator faqat o'z filiali omboriga (begonasi 404, filiali aniqlanmasa 403).",
         "operationId": "WarehouseGatewayController_stockIn",
         "parameters": [
           {
@@ -31942,13 +31943,14 @@
         ],
         "x-roles": [
           "superadmin",
-          "admin"
+          "admin",
+          "registrator"
         ]
       }
     },
     "/warehouses/{id}/inventory": {
       "post": {
-        "description": "Har qatorda `counted` — sanalgan dona; farq ADJUST bo'lib yoziladi (sabab majburiy). Band qilingandan kam — 409. Farq 0 — yozilmaydi. `Idempotency-Key` majburiy (takror — `replayed: true`, qayta qo'llanmaydi).",
+        "description": "Har qatorda `counted` — sanalgan dona; farq ADJUST bo'lib yoziladi (sabab majburiy). Band qilingandan kam — 409. Farq 0 — yozilmaydi. `Idempotency-Key` majburiy (takror — `replayed: true`, qayta qo'llanmaydi). Ega 2026-12-16: superadmin, admin va registrator — registrator faqat o'z filiali omborida (begonasi 404, filiali aniqlanmasa 403).",
         "operationId": "WarehouseGatewayController_inventory",
         "parameters": [
           {
@@ -32002,7 +32004,8 @@
         ],
         "x-roles": [
           "superadmin",
-          "admin"
+          "admin",
+          "registrator"
         ]
       }
     },

@@ -23,6 +23,27 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-16 — Ombor: registratorga kirim va inventarizatsiya (faqat o'z filiali ombori)
+
+Deploy: **api-gateway**. Migratsiya va env yo'q. FE jufti — «ombor-fe» sessiyasi.
+
+Ega qarori («Bosh ofis registratoriga ombor kirimi va inventarizatsiyasini ruxsat beraylikmi?» — «Ha, ruxsat ber»).
+
+- ✏️ [gateway] `POST /warehouses/:id/stock-in`, `POST /warehouses/:id/inventory`,
+  `GET /warehouses/:id/lookup` — rollar: superadmin, admin va **registrator**
+  (`x-roles`). Registrator FAQAT o'z filiali omborida ishlaydi:
+  - filiali — `branch_users` (bo'lmasa tokendagi `branch_id`); filialga
+    biriktirilmagan registrator — Bosh ofis (HQ), ya'ni Markaziy ombor;
+  - begona filial ombori — **404** (mavjudligi oshkor qilinmaydi);
+  - filiali aniqlanmasa (branch-service xatosi, HQ topilmadi) — **403**.
+- 🟢 Shtrix kodni mahsulotga bog'lash (`PATCH /product/:id { barcode }`)
+  registratorga avvaldan ochiq — o'zgarish yo'q.
+- 🟢 Ombor ochish/tahrir, pauza/yoqish, «Kam qoldiq» chegarasi, ombordan
+  o'chirish, market kaliti — avvalgidek faqat superadmin/admin (registratorga 403).
+- 🔧 FE: registratorga «Kirim» va «Inventarizatsiya» tugmalarini faqat o'z
+  filiali omborida ko'rsating (o'qish — avvalgidek hamma ombor). 404/403 ni
+  oddiy xato sifatida ko'rsating.
+
 ### 2026-12-15 — /payments «Berilishi kerak»: market kassalarining IMZOLI yig'indisi
 
 Deploy: **api-gateway**, **finance-service**. Migratsiya yo'q. FE (Elchi-Frontend 8be9c1ab) shu bilan birga.

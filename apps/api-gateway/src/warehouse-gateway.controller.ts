@@ -85,8 +85,25 @@ interface JwtUser {
 
 type Req = { user: JwtUser };
 
-/** Kirim, inventarizatsiya, ombor ochish/tahrir, pauza — qaror 3. */
+/**
+ * Ombor ochish/tahrir, pauza/yoqish, «Kam qoldiq» chegarasi, ombordan
+ * o'chirish, market kaliti — qaror 3 (faqat superadmin/admin).
+ */
 export const WAREHOUSE_ADMIN_ROLES = [RoleEnum.SUPERADMIN, RoleEnum.ADMIN];
+
+/**
+ * Kirim, inventarizatsiya va ularning skaneri (`lookup`). Ega qarori
+ * 2026-12-16 («Bosh ofis registratoriga ombor kirimi va inventarizatsiyasini
+ * ruxsat beraylikmi?» — «Ha, ruxsat ber»): REGISTRATOR qo'shildi, lekin FAQAT
+ * o'z filiali ombori (`resolveStockWriteScope`; begonasi — 404).
+ * SUPERADMIN/ADMIN — cheklovsiz. Shtrix kodni mahsulotga bog'lash
+ * (`PATCH /product/:id { barcode }`) registratorga avvaldan ochiq.
+ */
+export const WAREHOUSE_STOCK_WRITE_ROLES = [
+  RoleEnum.SUPERADMIN,
+  RoleEnum.ADMIN,
+  RoleEnum.REGISTRATOR,
+];
 
 /**
  * O'qish (XtcEyQjb, ega qarori 2026-10-24): SUPERADMIN/ADMIN/REGISTRATOR —
@@ -218,7 +235,81 @@ export class WarehouseGatewayController {
     user: JwtUser,
   ): Promise<{ branch_id: string } | undefined> {
     if (this.isGlobalReader(user)) return undefined;
+    const { branchId } = await this.staffBranch(user);
+    if (!branchId) {
+      throw new ForbiddenException(
+        "Siz hech qaysi filialga biriktirilmagansiz — ombor ma'lumotini ko'rib bo'lmaydi",
+      );
+    }
+    return { branch_id: branchId };
+  }
+
+  /**
+   * Kirim / inventarizatsiya / skaner doirasi (ega qarori 2026-12-16).
+   * SUPERADMIN/ADMIN — `undefined` (cheklovsiz). REGISTRATOR — o'z filiali:
+   * branch-service `branch.user.find_by_user`, bo'lmasa tokendagi
+   * `branch_id`. Filialga biriktirilmagan registrator — Bosh ofis xodimi
+   * (order-service `resolveBranchIdForOrder` bilan bir xil qoida) → HQ
+   * filiali (`branch.find_hq`), lekin FAQAT branch-service «biriktiruv yo'q»
+   * deb aniq javob berganda: u xato bersa (filial registratori vaqtincha HQ
+   * bo'lib qolmasin) yoki HQ aniqlanmasa — 403 (fail-closed).
+   */
+  async resolveStockWriteScope(
+    user: JwtUser,
+  ): Promise<{ branch_id: string } | undefined> {
+    if (this.isPrivileged(user)) return undefined;
+    const own = await this.staffBranch(user);
+    const branchId = own.branchId || (own.unassigned ? await this.hqId() : '');
+    if (!branchId) {
+      throw new ForbiddenException(
+        "Filialingiz aniqlanmadi — ombor kirimi va inventarizatsiyasi faqat o'z filialingiz omborida",
+      );
+    }
+    return { branch_id: branchId };
+  }
+
+  /**
+   * Kirim / inventarizatsiyadan OLDIN: doira bo'lsa ombor shu filialniki
+   * ekanini catalog'da tekshiradi (begonasi — 404, mavjudligi oshkor
+   * bo'lmaydi). Ombor filiali o'zgarmaydi, shuning uchun poyga yo'q.
+   */
+  private async assertWarehouseInScope(
+    warehouseId: string,
+    scope: { branch_id: string } | undefined,
+  ): Promise<void> {
+    if (!scope) return;
+    await this.send(WAREHOUSE_RPC.FIND_BY_ID, { id: warehouseId, scope });
+  }
+
+  /** HQ filial id si; xato yoki yo'q — `''`. */
+  private async hqId(): Promise<string> {
+    try {
+      const response = await firstValueFrom(
+        this.branchClient
+          .send({ cmd: 'branch.find_hq' }, {})
+          .pipe(timeout(8000)),
+      );
+      const raw = (response as { data?: { id?: unknown } } | null)?.data?.id;
+      const id =
+        typeof raw === 'string' || typeof raw === 'number'
+          ? String(raw).trim()
+          : '';
+      return /^\d+$/.test(id) ? id : '';
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Xodimning filiali: branch-service (manba), bo'lmasa tokendagi
+   * `branch_id`. Aniqlanmasa — `''`; `unassigned` — branch-service
+   * biriktiruv YO'Qligini aniq aytdi (`data: null`) va tokenda ham yo'q.
+   */
+  private async staffBranch(
+    user: JwtUser,
+  ): Promise<{ branchId: string; unassigned: boolean }> {
     let branchId = '';
+    let answeredNone = false;
     try {
       const response = await firstValueFrom(
         this.branchClient
@@ -231,8 +322,11 @@ export class WarehouseGatewayController {
           )
           .pipe(timeout(8000)),
       );
-      const raw = (response as { data?: { branch_id?: unknown } } | null)?.data
-        ?.branch_id;
+      const data = (
+        response as { data?: { branch_id?: unknown } | null } | null
+      )?.data;
+      answeredNone = data === null;
+      const raw = data?.branch_id;
       branchId =
         typeof raw === 'string' || typeof raw === 'number'
           ? String(raw).trim()
@@ -243,12 +337,10 @@ export class WarehouseGatewayController {
     if (!branchId) {
       branchId = String(user.branch_id ?? '').trim();
     }
-    if (!/^\d+$/.test(branchId)) {
-      throw new ForbiddenException(
-        "Siz hech qaysi filialga biriktirilmagansiz — ombor ma'lumotini ko'rib bo'lmaydi",
-      );
+    if (/^\d+$/.test(branchId)) {
+      return { branchId, unassigned: false };
     }
-    return { branch_id: branchId };
+    return { branchId: '', unassigned: answeredNone && !branchId };
   }
 
   /**
@@ -717,7 +809,7 @@ export class WarehouseGatewayController {
   }
 
   @Get('warehouses/:id/lookup')
-  @Roles(...WAREHOUSE_ADMIN_ROLES)
+  @Roles(...WAREHOUSE_STOCK_WRITE_ROLES)
   // Ombor auditi 2026-12-12 (№3): kirim/inventarizatsiyada HAR skan shu
   // route'ni chaqiradi — global 60/daq limitida tez skanerlovchi omborchi
   // ~60-skandan keyin «tekshirib bo'lmadi» olardi. Boshqa skan yo'llaridagi
@@ -726,32 +818,36 @@ export class WarehouseGatewayController {
   @ApiOperation({
     summary: 'Skaner: kod → mahsulot + shu ombordagi qoldiq',
     description:
-      "`ELC-P-…` yoki zavod shtrix kodi. Topilmasa `data: []` (404 emas): zavod kodi bo'lsa «Mahsulotga bog'lash» — `PATCH /product/:id { barcode }`, so'ng kirim. `stock: null` — omborda hali yo'q.",
+      "`ELC-P-…` yoki zavod shtrix kodi. Topilmasa `data: []` (404 emas): zavod kodi bo'lsa «Mahsulotga bog'lash» — `PATCH /product/:id { barcode }`, so'ng kirim. `stock: null` — omborda hali yo'q. Registrator — faqat o'z filiali ombori (begonasi 404).",
   })
   @ApiParam({ name: 'id', description: 'Warehouse ID' })
   @ApiQuery({ name: 'code', required: true, type: String })
   @ApiQuery({ name: 'market_id', required: false, type: String })
   @ApiOkResponse({ type: WarehouseLookupResponseDto })
-  lookup(
+  async lookup(
     @Param('id') id: string,
+    @Req() req: Req,
     @Query('code') code?: string,
     @Query('market_id') marketId?: string,
   ) {
+    const warehouseId = this.assertId(id);
     if (!String(code ?? '').trim()) {
       throw new BadRequestException("code bo'sh bo'lishi mumkin emas");
     }
+    const scope = await this.resolveStockWriteScope(req.user);
     return this.send(WAREHOUSE_RPC.LOOKUP, {
-      id: this.assertId(id),
+      id: warehouseId,
       query: { code, market_id: marketId },
+      ...(scope ? { scope } : {}),
     });
   }
 
   @Post('warehouses/:id/stock-in')
-  @Roles(...WAREHOUSE_ADMIN_ROLES)
+  @Roles(...WAREHOUSE_STOCK_WRITE_ROLES)
   @ApiOperation({
     summary: "Kirim — mahsulotni omborga qo'shish",
     description:
-      "Qaror 3: darhol qoldiqqa, filial tasdig'isiz. To'xtatilgan omborga kirim YO'Q — 409 `{ code: \"WAREHOUSE_PAUSED\" }`. Qatorlar `product_id` yoki skaner `code` bilan; biror qator hal qilinmasa — 400, hech narsa yozilmaydi. `Idempotency-Key` MAJBURIY: AYNI kalit + AYNI tarkib — avvalgi natija (`replayed: true`), boshqa tarkib — 409.",
+      "Qaror 3: darhol qoldiqqa, filial tasdig'isiz. To'xtatilgan omborga kirim YO'Q — 409 `{ code: \"WAREHOUSE_PAUSED\" }`. Qatorlar `product_id` yoki skaner `code` bilan; biror qator hal qilinmasa — 400, hech narsa yozilmaydi. `Idempotency-Key` MAJBURIY: AYNI kalit + AYNI tarkib — avvalgi natija (`replayed: true`), boshqa tarkib — 409. Ega 2026-12-16: superadmin, admin va registrator — registrator faqat o'z filiali omboriga (begonasi 404, filiali aniqlanmasa 403).",
   })
   @ApiParam({ name: 'id', description: 'Warehouse ID' })
   @ApiHeader({
@@ -761,14 +857,19 @@ export class WarehouseGatewayController {
   })
   @ApiBody({ type: WarehouseStockInRequestDto })
   @ApiCreatedResponse({ type: WarehouseStockInResponseDto })
-  stockIn(
+  async stockIn(
     @Param('id') id: string,
     @Body() dto: WarehouseStockInRequestDto,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Req() req: Req,
   ) {
+    const warehouseId = this.assertId(id);
+    await this.assertWarehouseInScope(
+      warehouseId,
+      await this.resolveStockWriteScope(req.user),
+    );
     return this.send(WAREHOUSE_RPC.STOCK_IN, {
-      warehouse_id: this.assertId(id),
+      warehouse_id: warehouseId,
       lines: dto.lines,
       market_id: dto.market_id,
       note: dto.note,
@@ -778,24 +879,29 @@ export class WarehouseGatewayController {
   }
 
   @Post('warehouses/:id/inventory')
-  @Roles(...WAREHOUSE_ADMIN_ROLES)
+  @Roles(...WAREHOUSE_STOCK_WRITE_ROLES)
   @ApiOperation({
     summary: 'Inventarizatsiya — haqiqiy sonni kiritib farqni tuzatish',
     description:
-      "Har qatorda `counted` — sanalgan dona; farq ADJUST bo'lib yoziladi (sabab majburiy). Band qilingandan kam — 409. Farq 0 — yozilmaydi. `Idempotency-Key` majburiy (takror — `replayed: true`, qayta qo'llanmaydi).",
+      "Har qatorda `counted` — sanalgan dona; farq ADJUST bo'lib yoziladi (sabab majburiy). Band qilingandan kam — 409. Farq 0 — yozilmaydi. `Idempotency-Key` majburiy (takror — `replayed: true`, qayta qo'llanmaydi). Ega 2026-12-16: superadmin, admin va registrator — registrator faqat o'z filiali omborida (begonasi 404, filiali aniqlanmasa 403).",
   })
   @ApiParam({ name: 'id', description: 'Warehouse ID' })
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiBody({ type: WarehouseInventoryRequestDto })
   @ApiCreatedResponse({ type: WarehouseInventoryResponseDto })
-  inventory(
+  async inventory(
     @Param('id') id: string,
     @Body() dto: WarehouseInventoryRequestDto,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Req() req: Req,
   ) {
+    const warehouseId = this.assertId(id);
+    await this.assertWarehouseInScope(
+      warehouseId,
+      await this.resolveStockWriteScope(req.user),
+    );
     return this.send(WAREHOUSE_RPC.INVENTORY, {
-      warehouse_id: this.assertId(id),
+      warehouse_id: warehouseId,
       lines: dto.lines,
       reason: dto.reason,
       market_id: dto.market_id,

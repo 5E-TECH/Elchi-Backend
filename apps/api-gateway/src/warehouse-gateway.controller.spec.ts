@@ -101,23 +101,31 @@ describe('hY7uacJu — WarehouseGatewayController', () => {
       expect(guards).toEqual([JwtAuthGuard, RolesGuard]);
     });
 
-    it('⭐ yozish (ombor, kirim, inventarizatsiya, chegara, pauza, kalit) — faqat superadmin/admin', () => {
+    it('⭐ ombor sozlamalari (ochish, tahrir, pauza, chegara, o`chirish, kalit) — faqat superadmin/admin', () => {
       const adminOnly: Array<keyof WarehouseGatewayController> = [
         'create',
         'update',
         'pause',
         'resume',
-        'stockIn',
-        'inventory',
         'setThreshold',
         'removeProduct',
-        'lookup',
         'updateMarketWarehouseOrder',
       ];
       for (const method of adminOnly) {
         expect({ method, roles: rolesOf(method) }).toEqual({
           method,
           roles: ['admin', 'superadmin'],
+        });
+      }
+    });
+
+    it('⭐ ega 2026-12-16: kirim, inventarizatsiya va skaner — superadmin, admin, registrator (menejer/kuryer yo`q)', () => {
+      for (const method of ['stockIn', 'inventory', 'lookup'] as Array<
+        keyof WarehouseGatewayController
+      >) {
+        expect({ method, roles: rolesOf(method) }).toEqual({
+          method,
+          roles: ['admin', 'registrator', 'superadmin'],
         });
       }
     });
@@ -254,6 +262,159 @@ describe('hY7uacJu — WarehouseGatewayController', () => {
         none.controller.listMovements('3', MANAGER as never),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(none.catalogSend).not.toHaveBeenCalled();
+    });
+
+    describe('ega 2026-12-16: kirim/inventarizatsiya doirasi (resolveStockWriteScope)', () => {
+      /** branch-service: `find_by_user` va `find_hq` alohida javob. */
+      const scoped = (
+        findByUser: unknown,
+        findHq: unknown = { data: { id: '1' } },
+      ) => {
+        const ctx = setup();
+        ctx.branchSend.mockImplementation((pattern: { cmd: string }) => {
+          const reply = pattern.cmd === 'branch.find_hq' ? findHq : findByUser;
+          return reply instanceof Error ? throwError(() => reply) : of(reply);
+        });
+        return ctx;
+      };
+
+      it('⭐ registrator — branch-service`dagi o`z filiali; kirim/inventarizatsiyadan oldin FIND_BY_ID + scope, keyin yozish', async () => {
+        const { controller, catalogSend } = scoped({
+          data: { branch_id: '11' },
+        });
+        await controller.stockIn(
+          '3',
+          { lines: [{ product_id: '9', qty: 1 }] },
+          'key-12345678',
+          REGISTRATOR,
+        );
+        await controller.inventory(
+          '3',
+          {
+            lines: [{ product_id: '9', counted: 2 }],
+            reason: 'Sanash',
+          },
+          'key-87654321',
+          REGISTRATOR,
+        );
+        await controller.lookup('3', REGISTRATOR, 'ELC-P-000009');
+        expect(
+          catalogSend.mock.calls.map((call) => [call[0].cmd, call[1]]),
+        ).toEqual([
+          [WAREHOUSE_RPC.FIND_BY_ID, { id: '3', scope: { branch_id: '11' } }],
+          [
+            WAREHOUSE_RPC.STOCK_IN,
+            expect.objectContaining({
+              warehouse_id: '3',
+              actor: { id: '5', roles: ['registrator'] },
+            }),
+          ],
+          [WAREHOUSE_RPC.FIND_BY_ID, { id: '3', scope: { branch_id: '11' } }],
+          [
+            WAREHOUSE_RPC.INVENTORY,
+            expect.objectContaining({
+              warehouse_id: '3',
+              actor: { id: '5', roles: ['registrator'] },
+            }),
+          ],
+          [
+            WAREHOUSE_RPC.LOOKUP,
+            {
+              id: '3',
+              query: { code: 'ELC-P-000009', market_id: undefined },
+              scope: { branch_id: '11' },
+            },
+          ],
+        ]);
+      });
+
+      it('begona ombor — FIND_BY_ID 404 → yozuv catalog`ga bormaydi', async () => {
+        const { controller, catalogSend } = scoped({
+          data: { branch_id: '11' },
+        });
+        catalogSend.mockImplementation((pattern: { cmd: string }) =>
+          pattern.cmd === WAREHOUSE_RPC.FIND_BY_ID
+            ? throwError(() => ({
+                statusCode: 404,
+                message: 'Ombor topilmadi',
+              }))
+            : of({ ok: true }),
+        );
+        await expect(
+          controller.stockIn(
+            '4',
+            { lines: [{ product_id: '9', qty: 1 }] },
+            'key-12345678',
+            REGISTRATOR as never,
+          ),
+        ).rejects.toMatchObject({ statusCode: 404 });
+        expect(catalogSend.mock.calls.map((call) => call[0].cmd)).toEqual([
+          WAREHOUSE_RPC.FIND_BY_ID,
+        ]);
+      });
+
+      it('⭐ filialga biriktirilmagan registrator (branch-service aniq `data: null`) — Bosh ofis (HQ) ombori', async () => {
+        const { controller } = scoped({ statusCode: 200, data: null });
+        await expect(
+          controller.resolveStockWriteScope(REGISTRATOR.user as never),
+        ).resolves.toEqual({ branch_id: '1' });
+      });
+
+      it('tokendagi branch_id — branch-service xato bersa ham o`z filiali', async () => {
+        const { controller } = scoped(new Error('down'));
+        await expect(
+          controller.resolveStockWriteScope({
+            sub: '5',
+            roles: ['registrator'],
+            branch_id: '12',
+          }),
+        ).resolves.toEqual({ branch_id: '12' });
+      });
+
+      it('⭐ fail-closed: branch-service xato (HQ`ga tushmaydi), HQ aniqlanmasa yoki noto`g`ri branch_id — 403, catalog`ga bormaydi', async () => {
+        for (const [findByUser, findHq] of [
+          [new Error('down'), { data: { id: '1' } }],
+          [{ data: null }, new Error('down')],
+          [{ data: null }, { data: null }],
+          [{ data: { branch_id: 'abc' } }, { data: { id: '1' } }],
+        ] as Array<[unknown, unknown]>) {
+          const { controller, catalogSend } = scoped(findByUser, findHq);
+          await expect(
+            controller.stockIn(
+              '3',
+              { lines: [{ product_id: '9', qty: 1 }] },
+              'key-12345678',
+              REGISTRATOR as never,
+            ),
+          ).rejects.toBeInstanceOf(ForbiddenException);
+          await expect(
+            controller.lookup('3', REGISTRATOR as never, 'X'),
+          ).rejects.toBeInstanceOf(ForbiddenException);
+          expect(catalogSend).not.toHaveBeenCalled();
+        }
+      });
+
+      it('superadmin/admin — doira yo`q: FIND_BY_ID tekshiruvi va branch-service chaqiruvi yo`q', async () => {
+        const { controller, catalogSend, branchSend } = scoped({
+          data: { branch_id: '11' },
+        });
+        await controller.lookup('4', SUPERADMIN, 'X');
+        await controller.inventory(
+          '4',
+          {
+            lines: [{ product_id: '9', counted: 0 }],
+            reason: 'Sanash',
+          },
+          'key-87654321',
+          ADMIN,
+        );
+        expect(catalogSend.mock.calls.map((call) => call[0].cmd)).toEqual([
+          WAREHOUSE_RPC.LOOKUP,
+          WAREHOUSE_RPC.INVENTORY,
+        ]);
+        expect(catalogSend.mock.calls[0][1]).not.toHaveProperty('scope');
+        expect(branchSend).not.toHaveBeenCalled();
+      });
     });
 
     it('noto`g`ri ombor id — 404 (catalog`ga bormaydi)', async () => {
