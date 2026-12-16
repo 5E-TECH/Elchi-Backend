@@ -23,6 +23,16 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-17 — `courier_hold=none`: ochiq, lekin kuryer qo'lida emas («Qaytgan» chipi)
+
+Deploy: **order-service**, **api-gateway**. Migratsiya, env yo'q.
+
+- 🆕 `GET /orders?courier_hold=none` (ham `GET /orders/status-counts`) — holat «Yo'lda» / «Kutilmoqda» / «Mijoz kutilmoqda», lekin kuryer qo'lida EMAS (`holder_type` COURIER emas yoki `last_handover_at` bo'sh). E01, ega tanlovi: alohida «Qaytgan» chipi.
+  - FE chipi: `status=on the road,waiting,waiting_customer&courier_hold=none`.
+  - `any` ning to'ldiruvchisi: shu holatlar ichida `any` + `none` = hammasi, kesishma yo'q. `received` kirmaydi.
+  - Soat oralig'i yo'q. Saralash oddiy (`createdAt DESC`) — `last_handover_at` bo'yicha EMAS.
+  - Ruxsat `any` bilan bir xil: SA/admin, menejer (o'z filiali), kuryer (o'zi), market (o'zi); boshqa rol 403.
+
 ### 2026-12-16 — «Marketga topshirildi» va «Omborga qaytdi» bir-birini to'ldiradi
 
 Deploy: **order-service**, **api-gateway**. Migratsiya, env yo'q (mig 294 belgisiga tayanadi). FE o'zgarishi shart emas.

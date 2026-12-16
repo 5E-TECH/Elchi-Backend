@@ -9,6 +9,7 @@ import {
   findNotificationType,
   type CourierHoldFilter,
 } from '@app/common';
+import type { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { orderNumberOf } from '../notification/order-notification.service';
 import { inQuietWindow } from '../cancel-return/cancel-return-reminder';
 
@@ -77,8 +78,58 @@ export function courierHoldSql(alias = 'o'): string {
 }
 
 /**
+ * E01 (ega 2026-12-17, «Qaytgan» chipi) — `courier_hold=none`: ochiq holat
+ * (`courierHoldSql` dagi uchtasi), lekin kuryer qo'lida EMAS. Aynan
+ * `courierHoldSql` ning inkori (shu holatlar ichida): `any` + `none` = ochiq
+ * buyurtmalarning hammasi, kesishma yo'q. `IS DISTINCT FROM` — NULL'ga
+ * chidamli (ustun NOT NULL, lekin inkor shartida himoya arzon).
+ */
+export function courierHoldNoneSql(alias = 'o'): string {
+  return (
+    `${alias}.status IN ('on the road', 'waiting', 'waiting_customer')` +
+    ` AND ${alias}.is_deleted = false AND ${alias}.deleted_at IS NULL` +
+    ` AND (${alias}.holder_type IS DISTINCT FROM 'COURIER' OR ${alias}.last_handover_at IS NULL)`
+  );
+}
+
+/**
+ * `GET /orders?courier_hold=` sharti (ro'yxat va holat sonlari bitta joydan;
+ * pg spec ham shuni chaqiradi).
+ */
+export function applyCourierHoldFilter<T extends ObjectLiteral>(
+  qb: SelectQueryBuilder<T>,
+  filter: CourierHoldFilter,
+  now: Date,
+  alias = 'order',
+): void {
+  if (filter === 'none') {
+    qb.andWhere(courierHoldNoneSql(alias));
+    return;
+  }
+  // onXzDc5n: kuryer qo'lidagi faol buyurtmalar + soat oralig'i.
+  qb.andWhere(courierHoldSql(alias));
+  const range = courierHoldRange(filter, now);
+  if (range.before) {
+    qb.andWhere(`${alias}.last_handover_at <= :courier_hold_before`, {
+      courier_hold_before: range.before,
+    });
+  }
+  if (range.after) {
+    qb.andWhere(`${alias}.last_handover_at > :courier_hold_after`, {
+      courier_hold_after: range.after,
+    });
+  }
+}
+
+/** Saralash `last_handover_at` bo'yicha — faqat kuryer qo'lidagilar uchun. */
+export const isCourierHeldFilter = (
+  filter: CourierHoldFilter | null | undefined,
+): boolean => Boolean(filter) && filter !== 'none';
+
+/**
  * Filtr → `last_handover_at` chegaralari: `before` — shu paytdan OLDIN yoki
- * teng (soat ≥ N), `after` — shu paytdan KEYIN (soat < M). `any` — chegarasiz.
+ * teng (soat ≥ N), `after` — shu paytdan KEYIN (soat < M). `any` va `none` —
+ * chegarasiz.
  */
 export function courierHoldRange(
   filter: CourierHoldFilter,

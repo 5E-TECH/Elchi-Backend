@@ -88,8 +88,8 @@ import {
 import { OrderLookupService } from './lookup/order-lookup.service';
 import { intakeVisibleSql } from './intake/intake-hidden';
 import {
-  courierHoldRange,
-  courierHoldSql,
+  applyCourierHoldFilter,
+  isCourierHeldFilter,
   type CourierHoldFilter,
 } from './courier-hold/courier-hold';
 import {
@@ -528,7 +528,8 @@ export type OrderListQuery = {
    * onXzDc5n — kuryerdagi buyurtmalar: `any` (hammasi), `near_48` (36–48
    * soat), `over_48` (48–72), `over_72` (≥ 72). Soat — `last_handover_at`
    * (kuryer qo'liga o'tgan payt). Berilsa va `sort_by` yo'q bo'lsa — eng
-   * eskisi birinchi. Gateway qiymat va rolni tekshiradi.
+   * eskisi birinchi. E01: `none` — ochiq, lekin kuryer qo'lida emas
+   * («Qaytgan» chipi; saralash oddiy). Gateway qiymat va rolni tekshiradi.
    */
   courier_hold?: CourierHoldFilter;
   fetch_all?: boolean | string;
@@ -1054,8 +1055,9 @@ export class OrderServiceService {
     sort: OrderListSort | null,
     courierHold?: CourierHoldFilter,
   ) {
-    if (!sort && courierHold) {
+    if (!sort && isCourierHeldFilter(courierHold)) {
       // onXzDc5n: kuryerdagi buyurtmalar — eng uzoq turgani birinchi.
+      // E01 `none` — kuryerda emas, `last_handover_at` ma'nosiz: oddiy tartib.
       qb.orderBy('order.last_handover_at', 'ASC');
       qb.addOrderBy('order.id', 'ASC');
       return;
@@ -1595,19 +1597,9 @@ export class OrderServiceService {
       qb.andWhere('order.where_deliver = :where_deliver', { where_deliver });
     }
     if (courier_hold) {
-      // onXzDc5n: kuryer qo'lidagi faol buyurtmalar + soat oralig'i.
-      qb.andWhere(courierHoldSql('order'));
-      const range = courierHoldRange(courier_hold, new Date());
-      if (range.before) {
-        qb.andWhere('order.last_handover_at <= :courier_hold_before', {
-          courier_hold_before: range.before,
-        });
-      }
-      if (range.after) {
-        qb.andWhere('order.last_handover_at > :courier_hold_after', {
-          courier_hold_after: range.after,
-        });
-      }
+      // onXzDc5n: kuryer qo'lidagi faol buyurtmalar + soat oralig'i;
+      // E01: `none` — ochiq, lekin kuryer qo'lida emas.
+      applyCourierHoldFilter(qb, courier_hold, new Date(), 'order');
     }
     if (typeof return_requested === 'boolean') {
       qb.andWhere('order.return_requested = :return_requested', {
