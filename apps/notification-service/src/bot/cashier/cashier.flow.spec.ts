@@ -421,6 +421,9 @@ describe('Bot kassir — oqim', () => {
     await t.send('Farganadan 900 ming naqd');
     expect(t.card().buttons["📋 Ro'yxatdan tanlash"]).toBeDefined();
     await t.press('🔎 Filial nomini yozish');
+    // nom so'ralganda ham ro'yxatdan tanlash tugmasi bor
+    expect(t.card().text).toContain('Filial nomini yozing');
+    expect(t.card().buttons["📋 Ro'yxatdan tanlash"]).toBeDefined();
     await t.send('Fargonna', 5);
     const list = t.card();
     expect(list.text).toContain("«Fargonna» topilmadi — ro'yxatdan tanlang");

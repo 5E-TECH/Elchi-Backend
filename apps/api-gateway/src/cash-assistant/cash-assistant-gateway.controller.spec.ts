@@ -14,8 +14,10 @@ import {
 } from '../auth/bot-cashier.guard';
 import {
   CashAssistantGatewayController,
+  acceptsTransfer,
   counterpartySearchTerms,
   dashPair,
+  fullNameFromText,
   inferMethodFromText,
   isStrongNameMatch,
   nameSimilarity,
@@ -923,6 +925,166 @@ describe('«Farg`ona - 8810» va xato yozilgan nom (ega 2026-12-17)', () => {
       'Fargʻona filiali',
       'Toshkent',
     ]);
+  });
+});
+
+describe('staging sinovi 2026-12-17: o`tkazma himoyasi va qisqargan nom', () => {
+  const t = { text: "Farg'ona - 8810 500 ming click" };
+  it('⭐ acceptsTransfer: faqat kimdan + qabul turi + card_to_market, «naqd» siz', () => {
+    const ok = {
+      ...t,
+      operation: 'branch_receive' as const,
+      method: 'card_to_market',
+      counterparty_name: "Farg'ona",
+      market_name: '8810',
+    };
+    expect(acceptsTransfer(ok)).toBe(true);
+    // oddiy marketga to'lov — AI market_name ni ham to'ldirgan
+    expect(
+      acceptsTransfer({
+        ...ok,
+        operation: 'market_payment',
+        method: 'cash',
+        counterparty_name: 'eBaazar',
+        market_name: 'eBaazar',
+        text: 'eBaazar ga 15 ming naqd berdim',
+      }),
+    ).toBe(false);
+    expect(acceptsTransfer({ ...ok, counterparty_name: null })).toBe(false);
+    expect(acceptsTransfer({ ...ok, counterparty_name: '8810 firma' })).toBe(
+      false,
+    );
+    expect(acceptsTransfer({ ...ok, method: 'card' })).toBe(false);
+    expect(acceptsTransfer({ ...ok, operation: 'market_payment' })).toBe(false);
+    expect(
+      acceptsTransfer({ ...ok, text: "Farg'ona - 8810 500 ming naqd" }),
+    ).toBe(false);
+  });
+
+  it('⭐ fullNameFromText: matndagi to`liq nom AI qisqartirganidan ustun', () => {
+    const row = (name: string) => ({
+      type: 'branch' as const,
+      id: name,
+      name,
+      balance: null,
+    });
+    expect(
+      fullNameFromText(
+        'Chilonzor filiali (Bahodir) - eBaazar 20 ming click',
+        [row('Bahodir'), row('Chilonzor filiali (Bahodir)')],
+        'Bahodir',
+      ),
+    ).toBe('Chilonzor filiali (Bahodir)');
+    expect(
+      fullNameFromText(
+        'Chilonzor filiali Bahodir dan 40 ming naqd oldim',
+        [row('Chilonzor filiali (Bahodir)'), row('Chilonzor filiali (test)')],
+        'Chilonzor',
+      ),
+    ).toBe('Chilonzor filiali (Bahodir)');
+    expect(
+      fullNameFromText(
+        'TEST Claude Rizo Kuryer dan 50 ming naqd oldim',
+        [row('TEST Claude Rizo Filial Kuryer'), row('TEST Claude Rizo Kuryer')],
+        'Rizo',
+      ),
+    ).toBe('TEST Claude Rizo Kuryer');
+    // qo'shimcha bilan: «Chilonzor filialidan»
+    expect(
+      fullNameFromText(
+        'Chilonzor filialidan 40 ming oldim',
+        [row('Chilonzor filiali'), row('Yunusobod filiali')],
+        'Chilonzor',
+      ),
+    ).toBe('Chilonzor filiali');
+    // matnda to'liq nom yo'q / AI nomi allaqachon to'liq — o'zgarmaydi
+    expect(
+      fullNameFromText(
+        'Rizo dan 50 ming',
+        [row('TEST Claude Rizo Kuryer')],
+        'Rizo',
+      ),
+    ).toBeNull();
+    expect(
+      fullNameFromText('Bahodir dan 10 ming', [row('Bahodir')], 'Bahodir'),
+    ).toBeNull();
+  });
+
+  it('⭐ parse «eBaazar ga 15 ming naqd berdim»: AI market_name bersa ham — oddiy marketga to`lov', async () => {
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'market_payment',
+          amount: 15_000,
+          method: 'cash',
+          category_id: null,
+          counterparty_name: 'eBaazar',
+          market_name: 'eBaazar',
+          comment: null,
+        }),
+      identity: {
+        'identity.market.find_all': () => ({
+          data: { items: [{ id: '77', name: 'eBaazar' }] },
+        }),
+        'identity.courier.find_all': () => ({ data: { items: [] } }),
+      },
+      branch: { 'branch.find_all': () => ({ data: { items: [] } }) },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: 'eBaazar ga 15 ming naqd berdim' },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'market_payment',
+      method: 'cash',
+      counterparty_name: 'eBaazar',
+      market_name: null,
+    });
+    expect(res.data.market_candidates).toEqual([]);
+    expect(res.data.candidates[0]).toMatchObject({ type: 'market', id: '77' });
+  });
+
+  it('parse: AI «Bahodir» deb qisqartirsa — matndagi «Chilonzor filiali (Bahodir)»', async () => {
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'branch_receive',
+          amount: 20_000,
+          method: 'card_to_market',
+          category_id: null,
+          counterparty_name: 'Bahodir',
+          market_name: 'eBaazar',
+          comment: null,
+        }),
+      identity: {
+        'identity.market.find_all': () => ({
+          data: { items: [{ id: '77', name: 'eBaazar' }] },
+        }),
+        'identity.courier.find_all': () => ({ data: { items: [] } }),
+      },
+      branch: {
+        'branch.find_all': () => ({
+          data: {
+            items: [
+              { id: '1', name: 'Bahodir' },
+              { id: '2', name: 'Chilonzor filiali (Bahodir)' },
+            ],
+          },
+        }),
+      },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: 'Chilonzor filiali (Bahodir) - eBaazar 20 ming click' },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'branch_receive',
+      method: 'card_to_market',
+      counterparty_name: 'Chilonzor filiali (Bahodir)',
+      market_name: 'eBaazar',
+    });
   });
 });
 
