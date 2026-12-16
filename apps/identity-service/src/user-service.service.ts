@@ -1701,6 +1701,9 @@ export class UserServiceService implements OnModuleInit {
           role: Roles.SUPERADMIN,
           status: Status.ACTIVE,
           isDeleted: false,
+          // (ega 2026-12-16) superadmin uchun bot kassir yordamchisi sukut
+          // bo'yicha yoqiq (mig 295 — mavjudlari ham); «Ruxsatlar» da o'chadi.
+          bot_cashier_enabled: true,
         });
         const savedSuperAdmin = await this.users.save(superAdminThis);
         void this.syncUserToSearch(savedSuperAdmin);
