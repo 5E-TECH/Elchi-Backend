@@ -39,7 +39,9 @@ import { WarehouseGatewayController } from './warehouse-gateway.controller';
  *   - xato konvertida `WAREHOUSE_PAUSED` (kirim) va `WAREHOUSE_STOCK_FORBIDDEN`
  *     kodlari FE'ga yetadi (`PUBLIC_ERROR_CODES`);
  *   - o'qish rollari: registrator — hamma omborlar, kuryer/market/mijoz/
- *     investor — 403 (HAQIQIY RolesGuard).
+ *     investor — 403 (HAQIQIY RolesGuard);
+ *   - ega 2026-12-16: registrator — kirim, inventarizatsiya, skaner FAQAT o'z
+ *     filiali omborida (begonasi 404), ombor sozlamalari — 403.
  */
 
 type Row = Record<string, any>;
@@ -589,12 +591,173 @@ describe('XtcEyQjb — ombor ruxsatlari (gateway ↔ identity)', () => {
           .expect(403);
       }
     }
-    // Yozish — registratorga ham yopiq.
+    // Ombor sozlamalari (chegara) — registratorga yopiq; kirim/inventarizatsiya
+    // — pastdagi «ega 2026-12-16» testi.
     await http()
-      .post('/warehouses/3/stock-in')
+      .patch('/warehouses/3/stock/9')
       .set('x-test-user', asUser('5', 'registrator'))
-      .set('Idempotency-Key', 'key-12345678')
-      .send({ lines: [{ product_id: '9', qty: 1 }] })
+      .send({ low_stock_threshold: 3 })
       .expect(403);
+  });
+
+  describe('ega 2026-12-16: registrator — kirim va inventarizatsiya, faqat o`z filiali ombori', () => {
+    /** Ombor 3 — filial 11 (registratorniki), ombor 4 — filial 12 (begona). */
+    const WAREHOUSE_BRANCH: Record<string, string> = { '3': '11', '4': '12' };
+
+    beforeEach(() => {
+      catalogSend.mockImplementation(
+        (pattern: { cmd: string }, payload: Record<string, any>) => {
+          const id = String(payload?.id ?? payload?.warehouse_id ?? '');
+          const scope = payload?.scope as { branch_id?: string } | undefined;
+          if (
+            scope &&
+            [WAREHOUSE_RPC.FIND_BY_ID, WAREHOUSE_RPC.LOOKUP].includes(
+              pattern.cmd as never,
+            ) &&
+            WAREHOUSE_BRANCH[id] !== String(scope.branch_id)
+          ) {
+            return throwError(() => ({
+              statusCode: 404,
+              message: `Ombor #${id} topilmadi`,
+            }));
+          }
+          return of({ ok: true, warehouse_id: id });
+        },
+      );
+    });
+
+    const calls = (cmd: string) =>
+      catalogSend.mock.calls.filter(
+        ([pattern]) => (pattern as { cmd: string }).cmd === cmd,
+      );
+
+    /** Kirim, inventarizatsiya, skaner — kechiktirilgan (supertest serverni har so'rovda ochadi). */
+    const write = (user: string, warehouseId: string) => [
+      () =>
+        http()
+          .post(`/warehouses/${warehouseId}/stock-in`)
+          .set('x-test-user', user)
+          .set('Idempotency-Key', 'key-12345678')
+          .send({ lines: [{ product_id: '9', qty: 1 }] }),
+      () =>
+        http()
+          .post(`/warehouses/${warehouseId}/inventory`)
+          .set('x-test-user', user)
+          .set('Idempotency-Key', 'key-87654321')
+          .send({ lines: [{ product_id: '9', counted: 4 }], reason: 'Sanash' }),
+      () =>
+        http()
+          .get(`/warehouses/${warehouseId}/lookup`)
+          .set('x-test-user', user)
+          .query({ code: 'ELC-P-000009' }),
+    ];
+
+    it('⭐ o`z filiali ombori — kirim 201, inventarizatsiya 201, skaner 200; catalog`ga aktyor va filial doirasi bilan', async () => {
+      const registrator = asUser('5', 'registrator');
+      const [stockIn, inventory, lookup] = write(registrator, '3');
+      await stockIn().expect(201);
+      await inventory().expect(201);
+      await lookup().expect(200);
+
+      expect(calls(WAREHOUSE_RPC.STOCK_IN).map((call) => call[1])).toEqual([
+        expect.objectContaining({
+          warehouse_id: '3',
+          idempotency_key: 'key-12345678',
+          actor: { id: '5', roles: ['registrator'] },
+        }),
+      ]);
+      expect(calls(WAREHOUSE_RPC.INVENTORY).map((call) => call[1])).toEqual([
+        expect.objectContaining({
+          warehouse_id: '3',
+          reason: 'Sanash',
+          actor: { id: '5', roles: ['registrator'] },
+        }),
+      ]);
+      expect(calls(WAREHOUSE_RPC.LOOKUP)[0][1]).toMatchObject({
+        id: '3',
+        scope: { branch_id: '11' },
+      });
+      // Kirim va inventarizatsiyadan oldin ombor filiali tekshirildi.
+      expect(calls(WAREHOUSE_RPC.FIND_BY_ID).map((call) => call[1])).toEqual([
+        { id: '3', scope: { branch_id: '11' } },
+        { id: '3', scope: { branch_id: '11' } },
+      ]);
+    });
+
+    it('⭐ begona filial ombori — 404, catalog`ga yozilmaydi', async () => {
+      for (const req of write(asUser('5', 'registrator'), '4')) {
+        await req().expect(404);
+      }
+      expect(calls(WAREHOUSE_RPC.STOCK_IN)).toHaveLength(0);
+      expect(calls(WAREHOUSE_RPC.INVENTORY)).toHaveLength(0);
+    });
+
+    it('⭐ filiali aniqlanmasa (branch-service xato, tokenda yo`q) — 403, catalog`ga bormaydi', async () => {
+      branchSend.mockImplementation(() => throwError(() => new Error('down')));
+      for (const req of write(asUser('5', 'registrator'), '3')) {
+        await req().expect(403);
+      }
+      expect(catalogSend).not.toHaveBeenCalled();
+    });
+
+    it('admin / superadmin — cheklovsiz (filial tekshiruvi yo`q)', async () => {
+      for (const user of [asUser('2', 'admin'), asUser('1', 'superadmin')]) {
+        const [stockIn, inventory, lookup] = write(user, '4');
+        await stockIn().expect(201);
+        await inventory().expect(201);
+        await lookup().expect(200);
+      }
+      expect(calls(WAREHOUSE_RPC.FIND_BY_ID)).toHaveLength(0);
+      expect(calls(WAREHOUSE_RPC.LOOKUP)[0][1]).not.toHaveProperty('scope');
+      expect(branchSend).not.toHaveBeenCalled();
+    });
+
+    it('⭐ menejer, kuryer, filial, operator, logist, market — 403 (haqiqiy RolesGuard)', async () => {
+      for (const role of [
+        'manager',
+        'courier',
+        'branch',
+        'operator',
+        'logist',
+        'market',
+        'market_operator',
+      ]) {
+        for (const req of write(asUser('77', role), '3')) {
+          await req().expect(403);
+        }
+      }
+      expect(catalogSend).not.toHaveBeenCalled();
+    });
+
+    it('ombor ochish/tahrir, pauza/yoqish, chegara, ombordan o`chirish, market kaliti — registratorga 403', async () => {
+      const registrator = asUser('5', 'registrator');
+      await http()
+        .post('/warehouses')
+        .set('x-test-user', registrator)
+        .send({ branch_id: '11', name: 'Ombor' })
+        .expect(403);
+      await http()
+        .patch('/warehouses/3')
+        .set('x-test-user', registrator)
+        .send({ name: 'Yangi' })
+        .expect(403);
+      for (const action of ['pause', 'resume']) {
+        await http()
+          .post(`/warehouses/3/${action}`)
+          .set('x-test-user', registrator)
+          .send({})
+          .expect(403);
+      }
+      await http()
+        .delete('/warehouses/3/stock/9')
+        .set('x-test-user', registrator)
+        .expect(403);
+      await http()
+        .patch(`/markets/${MARKET_A}/warehouse-order`)
+        .set('x-test-user', registrator)
+        .send({ can_order_from_warehouse: true })
+        .expect(403);
+      expect(catalogSend).not.toHaveBeenCalled();
+    });
   });
 });
