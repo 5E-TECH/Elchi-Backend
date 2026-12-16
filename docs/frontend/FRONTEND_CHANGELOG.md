@@ -23,6 +23,16 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-16 — Menejer «kelmagan» tasdig'idan keyingi buyurtmani filialda sotadi/bekor qiladi
+
+Deploy: **order-service**. Migratsiya, env yo'q. FE o'zgarishi shart emas (tugmalar endi ishlaydi).
+
+- 🐛 Kuryer «Bu buyurtma kelmagan» → menejer tasdiqlaydi → buyurtma «Kutilmoqda», filialda, pochtasiz.
+  Ilgari menejer «Sotish» / «Qisman sotish» / «Bekor qilish» bossa — 400 «Buyurtma hech qaysi pochtada emas».
+  Endi o'tadi — menejer pul modeli bilan (naqd filial kassasiga), boshqa filialda turgan buyurtma kabi.
+- Pochta talabi kuryer, superadmin va kuryer qo'lidagi buyurtma uchun o'zgarmadi (o'sha 400).
+- Ombor buyurtmasi uy filialida bekor qilinsa — avvalgidek omborga qaytadi.
+
 ### 2026-12-16 — «Omborga qaytdi»: ombor buyurtmasi omborga qaytganda «Marketga topshirildi» emas
 
 Deploy: **order-service** (migratsiya 1716000000294), **api-gateway**, **notification-service** (bot matni),
