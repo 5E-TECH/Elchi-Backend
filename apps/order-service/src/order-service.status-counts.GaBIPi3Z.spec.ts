@@ -109,9 +109,11 @@ describe('GaBIPi3Z — OrderServiceService.statusCounts', () => {
     });
     expect(orderRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
     const [qb] = grouped();
-    expect(qb.select).toHaveBeenCalledWith('order.status', 'status');
+    // Ega 2026-12-16: omborga qaytganlar alohida kalitda (`returned_to_warehouse`).
+    const displayStatus = `CASE WHEN "order"."status" = 'returned_to_market' AND "order"."returned_to_warehouse_at" IS NOT NULL THEN 'returned_to_warehouse' ELSE "order"."status"::text END`;
+    expect(qb.select).toHaveBeenCalledWith(displayStatus, 'status');
     expect(qb.addSelect).toHaveBeenCalledWith('COUNT(*)', 'count');
-    expect(qb.groupBy).toHaveBeenCalledWith('order.status');
+    expect(qb.groupBy).toHaveBeenCalledWith(displayStatus);
     expect(qb.leftJoinAndSelect).not.toHaveBeenCalled();
     expect(qb.where).toHaveBeenCalledWith('order.isDeleted = :isDeleted', {
       isDeleted: false,

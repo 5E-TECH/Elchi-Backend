@@ -1,4 +1,5 @@
 import {
+  AfterLoad,
   Column,
   DeleteDateColumn,
   Entity,
@@ -8,7 +9,11 @@ import {
   OneToMany,
 } from 'typeorm';
 import { BaseEntity, numericTransformer } from '@app/common';
-import { Order_status, Where_deliver } from '@app/common';
+import {
+  Order_status,
+  resolveOrderDisplayStatus,
+  Where_deliver,
+} from '@app/common';
 import { OrderItem } from './order-item.entity';
 import { OrderTracking } from './order-tracking.entity';
 import { Branch } from './branch.entity';
@@ -476,6 +481,32 @@ export class Order extends BaseEntity {
 
   @Column({ type: 'bigint', nullable: true })
   market_handover_branch_id!: string | null;
+
+  /**
+   * Ega 2026-12-16 («Omborga qaytdi», B varianti): ombor buyurtmasi bekor
+   * bo'lib omborga qaytgan payt (`OrderWarehouseService.returnToWarehouse`).
+   * Holat `returned_to_market` QOLADI (pul, hisob-kitob, hamkor — o'zgarmaydi);
+   * ekranda `display_status = 'returned_to_warehouse'` («Omborga qaytdi»).
+   * Migratsiya 1716000000294 (tracking `warehouse_returned` dan backfill).
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  returned_to_warehouse_at!: Date | null;
+
+  /**
+   * Ko'rsatish holati (ustun EMAS): `status`, faqat omborga qaytganida
+   * `returned_to_warehouse`. Har o'qishda (`find`/`getMany`) hisoblanadi —
+   * ro'yxat, tafsilot, qidiruv, market va menejer ko'rinishlari bir xil.
+   */
+  display_status?: string;
+
+  @AfterLoad()
+  protected computeDisplayStatus(): void {
+    if (this.status === undefined) return;
+    this.display_status = resolveOrderDisplayStatus(
+      this.status,
+      this.returned_to_warehouse_at,
+    );
+  }
 
   /**
    * vNKGbg5q (BG7) — bekor posilka HQ/filialda uzoq turib qolsa: marketga

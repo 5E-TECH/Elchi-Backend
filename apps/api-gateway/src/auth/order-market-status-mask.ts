@@ -38,6 +38,9 @@ const MASKED_STATUSES: ReadonlySet<string> = new Set([
 const SOLD = Order_status.SOLD;
 
 const ANYWHERE_KEYS: ReadonlySet<string> = new Set([
+  // Ega 2026-12-16: ko'rsatish holati ham niqoblanadi (`paid` → `sold`).
+  'display_status',
+  'displayStatus',
   'order_status',
   'orderStatus',
   'replacement_order_status',

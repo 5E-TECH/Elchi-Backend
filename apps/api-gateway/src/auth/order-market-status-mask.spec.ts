@@ -58,6 +58,23 @@ describe('order-market-status-mask', () => {
     expect(out.data.every((row) => row.payment_status === 'paid')).toBe(true);
   });
 
+  it('⭐ ega 2026-12-16: `display_status` ham niqoblanadi (paid → sold); `returned_to_warehouse` tegilmaydi', () => {
+    const payload = {
+      data: [
+        order('paid', { display_status: 'paid' }),
+        order('returned_to_market', {
+          display_status: 'returned_to_warehouse',
+        }),
+      ],
+    };
+    const out = maskMarketPaymentStatus(['courier'], payload);
+    expect(out.data.map((row) => row.display_status)).toEqual([
+      'sold',
+      'returned_to_warehouse',
+    ]);
+    expect(maskMarketPaymentStatus(['admin'], payload)).toBe(payload);
+  });
+
   it('buyurtma bo`lmagan obyektning `status` i (pochta, tasdiq) tegilmaydi; order_status / from/to istalgan joyda', () => {
     const payload = {
       data: {

@@ -999,8 +999,17 @@ export class OrderAnalyticsService {
       inRange()
         .select('o.status', 'status')
         .addSelect('COUNT(*)', 'count')
+        // Ega 2026-12-16: «Omborga qaytdi» — `returned_to_market` ichidagi qism.
+        .addSelect(
+          'SUM(CASE WHEN o.returned_to_warehouse_at IS NOT NULL THEN 1 ELSE 0 END)',
+          'warehouse_count',
+        )
         .groupBy('o.status')
-        .getRawMany<{ status: string; count: string }>(),
+        .getRawMany<{
+          status: string;
+          count: string;
+          warehouse_count: string | null;
+        }>(),
       marketRowsQuery,
       inRange()
         .andWhere('o.current_batch_id IS NOT NULL')
@@ -1061,6 +1070,13 @@ export class OrderAnalyticsService {
         on_the_road: countOf([Order_status.ON_THE_ROAD]),
         delivered: soldCount,
         returned: countOf([Order_status.RETURNED_TO_MARKET]),
+        // Ega 2026-12-16: `returned` ichidan omborga qaytganlar («Omborga
+        // qaytdi»); `returned` o'zi o'zgarmadi.
+        returned_to_warehouse: statusRows
+          .filter(
+            (row) => String(row.status) === Order_status.RETURNED_TO_MARKET,
+          )
+          .reduce((sum, row) => sum + (Number(row.warehouse_count) || 0), 0),
         cancelled: cancelledCount,
       },
       markets: marketRows.map((row) => ({
@@ -1349,6 +1365,7 @@ export class OrderAnalyticsService {
         on_the_road: 0,
         delivered: 0,
         returned: 0,
+        returned_to_warehouse: 0,
         cancelled: 0,
       },
       markets: [] as Array<{

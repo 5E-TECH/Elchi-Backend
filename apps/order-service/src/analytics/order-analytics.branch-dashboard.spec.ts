@@ -416,6 +416,7 @@ describe('OrderAnalyticsService.getBranchDashboardStats (menejer statistikasi)',
         on_the_road: 2,
         delivered: 6,
         returned: 1,
+        returned_to_warehouse: 0,
         cancelled: 2,
       },
       markets: [
@@ -896,6 +897,7 @@ describe('OrderAnalyticsService.getBranchDashboardStats (menejer statistikasi)',
       on_the_road: 0,
       delivered: 0,
       returned: 0,
+      returned_to_warehouse: 0,
       cancelled: 0,
     });
     expect(result.markets).toEqual([]);

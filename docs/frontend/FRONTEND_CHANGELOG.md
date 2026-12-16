@@ -23,6 +23,25 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-16 — «Omborga qaytdi»: ombor buyurtmasi omborga qaytganda «Marketga topshirildi» emas
+
+Deploy: **order-service** (migratsiya 1716000000294), **api-gateway**. Ega qarori: B varianti, «faqat ekranda».
+
+- Holat o'zgarmaydi: ichkarida `returned_to_market` qoladi. Pul, hisob-kitob, hamkor webhook va holat
+  katalogiga tegilmadi. Bot xabari yo'q.
+- ✏️ [order] Buyurtma obyektiga (GET /orders, GET /orders/:id, qidiruv, market/menejer ro'yxatlari) qo'shildi:
+  - `returned_to_warehouse_at: string | null` — omborga qaytgan payt;
+  - `display_status: string` — `status`, faqat omborga qaytganida `'returned_to_warehouse'`.
+  - 🔧 FE: badge va matn `display_status` dan: `returned_to_warehouse` → «Omborga qaytdi».
+    Kuryer/filial/menejer/registratorga `paid`/`partly_paid` → `sold` niqobi bu maydonga ham qo'llanadi.
+- ✏️ [gateway] Filtr `status=returned_to_warehouse` — virtual qiymat (GET /orders, status-counts, Excel eksport;
+  vergul bilan aralashtirsa bo'ladi). ⚠️ `status=returned_to_market` endi omborga qaytganlarni CHIQARMAYDI.
+- ✏️ GET /orders/status-counts → yangi `returned_to_warehouse` (yuqori daraja va `by_status`).
+  `by_status.returned_to_market` ularsiz; `all` o'zgarmadi.
+- ✏️ Menejer/filial paneli (`orders_card`) → `returned_to_warehouse` (`returned` ichidagi qism; `returned` o'zgarmadi).
+- 🟢 Excel: «Omborga qaytdi» (avvalgidek, endi `display_status` dan ham).
+- 🟢 Tarix (tracking): `action: 'warehouse_returned'` — avvalgidek.
+
 ### 2026-12-16 — Ombor tarixi: sabab, davr jami, band yozuvlarisiz ko'rinish
 
 Deploy: **api-gateway**, **catalog-service**. Migratsiya yo'q. Eski maydonlar o'zgarmadi (qo'shimcha xolos).

@@ -48,6 +48,9 @@ import {
   ORDER_NUMBER_OFFSET,
   WAREHOUSE_KINDS,
   Order_status,
+  buildOrderStatusFilterSql,
+  isOrderListStatusFilterValue,
+  ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE,
   OutboxService,
   Roles,
   Where_deliver,
@@ -1158,7 +1161,7 @@ export class OrderServiceService {
 
   private normalizeStatusFilter(
     status?: Order_status | Order_status[] | string | string[],
-  ): Order_status[] | undefined {
+  ): string[] | undefined {
     if (status == null) {
       return undefined;
     }
@@ -1173,15 +1176,15 @@ export class OrderServiceService {
       return undefined;
     }
 
-    const allowedStatuses = new Set(Object.values(Order_status));
+    // Ega 2026-12-16: `returned_to_warehouse` — virtual («Omborga qaytdi»).
     const invalidValues = flattened.filter(
-      (value) => !allowedStatuses.has(value as Order_status),
+      (value) => !isOrderListStatusFilterValue(value),
     );
     if (invalidValues.length) {
       this.badRequest(`Noto'g'ri holat qiymati: ${invalidValues.join(', ')}`);
     }
 
-    return Array.from(new Set(flattened)) as Order_status[];
+    return Array.from(new Set(flattened));
   }
 
   private normalizeSourceFilter(
@@ -1565,9 +1568,14 @@ export class OrderServiceService {
           scan_taken_courier_id: scanTakenCourierId,
         }
       : {};
-    if (statusFilter?.length) {
-      qb.andWhere(withScanTaken('order.status IN (:...statuses)'), {
-        statuses: statusFilter,
+    // Ega 2026-12-16: `returned_to_market` — omborga qaytganlarsiz;
+    // `returned_to_warehouse` — faqat ular (holat bir xil, ustun bilan farq).
+    const statusWhere = statusFilter?.length
+      ? buildOrderStatusFilterSql('order', statusFilter)
+      : null;
+    if (statusWhere) {
+      qb.andWhere(withScanTaken(statusWhere.sql), {
+        ...statusWhere.params,
         ...scanTakenParams,
       });
     } else if (exclude_statuses?.length) {
@@ -2400,10 +2408,15 @@ export class OrderServiceService {
     const byStatusTask = (async () => {
       const { qb, search_truncated } = await listQuery(payload?.query ?? {});
       if (!qb) return { rows: [], search_truncated };
+      // Ega 2026-12-16: omborga qaytganlar alohida kalitda
+      // (`returned_to_warehouse`); `returned_to_market` — ularsiz. Qiymatlar
+      // enum doimiylari (foydalanuvchi kiritmasi emas).
+      // Xom ifodada alias o'zi qo'shtirnoqlanmaydi (`order` — kalit so'z).
+      const displayStatus = `CASE WHEN "order"."status" = '${Order_status.RETURNED_TO_MARKET}' AND "order"."returned_to_warehouse_at" IS NOT NULL THEN '${ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE}' ELSE "order"."status"::text END`;
       const rows: Array<{ status: string; count: string }> = await qb
-        .select('order.status', 'status')
+        .select(displayStatus, 'status')
         .addSelect('COUNT(*)', 'count')
-        .groupBy('order.status')
+        .groupBy(displayStatus)
         .getRawMany();
       return { rows, search_truncated };
     })();

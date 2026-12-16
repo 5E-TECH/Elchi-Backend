@@ -178,6 +178,9 @@ import {
   FULFILLMENT_SOURCES,
   WAREHOUSE_KINDS,
   Order_status,
+  isOrderListStatusFilterValue,
+  ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE,
+  ORDER_LIST_STATUS_FILTER_VALUES,
   parseCancelReturnStages,
   RMQ_FIRE_AND_FORGET_TIMEOUT,
   Roles as RoleEnum,
@@ -1737,9 +1740,9 @@ export class OrderGatewayController {
       return undefined;
     }
 
-    const allowedStatuses = new Set(Object.values(Order_status));
+    // Ega 2026-12-16: `returned_to_warehouse` — virtual («Omborga qaytdi»).
     const invalidValues = flattened.filter(
-      (value) => !allowedStatuses.has(value as Order_status),
+      (value) => !isOrderListStatusFilterValue(value),
     );
     if (invalidValues.length) {
       throw new BadRequestException(
@@ -5536,7 +5539,9 @@ export class OrderGatewayController {
   @ApiQuery({
     name: 'status',
     required: false,
-    enum: Order_status,
+    enum: ORDER_LIST_STATUS_FILTER_VALUES,
+    description:
+      'Ega 2026-12-16: `returned_to_warehouse` — virtual «Omborga qaytdi» (holat `returned_to_market`, `returned_to_warehouse_at` bilan); `returned_to_market` endi ularsiz.',
     isArray: true,
   })
   @ApiQuery({
@@ -5835,7 +5840,9 @@ export class OrderGatewayController {
   @ApiQuery({
     name: 'status',
     required: false,
-    enum: Order_status,
+    enum: ORDER_LIST_STATUS_FILTER_VALUES,
+    description:
+      'Ega 2026-12-16: `returned_to_warehouse` — virtual «Omborga qaytdi» (holat `returned_to_market`, `returned_to_warehouse_at` bilan); `returned_to_market` endi ularsiz.',
     isArray: true,
   })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -6052,7 +6059,9 @@ export class OrderGatewayController {
       '`new_incoming` — «Qabul va yaratish» badge: NEW orders not yet received into a batch, scoped like ' +
       'GET /orders/markets/new (branch staff — own branch; SA/admin — all except orders created at a non-HQ branch; market — own); ' +
       'it ignores the list filters; `null` for roles without that section (operator, courier, logist, customer). ' +
-      '`by_status` — raw count per status. Logist with no regions — all zeros. No money fields.',
+      '`by_status` — raw count per status. Logist with no regions — all zeros. No money fields. ' +
+      'Owner 2026-12-16: `returned_to_warehouse` (top level and `by_status`) — warehouse orders returned to the ' +
+      'warehouse («Omborga qaytdi»; status stays returned_to_market); `by_status.returned_to_market` excludes them.',
   })
   @ApiQuery({ name: 'market_id', required: false, type: String })
   @ApiQuery({ name: 'customer_id', required: false, type: String })
@@ -6239,6 +6248,11 @@ export class OrderGatewayController {
             returnedToMarket === null || returnedToMarket === undefined
               ? by(Order_status.RETURNED_TO_MARKET)
               : toCount(returnedToMarket),
+          // Ega 2026-12-16: «Omborga qaytdi» (holat `returned_to_market`,
+          // `returned_to_warehouse_at` bilan) — alohida son.
+          returned_to_warehouse: toCount(
+            counts[ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE],
+          ),
           cancelled:
             cancelled === null || cancelled === undefined
               ? by(Order_status.CANCELLED) + by(Order_status.CANCELLED_SENT)
