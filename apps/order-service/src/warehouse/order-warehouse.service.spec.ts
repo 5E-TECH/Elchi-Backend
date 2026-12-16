@@ -1676,12 +1676,31 @@ describe('VkKDSNNn — markaziy ombor (OrderWarehouseService)', () => {
         isDeleted: false,
       });
       expect(where.id.value).toEqual(['900', '901', '902', '903', '904']);
-      expect(outboxPatterns(h.outbox)).toEqual([WAREHOUSE_RPC.RETURN]);
+      // Ega 2026-12-16: qaytgan buyurtma global qidiruvda «Omborga qaytdi»
+      // (partiya qabuli indeksni o'zi yangilamaydi) — AYNI tranzaksiyada.
+      expect(outboxPatterns(h.outbox)).toEqual([
+        WAREHOUSE_RPC.RETURN,
+        'search.index.upsert',
+      ]);
       expect(h.outbox.enqueue.mock.calls[0][2]).toEqual({
         order_id: '900',
         actor: { id: '41', roles: ['manager'] },
         note: 'Buyurtma #900 markaziy omborga qaytdi',
       });
+      const [target, , doc, options] = h.outbox.enqueue.mock.calls[1];
+      expect(target).toBe('SEARCH');
+      expect(options).toEqual({ manager: h.manager });
+      expect(doc).toMatchObject({
+        source: 'order',
+        type: 'order',
+        sourceId: '900',
+        metadata: {
+          status: Order_status.RETURNED_TO_MARKET,
+          display_status: 'returned_to_warehouse',
+          holder_type: OrderHolderType.MARKET,
+        },
+      });
+      expect(doc.metadata.returned_to_warehouse_at).toBeInstanceOf(Date);
       expect(h.updateOrder).toHaveBeenCalledTimes(1);
       expect(h.updateOrder).toHaveBeenCalledWith(
         { id: '900' },

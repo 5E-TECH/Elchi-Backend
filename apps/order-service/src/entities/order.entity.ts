@@ -494,18 +494,28 @@ export class Order extends BaseEntity {
 
   /**
    * Ko'rsatish holati (ustun EMAS): `status`, faqat omborga qaytganida
-   * `returned_to_warehouse`. Har o'qishda (`find`/`getMany`) hisoblanadi —
+   * `returned_to_warehouse`. O'qilgan (`find`/`getMany`) har buyurtmada —
    * ro'yxat, tafsilot, qidiruv, market va menejer ko'rinishlari bir xil.
    */
   display_status?: string;
 
+  /**
+   * Jonli maydon (getter): o'qilgandan keyin `status` o'zgarsa ham (sotish,
+   * bekor, omborga qaytish …) javob / spread / JSON hozirgi holatni beradi —
+   * yuklashdagi eski qiymat qolib ketmaydi. Qo'lda yozish e'tiborsiz
+   * (`status` va `returned_to_warehouse_at` dan hisoblanadi). Qisman select
+   * (`status` yo'q) — maydon qo'shilmaydi.
+   */
   @AfterLoad()
   protected computeDisplayStatus(): void {
     if (this.status === undefined) return;
-    this.display_status = resolveOrderDisplayStatus(
-      this.status,
-      this.returned_to_warehouse_at,
-    );
+    Object.defineProperty(this, 'display_status', {
+      enumerable: true,
+      configurable: true,
+      get: (): string =>
+        resolveOrderDisplayStatus(this.status, this.returned_to_warehouse_at),
+      set: (): void => undefined,
+    });
   }
 
   /**

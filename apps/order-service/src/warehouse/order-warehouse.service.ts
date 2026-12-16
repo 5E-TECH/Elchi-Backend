@@ -14,6 +14,7 @@ import {
   WAREHOUSE_RPC,
 } from '@app/common';
 import { Order, OrderHolderType } from '../entities/order.entity';
+import { orderSearchDocument } from '../lifecycle/order-search-document';
 import { OrderItem } from '../entities/order-item.entity';
 import { OrderTracking } from '../entities/order-tracking.entity';
 import { OrderCustodyEvent } from '../entities/order-custody-event.entity';
@@ -914,6 +915,16 @@ export class OrderWarehouseService {
         manager,
         'HQ',
       );
+      // Ega 2026-12-16: partiya qabuli qidiruv indeksini yangilamaydi —
+      // «Omborga qaytdi» global qidiruvga shu yerdan (outbox, shu tranzaksiyada).
+      if (order.intake_hidden !== true) {
+        await this.outbox.enqueue(
+          'SEARCH',
+          'search.index.upsert',
+          orderSearchDocument(order),
+          { manager },
+        );
+      }
     }
   }
 
