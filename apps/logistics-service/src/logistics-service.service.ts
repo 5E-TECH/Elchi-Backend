@@ -4823,6 +4823,12 @@ export class LogisticsServiceService implements OnModuleInit {
             id: String(order.id),
             order_number: summary?.order_number ?? null,
             status: order.status ?? summary?.status ?? null,
+            // Ega 2026-12-16: «Omborga qaytdi» — order-service ko'rsatish holati.
+            display_status:
+              summary?.display_status ??
+              order.status ??
+              summary?.status ??
+              null,
             total_price:
               order.total_price !== undefined &&
               order.total_price !== null &&

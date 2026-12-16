@@ -251,6 +251,7 @@ describe('dwJX3NjT (S1) — paket skani mazmuni', () => {
         id: '700',
         order_number: 'EL-100700',
         status: 'on the road',
+        display_status: 'on the road',
         total_price: 65000,
         region: 'Buxoro viloyati',
         district: 'Buxoro tumani',

@@ -259,6 +259,27 @@ describe('h9newLsd — /ishim', () => {
   });
 });
 
+describe('ega 2026-12-16 — «Omborga qaytdi» kuryer kartasida', () => {
+  it('⭐ display_status = returned_to_warehouse → yorliq «Omborga qaytdi»; amallar holatdan', () => {
+    const view = toCourierOrderView(
+      gatewayOrder('102', 'returned_to_market', {
+        display_status: 'returned_to_warehouse',
+      }),
+    )!;
+    expect(view).toMatchObject({
+      status: 'returned_to_market',
+      display_status: 'returned_to_warehouse',
+    });
+    expect(courierCardText(view)).toContain('— Omborga qaytdi');
+    expect(courierCardText(view)).not.toContain('Marketga qaytdi');
+    const plain = toCourierOrderView(
+      gatewayOrder('103', 'returned_to_market'),
+    )!;
+    expect(plain.display_status).toBe('returned_to_market');
+    expect(courierCardText(plain)).toContain('— Marketga qaytdi');
+  });
+});
+
 describe('MO2MLPGo — 4 ta holat tugmasi', () => {
   const setup = (
     orders = [gatewayOrder('101', 'waiting')],

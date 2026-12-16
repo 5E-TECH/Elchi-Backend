@@ -11,6 +11,8 @@ export interface ScanOrderSummary {
   id: string;
   order_number: string | null;
   status: string | null;
+  /** Ega 2026-12-16: `returned_to_warehouse` — «Omborga qaytdi». */
+  display_status: string | null;
   total_price: number | null;
   address: string | null;
   district: string | null;
@@ -56,6 +58,8 @@ export function scanOrderSummary(payload: unknown): ScanOrderSummary | null {
     id: text(order.id) as string,
     order_number: text(order.order_number),
     status: text(order.status),
+    // Ega 2026-12-16: «Omborga qaytdi» — order-service ko'rsatish holati.
+    display_status: text(order.display_status) ?? text(order.status),
     total_price: Number.isFinite(price) ? price : null,
     address: text(order.address),
     district: nameOf(order.district),

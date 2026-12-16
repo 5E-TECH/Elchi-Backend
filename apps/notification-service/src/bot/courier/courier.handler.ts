@@ -177,7 +177,7 @@ export class CourierHandler implements BotMessageHandler {
       '',
       ...sorted.map(
         (order, index) =>
-          `${shownFrom + index + 1}. #${order.id} — ${order.district ?? '—'} — ${STATUS_LABEL_UZ[order.status] ?? order.status}`,
+          `${shownFrom + index + 1}. #${order.id} — ${order.district ?? '—'} — ${STATUS_LABEL_UZ[order.display_status || order.status] ?? order.display_status ?? order.status}`,
       ),
       '',
       `Ko'rsatildi: ${shownFrom + orders.length} / ${total}. Kartani ochish — buyurtma tugmasi.`,

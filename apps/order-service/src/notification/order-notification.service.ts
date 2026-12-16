@@ -13,6 +13,7 @@ import {
   Group_type,
   NotificationChannel,
   Order_status,
+  resolveOrderDisplayStatus,
   OutboxService,
   escapeTelegramHtml,
   findNotificationType,
@@ -90,6 +91,8 @@ export interface OrderTelegramCard {
   order_number: string;
   market_id: string | null;
   status: Order_status;
+  /** Ega 2026-12-16: «Omborga qaytdi» — `returned_to_warehouse`. */
+  display_status: string;
   total_price: number;
   district_name: string | null;
   operator: string | null;
@@ -987,6 +990,10 @@ export class OrderNotificationService implements OnApplicationBootstrap {
       order_number: orderNumberOf(id),
       market_id: marketId,
       status: order.status,
+      display_status: resolveOrderDisplayStatus(
+        order.status,
+        order.returned_to_warehouse_at,
+      ),
       total_price: Number(order.total_price ?? 0),
       district_name: districtId
         ? (directory?.districtName.get(districtId) ?? null)

@@ -3207,6 +3207,7 @@
             "name": "status",
             "required": false,
             "in": "query",
+            "description": "Ega 2026-12-16: `returned_to_warehouse` — virtual «Omborga qaytdi» (holat `returned_to_market`, `returned_to_warehouse_at` bilan); `returned_to_market` endi ularsiz.",
             "schema": {
               "type": "array",
               "items": {
@@ -3224,7 +3225,8 @@
                   "paid",
                   "partly_paid",
                   "cancelled (sent)",
-                  "closed"
+                  "closed",
+                  "returned_to_warehouse"
                 ]
               }
             }
@@ -4034,6 +4036,7 @@
             "name": "status",
             "required": false,
             "in": "query",
+            "description": "Ega 2026-12-16: `returned_to_warehouse` — virtual «Omborga qaytdi» (holat `returned_to_market`, `returned_to_warehouse_at` bilan); `returned_to_market` endi ularsiz.",
             "schema": {
               "type": "array",
               "items": {
@@ -4051,7 +4054,8 @@
                   "paid",
                   "partly_paid",
                   "cancelled (sent)",
-                  "closed"
+                  "closed",
+                  "returned_to_warehouse"
                 ]
               }
             }
@@ -4085,7 +4089,7 @@
     },
     "/orders/status-counts": {
       "get": {
-        "description": "GaBIPi3Z. Filters and role scope are EXACTLY those of GET /orders (same query params except `status`/`page`/`limit`/`sort_*`/`fetch_all`, which are ignored). One GROUP BY status query. `all` = GET /orders total without status; `paid` = paid + partly_paid; `returned_to_market` = «Marketga topshirildi» tab = total of GET /orders?cancel_stage=market (no status; returned_to_market except warehouse orders returned to the warehouse, plus pre-F4 closed/cancelled held by the market — same as the row `return_stage`); `cancelled` = cancelled + \"cancelled (sent)\" — for branch staff / HQ registrator / courier it is the total of their own cancelled tab (GET /orders?status=cancelled,cancelled (sent) — inventory / courier cancelled tab). `new_incoming` — «Qabul va yaratish» badge: NEW orders not yet received into a batch, scoped like GET /orders/markets/new (branch staff — own branch; SA/admin — all except orders created at a non-HQ branch; market — own); it ignores the list filters; `null` for roles without that section (operator, courier, logist, customer). `by_status` — raw count per status. Logist with no regions — all zeros. No money fields.",
+        "description": "GaBIPi3Z. Filters and role scope are EXACTLY those of GET /orders (same query params except `status`/`page`/`limit`/`sort_*`/`fetch_all`, which are ignored). One GROUP BY status query. `all` = GET /orders total without status; `paid` = paid + partly_paid; `returned_to_market` = «Marketga topshirildi» tab = total of GET /orders?cancel_stage=market (no status; returned_to_market except warehouse orders returned to the warehouse, plus pre-F4 closed/cancelled held by the market — same as the row `return_stage`); `cancelled` = cancelled + \"cancelled (sent)\" — for branch staff / HQ registrator / courier it is the total of their own cancelled tab (GET /orders?status=cancelled,cancelled (sent) — inventory / courier cancelled tab). `new_incoming` — «Qabul va yaratish» badge: NEW orders not yet received into a batch, scoped like GET /orders/markets/new (branch staff — own branch; SA/admin — all except orders created at a non-HQ branch; market — own); it ignores the list filters; `null` for roles without that section (operator, courier, logist, customer). `by_status` — raw count per status. Logist with no regions — all zeros. No money fields. Owner 2026-12-16: `returned_to_warehouse` (top level and `by_status`) — warehouse orders returned to the warehouse («Omborga qaytdi»; status stays returned_to_market); `by_status.returned_to_market` excludes them.",
         "operationId": "OrderGatewayController_statusCounts",
         "parameters": [
           {
@@ -35566,6 +35570,33 @@
               "cancelled (sent)",
               "closed"
             ]
+          },
+          "display_status": {
+            "type": "string",
+            "example": "returned_to_warehouse",
+            "enum": [
+              "created",
+              "new",
+              "received",
+              "on the road",
+              "waiting",
+              "waiting_customer",
+              "sold",
+              "cancelled",
+              "returned_to_market",
+              "paid",
+              "partly_paid",
+              "cancelled (sent)",
+              "closed",
+              "returned_to_warehouse"
+            ],
+            "description": "Ega 2026-12-16: ko'rsatish holati — `status`, faqat ombor buyurtmasi omborga qaytganida `returned_to_warehouse` («Omborga qaytdi»; holat `returned_to_market` qoladi — pul, hisob-kitob va hamkor o'zgarmaydi). Badge/matn shu maydondan."
+          },
+          "returned_to_warehouse_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Ega 2026-12-16: ombor buyurtmasi omborga qaytgan payt (`null` — qaytmagan)."
           },
           "operator": {
             "type": "string",

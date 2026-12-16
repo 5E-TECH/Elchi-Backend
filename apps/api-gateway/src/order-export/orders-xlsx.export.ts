@@ -27,7 +27,10 @@
  * bo'lsa oqim UZILADI (`res.destroy`) — brauzer yuklashni xato deb ko'rsatadi,
  * chala fayl "to'liq" bo'lib saqlanmaydi.
  */
-import { Order_status } from '@app/common';
+import {
+  Order_status,
+  ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE,
+} from '@app/common';
 import {
   REPORT_COLORS,
   REPORT_FMT,
@@ -178,6 +181,13 @@ const lowerText = (value: unknown): string =>
  * qaytgan. Backend bosqichi bunday qatorda `null` (marketga topshirish emas).
  */
 const isWarehouseReturn = (order: Record<string, unknown>): boolean => {
+  // Ega 2026-12-16: order-service ko'rsatish holati (`returned_to_warehouse_at`).
+  if (
+    lowerText(order.display_status) ===
+    ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE
+  ) {
+    return true;
+  }
   if (lowerText(order.fulfillment_source) !== 'warehouse') return false;
   const stage = lowerText(order.return_stage);
   return (

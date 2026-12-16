@@ -28,6 +28,7 @@ import {
   ORDER_FULFILLMENT_MODES,
   type OrderFulfillmentMode,
   Order_status,
+  ORDER_LIST_STATUS_FILTER_VALUES,
   Where_deliver,
   ExtraCostRejectReason,
 } from '@app/common';
@@ -1476,6 +1477,23 @@ export class OrderReceiptFieldsDto {
 
   @ApiProperty({ example: 'new', enum: Order_status })
   status!: Order_status;
+
+  @ApiPropertyOptional({
+    example: 'returned_to_warehouse',
+    enum: ORDER_LIST_STATUS_FILTER_VALUES,
+    description:
+      "Ega 2026-12-16: ko'rsatish holati — `status`, faqat ombor buyurtmasi omborga qaytganida `returned_to_warehouse` («Omborga qaytdi»; holat `returned_to_market` qoladi — pul, hisob-kitob va hamkor o'zgarmaydi). Badge/matn shu maydondan.",
+  })
+  display_status?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Ega 2026-12-16: ombor buyurtmasi omborga qaytgan payt (`null` — qaytmagan).',
+  })
+  returned_to_warehouse_at?: string | null;
 
   @ApiPropertyOptional({
     example: 'Operator Ali',

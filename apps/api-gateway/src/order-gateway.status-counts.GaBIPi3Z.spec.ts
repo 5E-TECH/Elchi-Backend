@@ -51,11 +51,13 @@ const COUNTS_REPLY = {
     partly_paid: 10,
     // «Marketga topshirildi» tabi faqat returned_to_market — closed unga qo'shilmaydi.
     returned_to_market: 12,
+    // Ega 2026-12-16: «Omborga qaytdi» — order-service alohida kalitda.
+    returned_to_warehouse: 2,
     closed: 4,
     cancelled: 70,
     'cancelled (sent)': 5,
   },
-  total: 1267,
+  total: 1269,
   cancelled: null,
   // `cancel_stage=market` alohida COUNT (by_status.returned_to_market dan farqli:
   // ombor qaytishlari chiqariladi, F4 dan oldingi market qo'lidagi closed qo'shiladi).
@@ -173,7 +175,7 @@ describe('GaBIPi3Z — GET /orders/status-counts', () => {
       data: Record<string, unknown>;
     };
     expect(res.data).toEqual({
-      all: 1267,
+      all: 1269,
       new: 32,
       received: 120,
       on_the_road: 80,
@@ -181,6 +183,7 @@ describe('GaBIPi3Z — GET /orders/status-counts', () => {
       sold: 600,
       paid: 300,
       returned_to_market: 15,
+      returned_to_warehouse: 2,
       cancelled: 75,
       new_incoming: 7,
       by_status: COUNTS_REPLY.by_status,
@@ -493,6 +496,6 @@ describe('GaBIPi3Z — HTTP marshrut: /orders/status-counts `:id` ga tushmaydi',
     };
     expect(payload.query.status).toBeUndefined();
     expect(payload.query.start_day).toBe('2026-10-01');
-    expect((res.body as { data: { all: number } }).data.all).toBe(1267);
+    expect((res.body as { data: { all: number } }).data.all).toBe(1269);
   });
 });

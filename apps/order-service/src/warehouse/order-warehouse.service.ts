@@ -3,6 +3,7 @@ import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { firstValueFrom, timeout, TimeoutError } from 'rxjs';
 import { In, type EntityManager } from 'typeorm';
 import {
+  ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE,
   ORDER_FULFILLMENT_MODES,
   type OrderFulfillmentMode,
   Order_status,
@@ -13,6 +14,7 @@ import {
   WAREHOUSE_RPC,
 } from '@app/common';
 import { Order, OrderHolderType } from '../entities/order.entity';
+import { orderSearchDocument } from '../lifecycle/order-search-document';
 import { OrderItem } from '../entities/order-item.entity';
 import { OrderTracking } from '../entities/order-tracking.entity';
 import { OrderCustodyEvent } from '../entities/order-custody-event.entity';
@@ -913,6 +915,16 @@ export class OrderWarehouseService {
         manager,
         'HQ',
       );
+      // Ega 2026-12-16: partiya qabuli qidiruv indeksini yangilamaydi —
+      // «Omborga qaytdi» global qidiruvga shu yerdan (outbox, shu tranzaksiyada).
+      if (order.intake_hidden !== true) {
+        await this.outbox.enqueue(
+          'SEARCH',
+          'search.index.upsert',
+          orderSearchDocument(order),
+          { manager },
+        );
+      }
     }
   }
 
@@ -972,6 +984,10 @@ export class OrderWarehouseService {
     order.holder_courier_id = null;
     order.last_handover_at = now;
     order.last_handover_by = handoverBy;
+    // Ega 2026-12-16: ekranda «Omborga qaytdi» (`display_status`); holat
+    // `returned_to_market` qoladi — pul/hisob/hamkor o'zgarmaydi.
+    order.returned_to_warehouse_at = now;
+    order.display_status = ORDER_DISPLAY_STATUS_RETURNED_TO_WAREHOUSE;
     await manager.getRepository(Order).update(
       { id: String(order.id) },
       {
@@ -982,6 +998,7 @@ export class OrderWarehouseService {
         holder_courier_id: null,
         last_handover_at: now,
         last_handover_by: handoverBy,
+        returned_to_warehouse_at: now,
       },
     );
     const changedBy = text(requester?.id) || 'system';
