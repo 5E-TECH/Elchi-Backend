@@ -1,0 +1,32 @@
+{
+  "id": "replacement-kafolat-landmark-false",
+  "category": [
+    "replacement",
+    "comment_vs_address"
+  ],
+  "source": "synthetic",
+  "note": "2026-12-16: «Kafolat savdo markazi» — mo'ljal (manzil), kafolat-almashtirish EMAS",
+  "input": {
+    "text": "Dilshod 93 000 45 67 Surxondaryo Denov, Kafolat savdo markazi yonida, choynak 1 ta 180 ming"
+  },
+  "expected": {
+    "orders": [
+      {
+        "customer_name": "Dilshod",
+        "phone_number": "+998930004567",
+        "region_name": "Surxondaryo",
+        "district_name": "Denov",
+        "address": "Kafolat savdo markazi",
+        "items": [
+          {
+            "name": "choynak",
+            "quantity": 1
+          }
+        ],
+        "total_price": 180000,
+        "comment": null,
+        "is_replacement": false
+      }
+    ]
+  }
+}

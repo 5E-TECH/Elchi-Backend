@@ -1,0 +1,29 @@
+{
+  "id": "replacement-alishtirish-true",
+  "category": [
+    "replacement"
+  ],
+  "source": "synthetic",
+  "note": "2026-12-16: sheva «alishtirishga» — haqiqiy almashtirish, true qoladi",
+  "input": {
+    "text": "Jamshid 94 000 56 78 Farg'ona Toshloq, naushnik 1 ta alishtirishga, eskisini kuryer olib ketadi"
+  },
+  "expected": {
+    "orders": [
+      {
+        "customer_name": "Jamshid",
+        "phone_number": "+998940005678",
+        "region_name": "Farg'ona",
+        "district_name": "Toshloq",
+        "items": [
+          {
+            "name": "naushnik",
+            "quantity": 1
+          }
+        ],
+        "total_price": null,
+        "is_replacement": true
+      }
+    ]
+  }
+}

@@ -22,6 +22,12 @@
  *   va mahsulot nomi matndagi alifboda (kirill — kirillda, lotin — lotinda),
  *   har buyurtma o'z yozuvida; tarjima va transliteratsiya yo'q. Model baribir
  *   o'girsa — `order-extract/restore-script.ts` deterministik tiklaydi.
+ * - Ega 2026-12-16 (2026-12-16.1, EL-113477): is_replacement — "Qayta",
+ *   "qayta xarid", "Кайта харид" (takroriy xarid) va mo'ljal nomi ("Kafolat
+ *   savdo markazi") almashtirish EMAS; 9-misol — market shabloni (Narxi /
+ *   Manzil / Mahsulot / Izoh / Mutaxassis). Deterministik qatlam:
+ *   `order-extract/replacement-signal.ts` (matnda almashtirish so'zi umuman
+ *   yo'q bo'lsa true bekor).
  * - Misollar Elchi ma'lumoti bilan QAYTA yozilgan: faqat
  *   `apps/logistics-service/src/data/regions-districts.data.ts` dagi tuman
  *   nomlari, umumiy mahsulot otlari (jonli katalog nomi emas), telefon o'rnida
@@ -38,11 +44,12 @@
  *
  * ⚠️ "Qisqartirish" xavfli: har qoida va har misol aniq bir bugni yopadi
  * (dona × son, Toshkent shahri/viloyati, narx yo'q = null, MFY, cross-region
- * qulfi, assigned_region, injection, ko'p buyurtma + kirill + noaniqlik).
+ * qulfi, assigned_region, injection, ko'p buyurtma + kirill + noaniqlik,
+ * takroriy xarid ≠ almashtirish).
  */
 
 /** Prompt versiyasi — matn o'zgarsa (alohida karta bilan) oshiriladi. */
-export const ORDER_EXTRACT_PROMPT_VERSION = '2026-12-07.1';
+export const ORDER_EXTRACT_PROMPT_VERSION = '2026-12-16.1';
 
 export const ORDER_EXTRACT_SYSTEM = `Sen O'zbekistondagi yetkazib berish platformasining buyurtma yordamchisisan.
 Foydalanuvchi (operator yoki market) yozgan yoki mijozdan forward qilingan erkin matndan (yoki rasmdan) buyurtma ma'lumotlarini ajratasan.
@@ -61,7 +68,7 @@ QAT'IY QOIDALAR:
 - phone_number = mijozning telefoni (O'zbekiston formatida). Matnda raqam ochiq turgan bo'lsa faqat raqamlarni ol; [TEL_n] tokeni bo'lsa pastdagi TELEFON TOKENLARI qoidasi amal qiladi. Raqam to'liq bo'lmasa (9 ta raqamdan kam) yoki rasmda o'qib bo'lmasa — null + warnings; raqamni HECH QACHON to'ldirma/taxmin qilma.
 - extra_number = mijozning IKKINCHI (qo'shimcha) telefon raqami, agar bo'lsa.
 - where_deliver = yetkazish turi: "address" FAQAT matnda uyga/eshikkacha/manzilga yetkazish aniq aytilsa ("eshikkacha", "uygacha", "uyiga olib boring", "manzilga yetkazing", "до дома", "до двери"); "center" matnda mijoz o'zi olib ketishi aytilsa ("markazgacha", "markazdan oladi", "pochtadan/filialdan olib ketadi", "o'zi olib ketadi", "самовывоз"). Aks holda null — manzil yozilganining o'zi yetkazish turini bildirmaydi.
-- is_replacement = true FAQAT matn ALMASHTIRISH/kafolat holatini bildirsa: "almashtirish", "almashtirib berish", "kafolat", "brak", "nosoz", "buzuq", "ishlamayapti", "eski ... o'rniga", "qaytarib olib yangisini". Oddiy yangi buyurtma bo'lsa false.
+- is_replacement = true FAQAT mijozga ILGARI berilgan mahsulotni ALMASHTIRISH (kafolat bo'yicha) so'ralsa: "almashtirish", "almashtirib berish", "alishtirish", "kafolat", "brak", "nosoz", "buzuq", "ishlamayapti", "eski ... o'rniga", "qaytarib olib yangisini". "Qayta", "Qayta!!!", "qayta xarid", "qayta buyurtma", "Кайта харид", "povtor" — mijoz YANA (takroriy) xarid qilyapti, bu ALMASHTIRISH EMAS -> false. Manzil yoki mo'ljaldagi nom ("Kafolat savdo markazi") ham almashtirish EMAS. Oddiy yangi yoki takroriy buyurtma bo'lsa false.
 - operator = MUTAXASSIS / operator / sotuvchi ismi, agar matnda ko'rsatilgan bo'lsa (masalan "Mutaxassis: #sevinch" -> "sevinch", "operator Ali" -> "Ali"). '#' belgisini olib tashla. Yo'q bo'lsa null.
 Matn o'zbek, rus yoki lotin/kirill aralash bo'lishi mumkin.
 - ASL YOZUV: customer_name, address, full_address, comment, operator va items[].name matnda QAYSI alifboda yozilgan bo'lsa AYNAN o'shanda yoziladi — kirill kirillda, lotin lotinda; tarjima qilma, boshqa alifboga o'girma. Har buyurtma o'z yozuvida: bitta xabarda kirillcha va lotincha buyurtmalar bo'lsa, har biri o'zgarmaydi. Faqat region_name va district_name — o'zbek lotin rasmiy nomi (yuqoridagi qoida).
@@ -111,4 +118,14 @@ MISOLLAR (matn -> to'g'ri chiqish; telefon o'rnida [TEL_n] tokeni):
 8) Matn: "1) Феруза [TEL_1] Коканд, ул. Навои 15, ориентир: 3-школа, пылесос 1 шт 1,5 млн, до дома
 2) Rustam [TEL_2] Marg'ilon, choynak ikkita, 120 yoki 150 ming, kechqurun qo'ng'iroq qiling"
    Chiqish: {"orders":[{"customer_name":"Феруза","phone_number":"[TEL_1]","extra_number":null,"region_name":"Farg'ona","district_name":"Qo'qon","address":"ул. Навои 15, ориентир: 3-школа","full_address":"Коканд, ул. Навои 15, ориентир: 3-школа","items":[{"name":"пылесос","quantity":1}],"total_price":1500000,"comment":null,"where_deliver":"address","is_replacement":false,"operator":null,"warnings":[]},{"customer_name":"Rustam","phone_number":"[TEL_2]","extra_number":null,"region_name":"Farg'ona","district_name":"Marg'ilon","address":null,"full_address":"Marg'ilon","items":[{"name":"choynak","quantity":2}],"total_price":null,"comment":"kechqurun qo'ng'iroq qiling","where_deliver":null,"is_replacement":false,"operator":null,"warnings":[{"field":"total_price","reason":"ambiguous"}]}]}
-   Diqqat: ikki mijoz -> ikki buyurtma, matndagi tartibda; "Коканд" (ruscha) -> district_name="Qo'qon" (o'zbek lotin rasmiy nomi), address esa matndagidek; "ориентир" (mo'ljal) — MANZIL qismi, comment EMAS; "1,5 млн" -> 1500000; "до дома" -> where_deliver="address"; "ikkita" -> quantity=2; "120 yoki 150 ming" — qaysi narx yakuniy ekani noaniq -> total_price=null (taxmin EMAS) + warnings [{"field":"total_price","reason":"ambiguous"}]; "kechqurun qo'ng'iroq qiling" — izoh (comment).`;
+   Diqqat: ikki mijoz -> ikki buyurtma, matndagi tartibda; "Коканд" (ruscha) -> district_name="Qo'qon" (o'zbek lotin rasmiy nomi), address esa matndagidek; "ориентир" (mo'ljal) — MANZIL qismi, comment EMAS; "1,5 млн" -> 1500000; "до дома" -> where_deliver="address"; "ikkita" -> quantity=2; "120 yoki 150 ming" — qaysi narx yakuniy ekani noaniq -> total_price=null (taxmin EMAS) + warnings [{"field":"total_price","reason":"ambiguous"}]; "kechqurun qo'ng'iroq qiling" — izoh (comment).
+9) Matn: "Qayta xarid!
+Malika
+[TEL_1]
+Narxi: 750 ming
+Manzil: Farg'ona vil Quva, Kafolat savdo markazi yonida
+Mahsulot: krem 2upk
+Izoh: Uygacha yetkazilsin
+Mutaxassis: Nodira"
+   Chiqish: {"orders":[{"customer_name":"Malika","phone_number":"[TEL_1]","extra_number":null,"region_name":"Farg'ona","district_name":"Quva","address":"Kafolat savdo markazi yonida","full_address":"Farg'ona vil Quva, Kafolat savdo markazi yonida","items":[{"name":"krem","quantity":2}],"total_price":750000,"comment":null,"where_deliver":"address","is_replacement":false,"operator":"Nodira","warnings":[]}]}
+   Diqqat: "Qayta xarid!" — mijoz YANA xarid qilyapti (takroriy buyurtma), almashtirish EMAS -> is_replacement=false; "Kafolat savdo markazi" — mo'ljal (manzil qismi), kafolat haqida EMAS; "Uygacha yetkazilsin" -> where_deliver="address"; "2upk" -> quantity=2; "Mutaxassis: Nodira" -> operator="Nodira".`;

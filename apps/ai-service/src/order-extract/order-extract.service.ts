@@ -30,6 +30,7 @@ import {
 import { ORDER_EXTRACT_SCHEMA } from '../prompts/order-extract.schema';
 import { effortParam } from '../usage/ai-pricing';
 import { mergeExtractedOrders } from './merge-orders';
+import { clearUnsignaledReplacements } from './replacement-signal';
 import { restoreOriginalScript } from './restore-script';
 import { sanitizeExtraction } from './sanitize-extraction';
 
@@ -333,6 +334,13 @@ export class OrderExtractService {
 
     // P1-7: deterministik belgilar (LLM emas) — faqat rasmsiz matnda.
     if (!hasImages && text) {
+      // EL-113477 (2026-12-16): matnda almashtirish/nuqson/kafolat so'zi
+      // umuman yo'q bo'lsa modelning `is_replacement=true` i bekor —
+      // «Qayta xarid» (takroriy xarid) izohga `[ALMASHTIRISH]` yozdirmasin.
+      const cleared = clearUnsignaledReplacements(text, orders);
+      if (cleared > 0) {
+        this.logger.log(`ai_extract_replacement_cleared count=${cleared}`);
+      }
       for (const o of orders) {
         if (o.region_name) {
           o.region_inferred = !regionMentionedInText(text, o.region_name);
