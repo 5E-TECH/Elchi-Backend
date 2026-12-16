@@ -428,6 +428,73 @@ describe('OrderExtractService', () => {
     });
   });
 
+  describe('EL-113477 — almashtirish so‘zisiz is_replacement bekor', () => {
+    const QAYTA_TEXT =
+      'Qayta!!!\nMalika\n90 123 45 67\nNarxi: 750 минг\nManzil: Fargona vil Quva\n' +
+      'Mahsulot: krem 2upk\nIzoh: Uygacha yetkazilsin\nMutaxassis: Nodira';
+
+    it('«Qayta!!!» (takroriy xarid), model true desa ham → false + log (PII’siz)', async () => {
+      const log = jest
+        .spyOn(Logger.prototype, 'log')
+        .mockImplementation(() => {});
+      extractJson.mockResolvedValue(
+        okResult({ orders: [rawOrder({ is_replacement: true })] }),
+      );
+      const res = await service.extract(baseReq({ text: QAYTA_TEXT }));
+      const [o] = (res as { orders: Record<string, unknown>[] }).orders;
+      expect(o.is_replacement).toBe(false);
+      expect(log).toHaveBeenCalledWith(
+        'ai_extract_replacement_cleared count=1',
+      );
+    });
+
+    it('matnda «almashtirib bering» bor → true saqlanadi', async () => {
+      extractJson.mockResolvedValue(
+        okResult({ orders: [rawOrder({ is_replacement: true })] }),
+      );
+      const res = await service.extract(
+        baseReq({
+          text: 'Ali 90 123 45 67 Andijon Asaka, eski atir brak chiqdi, almashtirib bering',
+        }),
+      );
+      const [o] = (res as { orders: Record<string, unknown>[] }).orders;
+      expect(o.is_replacement).toBe(true);
+    });
+
+    it('rasm bor → tekshirilmaydi (so‘z rasm ichida bo‘lishi mumkin), true saqlanadi', async () => {
+      extractJson.mockResolvedValue(
+        okResult({ orders: [rawOrder({ is_replacement: true })] }),
+      );
+      const res = await service.extract(
+        baseReq({
+          text: QAYTA_TEXT,
+          images: [{ media_type: 'image/jpeg', data_base64: 'QUJD' }],
+        }),
+      );
+      const [o] = (res as { orders: Record<string, unknown>[] }).orders;
+      expect(o.is_replacement).toBe(true);
+    });
+
+    it('audit: LLM xom chiqishi (true) o‘zgarishsiz yoziladi — farq izda ko‘rinadi', async () => {
+      const recordExtraction = jest.fn().mockResolvedValue(undefined);
+      const svc = new OrderExtractService(
+        { extractJson } as unknown as ClaudeService,
+        { get: jest.fn(() => TEXT_MODEL) } as unknown as ConfigService,
+        { recordExtraction } as unknown as AiDraftService,
+      );
+      extractJson.mockResolvedValue(
+        okResult({ orders: [rawOrder({ is_replacement: true })] }),
+      );
+      const res = await svc.extract(baseReq({ text: QAYTA_TEXT }));
+      const [o] = (res as { orders: Record<string, unknown>[] }).orders;
+      expect(o.is_replacement).toBe(false);
+      const [audit] = recordExtraction.mock.calls[0] as [
+        { rawExtraction: { orders: Record<string, unknown>[] } },
+      ];
+      expect(audit.rawExtraction.orders[0].is_replacement).toBe(true);
+    });
+  });
+
   it('natija sanitize’dan o‘tadi (begona kalit, #, narx, enum)', async () => {
     extractJson.mockResolvedValue(
       okResult({

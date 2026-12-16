@@ -1,0 +1,31 @@
+{
+  "id": "replacement-kayta-cyr-false",
+  "category": [
+    "replacement"
+  ],
+  "source": "synthetic",
+  "note": "EL-113477 (2026-12-16): «Qayta!!!» / «Кайта харид» kirillda — takroriy xarid, almashtirish EMAS",
+  "input": {
+    "text": "Кайта харид\nАзиз\n91 000 23 45\nNarxi: 750 ming\nManzil: Самарканд вил. Ургут тум.\nMahsulot: krem 2upk\nIzoh: Uygacha yetkazilsin\nMutaxassis: Нодира"
+  },
+  "expected": {
+    "orders": [
+      {
+        "customer_name": "Азиз",
+        "phone_number": "+998910002345",
+        "region_name": "Samarqand",
+        "district_name": "Urgut",
+        "items": [
+          {
+            "name": "krem",
+            "quantity": 2
+          }
+        ],
+        "total_price": 750000,
+        "where_deliver": "address",
+        "is_replacement": false,
+        "operator": "Нодира"
+      }
+    ]
+  }
+}
