@@ -30,6 +30,7 @@ import { WarehouseStock } from './entities/warehouse-stock.entity';
 import { StockMovement } from './entities/stock-movement.entity';
 import { StockReservation } from './entities/stock-reservation.entity';
 import { Product } from '../entities/product.entity';
+import { movementReason, PHYSICAL_MOVEMENT_TYPES } from './movement-reason';
 import {
   HQ_ID_READ_WAIT_MS,
   WarehouseBranchInfo,
@@ -106,6 +107,7 @@ interface MovementListRow {
   actor_id: string | null;
   actor_role: string | null;
   note: string | null;
+  idempotency_key: string | null;
   createdAt: Date;
   product_id: string;
   market_id: string;
@@ -1006,6 +1008,9 @@ export class WarehouseService {
       market_id?: unknown;
       ref_type?: unknown;
       ref_id?: unknown;
+      order_id?: unknown;
+      physical?: unknown;
+      q?: unknown;
       from?: unknown;
       to?: unknown;
       page?: unknown;
@@ -1030,6 +1035,12 @@ export class WarehouseService {
       badRequest('ref_type — stock_in, inventory, order, move');
     }
     const refId = str(query?.ref_id).slice(0, 128);
+    // Ega 2026-12-16 (ombor tarixi): `order_id` — buyurtma bo'yicha; otaning
+    // qisman sotuv bolalari qaytishi ham (kalit `order:{ota}:…`) kiradi.
+    const orderId = toOptionalId(query?.order_id, 'order_id');
+    // Band (RESERVE/RELEASE) yozuvlarisiz — faqat qoldiqni o'zgartiruvchilar.
+    const physical = ['true', '1'].includes(str(query?.physical).toLowerCase());
+    const search = str(query?.q).slice(0, 200);
     const parseDate = (raw: unknown, field: string): Date | null => {
       const value = str(raw);
       if (!value) return null;
@@ -1053,19 +1064,44 @@ export class WarehouseService {
       where.push(sql.replace('?', `$${params.length}`));
     };
     if (types.length) push(`m."type" = ANY(?::text[])`, types);
+    if (physical) push(`m."type" = ANY(?::text[])`, PHYSICAL_MOVEMENT_TYPES);
     if (productId) push(`m."product_id" = ?`, productId);
     if (marketId) push(`m."market_id" = ?`, marketId);
     if (refType) push(`m."ref_type" = ?`, refType);
     if (refId) push(`m."ref_id" = ?`, refId);
+    if (orderId) {
+      params.push(orderId);
+      const at = `$${params.length}`;
+      where.push(
+        `(m."ref_type" = 'order' AND (m."ref_id" = ${at} OR m."idempotency_key" LIKE 'order:' || ${at} || ':%'))`,
+      );
+    }
+    if (search) {
+      params.push(`%${search.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`);
+      const parts = [`sp."name" ILIKE $${params.length}`];
+      const skuId = parseProductSkuCode(search);
+      if (skuId) {
+        params.push(formatProductSkuCode(skuId));
+        parts.push(`sp."sku_code" = $${params.length}`);
+      }
+      const barcodes = productBarcodeLookupVariants(search);
+      if (barcodes.length) {
+        params.push(barcodes);
+        parts.push(`sp."barcode" = ANY($${params.length}::text[])`);
+      }
+      where.push(
+        `m."product_id" IN (SELECT sp."id" FROM ${this.t(Product)} sp WHERE ${parts.join(' OR ')})`,
+      );
+    }
     if (from) push(`m."createdAt" >= ?`, from);
     if (to) push(`m."createdAt" < ?`, to);
     const whereSql = where.join(' AND ');
-
-    const [rows, totals] = await Promise.all([
+    const [rows, totals, sums, balances] = await Promise.all([
       this.manager.query<MovementListRow[]>(
         `SELECT m."id"::text AS id, m."type", m."qty", m."on_hand_after",
                 m."reserved_after", m."ref_type", m."ref_id",
                 m."actor_id"::text AS actor_id, m."actor_role", m."note",
+                m."idempotency_key",
                 m."createdAt", m."product_id"::text AS product_id,
                 m."market_id"::text AS market_id,
                 p."name" AS product_name, p."sku_code", p."barcode"
@@ -1080,7 +1116,61 @@ export class WarehouseService {
         `SELECT count(*)::int AS total FROM ${this.t(StockMovement)} m WHERE ${whereSql}`,
         params,
       ),
+      // Davr jami — butun filtrlangan to'plam (sahifadan qat'i nazar).
+      this.manager.query<
+        Array<{
+          in: number;
+          out: number;
+          returned: number;
+          adjust_plus: number;
+          adjust_minus: number;
+        }>
+      >(
+        `SELECT
+           COALESCE(SUM(m."qty") FILTER (WHERE m."type" = 'IN'), 0)::int AS "in",
+           COALESCE(-SUM(m."qty") FILTER (WHERE m."type" = 'OUT'), 0)::int AS "out",
+           COALESCE(SUM(m."qty") FILTER (WHERE m."type" = 'RETURN'), 0)::int AS "returned",
+           COALESCE(SUM(m."qty") FILTER (WHERE m."type" = 'ADJUST' AND m."qty" > 0), 0)::int AS "adjust_plus",
+           COALESCE(-SUM(m."qty") FILTER (WHERE m."type" = 'ADJUST' AND m."qty" < 0), 0)::int AS "adjust_minus"
+           FROM ${this.t(StockMovement)} m WHERE ${whereSql}`,
+        params,
+      ),
+      // Bitta mahsulot tanlanganda — davr boshidagi va oxiridagi qoldiq
+      // (jurnaldagi `on_hand_after`; tur/sabab filtrlari ta'sir qilmaydi).
+      productId
+        ? this.manager.query<
+            Array<{ opening: number | null; closing: number | null }>
+          >(
+            `SELECT
+               (SELECT m."on_hand_after" FROM ${this.t(StockMovement)} m
+                 WHERE m."warehouse_id" = $1 AND m."product_id" = $2
+                   AND $3::timestamptz IS NOT NULL AND m."createdAt" < $3::timestamptz
+                 ORDER BY m."createdAt" DESC, m."id" DESC LIMIT 1) AS opening,
+               (SELECT m."on_hand_after" FROM ${this.t(StockMovement)} m
+                 WHERE m."warehouse_id" = $1 AND m."product_id" = $2
+                   AND ($4::timestamptz IS NULL OR m."createdAt" < $4::timestamptz)
+                 ORDER BY m."createdAt" DESC, m."id" DESC LIMIT 1) AS closing`,
+            [warehouse.id, productId, from, to],
+          )
+        : Promise.resolve(null),
     ]);
+    const num = (value: unknown) => Number(value) || 0;
+    const sum = sums[0];
+    const summary = {
+      in: num(sum?.in),
+      out: num(sum?.out),
+      returned: num(sum?.returned),
+      adjust_plus: num(sum?.adjust_plus),
+      adjust_minus: num(sum?.adjust_minus),
+      net:
+        num(sum?.in) -
+        num(sum?.out) +
+        num(sum?.returned) +
+        num(sum?.adjust_plus) -
+        num(sum?.adjust_minus),
+      opening_on_hand: balances ? num(balances[0]?.opening) : null,
+      closing_on_hand: balances ? num(balances[0]?.closing) : null,
+    };
 
     const [markets, actors] = await Promise.all([
       this.directory.getMarkets(rows.map((row) => row.market_id)),
@@ -1099,6 +1189,7 @@ export class WarehouseService {
       },
       data: rows.map((row) => {
         const actor = row.actor_id ? actors.get(row.actor_id) : undefined;
+        const reason = movementReason(row);
         return {
           id: row.id,
           type: row.type,
@@ -1108,6 +1199,8 @@ export class WarehouseService {
           ref_type: row.ref_type,
           ref_id: row.ref_id,
           order_id: row.ref_type === 'order' ? row.ref_id : null,
+          parent_order_id: reason.parent_order_id,
+          reason: { code: reason.code, label: reason.label },
           note: row.note,
           created_at: row.createdAt,
           product: {
@@ -1131,6 +1224,7 @@ export class WarehouseService {
               : null,
         };
       }),
+      summary,
       total: totals[0]?.total ?? 0,
       page,
       limit,

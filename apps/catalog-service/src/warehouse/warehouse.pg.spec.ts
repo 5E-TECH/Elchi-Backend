@@ -2873,6 +2873,156 @@ const pgCode = async (promise: Promise<unknown>) => {
           expect(unknown).toMatchObject({ data: [], matched_by: null });
         });
 
+        it('⭐ ega 2026-12-16 ombor tarixi: `reason` (kirim / buyurtmaga chiqdi / bekor buyurtmadan qaytdi / qisman sotuv qoldig`i / o`chirildi), `summary`, `physical`, `order_id`, `q`, boshlang`ich va yakuniy qoldiq', async () => {
+          const w = await openWarehouse();
+          const phone = await addProduct('Telefon Tarix');
+          const cover = await addProduct('Chexol Tarix');
+          await stockIn(w.id, [
+            { product_id: phone.id, qty: 10 },
+            { product_id: cover.id, qty: 5 },
+          ]);
+          // 700: chiqdi, keyin qisman sotuv bolasi 701 (1 telefon) qaytdi.
+          await stock.reserve({
+            order_id: '700',
+            warehouse_id: w.id,
+            items: [
+              { product_id: phone.id, quantity: 3 },
+              { product_id: cover.id, quantity: 1 },
+            ],
+          });
+          await stock.out({ order_id: '700' });
+          await stock.return({
+            order_id: '700',
+            items: [{ product_id: phone.id, quantity: 1 }],
+            idempotency_key: 'child-order-701',
+            ref_order_id: '701',
+          });
+          // 710: chiqdi, bekor bo'lib to'liq qaytdi.
+          await stock.reserve({
+            order_id: '710',
+            warehouse_id: w.id,
+            items: [{ product_id: phone.id, quantity: 2 }],
+          });
+          await stock.out({ order_id: '710' });
+          await stock.return({ order_id: '710' });
+          // Chexolning qolgani (4) ombordan o'chirildi.
+          await stock.removeProduct({
+            warehouse_id: w.id,
+            product_id: cover.id,
+            reason: 'Eskirgan',
+            actor: ADMIN,
+          });
+
+          const all = await warehouses.listMovements(w.id, { limit: 50 });
+          expect(all.total).toBe(11);
+          expect(
+            all.data.some((row) => ['RESERVE', 'RELEASE'].includes(row.type)),
+          ).toBe(true);
+
+          const history = await warehouses.listMovements(w.id, {
+            physical: 'true',
+            limit: 50,
+          });
+          expect(history.total).toBe(8);
+          expect(
+            history.data
+              .map((row) => [
+                row.type,
+                row.reason.code,
+                row.reason.label,
+                row.qty,
+                row.parent_order_id,
+              ])
+              .reverse(),
+          ).toEqual([
+            ['IN', 'stock_in', 'Kirim', 10, null],
+            ['IN', 'stock_in', 'Kirim', 5, null],
+            ['OUT', 'order_out', 'Buyurtma #700 ga chiqdi', -3, null],
+            ['OUT', 'order_out', 'Buyurtma #700 ga chiqdi', -1, null],
+            [
+              'RETURN',
+              'partial_return',
+              "Qisman sotuv qoldig'i #701 (ota #700) qaytdi",
+              1,
+              '700',
+            ],
+            ['OUT', 'order_out', 'Buyurtma #710 ga chiqdi', -2, null],
+            [
+              'RETURN',
+              'order_return',
+              'Bekor buyurtma #710 dan qaytdi',
+              2,
+              null,
+            ],
+            ['ADJUST', 'remove', "Ombordan o'chirildi", -4, null],
+          ]);
+          // Jami: 15 kirim, 6 chiqim, 3 qaytish, 4 o'chirildi → sof +8
+          // (telefon 10 − 3 + 1 − 2 + 2 = 8, chexol 5 − 1 − 4 = 0).
+          expect(history.summary).toEqual({
+            in: 15,
+            out: 6,
+            returned: 3,
+            adjust_plus: 0,
+            adjust_minus: 4,
+            net: 8,
+            opening_on_hand: null,
+            closing_on_hand: null,
+          });
+          // Sahifa summary'ga ta'sir qilmaydi.
+          const firstPage = await warehouses.listMovements(w.id, {
+            physical: 'true',
+            limit: 2,
+          });
+          expect(firstPage.data).toHaveLength(2);
+          expect(firstPage.summary).toEqual(history.summary);
+
+          // Buyurtma bo'yicha: otaning chiqimlari + bolaning qaytishi.
+          const byOrder = await warehouses.listMovements(w.id, {
+            order_id: '700',
+            physical: 'true',
+          });
+          expect(byOrder.data.map((row) => row.reason.code).sort()).toEqual([
+            'order_out',
+            'order_out',
+            'partial_return',
+          ]);
+          expect(byOrder.summary).toMatchObject({ out: 4, returned: 1 });
+
+          // Qidiruv — mahsulot nomi.
+          const covers = await warehouses.listMovements(w.id, {
+            q: 'chexol',
+            physical: 'true',
+          });
+          expect(covers.data.every((row) => row.product.id === cover.id)).toBe(
+            true,
+          );
+          expect(covers.total).toBe(3);
+
+          // Bitta mahsulot: davr boshidagi va oxiridagi qoldiq.
+          const phoneAll = await warehouses.listMovements(w.id, {
+            product_id: phone.id,
+          });
+          expect(phoneAll.summary).toMatchObject({
+            opening_on_hand: 0,
+            closing_on_hand: 8,
+          });
+          const future = new Date(Date.now() + 3_600_000).toISOString();
+          const phoneLater = await warehouses.listMovements(w.id, {
+            product_id: phone.id,
+            from: future,
+          });
+          expect(phoneLater.total).toBe(0);
+          expect(phoneLater.summary).toMatchObject({
+            in: 0,
+            net: 0,
+            opening_on_hand: 8,
+            closing_on_hand: 8,
+          });
+          await expect(
+            warehouses.listMovements(w.id, { order_id: 'abc' }),
+          ).rejects.toMatchObject({ error: { statusCode: 400 } });
+        });
+
         it('⭐ IDOR: market qoldig`i faqat o`z mahsulotlari; jami — faqat FAOL omborlar', async () => {
           const sam = await openWarehouse();
           const far = await openWarehouse(BRANCH_FAR);

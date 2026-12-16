@@ -23,6 +23,32 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-16 — Ombor tarixi: sabab, davr jami, band yozuvlarisiz ko'rinish
+
+Deploy: **api-gateway**, **catalog-service**. Migratsiya yo'q. Eski maydonlar o'zgarmadi (qo'shimcha xolos).
+Ega so'rovi: «qachon qancha kirim, qancha chiqim, qaysi buyurtmaga nechta mahsulot ketdi va qaysi bekor
+buyurtmadan nechta kirib keldi — bir ko'rishda».
+
+- ✏️ [gateway] `GET /warehouses/:id/movements` — yangi query:
+  - `physical=true` — faqat qoldiqni o'zgartiruvchi yozuvlar (IN, OUT, RETURN, ADJUST). Ega: band
+    (RESERVE/RELEASE) yozuvlari sukut bo'yicha yashirin, ya'ni FE sukut bo'yicha `physical=true` yuboradi;
+    «Barchasi» tanlansa — yubormaydi.
+  - `order_id` — buyurtma bo'yicha (otaning qisman sotuv bolalari qaytishi ham kiradi).
+  - `q` — mahsulot nomi, ELC-P kodi yoki shtrix kod.
+- ✏️ Har qatorda:
+  - `reason: { code, label }` — `label` tayyor o'zbekcha matn. `code` qiymatlari: `stock_in` «Kirim»,
+    `inventory` «Inventarizatsiya», `remove` «Ombordan o'chirildi», `order_out` «Buyurtma #N ga chiqdi»,
+    `order_return` «Bekor buyurtma #N dan qaytdi», `partial_return` «Qisman sotuv qoldig'i #N (ota #M) qaytdi»,
+    `reserve`, `release`, `move`, `other`.
+  - `parent_order_id: string | null` — qisman sotuv qoldig'i qaytganda ota buyurtma (`order_id` — bola).
+- ✏️ Javobda `summary` — butun filtrlangan to'plam bo'yicha (sahifadan qat'i nazar):
+  `{ in, out, returned, adjust_plus, adjust_minus, net, opening_on_hand, closing_on_hand }`.
+  - `in`, `out`, `returned`, `adjust_plus`, `adjust_minus` — musbat dona. `net` — imzoli sof o'zgarish.
+  - `opening_on_hand` / `closing_on_hand` — faqat `product_id` berilganda (davr boshidagi va oxiridagi
+    qoldiq), aks holda `null`.
+- 🔧 FE: tarix jadvalida «Sabab» ustuni (`reason.label`, #N — buyurtmaga havola); tepada davr jami
+  kartochkalari (`summary`); «Band yozuvlarini ko'rsatish» tugmasi (sukut — o'chiq → `physical=true`).
+
 ### 2026-12-16 — Ombor: registratorga kirim va inventarizatsiya (faqat o'z filiali ombori)
 
 Deploy: **api-gateway**. Migratsiya va env yo'q. FE jufti — «ombor-fe» sessiyasi.

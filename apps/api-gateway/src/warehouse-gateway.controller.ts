@@ -737,9 +737,9 @@ export class WarehouseGatewayController {
   @Get('warehouses/:id/movements')
   @Roles(...WAREHOUSE_READ_ROLES)
   @ApiOperation({
-    summary: 'Harakatlar jurnali',
+    summary: 'Harakatlar jurnali (ombor tarixi)',
     description:
-      'Kirim, band, chiqim, qaytish, tuzatish — eng yangisi tepada, sahifalash. `order_id` — «Buyurtma №…».',
+      "Kirim, band, chiqim, qaytish, tuzatish — eng yangisi tepada, sahifalash. `order_id` — «Buyurtma №…». Ega 2026-12-16: har qatorda `reason` (kod + o'zbekcha yorliq: «Buyurtma #N ga chiqdi», «Bekor buyurtma #N dan qaytdi», «Qisman sotuv qoldig'i …») va `parent_order_id`; javobda `summary` — filtrlangan davr bo'yicha kirim, chiqim, qaytish, tuzatish ± va sof o'zgarish (`product_id` bilan — davr boshidagi/oxiridagi qoldiq). `physical=true` — band (RESERVE/RELEASE) yozuvlarisiz.",
   })
   @ApiParam({ name: 'id', description: 'Warehouse ID' })
   @ApiQuery({
@@ -751,6 +751,26 @@ export class WarehouseGatewayController {
   })
   @ApiQuery({ name: 'product_id', required: false, type: String })
   @ApiQuery({ name: 'market_id', required: false, type: String })
+  @ApiQuery({
+    name: 'order_id',
+    required: false,
+    type: String,
+    description:
+      'Buyurtma bo‘yicha (qisman sotuv bolalarining qaytishi ham kiradi)',
+  })
+  @ApiQuery({
+    name: 'physical',
+    required: false,
+    type: Boolean,
+    description:
+      'true — faqat qoldiqni o‘zgartiruvchi yozuvlar (IN, OUT, RETURN, ADJUST); band yozuvlari yashiriladi',
+  })
+  @ApiQuery({
+    name: 'q',
+    required: false,
+    type: String,
+    description: 'Mahsulot nomi, ELC-P kodi yoki shtrix kod',
+  })
   @ApiQuery({
     name: 'ref_type',
     required: false,
@@ -789,6 +809,9 @@ export class WarehouseGatewayController {
     @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('order_id') orderId?: string,
+    @Query('physical') physical?: string,
+    @Query('q') q?: string,
   ) {
     const scope = await this.resolveScope(req.user);
     return this.send(WAREHOUSE_RPC.MOVEMENTS, {
@@ -799,6 +822,9 @@ export class WarehouseGatewayController {
         market_id: marketId,
         ref_type: refType,
         ref_id: refId,
+        order_id: orderId,
+        physical,
+        q,
         from,
         to,
         page,

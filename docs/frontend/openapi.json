@@ -31698,7 +31698,7 @@
     },
     "/warehouses/{id}/movements": {
       "get": {
-        "description": "Kirim, band, chiqim, qaytish, tuzatish — eng yangisi tepada, sahifalash. `order_id` — «Buyurtma №…».",
+        "description": "Kirim, band, chiqim, qaytish, tuzatish — eng yangisi tepada, sahifalash. `order_id` — «Buyurtma №…». Ega 2026-12-16: har qatorda `reason` (kod + o'zbekcha yorliq: «Buyurtma #N ga chiqdi», «Bekor buyurtma #N dan qaytdi», «Qisman sotuv qoldig'i …») va `parent_order_id`; javobda `summary` — filtrlangan davr bo'yicha kirim, chiqim, qaytish, tuzatish ± va sof o'zgarish (`product_id` bilan — davr boshidagi/oxiridagi qoldiq). `physical=true` — band (RESERVE/RELEASE) yozuvlarisiz.",
         "operationId": "WarehouseGatewayController_listMovements",
         "parameters": [
           {
@@ -31793,6 +31793,33 @@
               "example": 20,
               "type": "number"
             }
+          },
+          {
+            "name": "order_id",
+            "required": false,
+            "in": "query",
+            "description": "Buyurtma bo‘yicha (qisman sotuv bolalarining qaytishi ham kiradi)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "physical",
+            "required": false,
+            "in": "query",
+            "description": "true — faqat qoldiqni o‘zgartiruvchi yozuvlar (IN, OUT, RETURN, ADJUST); band yozuvlari yashiriladi",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Mahsulot nomi, ELC-P kodi yoki shtrix kod",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -31812,7 +31839,7 @@
             "bearer": []
           }
         ],
-        "summary": "Harakatlar jurnali",
+        "summary": "Harakatlar jurnali (ombor tarixi)",
         "tags": [
           "Warehouses"
         ],
@@ -49744,6 +49771,36 @@
           "facets"
         ]
       },
+      "WarehouseMovementReasonDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "stock_in",
+              "inventory",
+              "remove",
+              "order_out",
+              "order_return",
+              "partial_return",
+              "reserve",
+              "release",
+              "move",
+              "other"
+            ],
+            "example": "order_return",
+            "description": "stock_in — Kirim; inventory — Inventarizatsiya; remove — Ombordan o‘chirildi; order_out — buyurtmaga chiqdi; order_return — bekor buyurtmadan qaytdi; partial_return — qisman sotuv qoldig‘i qaytdi (`parent_order_id` — ota); reserve/release — band (qoldiqni o‘zgartirmaydi); move — ko‘chirish; other — boshqa"
+          },
+          "label": {
+            "type": "string",
+            "example": "Bekor buyurtma #10241 dan qaytdi"
+          }
+        },
+        "required": [
+          "code",
+          "label"
+        ]
+      },
       "WarehouseMovementProductDto": {
         "type": "object",
         "properties": {
@@ -49844,6 +49901,15 @@
             "example": "10241",
             "description": "«Buyurtma №…»"
           },
+          "parent_order_id": {
+            "type": "string",
+            "nullable": true,
+            "example": "10240",
+            "description": "Qisman sotuv qoldig‘i qaytganda — ota buyurtma (`order_id` — bola)"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/WarehouseMovementReasonDto"
+          },
           "note": {
             "type": "string",
             "nullable": true,
@@ -49875,9 +49941,65 @@
           "qty",
           "on_hand_after",
           "reserved_after",
+          "reason",
           "created_at",
           "product",
           "market"
+        ]
+      },
+      "WarehouseMovementSummaryDto": {
+        "type": "object",
+        "properties": {
+          "in": {
+            "type": "number",
+            "example": 120,
+            "description": "Kirim (IN), dona"
+          },
+          "out": {
+            "type": "number",
+            "example": 34,
+            "description": "Chiqim (OUT) — buyurtmalarga ketgan, musbat dona"
+          },
+          "returned": {
+            "type": "number",
+            "example": 5,
+            "description": "Bekor buyurtmalardan qaytgan (RETURN), dona"
+          },
+          "adjust_plus": {
+            "type": "number",
+            "example": 2,
+            "description": "Inventarizatsiya +, dona"
+          },
+          "adjust_minus": {
+            "type": "number",
+            "example": 3,
+            "description": "Inventarizatsiya − va ombordan o‘chirish, musbat dona"
+          },
+          "net": {
+            "type": "number",
+            "example": 90,
+            "description": "Sof o‘zgarish: in − out + returned + adjust_plus − adjust_minus"
+          },
+          "opening_on_hand": {
+            "type": "number",
+            "nullable": true,
+            "example": 10,
+            "description": "Faqat `product_id` bilan: davr boshidagi qoldiq (`from` gacha; `from` yo‘q — 0)"
+          },
+          "closing_on_hand": {
+            "type": "number",
+            "nullable": true,
+            "example": 100,
+            "description": "Faqat `product_id` bilan: davr oxiridagi qoldiq (`to` gacha)"
+          }
+        },
+        "required": [
+          "in",
+          "out",
+          "returned",
+          "adjust_plus",
+          "adjust_minus",
+          "net"
         ]
       },
       "WarehouseMovementListResponseDto": {
@@ -49891,6 +50013,9 @@
             "items": {
               "$ref": "#/components/schemas/WarehouseMovementDto"
             }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/WarehouseMovementSummaryDto"
           },
           "total": {
             "type": "number",
@@ -49908,6 +50033,7 @@
         "required": [
           "warehouse",
           "data",
+          "summary",
           "total",
           "page",
           "limit"
