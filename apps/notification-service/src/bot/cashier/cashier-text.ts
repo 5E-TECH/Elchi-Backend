@@ -55,6 +55,13 @@ export interface CashierReceiptSettings {
   hq_transfer?: { photo_required?: boolean };
 }
 
+export interface CashierCounterpartyMatch {
+  kind: 'switched' | 'other_type' | 'ambiguous' | 'not_found';
+  /** Izoh faqat shu amalda ko'rinadi (admin amalni o'zgartirsa — yo'q). */
+  operation: CashierOperation;
+  types: CashierCounterpartyType[];
+}
+
 /** `POST /finance/cash-assistant/parse` javobining saqlanadigan qismi. */
 export interface CashierParse {
   ai_error: string | null;
@@ -63,6 +70,11 @@ export interface CashierParse {
   candidates: CashierCandidate[];
   /** «Marketga o'tkazma» da pul tushgan market qidiruvi natijasi. */
   market_candidates?: CashierCandidate[];
+  /**
+   * (2026-12-17) Gateway kontragent nomini market / kuryer / filial
+   * ro'yxatidan qidirgan natija — kartada izoh (eski qoralamada yo'q).
+   */
+  counterparty_match?: CashierCounterpartyMatch | null;
   categories: CashIntentCategoryRef[];
   cards: CashIntentCardRef[];
   receipt_settings: CashierReceiptSettings | null;
@@ -685,6 +697,8 @@ export function renderPreview(input: {
         : '—';
     lines.push(`${COUNTERPARTY_LABELS[type]}: ${who}`);
   }
+  const note = counterpartyNote(p, parse.counterparty_match);
+  if (note) lines.push(`ℹ️ <i>${esc(note)}</i>`);
   if (p.method === 'card_to_market') {
     lines.push(`Pul tushgan market: ${p.market ? esc(p.market.title) : '—'}`);
   }
@@ -817,7 +831,74 @@ export function candidatesOf(value: unknown): CashierCandidate[] {
       balance: numOf(row?.balance),
     });
   }
-  return out.slice(0, 5);
+  // Gateway har turdan ≤ 5 beradi (amal o'zgarsa — boshqa turdan tanlanadi).
+  return out.slice(0, 15);
+}
+
+const MATCH_KINDS: readonly CashierCounterpartyMatch['kind'][] = [
+  'switched',
+  'other_type',
+  'ambiguous',
+  'not_found',
+];
+
+/** Gateway `counterparty_match` — noto'g'ri bo'lsa `null`. */
+export function counterpartyMatchOf(
+  value: unknown,
+): CashierCounterpartyMatch | null {
+  const row = (value ?? null) as Record<string, unknown> | null;
+  const kind = oneOf(row?.kind, MATCH_KINDS);
+  const operation = oneOf(row?.operation, OPERATIONS);
+  if (!kind || !operation) return null;
+  const types = Array.isArray(row?.types)
+    ? (row.types as unknown[])
+        .map((t) => oneOf(t, CANDIDATE_TYPES))
+        .filter((t): t is CashierCounterpartyType => t !== null)
+    : [];
+  return { kind, operation, types };
+}
+
+const TYPE_PLURAL: Record<CashierCounterpartyType, string> = {
+  market: 'marketlar',
+  courier: 'kuryerlar',
+  branch: 'filiallar',
+};
+const TYPE_WORD: Record<CashierCounterpartyType, string> = {
+  market: 'market',
+  courier: 'kuryer',
+  branch: 'filial',
+};
+const FIX_OPERATION_HINT = '✏️ Tuzatish → 🔀 Amal turi';
+
+/**
+ * Kartadagi izoh: kontragent nomi qaysi ro'yxatda topilgani (amal turi
+ * nimadan olingani). Admin amalni o'zgartirgan bo'lsa — yo'q.
+ */
+export function counterpartyNote(
+  p: CashierProposal,
+  match: CashierCounterpartyMatch | null | undefined,
+): string | null {
+  if (!match || match.operation !== p.operation || !p.counterparty_query) {
+    return null;
+  }
+  const name = `«${clip(p.counterparty_query, 60)}»`;
+  const [type] = match.types;
+  switch (match.kind) {
+    case 'switched':
+      return type
+        ? `${name} ${TYPE_PLURAL[type]} ro'yxatida topildi — shuning uchun «${OPERATION_LABELS[p.operation].replace(/^\S+\s/, '')}».`
+        : null;
+    case 'other_type':
+      return type
+        ? `${name} ${TYPE_PLURAL[type]} ro'yxatida ham bor. ${COUNTERPARTY_LABELS[type]} bilan amal bo'lsa — ${FIX_OPERATION_HINT}.`
+        : null;
+    case 'ambiguous':
+      return `${name} bir nechta ro'yxatda bor (${match.types.map((t) => TYPE_WORD[t]).join(', ')}) — amal turini tekshiring: ${FIX_OPERATION_HINT}.`;
+    case 'not_found':
+      return `${name} nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. Market yoki kuryer bo'lsa — ${FIX_OPERATION_HINT}.`;
+    default:
+      return null;
+  }
 }
 
 /** Gateway kategoriyalari (`{id,name,ledger_category}`) — noto'g'risi tashlanadi. */
@@ -842,6 +923,7 @@ export function parseFromResponse(data: Record<string, unknown>): CashierParse {
     receipt: (data.receipt ?? null) as AiCashIntentReceipt | null,
     checks: (data.checks ?? null) as CashierChecks | null,
     candidates: candidatesOf(data.candidates),
+    counterparty_match: counterpartyMatchOf(data.counterparty_match),
     categories: categoriesOf(data.categories),
     cards: Array.isArray(data.cards) ? (data.cards as CashIntentCardRef[]) : [],
     receipt_settings: data.receipt_settings ?? null,

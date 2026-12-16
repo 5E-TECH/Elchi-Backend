@@ -5,6 +5,8 @@ import {
   buildOperationRequest,
   effectiveAmount,
   categoriesOf,
+  counterpartyMatchOf,
+  counterpartyNote,
   formatSum,
   isSalaryCategory,
   isSalaryRejection,
@@ -476,6 +478,115 @@ describe('AI javobidan taklif', () => {
     expect(next.counterparty).toBeNull();
     expect(next.market).toBeNull();
     expect(next.typed_amount).toBe(2_000_000);
+  });
+});
+
+describe('kontragent nomi ro‘yxatda (ega 2026-12-17)', () => {
+  const market8810 = {
+    proposal: {
+      operation: 'market_payment',
+      amount: 5_400_000,
+      method: 'cash',
+      counterparty_name: '8810',
+    },
+    candidates: [
+      { type: 'market', id: '88', name: '8810', balance: -1_200_000 },
+      { type: 'courier', id: '5', name: 'Jasur', balance: null },
+    ],
+    counterparty_match: {
+      kind: 'switched',
+      operation: 'market_payment',
+      types: ['market'],
+    },
+  };
+
+  it('⭐ «8810 firmaga…»: marketga to‘lov, market avtomatik tanlanadi, kartada sabab', () => {
+    const parsed = parseFromResponse(market8810);
+    const p = proposalFromParse(market8810, parsed);
+    expect(p.operation).toBe('market_payment');
+    expect(p.counterparty).toEqual({
+      id: '88',
+      title: '8810',
+      balance: -1_200_000,
+    });
+    const html = renderPreview({ proposal: p, parse: parsed, hasPhoto: false });
+    expect(html).toContain("🏪 Marketga to'lov");
+    expect(html).toContain('Market: 8810');
+    expect(html).toContain(
+      "«8810» marketlar ro'yxatida topildi — shuning uchun «Marketga to'lov».",
+    );
+    expect(html).toContain('✅ Tasdiqlash');
+  });
+
+  it('admin amalni o‘zgartirsa — izoh yo‘q; boshqa turdagi nomzod tanlanadi', () => {
+    const parsed = parseFromResponse(market8810);
+    const p = proposalFromParse(market8810, parsed);
+    const next = withOperation(
+      { ...p, counterparty_query: 'Jasur' },
+      'courier_receive',
+      parsed.candidates,
+    );
+    expect(next.counterparty?.id).toBe('5');
+    expect(counterpartyNote(next, parsed.counterparty_match)).toBeNull();
+  });
+
+  it('topilmadi / boshqa ro‘yxatda / bir nechta — tushunarli izoh', () => {
+    const p = base({ counterparty_query: '8810' });
+    expect(
+      counterpartyNote(p, {
+        kind: 'not_found',
+        operation: 'expense',
+        types: [],
+      }),
+    ).toBe(
+      "«8810» nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. Market yoki kuryer bo'lsa — ✏️ Tuzatish → 🔀 Amal turi.",
+    );
+    expect(
+      counterpartyNote(base({ counterparty_query: 'Jasur' }), {
+        kind: 'other_type',
+        operation: 'expense',
+        types: ['courier'],
+      }),
+    ).toBe(
+      "«Jasur» kuryerlar ro'yxatida ham bor. Kuryer bilan amal bo'lsa — ✏️ Tuzatish → 🔀 Amal turi.",
+    );
+    expect(
+      counterpartyNote(base({ counterparty_query: 'Alion' }), {
+        kind: 'ambiguous',
+        operation: 'expense',
+        types: ['market', 'courier'],
+      }),
+    ).toContain("bir nechta ro'yxatda bor (market, kuryer)");
+    // HTML kartada escape qilinadi
+    const html = renderPreview({
+      proposal: base({ counterparty_query: '<b>x</b>' }),
+      parse: parse({
+        counterparty_match: {
+          kind: 'not_found',
+          operation: 'expense',
+          types: [],
+        },
+      }),
+      hasPhoto: false,
+    });
+    expect(html).toContain('ℹ️ <i>«&lt;b&gt;x&lt;/b&gt;» nomli market');
+  });
+
+  it('counterpartyMatchOf: noto‘g‘ri qiymat — null; eski qoralama — izohsiz', () => {
+    expect(counterpartyMatchOf(null)).toBeNull();
+    expect(counterpartyMatchOf({ kind: 'x', operation: 'expense' })).toBeNull();
+    expect(
+      counterpartyMatchOf({
+        kind: 'switched',
+        operation: 'market_payment',
+        types: ['market', 'nope'],
+      }),
+    ).toEqual({
+      kind: 'switched',
+      operation: 'market_payment',
+      types: ['market'],
+    });
+    expect(counterpartyNote(base(), undefined)).toBeNull();
   });
 });
 

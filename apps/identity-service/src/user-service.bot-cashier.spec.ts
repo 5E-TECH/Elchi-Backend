@@ -238,3 +238,60 @@ describe('Bot kassir yordamchisi — bot tokeni claim', () => {
     }
   });
 });
+
+describe('Bot kassir yordamchisi — superadmin uchun sukut yoqiq (ega 2026-12-16)', () => {
+  const seedService = (existingSuperadmin: Row | null) => {
+    const created: Row[] = [];
+    const service = Object.create(UserServiceService.prototype) as Row &
+      UserServiceService;
+    Object.assign(service, {
+      configService: {
+        get: jest.fn(
+          (key: string) =>
+            ({
+              SUPERADMIN_NAME: 'Super Admin',
+              SUPERADMIN_PHONE_NUMBER: '+998900000000',
+              SUPERADMIN_PASSWORD: 'seed-password-123',
+            })[key],
+        ),
+      },
+      bcryptEncryption: { encrypt: jest.fn().mockResolvedValue('hashed') },
+      users: {
+        findOne: jest.fn().mockResolvedValue(existingSuperadmin),
+        create: jest.fn((row: Row) => ({ ...row })),
+        save: jest.fn((row: Row) => {
+          created.push(row);
+          return Promise.resolve({ id: '1', ...row });
+        }),
+      },
+      syncUserToSearch: jest.fn().mockResolvedValue(undefined),
+    });
+    return { service, created };
+  };
+
+  it('⭐ seed yaratgan yangi superadmin — bot_cashier_enabled: true', async () => {
+    const { service, created } = seedService(null);
+    await service.onModuleInit();
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({
+      role: Roles.SUPERADMIN,
+      bot_cashier_enabled: true,
+    });
+  });
+
+  it('superadmin bor bo`lsa seed hech narsa yaratmaydi (mavjudlari — mig 295)', async () => {
+    const { service, created } = seedService(
+      adminRow({ id: '1', role: Roles.SUPERADMIN }),
+    );
+    await service.onModuleInit();
+    expect(created).toHaveLength(0);
+  });
+
+  it('superadmin o`ziga o`chira oladi — sukut majburiy emas', async () => {
+    const { service, saved } = makeService(
+      adminRow({ id: '1', role: Roles.SUPERADMIN, bot_cashier_enabled: true }),
+    );
+    await service.updateUser('1', { bot_cashier_enabled: false }, SUPERADMIN);
+    expect(saved.at(-1)).toMatchObject({ bot_cashier_enabled: false });
+  });
+});
