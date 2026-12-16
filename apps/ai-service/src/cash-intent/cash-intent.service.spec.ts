@@ -63,6 +63,7 @@ describe('CashIntentService', () => {
     from_card_choice: null,
     to_card_choice: null,
     counterparty_name: null,
+    market_name: '',
     comment: null,
     receipt_found: false,
     receipt_amount: null,
@@ -106,6 +107,7 @@ describe('CashIntentService', () => {
       from_card_id: null,
       to_card_id: null,
       counterparty_name: 'Baraka MChJ',
+      market_name: null,
       comment: 'dekabr ijarasi',
       receipt: null,
       confidence: 0.91,
@@ -179,6 +181,30 @@ describe('CashIntentService', () => {
     expect(claude.extractJson.mock.calls[0][0].images).toEqual([
       { mediaType: 'image/jpeg', dataBase64: 'aGVsbG8=' },
     ]);
+  });
+
+  it('⭐ «Farg`ona - 8810»: kimdan — counterparty_name, market — market_name (sanitize)', async () => {
+    const { service } = make({
+      ok: true,
+      model: 'm',
+      data: {
+        ...empty,
+        operation: 'branch_receive',
+        amount: 500000,
+        method: 'card_to_market',
+        counterparty_name: "Farg'ona",
+        market_name: ' 8810 ',
+      },
+    });
+    await expect(
+      service.extract({ ...base, text: "Farg'ona - 8810 500 ming click" }),
+    ).resolves.toMatchObject({
+      ok: true,
+      operation: 'branch_receive',
+      method: 'card_to_market',
+      counterparty_name: "Farg'ona",
+      market_name: '8810',
+    });
   });
 
   it('⭐ matn maydonlari: model bilmaganda bo`sh satr "" qaytaradi → null (union chegarasi uchun nullable emas)', async () => {

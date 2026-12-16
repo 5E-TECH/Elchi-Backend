@@ -15,11 +15,14 @@ import {
 import {
   CashAssistantGatewayController,
   counterpartySearchTerms,
+  dashPair,
   inferMethodFromText,
   isStrongNameMatch,
+  nameSimilarity,
   ourReceiptSides,
   receiptChecks,
   resolveCounterpartyOperation,
+  resolveTransferOperation,
 } from './cash-assistant-gateway.controller';
 
 /**
@@ -741,6 +744,185 @@ describe('CashAssistantGatewayController — candidates (bot tahririda qidiruv)'
       { type: 'market', search: 'Baraka' },
     );
     expect(empty.data.items).toEqual([]);
+  });
+});
+
+describe('«Farg`ona - 8810» va xato yozilgan nom (ega 2026-12-17)', () => {
+  it('dashPair: chapda kimdan, o`ngda market (raqam ham); summa va usul so`zlari tashlanadi', () => {
+    expect(dashPair("Farg'ona - 8810 500 ming click")).toEqual({
+      from: "Farg'ona",
+      to: '8810',
+    });
+    expect(dashPair("500 ming Farg'ona → 8810")).toEqual({
+      from: "Farg'ona",
+      to: '8810',
+    });
+    expect(dashPair('Jasur->Alion 300k')).toEqual({
+      from: 'Jasur',
+      to: 'Alion',
+    });
+    expect(dashPair('Baraka MChJ ga ijara 2 mln')).toBeNull();
+    expect(dashPair('500 - 300')).toBeNull();
+  });
+
+  it('nameSimilarity / isStrongNameMatch: tutuq belgisi, kirill, xato harf', () => {
+    expect(isStrongNameMatch("Farg'ona", 'Fargʻona filiali')).toBe(true);
+    expect(isStrongNameMatch('Фарғона', "Farg'ona")).toBe(true);
+    expect(nameSimilarity('Fargona', 'Fargʻona filiali')).toBe(1);
+    expect(nameSimilarity('Fargana', "Farg'ona")).toBeGreaterThanOrEqual(0.8);
+    expect(nameSimilarity('Andjon', 'Andijon')).toBeGreaterThanOrEqual(0.8);
+    expect(nameSimilarity('Jasr', 'Jasur Aliyev')).toBeGreaterThanOrEqual(0.6);
+    expect(nameSimilarity('Toshkent', "Farg'ona")).toBeLessThan(0.6);
+  });
+
+  it('⭐ resolveTransferOperation: kimdan kuryer / filialda — o`sha qabul', () => {
+    expect(
+      resolveTransferOperation({
+        operation: 'courier_receive',
+        strong: ['branch'],
+      }),
+    ).toEqual({
+      operation: 'branch_receive',
+      match: {
+        kind: 'switched',
+        operation: 'branch_receive',
+        types: ['branch'],
+      },
+    });
+    expect(
+      resolveTransferOperation({
+        operation: 'branch_receive',
+        strong: ['branch', 'market'],
+      }),
+    ).toEqual({ operation: 'branch_receive', match: null });
+    // topilmadi — AI qabul turi; qabul bo'lmasa — kuryerdan qabul
+    expect(
+      resolveTransferOperation({ operation: 'market_payment', strong: [] }),
+    ).toEqual({ operation: 'courier_receive', match: null });
+    expect(
+      resolveTransferOperation({
+        operation: 'expense',
+        strong: ['courier', 'branch'],
+      }).match,
+    ).toMatchObject({ kind: 'ambiguous', types: ['courier', 'branch'] });
+  });
+
+  it('⭐ parse «Farg`ona - 8810 500 ming click»: AI market_name bermasa — matndan, ro`yxat bilan tasdiqlanib; filialdan qabul + marketga o`tkazma', async () => {
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'market_payment',
+          amount: 500_000,
+          method: 'card',
+          category_id: null,
+          counterparty_name: '8810',
+          market_name: null,
+          comment: null,
+        }),
+      identity: {
+        'identity.market.find_all': (p: any) => ({
+          data: {
+            items:
+              p.query.search === '8810' ? [{ id: '88', name: '8810' }] : [],
+          },
+        }),
+        'identity.courier.find_all': () => ({ data: { items: [] } }),
+      },
+      branch: {
+        'branch.find_all': (p: any) => ({
+          data: {
+            items: p.query.search
+              ? []
+              : [
+                  { id: '3', name: 'Fargʻona filiali' },
+                  { id: '4', name: 'Andijon filiali' },
+                ],
+          },
+        }),
+      },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: "Farg'ona - 8810 500 ming click" },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'branch_receive',
+      method: 'card_to_market',
+      counterparty_name: "Farg'ona",
+      market_name: '8810',
+      category_id: null,
+    });
+    expect(res.data.candidates[0]).toEqual({
+      type: 'branch',
+      id: '3',
+      name: 'Fargʻona filiali',
+      balance: null,
+    });
+    expect(res.data.market_candidates).toEqual([
+      { type: 'market', id: '88', name: '8810', balance: null },
+    ]);
+    expect(res.data.counterparty_match).toMatchObject({
+      kind: 'switched',
+      operation: 'branch_receive',
+    });
+  });
+
+  it('juftlik ro`yxatda tasdiqlanmasa — AI natijasi o`zgarmaydi', async () => {
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'expense',
+          category_id: '11',
+          counterparty_name: 'Baraka',
+          market_name: null,
+        }),
+      identity: {
+        'identity.market.find_all': () => ({ data: { items: [] } }),
+        'identity.courier.find_all': () => ({ data: { items: [] } }),
+      },
+      branch: { 'branch.find_all': () => ({ data: { items: [] } }) },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: 'Baraka - ijara 2 mln naqd' },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'expense',
+      method: 'cash',
+      market_name: null,
+    });
+    expect(res.data.market_candidates).toEqual([]);
+  });
+
+  it('⭐ candidates: xato nom («Fargona») — eng yaqin nomlar; qidiruvsiz — nom bo`yicha sahifa', async () => {
+    const branches = [
+      { id: '5', name: 'Toshkent' },
+      { id: '3', name: 'Fargʻona filiali' },
+      { id: '4', name: 'Andijon' },
+    ];
+    const { controller } = make({
+      branch: {
+        'branch.find_all': (p: any) => ({
+          data: { items: p.query.search ? [] : branches },
+        }),
+      },
+    });
+    const fuzzy: any = await controller.candidates(
+      { user },
+      { type: 'branch', search: 'Fargonna' },
+    );
+    expect(fuzzy.data.items.map((i: any) => i.name)).toEqual([
+      'Fargʻona filiali',
+    ]);
+    const list: any = await controller.candidates({ user }, { type: 'branch' });
+    expect(list.data).toMatchObject({ page: 1, has_more: false });
+    expect(list.data.items.map((i: any) => i.name)).toEqual([
+      'Andijon',
+      'Fargʻona filiali',
+      'Toshkent',
+    ]);
   });
 });
 

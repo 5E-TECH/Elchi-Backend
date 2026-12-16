@@ -133,20 +133,145 @@ function uzStem(word: string): string | null {
   return stem !== word && stem.length >= 3 ? stem : null;
 }
 
-/** Nomni so'zlarga: kichik harf, qo'shtirnoqsiz, umumiy so'zlarsiz («market», «kuryer»…). */
+/** Kirill → lotin (o'zbek): «Фарғона» → «fargona» (tutuq belgisi keyin olinadi). */
+const CYRILLIC_TO_LATIN: Record<string, string> = {
+  а: 'a',
+  б: 'b',
+  в: 'v',
+  г: 'g',
+  ғ: 'g',
+  д: 'd',
+  е: 'e',
+  ё: 'yo',
+  ж: 'j',
+  з: 'z',
+  и: 'i',
+  й: 'y',
+  к: 'k',
+  қ: 'q',
+  л: 'l',
+  м: 'm',
+  н: 'n',
+  о: 'o',
+  п: 'p',
+  р: 'r',
+  с: 's',
+  т: 't',
+  у: 'u',
+  ў: 'o',
+  ф: 'f',
+  х: 'x',
+  ҳ: 'h',
+  ц: 's',
+  ч: 'ch',
+  ш: 'sh',
+  щ: 'sh',
+  ъ: '',
+  ы: 'i',
+  ь: '',
+  э: 'e',
+  ю: 'yu',
+  я: 'ya',
+};
+
+/**
+ * Nomni so'zlarga: kichik harf, kirill → lotin, tutuq belgisi variantlarisiz
+ * («Farg'ona» = «Fargʻona» = «Fargona»), umumiy so'zlarsiz («market», «kuryer»…).
+ */
 function nameWords(value: string): string[] {
   return value
     .toLowerCase()
-    .replace(/[«»"'`ʻ‘’]/g, '')
+    .replace(/[\u0400-\u04ff]/g, (ch) => CYRILLIC_TO_LATIN[ch] ?? ch)
+    .replace(/[«»"'`ʻʼ‘’]/g, '')
     .replace(GENERIC_WORDS_RE, ' ')
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 }
 
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      next[j] = Math.min(
+        prev[j] + 1,
+        next[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    prev = next;
+  }
+  return prev[b.length];
+}
+
+/** Yaqin nom uchun chegara: «Fargana» ~ «Farg'ona» (0.86), «Jasr» ~ «Jasur» (0.8). */
+export const NAME_SIMILARITY_MIN = 0.6;
+
+/**
+ * (ega 2026-12-17) Xato yozilgan nom: «Fargona», «Andjon», «Фаргона» —
+ * har so'zning eng yaqin so'zi (Levenshtein), boshi mos — 0.9. 0..1.
+ */
+export function nameSimilarity(query: string | null, name: string): number {
+  const wanted = nameWords(String(query ?? '')).map((w) => uzStem(w) ?? w);
+  const have = nameWords(name);
+  if (!wanted.length || !have.length) return 0;
+  const best = wanted.map((word) =>
+    Math.max(
+      ...have.map((other) => {
+        if (other === word) return 1;
+        if (word.length >= 3 && other.startsWith(word)) return 0.9;
+        return (
+          1 - levenshtein(word, other) / Math.max(word.length, other.length)
+        );
+      }),
+    ),
+  );
+  return best.reduce((sum, v) => sum + v, 0) / best.length;
+}
+
+/** Ro'yxat (yaqin nom va «📋 Ro'yxatdan tanlash») uchun ko'pi bilan shuncha qator. */
+const LIST_FETCH_LIMIT = 500;
+export const CANDIDATE_PAGE_SIZE = 8;
+
+/** Summa («500», «2mln», «300k») — nom emas. */
+const AMOUNT_TOKEN_RE =
+  /^\d[\d.,]*(mln|million|ming|k|so['ʻ‘’]?m|sum|сум|тыс|млн)?$/iu;
+/** Pul va usul so'zlari — «Farg'ona - 8810 500 ming click» dan nomni ajratishda tashlanadi. */
+const FILLER_WORD_RE =
+  /^(mln|million|ming|so['ʻ‘’]?m|sum|сум|тыс|млн|naqd|click|clik|klik|karta|kartadan|kartaga|payme|uzum|orqali|bilan|o['ʻ‘’]?tkazildi|o['ʻ‘’]?tkazdi|tashladi|tashlandi|berildi|berdi)$/iu;
+
+/**
+ * «Farg'ona - 8810 500 ming» / «Jasur → Alion» — chapda kimdan (kuryer /
+ * filial), o'ngda market (birinchi so'z, raqam ham bo'lishi mumkin). AI
+ * `market_name` bermasa — zaxira; natija ro'yxatlar bilan TASDIQLANSA
+ * ishlatiladi.
+ */
+export function dashPair(text: string): { from: string; to: string } | null {
+  const line = String(text ?? '').split(/\r?\n/)[0] ?? '';
+  const match = /^(.*?\S)\s*(?:->|=>|→|[-–—]+)\s*(\S.*)$/u.exec(line);
+  if (!match) return null;
+  const from = match[1]
+    .split(/\s+/)
+    .filter(
+      (token) =>
+        token && !AMOUNT_TOKEN_RE.test(token) && !FILLER_WORD_RE.test(token),
+    )
+    .join(' ')
+    .slice(0, 60);
+  const to = match[2]
+    .split(/\s+/)
+    .find((token) => token && !FILLER_WORD_RE.test(token));
+  return from.length >= 2 && to && to.length >= 2
+    ? { from, to: to.slice(0, 60) }
+    : null;
+}
+
 /**
  * AI o'qigan nom nomzod NOMIDA yaxlit so'z(lar) sifatida bormi («8810» →
- * «8810», «Jasur» → «Jasur Aliyev», «8810ga» → «8810»). Qidiruv telefon
- * raqami bo'yicha ham topadi — amal turini faqat nom mosligi o'zgartiradi.
+ * «8810», «Jasur» → «Jasur Aliyev», «8810ga» → «8810», «Farg'ona» →
+ * «Fargʻona»). Qidiruv telefon raqami bo'yicha ham topadi — amal turini
+ * faqat nom mosligi o'zgartiradi.
  */
 export function isStrongNameMatch(
   query: string | null,
@@ -246,6 +371,55 @@ export function resolveCounterpartyOperation(input: {
     };
   }
   return { operation, match: { kind: 'other_type', operation, types: [type] } };
+}
+
+/**
+ * (ega 2026-12-17) «Marketga o'tkazma»: kuryer yoki filial pulni
+ * to'g'ridan-to'g'ri market kartasiga o'tkazgan («Farg'ona - 8810»). Pul
+ * ikkala hisobdan ayiriladi (kuryer / filial qarzi va HQ ning marketga
+ * qarzi) — mavjud `click_to_market` yo'li. Kimdan nomi kuryer YOKI filialda
+ * aniq topilsa — o'sha qabul; bo'lmasa AI ning qabul turi (yo'q bo'lsa —
+ * kuryerdan qabul, admin kartada tanlaydi).
+ */
+export function resolveTransferOperation(input: {
+  operation: CashIntentOperation;
+  strong: readonly CashAssistantCandidateType[];
+}): { operation: CashIntentOperation; match: CounterpartyMatch | null } {
+  const inflow = CANDIDATE_TYPES.filter(
+    (type) => INFLOW_TYPES.has(type) && input.strong.includes(type),
+  );
+  if (inflow.length === 1) {
+    const target = OPERATION_BY_CANDIDATE[inflow[0]];
+    return {
+      operation: target,
+      match:
+        target === input.operation
+          ? null
+          : { kind: 'switched', operation: target, types: inflow },
+    };
+  }
+  const operation =
+    input.operation === 'courier_receive' ||
+    input.operation === 'branch_receive'
+      ? input.operation
+      : 'courier_receive';
+  return {
+    operation,
+    match:
+      inflow.length > 1
+        ? { kind: 'ambiguous', operation, types: inflow }
+        : null,
+  };
+}
+
+/** Nomi aniq moslari oldinda, ≤ 5. */
+export function strongFirst(
+  rows: readonly CashAssistantCandidate[],
+  name: string | null,
+): CashAssistantCandidate[] {
+  const strong = rows.filter((row) => isStrongNameMatch(name, row.name));
+  const rest = rows.filter((row) => !strong.includes(row));
+  return [...strong, ...rest].slice(0, CANDIDATE_LIMIT);
 }
 
 const CASH_WORD_RE = /(?<![\p{L}])(naqd|нақд|налич|налик|cash|кэш|кеш)/iu;
@@ -364,14 +538,9 @@ export function orderCandidates(
   const order = own
     ? [own, ...CANDIDATE_TYPES.filter((type) => type !== own)]
     : [...CANDIDATE_TYPES];
-  return order.flatMap((type) => {
-    const rows = byType.get(type) ?? [];
-    const strong = rows.filter((row) =>
-      isStrongNameMatch(proposal.counterparty_name, row.name),
-    );
-    const rest = rows.filter((row) => !strong.includes(row));
-    return [...strong, ...rest].slice(0, CANDIDATE_LIMIT);
-  });
+  return order.flatMap((type) =>
+    strongFirst(byType.get(type) ?? [], proposal.counterparty_name),
+  );
 }
 
 /**
@@ -475,6 +644,7 @@ export class CashAssistantGatewayController {
           ai_error: ai.reason,
           receipt: null,
           candidates: [],
+          market_candidates: [],
           counterparty_match: null,
           checks: null,
           receipt_settings: receiptSettings,
@@ -484,19 +654,50 @@ export class CashAssistantGatewayController {
         },
       };
     }
-    const proposal = { ...ai };
+    const proposal = { ...ai, market_name: ai.market_name ?? null };
     // Kontragent nomi market / kuryer / filial ro'yxatida — amal turi shundan.
-    const lookup = await this.lookupCounterparty(
+    let lookup = await this.lookupCounterparty(
       proposal.operation,
       proposal.counterparty_name,
       user,
     );
-    const resolved = resolveCounterpartyOperation({
-      operation: proposal.operation,
-      category_id: proposal.category_id,
-      strong: lookup.strong,
-      searched: lookup.searched,
-    });
+    // «Farg'ona - 8810»: kimdan (kuryer / filial) → qaysi marketga.
+    let marketRows: CashAssistantCandidate[] = [];
+    if (proposal.market_name) {
+      marketRows =
+        (await this.candidatesOrNull('market', proposal.market_name, user)) ??
+        [];
+    } else {
+      const pair = dashPair(text);
+      if (pair) {
+        const [source, rows] = await Promise.all([
+          this.lookupCounterparty('courier_receive', pair.from, user),
+          this.candidatesOrNull('market', pair.to, user),
+        ]);
+        // Faqat ikkala tomon ro'yxatda aniq topilsa (aks holda AI natijasi).
+        if (
+          source.strong.some((type) => INFLOW_TYPES.has(type)) &&
+          rows?.some((row) => isStrongNameMatch(pair.to, row.name))
+        ) {
+          proposal.counterparty_name = pair.from;
+          proposal.market_name = pair.to;
+          lookup = source;
+          marketRows = rows;
+        }
+      }
+    }
+    const resolved = proposal.market_name
+      ? resolveTransferOperation({
+          operation: proposal.operation,
+          strong: lookup.strong,
+        })
+      : resolveCounterpartyOperation({
+          operation: proposal.operation,
+          category_id: proposal.category_id,
+          strong: lookup.strong,
+          searched: lookup.searched,
+        });
+    if (proposal.market_name) proposal.method = 'card_to_market';
     if (resolved.operation !== proposal.operation) {
       proposal.operation = resolved.operation;
       // Marketga to'lov / qabulda xarajat kategoriyasi yo'q.
@@ -548,6 +749,7 @@ export class CashAssistantGatewayController {
       from_card_id: proposal.from_card_id,
       to_card_id: proposal.to_card_id,
       counterparty_name: proposal.counterparty_name,
+      market_name: proposal.market_name,
       comment: proposal.comment,
       confidence: proposal.confidence,
     };
@@ -567,6 +769,7 @@ export class CashAssistantGatewayController {
         ai_error: null,
         receipt: proposal.receipt,
         candidates,
+        market_candidates: strongFirst(marketRows, proposal.market_name),
         counterparty_match: resolved.match,
         checks,
         receipt_settings: receiptSettings,
@@ -719,12 +922,45 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Kontragentni nomi bilan qidirish',
     description:
-      "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar); `search` — 2–60 belgi. Javob `data.items` (≤ 5): `{ type, id, name, balance }` (balance — kassa qoldig'i yoki null). Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
+      "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar). `search` (2–60 belgi) — nom bo'yicha; topilmasa — eng yaqin nomlar (xato yozilgan, tutuq belgisisiz, kirillda). Javob `data.items` (≤ 5): `{ type, id, name, balance }` (balance — kassa qoldig'i yoki null). `search` siz — ro'yxat: nom bo'yicha tartib, `page` (1 dan), sahifada 8 ta; javob `{ items, page, has_more }`. Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
   })
   async candidates(
     @Req() req: { user: JwtUser },
     @Query() query: CashAssistantCandidatesQueryDto,
   ) {
+    if (!query.search) {
+      // (ega 2026-12-17) «📋 Ro'yxatdan tanlash»: nom bo'yicha tartiblangan sahifa.
+      const page = Math.max(1, Number(query.page) || 1);
+      try {
+        const all = (
+          await this.searchCounterparty(
+            query.type,
+            null,
+            req.user,
+            LIST_FETCH_LIMIT,
+          )
+        ).sort((a, b) => a.name.localeCompare(b.name, 'uz'));
+        const slice = all.slice(
+          (page - 1) * CANDIDATE_PAGE_SIZE,
+          page * CANDIDATE_PAGE_SIZE,
+        );
+        return {
+          statusCode: 200,
+          message: 'Cash assistant candidates',
+          data: {
+            items: await this.withBalances(query.type, slice),
+            page,
+            has_more: all.length > page * CANDIDATE_PAGE_SIZE,
+          },
+        };
+      } catch {
+        return {
+          statusCode: 200,
+          message: 'Cash assistant candidates',
+          data: { items: [], page, has_more: false },
+        };
+      }
+    }
     const items = await this.candidatesFor(query.type, query.search, req.user);
     return {
       statusCode: 200,
@@ -804,28 +1040,49 @@ export class CashAssistantGatewayController {
         rows = await this.searchCounterparty(type, term, user);
         if (rows.length) break;
       }
-      if (!rows.length) return [];
-      const balances = await this.balancesOf(
-        type,
-        rows.map((r) => r.id),
-      );
-      return rows.map((row) => ({
-        type,
-        id: row.id,
-        name: row.name,
-        balance: balances.get(row.id) ?? null,
-      }));
+      // (ega 2026-12-17) Xato yozilgan nom («Fargona», «Фаргона», «Andjon»)
+      // — ro'yxatdan eng yaqin nomlar (qayta yozdirmaslik uchun).
+      if (!rows.length && counterpartySearchTerms(name).length) {
+        rows = (
+          await this.searchCounterparty(type, null, user, LIST_FETCH_LIMIT)
+        )
+          .map((row) => ({ row, score: nameSimilarity(name, row.name) }))
+          .filter((x) => x.score >= NAME_SIMILARITY_MIN)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, CANDIDATE_LIMIT)
+          .map((x) => x.row);
+      }
+      return await this.withBalances(type, rows);
     } catch {
       return null;
     }
   }
 
+  private async withBalances(
+    type: CashAssistantCandidateType,
+    rows: Array<{ id: string; name: string }>,
+  ): Promise<CashAssistantCandidate[]> {
+    if (!rows.length) return [];
+    const balances = await this.balancesOf(
+      type,
+      rows.map((r) => r.id),
+    );
+    return rows.map((row) => ({
+      type,
+      id: row.id,
+      name: row.name,
+      balance: balances.get(row.id) ?? null,
+    }));
+  }
+
+  /** `search: null` — hammasi (yaqin nom va ro'yxat uchun, ≤ `limit`). */
   private async searchCounterparty(
     type: CashAssistantCandidateType,
-    search: string,
+    search: string | null,
     user: JwtUser,
+    limit = CANDIDATE_LIMIT,
   ): Promise<Array<{ id: string; name: string }>> {
-    const query = { search, page: 1, limit: CANDIDATE_LIMIT };
+    const query = { ...(search ? { search } : {}), page: 1, limit };
     const res =
       type === 'branch'
         ? await this.rpc<{ data?: { items?: unknown } }>(
@@ -850,7 +1107,7 @@ export class CashAssistantGatewayController {
     const items = Array.isArray(res?.data?.items) ? res.data.items : [];
     return items
       .filter((row: Record<string, unknown>) => row?.id != null && row?.name)
-      .slice(0, CANDIDATE_LIMIT)
+      .slice(0, limit)
       .map((row: Record<string, unknown>) => ({
         id: String(row.id),
         name: String(row.name),
