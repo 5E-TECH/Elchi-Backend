@@ -69,6 +69,16 @@ describe('9Bp7VtVj — eksport «Holati»: bekor bosqichi va omborga qaytish = e
       'Omborga qaytdi',
     ],
     [
+      'D10: eski ombor buyurtmasi marketga topshirilgan (`display_status` returned_to_market) — tab bilan bir xil',
+      {
+        status: 'returned_to_market',
+        display_status: 'returned_to_market',
+        fulfillment_source: 'WAREHOUSE',
+        return_stage: 'market',
+      },
+      'Marketga topshirildi',
+    ],
+    [
       'bosqichsiz bekor (qabulgacha) — holat nomi',
       { status: 'cancelled', return_stage: null },
       'Bekor qilingan',

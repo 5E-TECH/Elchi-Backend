@@ -100,6 +100,8 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
     holder?: 'HQ' | 'BRANCH' | 'COURIER' | 'MARKET';
     source?: 'HQ' | 'WAREHOUSE';
     marketHandoverAt?: boolean;
+    /** «Omborga qaytdi» belgisi (`returned_to_warehouse_at`, mig 294). */
+    returnedToWarehouse?: boolean;
     deleted?: boolean;
     branch?: string;
     operator?: string;
@@ -125,9 +127,9 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
           fulfillment_source, market_handover_at, is_deleted, branch_id,
           operator_id, market_tariff, courier_share, courier_tariff,
           branch_share, "createdAt", paid_amount, extra_cost, where_deliver,
-          quoted_market_tariff)
+          quoted_market_tariff, returned_to_warehouse_at)
        VALUES ($1, 2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-               $14, $15, $16, $17, $18, $19)
+               $14, $15, $16, $17, $18, $19, $20)
        RETURNING id`,
       [
         row.market ?? MARKET,
@@ -149,6 +151,7 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
         row.extraCost ?? 0,
         row.deliver ?? 'center',
         row.quoted ?? null,
+        row.returnedToWarehouse ? new Date(now - HOUR) : null,
       ],
     );
     return String((result as Array<{ id: string }>)[0].id);
@@ -252,11 +255,13 @@ describePg('8Bn5CEjh — dashboard summalari (Postgres)', () => {
         marketHandoverAt: true,
       },
       // Ombor buyurtmasi omborga qaytgan (marketga topshirilmagan) —
-      // «Marketga topshirildi» tabida yo'q, shuning uchun QOLADI.
+      // «Marketga topshirildi» tabida yo'q, shuning uchun QOLADI. D10:
+      // buni `returned_to_warehouse_at` belgisi hal qiladi.
       {
         status: 'returned_to_market',
         total: 1200,
         source: 'WAREHOUSE',
+        returnedToWarehouse: true,
       },
       // O'chirilgan va boshqa market — kirmaydi.
       { status: 'sold', total: 9_000, soldHoursAgo: 49, deleted: true },

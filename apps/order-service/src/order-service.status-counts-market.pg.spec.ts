@@ -53,18 +53,51 @@ const SCHEMAS = ['order_schema', 'branch_schema', 'logistics_schema'];
       await db.synchronize();
 
       const seed: Array<
-        [Order_status, string, 'HQ' | 'WAREHOUSE', boolean, string, number]
+        [
+          Order_status,
+          string,
+          'HQ' | 'WAREHOUSE',
+          boolean,
+          string,
+          number,
+          boolean,
+        ]
       > = [
-        // [status, holder_type, fulfillment_source, market_handover_at bor, market_id, soni]
-        [Order_status.RETURNED_TO_MARKET, 'MARKET', 'HQ', true, '1', 3], // ✔
-        [Order_status.RETURNED_TO_MARKET, 'HQ', 'WAREHOUSE', false, '1', 2], // ✘ omborga qaytgan
-        [Order_status.RETURNED_TO_MARKET, 'MARKET', 'WAREHOUSE', true, '1', 1], // ✔ ombor, lekin marketga topshirilgan
-        [Order_status.CLOSED, 'MARKET', 'HQ', false, '1', 2], // ✔ F4 dan oldingi topshirish
-        [Order_status.CLOSED, 'HQ', 'HQ', false, '1', 1], // ✘ provayder «qaytarildi»
-        [Order_status.CANCELLED, 'MARKET', 'HQ', false, '1', 1], // ✔ market qo'lida
-        [Order_status.CANCELLED, 'HQ', 'HQ', false, '1', 2], // ✘ HQ'da
-        [Order_status.SOLD, 'COURIER', 'HQ', false, '1', 4], // ✘
-        [Order_status.RETURNED_TO_MARKET, 'MARKET', 'HQ', true, '2', 5], // boshqa market
+        // [status, holder_type, fulfillment_source, market_handover_at bor, market_id, soni, returned_to_warehouse_at bor]
+        [Order_status.RETURNED_TO_MARKET, 'MARKET', 'HQ', true, '1', 3, false], // ✔
+        [
+          Order_status.RETURNED_TO_MARKET,
+          'MARKET',
+          'WAREHOUSE',
+          false,
+          '1',
+          2,
+          true,
+        ], // ✘ omborga qaytgan (mig 294 belgisi)
+        [
+          Order_status.RETURNED_TO_MARKET,
+          'MARKET',
+          'WAREHOUSE',
+          true,
+          '1',
+          1,
+          false,
+        ], // ✔ ombor, lekin marketga topshirilgan
+        [
+          Order_status.RETURNED_TO_MARKET,
+          'MARKET',
+          'WAREHOUSE',
+          false,
+          '1',
+          1,
+          false,
+        ], // ✔ D10: eski (BG2 ustunisiz) marketga topshirish — ombor belgisi yo'q
+        [Order_status.CLOSED, 'MARKET', 'HQ', false, '1', 2, false], // ✔ F4 dan oldingi topshirish
+        [Order_status.CLOSED, 'HQ', 'HQ', false, '1', 1, false], // ✘ provayder «qaytarildi»
+        [Order_status.CANCELLED, 'MARKET', 'HQ', false, '1', 1, false], // ✔ market qo'lida
+        [Order_status.CANCELLED, 'HQ', 'HQ', false, '1', 2, false], // ✘ HQ'da
+        [Order_status.SOLD, 'COURIER', 'HQ', false, '1', 4, false], // ✘
+        [Order_status.RETURNED_TO_MARKET, 'MARKET', 'HQ', true, '2', 5, false], // boshqa market
       ];
       for (const [
         status,
@@ -73,16 +106,26 @@ const SCHEMAS = ['order_schema', 'branch_schema', 'logistics_schema'];
         handedOver,
         marketId,
         count,
+        warehouseReturned,
       ] of seed) {
         await db.query(
           `INSERT INTO order_schema.orders (
              market_id, customer_id, status, holder_type, fulfillment_source,
-             market_handover_at
+             market_handover_at, returned_to_warehouse_at
            )
            SELECT $1::bigint, 2, $2, $3::order_schema.orders_holder_type_enum, $4,
-             CASE WHEN $5::boolean THEN now() ELSE NULL END
+             CASE WHEN $5::boolean THEN now() ELSE NULL END,
+             CASE WHEN $7::boolean THEN now() ELSE NULL END
            FROM generate_series(1, $6::int)`,
-          [marketId, status, holder, source, handedOver, count],
+          [
+            marketId,
+            status,
+            holder,
+            source,
+            handedOver,
+            count,
+            warehouseReturned,
+          ],
         );
       }
 
@@ -133,19 +176,23 @@ const SCHEMAS = ['order_schema', 'branch_schema', 'logistics_schema'];
         page: 1,
         limit: 10,
       });
-      expect(counts.returned_to_market).toBe(7);
-      expect(list.total).toBe(7);
-      // Xom holat: 3 + 2 (omborga qaytgan) + 1 = 6 — tab soni EMAS.
-      expect(counts.by_status[Order_status.RETURNED_TO_MARKET]).toBe(6);
-      expect(counts.total).toBe(16);
+      // 3 + 1 + 1 (D10 eski) + 2 + 1 = 8.
+      expect(counts.returned_to_market).toBe(8);
+      expect(list.total).toBe(8);
+      // «Omborga qaytdi» tabi — aynan belgili 2 ta; ikki tab bir-birini to'ldiradi.
+      // (gateway uni `by_status` dan yuqori darajaga chiqaradi).
+      expect(counts.by_status.returned_to_warehouse).toBe(2);
+      // Xom `returned_to_market` endi faqat «Omborga qaytdi» bo'lmaganlar: 3 + 1 + 1.
+      expect(counts.by_status[Order_status.RETURNED_TO_MARKET]).toBe(5);
+      expect(counts.total).toBe(17);
     });
 
-    it('filtrsiz: hamma marketlar (7 + 5); so`rov berilmasa — null', async () => {
+    it('filtrsiz: hamma marketlar (8 + 5); so`rov berilmasa — null', async () => {
       const all = await service.statusCounts({
         query: {},
         returned_to_market_query: { cancel_stages: ['market'] },
       });
-      expect(all.returned_to_market).toBe(12);
+      expect(all.returned_to_market).toBe(13);
       const none = await service.statusCounts({ query: {} });
       expect(none.returned_to_market).toBeNull();
     });
