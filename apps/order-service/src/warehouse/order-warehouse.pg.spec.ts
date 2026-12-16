@@ -768,6 +768,260 @@ const MARKET_CREATOR = { id: MARKET_ID, roles: ['market'] };
       expect(await stockRow()).toEqual({ on_hand: 4, reserved: 0 });
     });
 
+    describe('ombor auditi 2026-12-12 — qotgan bandlar (№1, №2, №5)', () => {
+      const OTHER_BRANCH = '12';
+
+      /** Filial pochtasi qabuli: kuryersiz WAITING (logistics yo'li). */
+      const toWaitingAtBranch = (id: string, branchId = BRANCH_SAM) =>
+        lifecycle.updateFull(
+          id,
+          {
+            status: Order_status.WAITING,
+            post_id: '9001',
+            branch_id: branchId,
+          },
+          { ...MANAGER, note: 'Post received by branch' },
+        );
+
+      const reservationStatuses = async (orderId: string) =>
+        (
+          await catalogDb.query(
+            `SELECT status FROM "${CATALOG}".stock_reservations
+              WHERE order_id = $1 ORDER BY id`,
+            [orderId],
+          )
+        ).map((row: Row) => row.status as string);
+
+      const orderMovements = async (orderId: string) =>
+        catalogDb.query(
+          `SELECT type, qty, ref_id::text AS ref_id FROM "${CATALOG}".stock_movements
+            WHERE ref_type = 'order' AND (ref_id = $1 OR idempotency_key LIKE $2)
+            ORDER BY id`,
+          [orderId, `order:${orderId}:%`],
+        );
+
+      /** `partlySellOrder` dagi bola: hook'siz `save` + o'sha tranzaksiyada chaqiruv. */
+      const createRemainderChild = async (
+        parentId: string,
+        holder: Row,
+        quantity = 1,
+      ) =>
+        orderDb.transaction(async (manager) => {
+          const repo = manager.getRepository(Order);
+          const parent = await repo.findOneByOrFail({ id: parentId });
+          const child = await repo.save(
+            repo.create({
+              market_id: MARKET_ID,
+              customer_id: '801',
+              total_price: 50000,
+              status: Order_status.CANCELLED,
+              branch_id: BRANCH_SAM,
+              home_branch_id: BRANCH_SAM,
+              parent_order_id: parentId,
+              qr_code_token: `CANCEL-${Date.now()}-${Math.random()}`,
+              ...holder,
+              ...lifecycle.orderWarehouse.inheritedFields(parent),
+            }),
+          );
+          await manager.query(
+            `INSERT INTO "${ORDER}".order_items (order_id, product_id, quantity) VALUES ($1, $2, $3)`,
+            [child.id, productId, quantity],
+          );
+          await lifecycle.orderWarehouse.onPartialSaleRemainderCreated(
+            child,
+            MANAGER,
+            manager,
+          );
+          return child;
+        });
+
+      it('⭐ №1: menejer filialda (kuryersiz) sotdi → chiqim; to`lov (sold → paid) — yangi hodisa yo`q; takror yetkazish — no-op', async () => {
+        const created = await createOrder(2);
+        await toWaitingAtBranch(created.id);
+        expect(await pendingCatalog()).toEqual([]);
+        expect(await orderRow(created.id)).toMatchObject({
+          status: Order_status.WAITING,
+          holder_type: OrderHolderType.BRANCH,
+          holder_branch_id: BRANCH_SAM,
+        });
+
+        await lifecycle.updateFull(
+          created.id,
+          { status: Order_status.SOLD },
+          { ...MANAGER, note: 'Order sold' },
+        );
+        expect(await deliver()).toEqual([WAREHOUSE_RPC.OUT]);
+        expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+        expect(await reservationStatuses(created.id)).toEqual(['OUT']);
+
+        await lifecycle.updateFull(
+          created.id,
+          { status: Order_status.PAID },
+          ADMIN,
+        );
+        expect(await pendingCatalog()).toEqual([]);
+        await redeliverAll(created.id);
+        expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+      });
+
+      it('⭐ №2: menejer uy filialida bekor qildi → band bo`shaydi, buyurtma omborga qaytib yopiladi; takror — no-op', async () => {
+        const created = await createOrder(2);
+        await toWaitingAtBranch(created.id);
+        await lifecycle.updateFull(
+          created.id,
+          { status: Order_status.CANCELLED },
+          { ...MANAGER, note: 'Order canceled' },
+        );
+        expect(await deliver()).toEqual([WAREHOUSE_RPC.RETURN]);
+        expect(await stockRow()).toEqual({ on_hand: 5, reserved: 0 });
+        expect(await reservationStatuses(created.id)).toEqual(['RELEASED']);
+        expect(await orderRow(created.id)).toMatchObject({
+          status: Order_status.RETURNED_TO_MARKET,
+          holder_type: OrderHolderType.MARKET,
+          holder_branch_id: null,
+        });
+        await redeliverAll(created.id);
+        expect(await stockRow()).toEqual({ on_hand: 5, reserved: 0 });
+        expect(
+          (await orderMovements(created.id)).map((row: Row) => row.type),
+        ).toEqual(['RESERVE', 'RELEASE']);
+      });
+
+      it('⭐ №2: boshqa filialda bekor (tovar marketga ketadi) → chiqim; buyurtma oddiy bekor bo`lib qoladi', async () => {
+        const created = await createOrder(2);
+        await toWaitingAtBranch(created.id, OTHER_BRANCH);
+        expect(await pendingCatalog()).toEqual([]);
+        await lifecycle.updateFull(
+          created.id,
+          { status: Order_status.CANCELLED },
+          { ...MANAGER, note: 'Order canceled' },
+        );
+        expect(await deliver()).toEqual([WAREHOUSE_RPC.OUT]);
+        expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+        expect(await orderRow(created.id)).toMatchObject({
+          status: Order_status.CANCELLED,
+          holder_type: OrderHolderType.BRANCH,
+          holder_branch_id: OTHER_BRANCH,
+        });
+      });
+
+      it('№2: rollback «sotilgan → bekor» uy filialida — yopilmaydi, yangi ombor harakati yo`q (chiqim sotuvda)', async () => {
+        const created = await createOrder(2);
+        await toWaitingAtBranch(created.id);
+        await lifecycle.updateFull(
+          created.id,
+          { status: Order_status.SOLD },
+          MANAGER,
+        );
+        await deliver();
+        await lifecycle.updateFull(
+          created.id,
+          { status: Order_status.CANCELLED },
+          { ...SUPERADMIN, note: 'Rollback to cancelled' },
+          undefined,
+          { rollback: true },
+        );
+        expect(await pendingCatalog()).toEqual([]);
+        expect(await orderRow(created.id)).toMatchObject({
+          status: Order_status.CANCELLED,
+          holder_type: OrderHolderType.BRANCH,
+        });
+        expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+      });
+
+      it('⭐ №5: menejer uy filialida qisman sotdi → ota chiqimi + bola darhol qaytadi; hodisalar tartibi almashsa ham qoldiq to`g`ri, xato yo`q', async () => {
+        const parent = await createOrder(3);
+        await toWaitingAtBranch(parent.id);
+        await lifecycle.updateFull(
+          parent.id,
+          { status: Order_status.SOLD },
+          { ...MANAGER, note: 'Order partly sold' },
+        );
+        const child = await createRemainderChild(parent.id, {
+          holder_type: OrderHolderType.BRANCH,
+          holder_branch_id: BRANCH_SAM,
+          holder_courier_id: null,
+        });
+        expect((await pendingCatalog()).map((e) => e.pattern)).toEqual([
+          WAREHOUSE_RPC.OUT,
+          WAREHOUSE_RPC.RETURN,
+        ]);
+        // Bola qaytishi otaning chiqimidan OLDIN yetdi.
+        expect(await deliver({ patterns: [WAREHOUSE_RPC.RETURN] })).toEqual([
+          WAREHOUSE_RPC.RETURN,
+        ]);
+        expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+        expect(await deliver()).toEqual([WAREHOUSE_RPC.OUT]);
+        expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+        expect(await orderRow(child.id)).toMatchObject({
+          status: Order_status.RETURNED_TO_MARKET,
+          holder_type: OrderHolderType.MARKET,
+        });
+        await redeliverAll(parent.id);
+        expect(await stockRow()).toEqual({ on_hand: 3, reserved: 0 });
+        expect(await orderMovements(parent.id)).toEqual([
+          { type: 'RESERVE', qty: 3, ref_id: parent.id },
+          { type: 'OUT', qty: -3, ref_id: parent.id },
+          { type: 'RETURN', qty: 1, ref_id: String(child.id) },
+        ]);
+      });
+
+      it('№5: kuryer qo`lidagi bola yaratilganda qaytmaydi (keyin uyga kelganda); boshqa filialdagi — umuman qaytmaydi', async () => {
+        const parent = await createOrder(3);
+        await assign(parent.id);
+        await deliver();
+        await createRemainderChild(parent.id, {
+          holder_type: OrderHolderType.COURIER,
+          holder_branch_id: BRANCH_SAM,
+          holder_courier_id: COURIER_ID,
+          courier_id: COURIER_ID,
+        });
+        await createRemainderChild(parent.id, {
+          holder_type: OrderHolderType.BRANCH,
+          holder_branch_id: OTHER_BRANCH,
+          holder_courier_id: null,
+        });
+        expect(await pendingCatalog()).toEqual([]);
+        expect(await stockRow()).toEqual({ on_hand: 2, reserved: 0 });
+      });
+
+      it('⭐ rollback-10: ota bolasidan OLDIN omborga qaytdi → bola kelganda catalog 400 emas (STUCK yo`q), qoldiq ikki marta oshmaydi', async () => {
+        const parent = await createOrder(2);
+        await assign(parent.id);
+        await deliver();
+        const child = await createRemainderChild(parent.id, {
+          holder_type: OrderHolderType.COURIER,
+          holder_branch_id: BRANCH_SAM,
+          holder_courier_id: COURIER_ID,
+          courier_id: COURIER_ID,
+        });
+        await cancelAndReturnToBranch(parent.id);
+        expect(await deliver()).toEqual([WAREHOUSE_RPC.RETURN]);
+        expect(await stockRow()).toEqual({ on_hand: 5, reserved: 0 });
+
+        await lifecycle.updateFull(
+          child.id,
+          {
+            status: Order_status.CANCELLED_SENT,
+            canceled_post_id: '9100',
+            branch_id: BRANCH_SAM,
+            courier_id: null,
+          },
+          { id: COURIER_ID, roles: ['courier'] },
+        );
+        await lifecycle.updateFull(
+          child.id,
+          { status: Order_status.CANCELLED, canceled_post_id: null },
+          MANAGER,
+        );
+        await expect(deliver()).resolves.toEqual([WAREHOUSE_RPC.RETURN]);
+        expect(await stockRow()).toEqual({ on_hand: 5, reserved: 0 });
+        expect(await orderRow(child.id)).toMatchObject({
+          status: Order_status.RETURNED_TO_MARKET,
+        });
+      });
+    });
+
     it('market yaratuvchi: kalit o`chiq — HQ (catalog MARKET_NOT_ALLOWED)', async () => {
       directory.getMarket.mockResolvedValueOnce({
         id: MARKET_ID,
