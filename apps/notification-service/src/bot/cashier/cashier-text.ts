@@ -60,6 +60,8 @@ export interface CashierCounterpartyMatch {
   /** Izoh faqat shu amalda ko'rinadi (admin amalni o'zgartirsa — yo'q). */
   operation: CashierOperation;
   types: CashierCounterpartyType[];
+  /** Aniq mos yo'q, faqat yaqin nom (kirillda / harf xatosi). */
+  near?: boolean;
 }
 
 /** `POST /finance/cash-assistant/parse` javobining saqlanadigan qismi. */
@@ -1165,7 +1167,12 @@ export function counterpartyMatchOf(
         .map((t) => oneOf(t, CANDIDATE_TYPES))
         .filter((t): t is CashierCounterpartyType => t !== null)
     : [];
-  return { kind, operation, types };
+  return {
+    kind,
+    operation,
+    types,
+    ...(row?.near === true ? { near: true } : {}),
+  };
 }
 
 const TYPE_PLURAL: Record<CashierCounterpartyType, string> = {
@@ -1193,6 +1200,24 @@ export function counterpartyNote(
   }
   const name = `«${clip(p.counterparty_query, 60)}»`;
   const [type] = match.types;
+  if (match.near) {
+    // (staging 2026-12-18) «Эбазар» ~ «eBaazar»: aniq emas — admin tekshirsin.
+    const where = type ? `${TYPE_PLURAL[type]} ro'yxatida` : '';
+    switch (match.kind) {
+      case 'switched':
+        return type
+          ? `${name} — ${where} yaqin nom bor (kirillda yoki xato yozilgan bo'lishi mumkin), shuning uchun «${OPERATION_LABELS[p.operation].replace(/^\S+\s/, '')}». Nomni tekshiring.`
+          : null;
+      case 'other_type':
+        return type
+          ? `${name} — ${where} yaqin nom bor. ${COUNTERPARTY_LABELS[type]} bilan amal bo'lsa — ${FIX_OPERATION_HINT}.`
+          : null;
+      case 'ambiguous':
+        return `${name} — yaqin nom bir nechta ro'yxatda bor (${match.types.map((t) => TYPE_WORD[t]).join(', ')}) — amal turini tekshiring: ${FIX_OPERATION_HINT}.`;
+      default:
+        return null;
+    }
+  }
   switch (match.kind) {
     case 'switched':
       return type
