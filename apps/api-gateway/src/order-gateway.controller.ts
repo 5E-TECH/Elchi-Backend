@@ -155,7 +155,9 @@ import {
   courierBulkOrderIdempotencyKey,
   normalizeCourierBulkOrderIds,
   runCourierBulkSequential,
+  soldForCourierNoticeOf,
   type CourierBulkActionKind,
+  type SoldForCourierNotice,
 } from './order-bulk/courier-bulk-action';
 import { SetOrderSpecialCategoriesRequestDto } from './order-create/order-special-categories';
 import { AssignOrderOperatorRequestDto } from './order-create/order-assign-operator.dto';
@@ -323,6 +325,11 @@ import { assertExtraCostReason } from './extra-cost-reason';
 type CourierOpRequest = {
   user: JwtUser;
   headers?: Record<string, unknown>;
+  /**
+   * Ega 2026-12-18: «Tezkor amal» ichki bayrog'i — menejer kuryer nomidan
+   * sotsa kuryerga xabar har buyurtmada emas, yakunda jamlab yuboriladi.
+   */
+  courierNotice?: 'batch';
 };
 
 interface JwtUser {
@@ -9453,6 +9460,9 @@ export class OrderGatewayController {
                 req.user.sub,
                 req.headers?.['idempotency-key'],
               ),
+              ...(req.courierNotice === 'batch'
+                ? { courier_notice: 'batch' }
+                : {}),
             },
           )
           .pipe(timeout(PROOF_OPERATION_TIMEOUT_MS)),
@@ -9564,9 +9574,61 @@ export class OrderGatewayController {
     @Req() req: CourierOpRequest,
   ) {
     const comment = dto.comment?.trim() || undefined;
-    return this.runCourierBulk('sell', dto.order_ids, req, (id, orderReq) =>
-      this.sellOrder(id, { comment, extraCost: 0 }, undefined, orderReq),
+    // Ega 2026-12-18: menejer kuryer nomidan sotgan buyurtmalar — kuryerga
+    // har biri uchun alohida emas, yakunda BITTA jamlangan xabar.
+    const notices: SoldForCourierNotice[] = [];
+    const result = await this.runCourierBulk(
+      'sell',
+      dto.order_ids,
+      req,
+      async (id, orderReq) => {
+        const response = await this.sellOrder(
+          id,
+          { comment, extraCost: 0 },
+          undefined,
+          { ...orderReq, courierNotice: 'batch' },
+        );
+        const notice = soldForCourierNoticeOf(id, response);
+        if (notice) notices.push(notice);
+        return response;
+      },
     );
+    await this.notifySoldForCourier(req, notices);
+    return result;
+  }
+
+  /**
+   * «Tezkor amal» yakuni: kuryerga jamlangan xabar (order-service outbox'ga
+   * yozadi). Sotuvlar allaqachon bajarilgan — xato javobni buzmaydi (WARN).
+   */
+  private async notifySoldForCourier(
+    req: CourierOpRequest,
+    notices: SoldForCourierNotice[],
+  ): Promise<void> {
+    if (!notices.length) return;
+    const runKey = readOrderCreateIdempotencyKey(
+      req.headers?.['idempotency-key'],
+    );
+    try {
+      await firstValueFrom(
+        this.orderClient
+          .send(
+            { cmd: 'order.sold_for_courier.notify' },
+            {
+              manager_id: req.user.sub,
+              dedupe_key: runKey ? `${req.user.sub}:${runKey}` : '',
+              notices,
+            },
+          )
+          .pipe(timeout(10_000)),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `bulk/sell: kuryerga xabar yozilmadi (${notices.length} ta): ${
+          error instanceof Error ? error.message : 'unknown'
+        }`,
+      );
+    }
   }
 
   @Post('bulk/cancel')

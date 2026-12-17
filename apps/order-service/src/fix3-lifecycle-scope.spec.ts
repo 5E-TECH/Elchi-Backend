@@ -952,6 +952,138 @@ describe('LC-04 — menejer kuryer qo`lidagi buyurtmani KURYER NOMIDAN sotadi (2
       h.s.sellOrder(COURIER, '7001', { comment: 'Sotildi' }),
     ).resolves.toMatchObject({ statusCode: 200 });
   });
+
+  describe('ega 2026-12-18 — kuryer nomidan sotuv: kuryerga xabar (ilova + Telegram)', () => {
+    const withNotifier = (over: Row) => {
+      const h = makeSellHarness(over);
+      const onSoldForCourier = jest.fn().mockResolvedValue(true);
+      Object.assign(h.s, { orderNotifications: { onSoldForCourier } });
+      internals(h.s).lookup.getUserById.mockResolvedValue({
+        id: '201',
+        name: 'Aziz',
+        can_sell_cancel: true,
+        can_add_extra_cost: true,
+      });
+      return { ...h, onSoldForCourier };
+    };
+    type SellRes = { data: { sold_for_courier?: unknown } };
+
+    it('⭐ yakka sotuv: kuryerga xabar SOTUV TRANZAKSIYASIDA — kim, qaysi buyurtma, naqd; javobda `sold_for_courier`', async () => {
+      const h = withNotifier(COURIER_HELD);
+
+      const res = (await h.s.sellOrder(MANAGER, '7001', {}, 'r1')) as SellRes;
+
+      expect(h.onSoldForCourier).toHaveBeenCalledTimes(1);
+      const [input, manager] = h.onSoldForCourier.mock.calls[0] as [
+        Row,
+        unknown,
+      ];
+      expect(input).toEqual({
+        courier_id: '289',
+        manager_id: '201',
+        manager_name: 'Aziz',
+        orders: [{ id: '7001', amount: 150000 }],
+        dedupe_key: 'sell:7001:req:r1',
+      });
+      // Tranzaksiya manageri — rollback bo'lsa xabar ham yo'q.
+      expect(manager).toBe(
+        h.mocks.createQueryRunner.mock.results[0].value.manager,
+      );
+      expect(res.data.sold_for_courier).toEqual({
+        courier_id: '289',
+        amount: 150000,
+      });
+    });
+
+    it('«Tezkor amal» (`courierNotice: batch`) — bu yerda yozilmaydi, javobda gateway uchun `sold_for_courier`', async () => {
+      const h = withNotifier(COURIER_HELD);
+
+      const res = (await h.s.sellOrder(MANAGER, '7001', {}, 'r1', {
+        courierNotice: 'batch',
+      })) as SellRes;
+
+      expect(h.onSoldForCourier).not.toHaveBeenCalled();
+      expect(res.data.sold_for_courier).toEqual({
+        courier_id: '289',
+        amount: 150000,
+      });
+    });
+
+    it('onlayn to`langan qismi naqddan chiqariladi', async () => {
+      const h = withNotifier({ ...COURIER_HELD, paid_online_amount: 50000 });
+      await h.s.sellOrder(MANAGER, '7001', {}, 'r1');
+      expect(
+        (h.onSoldForCourier.mock.calls[0][0] as { orders: unknown }).orders,
+      ).toEqual([{ id: '7001', amount: 100000 }]);
+    });
+
+    it.each([
+      ['kuryerning o`zi sotdi', COURIER, COURIER_HELD],
+      ['menejer filialdagi buyurtmani sotdi', MANAGER, { courier_id: '0' }],
+    ])('%s — kuryerga xabar yo`q', async (_label, requester, over) => {
+      const h = withNotifier(over);
+      const res = (await h.s.sellOrder(requester, '7001', {})) as SellRes;
+      expect(h.onSoldForCourier).not.toHaveBeenCalled();
+      expect(res.data).not.toHaveProperty('sold_for_courier');
+    });
+  });
+
+  describe('ega 2026-12-18 — notifySoldForCourierBatch («Tezkor amal» yakuni)', () => {
+    it('⭐ kuryer bo`yicha guruhlab har kuryerga BITTA xabar; menejer ismi bir marta o`qiladi', async () => {
+      const h = makeSellHarness();
+      const onSoldForCourier = jest.fn().mockResolvedValue(true);
+      Object.assign(h.s, { orderNotifications: { onSoldForCourier } });
+      internals(h.s).lookup.getUserById.mockResolvedValue({
+        id: '201',
+        name: 'Aziz',
+      });
+
+      const res = await h.s.notifySoldForCourierBatch({
+        manager_id: '201',
+        dedupe_key: '201:run-1',
+        notices: [
+          { order_id: '7001', courier_id: '289', amount: 100 },
+          { order_id: '7002', courier_id: '312', amount: 200 },
+          { order_id: '7003', courier_id: '289', amount: 300 },
+          { order_id: 'x', courier_id: '289', amount: 1 },
+        ],
+      });
+
+      expect(res).toMatchObject({ data: { sent: 2 } });
+      expect(internals(h.s).lookup.getUserById).toHaveBeenCalledTimes(1);
+      expect(onSoldForCourier.mock.calls.map((call) => call[0])).toEqual([
+        {
+          courier_id: '289',
+          manager_id: '201',
+          manager_name: 'Aziz',
+          orders: [
+            { id: '7001', amount: 100 },
+            { id: '7003', amount: 300 },
+          ],
+          dedupe_key: 'bulk:201:run-1',
+        },
+        {
+          courier_id: '312',
+          manager_id: '201',
+          manager_name: 'Aziz',
+          orders: [{ id: '7002', amount: 200 }],
+          dedupe_key: 'bulk:201:run-1',
+        },
+      ]);
+      // Tranzaksiyasiz (sotuvlar allaqachon commit) — manager berilmaydi.
+      expect(onSoldForCourier.mock.calls[0]).toHaveLength(1);
+    });
+
+    it('bo`sh ro`yxat — hech narsa yozilmaydi', async () => {
+      const h = makeSellHarness();
+      const onSoldForCourier = jest.fn();
+      Object.assign(h.s, { orderNotifications: { onSoldForCourier } });
+      await expect(
+        h.s.notifySoldForCourierBatch({ manager_id: '201', notices: [] }),
+      ).resolves.toMatchObject({ data: { sent: 0 } });
+      expect(onSoldForCourier).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('CODE-09 — sotuv eski qaytarish so`rovi belgisini tozalaydi', () => {
