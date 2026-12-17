@@ -18,6 +18,22 @@ import {
 } from 'node:crypto';
 import { Order, OrderReplacementState } from '../entities/order.entity';
 import { orderSearchDocument } from './order-search-document';
+import {
+  classifyDuplicate,
+  DUPLICATE_CHECK_MAX_ITEMS,
+  EXTERNAL_IMPORT_BUSY_MESSAGE,
+  EXTERNAL_IMPORT_LOCK_POLL_MS,
+  EXTERNAL_IMPORT_LOCK_WAIT_MS,
+  normalizeDuplicateCheckItems,
+  PHONE_MATCH_LIMIT,
+  PHONE_MATCH_STATUSES,
+  PHONE_MATCH_WINDOW_DAYS,
+  toDuplicateMatch,
+  toPhoneMatch,
+  type ExternalDuplicateCheckItem,
+  type ExternalDuplicateCheckResult,
+  type PhoneMatch,
+} from './external-duplicate-check';
 import { OrderItem } from '../entities/order-item.entity';
 import {
   OrderCreatedVia,
@@ -13677,6 +13693,277 @@ export class OrderLifecycleService {
   }
 
   async receiveExternalOrders(dto: {
+    integration_id: string;
+    orders: any[];
+    options?: { strict?: boolean; normalized?: boolean };
+  }) {
+    return this.withExternalImportLock(String(dto?.integration_id ?? ''), () =>
+      this.receiveExternalOrdersUnlocked(dto),
+    );
+  }
+
+  /**
+   * BIR SAYT IMPORTI KETMA-KET (2026-12-17). Ikki operator bitta posilkani
+   * bir vaqtda skanerlab «Qabul qilish»ni bossa, ikkalasi ham `external_id`
+   * tekshiruvidan o'tib, IKKITA buyurtma yaratardi: `IDX_ORDER_EXTERNAL_LOOKUP`
+   * noyob emas (entity izohi). BeePost bu yerda `pg_advisory_xact_lock`
+   * ishlatardi; bizda yaratish `create()` ning o'z tranzaksiyalarida, shuning
+   * uchun SESSIYA qulfi alohida ulanishda — tekshiruv + yaratish butun sikl
+   * davomida bitta sayt uchun bittadan. Kutish chegarali: navbat uzoq bo'lsa
+   * 409, operator qayta bosadi (bu safar `already_exists`).
+   */
+  private async withExternalImportLock<T>(
+    integrationId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const key = `order:external_import:${integrationId}`;
+    const runner = this.dataSource.createQueryRunner();
+    await runner.connect();
+    try {
+      const deadline = Date.now() + EXTERNAL_IMPORT_LOCK_WAIT_MS;
+      for (;;) {
+        const rows: Array<{ ok?: boolean }> = await runner.query(
+          'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok',
+          [key],
+        );
+        if (rows?.[0]?.ok) break;
+        if (Date.now() >= deadline) {
+          throw new RpcException({
+            statusCode: 409,
+            message: EXTERNAL_IMPORT_BUSY_MESSAGE,
+          });
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, EXTERNAL_IMPORT_LOCK_POLL_MS),
+        );
+      }
+      try {
+        return await work();
+      } finally {
+        await runner
+          .query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key])
+          .catch((error: unknown) =>
+            this.logger.warn(
+              `receiveExternalOrders: qulf bo'shatilmadi (${key}): ${String(
+                (error as Error)?.message ?? error,
+              )}`,
+            ),
+          );
+      }
+    } finally {
+      await runner.release();
+    }
+  }
+
+  /**
+   * Sayt skanida dublikat tekshiruvi (faqat o'qiydi) — qoidalar va ega
+   * qarorlari `external-duplicate-check.ts` da.
+   */
+  async checkExternalDuplicates(dto: {
+    integration_id?: string;
+    items?: unknown;
+  }) {
+    const integration = await this.lookup.getIntegrationById(
+      String(dto?.integration_id ?? ''),
+    );
+    const marketId = integration?.market_id
+      ? String(integration.market_id)
+      : '';
+    if (!integration || !marketId) {
+      this.badRequest('integration.market_id is required');
+    }
+    const items = normalizeDuplicateCheckItems(dto?.items);
+    if (!items.length) {
+      this.badRequest('items majburiy');
+    }
+    if (items.length > DUPLICATE_CHECK_MAX_ITEMS) {
+      this.badRequest(
+        `bir so'rovda ${DUPLICATE_CHECK_MAX_ITEMS} tadan ko'p tekshirib bo'lmaydi`,
+      );
+    }
+    const ctx = { operator: `external_${integration.slug}`, marketId };
+
+    const unique = (values: Array<string | null | undefined>) =>
+      Array.from(new Set(values.filter((v): v is string => Boolean(v))));
+    const qrs = unique(items.map((item) => item.qr_code));
+    const externalIds = unique(items.map((item) => item.external_id));
+    const select = {
+      id: true,
+      status: true,
+      market_id: true,
+      operator: true,
+      external_id: true,
+      qr_code_token: true,
+      createdAt: true,
+    } as const;
+    const [byQr, byExternalId] = await Promise.all([
+      qrs.length
+        ? this.orderRepo.find({
+            where: { qr_code_token: In(qrs), isDeleted: false },
+            select,
+          })
+        : Promise.resolve([] as Order[]),
+      externalIds.length
+        ? this.orderRepo.find({
+            where: {
+              external_id: In(externalIds),
+              operator: ctx.operator,
+              isDeleted: false,
+            },
+            select,
+          })
+        : Promise.resolve([] as Order[]),
+    ]);
+
+    const classified = items.map((item) => {
+      const rows = new Map<string, Order>();
+      for (const row of byQr) {
+        if (item.qr_code && row.qr_code_token === item.qr_code) {
+          rows.set(String(row.id), row);
+        }
+      }
+      for (const row of byExternalId) {
+        if (item.external_id && row.external_id === item.external_id) {
+          rows.set(String(row.id), row);
+        }
+      }
+      return { item, ...classifyDuplicate([...rows.values()], ctx) };
+    });
+
+    const received = await this.findFirstReceipts(
+      classified
+        .filter((entry) => entry.verdict === 'received' && entry.row)
+        .map((entry) => String(entry.row!.id)),
+    );
+
+    const results: ExternalDuplicateCheckResult[] = [];
+    for (const { item, verdict, row } of classified) {
+      results.push({
+        key: item.key,
+        verdict,
+        match: row
+          ? toDuplicateMatch(row, ctx, received.get(String(row.id)) ?? null)
+          : null,
+        phone_matches:
+          verdict === 'ok'
+            ? await this.findExternalPhoneMatches(item, marketId)
+            : [],
+      });
+    }
+    return successRes({ items: results }, 200, 'External duplicate check');
+  }
+
+  /** Buyurtmalarning birinchi «qabul qilindi» yozuvi va kim qabul qilgani. */
+  private async findFirstReceipts(
+    orderIds: string[],
+  ): Promise<Map<string, { at: Date | null; by: string | null }>> {
+    const out = new Map<string, { at: Date | null; by: string | null }>();
+    if (!orderIds.length) return out;
+    const rows = await this.orderTrackingRepo.find({
+      where: { order_id: In(orderIds), to_status: Order_status.RECEIVED },
+      select: { order_id: true, created_at: true, changed_by: true },
+      order: { created_at: 'ASC' },
+    });
+    for (const row of rows) {
+      const id = String(row.order_id);
+      if (!out.has(id)) {
+        out.set(id, { at: row.created_at ?? null, by: row.changed_by ?? null });
+      }
+    }
+    const userIds = Array.from(
+      new Set(
+        [...out.values()]
+          .map((entry) => String(entry.by ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const names = new Map<string, string>();
+    if (userIds.length) {
+      try {
+        const response = await rmqSend<{
+          data?: Array<{ id?: unknown; name?: unknown }>;
+        }>(
+          this.identityClient,
+          { cmd: 'identity.user.find_by_ids' },
+          { ids: userIds },
+          { timeoutMs: 3000, retries: 0 },
+        );
+        for (const user of Array.isArray(response?.data) ? response.data : []) {
+          const name = typeof user?.name === 'string' ? user.name.trim() : '';
+          if (name && (typeof user.id === 'string' || typeof user.id === 'number')) {
+            names.set(String(user.id), name);
+          }
+        }
+      } catch {
+        // Ism bo'lmasa ham tekshiruv javob beradi.
+      }
+    }
+    for (const [id, entry] of out) {
+      out.set(id, {
+        at: entry.at,
+        by: entry.by ? (names.get(String(entry.by)) ?? null) : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Q2 — shu marketda shu telefonli faol buyurtmalar (oxirgi 7 kun, eng
+   * yangi 5 tasi). identity javob bermasa — bo'sh (skan to'xtamaydi).
+   */
+  private async findExternalPhoneMatches(
+    item: ExternalDuplicateCheckItem,
+    marketId: string,
+  ): Promise<PhoneMatch[]> {
+    const phone = normalizeUzPhone(item.phone);
+    if (!phone) return [];
+    let customerIds: string[] = [];
+    try {
+      const response = await rmqSend<{ data?: Array<{ id?: unknown }> }>(
+        this.identityClient,
+        { cmd: 'identity.customer.search' },
+        { search: phone, limit: 50 },
+        { timeoutMs: 5000, retries: 0 },
+      );
+      customerIds = Array.from(
+        new Set(
+          (Array.isArray(response?.data) ? response.data : [])
+            .map((customer) => customer?.id)
+            .filter(
+              (id): id is string | number =>
+                typeof id === 'string' || typeof id === 'number',
+            )
+            .map(String),
+        ),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `checkExternalDuplicates: mijoz qidiruvi ishlamadi: ${String(
+          (error as Error)?.message ?? error,
+        )}`,
+      );
+      return [];
+    }
+    if (!customerIds.length) return [];
+    const since = new Date(
+      Date.now() - PHONE_MATCH_WINDOW_DAYS * 24 * 60 * 60 * 1000,
+    );
+    const rows = await this.orderRepo.find({
+      where: {
+        customer_id: In(customerIds),
+        market_id: marketId,
+        status: In([...PHONE_MATCH_STATUSES]),
+        isDeleted: false,
+        createdAt: MoreThan(since),
+      },
+      relations: { items: true },
+      order: { createdAt: 'DESC' },
+      take: PHONE_MATCH_LIMIT,
+    });
+    return rows.map((row) => toPhoneMatch(row, item.product_names));
+  }
+
+  private async receiveExternalOrdersUnlocked(dto: {
     integration_id: string;
     orders: any[];
     options?: { strict?: boolean; normalized?: boolean };

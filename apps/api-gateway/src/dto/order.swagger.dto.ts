@@ -835,6 +835,58 @@ export class ReceiveByScanDto {
   tokens!: string[];
 }
 
+export class ExternalDuplicateCheckItemDto {
+  @ApiProperty({ example: 'qr:ADS-104233', description: 'Frontend qatori kaliti — javobda qaytadi' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  key!: string;
+
+  @ApiPropertyOptional({ example: 'ADS-104233', description: 'Posilkadagi saytning QR qiymati' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  qr_code?: string;
+
+  @ApiPropertyOptional({ example: '104233', description: 'Saytdagi buyurtma ID' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  external_id?: string;
+
+  @ApiPropertyOptional({ example: '+998901234567' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  phone?: string;
+
+  @ApiPropertyOptional({ type: [String], example: ['Krem 50 ml'] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  product_names?: string[];
+}
+
+/**
+ * Sayt skanida dublikat tekshiruvi (2026-12-17): QR, sayt ID va telefon
+ * bo'yicha bazadan qidiradi. Faqat o'qiydi.
+ */
+export class ExternalDuplicateCheckDto {
+  @ApiProperty({ example: '7' })
+  @IsString()
+  @IsNotEmpty()
+  integration_id!: string;
+
+  @ApiProperty({ type: [ExternalDuplicateCheckItemDto] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => ExternalDuplicateCheckItemDto)
+  items!: ExternalDuplicateCheckItemDto[];
+}
+
 export class CancelledManualOverrideDto {
   @ApiProperty({ example: '101' })
   @IsNotEmpty()
