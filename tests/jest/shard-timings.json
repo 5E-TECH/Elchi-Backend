@@ -100,7 +100,10 @@
     "libs/common/src/migration-soft-delete.guard.spec.ts": 1.1,
     "libs/common/src/ops-ai-config-alert.spec.ts": 2.3,
     "libs/common/src/ops-backup-minio-alert.spec.ts": 1.1,
-    "libs/common/src/ops-bot-alert.zDUUxyH2.spec.ts": 207,
+    "libs/common/src/ops-bot-alert.scenarios-1.zDUUxyH2.spec.ts": 83,
+    "libs/common/src/ops-bot-alert.scenarios-2.zDUUxyH2.spec.ts": 80,
+    "libs/common/src/ops-bot-alert.scenarios-3.zDUUxyH2.spec.ts": 64,
+    "libs/common/src/ops-bot-alert.zDUUxyH2.spec.ts": 50,
     "libs/common/src/ops-ci-images.ZfI9nERJ.spec.ts": 8.1,
     "libs/common/src/rmq/ai-rpc-no-retry.guard.spec.ts": 1.2,
     "libs/common/src/time/business-day.xhiXv3w3.spec.ts": 1.2
