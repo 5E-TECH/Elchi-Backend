@@ -165,10 +165,27 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # 2026-12-17: shard'lar spec SONI emas, VAQTI bo'yicha teng bo'linadi
+      # (tests/jest/balanced-shard-sequencer.js + shard-timings.json) — avval
+      # 207 s lik bitta spec 3/3 ni 371 s ga cho'zardi, qolganlari ~230 s.
+      # `--json` natijasi artefakt sifatida saqlanadi: vaqtlarni yangilash —
+      # scripts/ci/update-shard-timings.mjs (sarlavhasida buyruq bor).
       - name: Full unit test suite (must pass)
-        run: npm run test:ci -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: >-
+          npm run test:ci --
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --json --outputFile=jest-shard-results.json
         env:
           NODE_ENV: test
+
+      - name: Upload spec timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: jest-timings-${{ matrix.shard }}
+          path: jest-shard-results.json
+          retention-days: 14
+          if-no-files-found: ignore
 
   # 2026-10-17: notification-service prodda Nest DI xatosi (aylanma import
   # → "can't resolve dependencies") bilan ko'tarilmadi — unit testlar DI
