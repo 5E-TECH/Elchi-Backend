@@ -178,12 +178,12 @@ const CYRILLIC_TO_LATIN: Record<string, string> = {
  * Nomni so'zlarga: kichik harf, kirill → lotin, tutuq belgisi variantlarisiz
  * («Farg'ona» = «Fargʻona» = «Fargona»), umumiy so'zlarsiz («market», «kuryer»…).
  */
-function nameWords(value: string): string[] {
-  return value
+function nameWords(value: string, keepGeneric = false): string[] {
+  const latin = value
     .toLowerCase()
     .replace(/[\u0400-\u04ff]/g, (ch) => CYRILLIC_TO_LATIN[ch] ?? ch)
-    .replace(/[«»"'`ʻʼ‘’]/g, '')
-    .replace(GENERIC_WORDS_RE, ' ')
+    .replace(/[«»"'`ʻʼ‘’]/g, '');
+  return (keepGeneric ? latin : latin.replace(GENERIC_WORDS_RE, ' '))
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 }
@@ -410,6 +410,68 @@ export function resolveTransferOperation(input: {
         ? { kind: 'ambiguous', operation, types: inflow }
         : null,
   };
+}
+
+/**
+ * (staging sinovi 2026-12-17) AI oddiy marketga to'lovda ham `market_name`
+ * ni to'ldiradi («eBaazar ga 15 ming naqd berdim» → o'tkazma bo'lib
+ * qolgan edi). «Marketga o'tkazma» faqat: kimdan (kuryer / filial) nomi bor
+ * va market nomidan boshqa, AI qabul turi + `card_to_market` degan, matnda
+ * «naqd» yo'q (o'tkazma faqat Click / karta).
+ */
+export function acceptsTransfer(input: {
+  operation: CashIntentOperation;
+  method: string | null;
+  counterparty_name: string | null;
+  market_name: string | null;
+  text: string;
+}): boolean {
+  const from = String(input.counterparty_name ?? '').trim();
+  const to = String(input.market_name ?? '').trim();
+  if (!from || !to) return false;
+  if (isStrongNameMatch(from, to) || isStrongNameMatch(to, from)) return false;
+  if (input.method !== 'card_to_market') return false;
+  if (
+    input.operation !== 'courier_receive' &&
+    input.operation !== 'branch_receive'
+  ) {
+    return false;
+  }
+  return inferMethodFromText(input.text, input.operation) !== 'cash';
+}
+
+/**
+ * (staging sinovi 2026-12-17) AI nomni qisqartiradi: «Chilonzor filiali
+ * (Bahodir)» → «Bahodir», «TEST Claude Rizo Kuryer» → «Rizo» — bot esa
+ * nomi aynan «Bahodir» bo'lgan BOSHQA filialni tanlab yuborardi. Matnda
+ * nomzodning TO'LIQ nomi (har so'zi, qo'shimchasi bilan ham) bo'lsa va u AI
+ * nomidan uzun bo'lsa — o'sha to'liq nom (bir nechta teng uzun bo'lsa —
+ * o'zgarmaydi, admin tanlaydi).
+ */
+export function fullNameFromText(
+  text: string,
+  rows: readonly CashAssistantCandidate[],
+  current: string | null,
+): string | null {
+  // «kuryer» / «filial» ham hisobga olinadi: «… Rizo Kuryer» ≠ «… Rizo Filial Kuryer».
+  const words = new Set<string>();
+  for (const word of nameWords(text, true)) {
+    words.add(word);
+    const stem = uzStem(word);
+    if (stem) words.add(stem);
+  }
+  const contained = rows
+    .map((row) => ({ row, parts: nameWords(row.name, true) }))
+    .filter(
+      ({ parts }) => parts.length > 0 && parts.every((p) => words.has(p)),
+    );
+  if (!contained.length) return null;
+  const longest = Math.max(...contained.map((c) => c.parts.length));
+  const best = contained.filter((c) => c.parts.length === longest);
+  if (best.length !== 1) return null;
+  return longest > nameWords(String(current ?? ''), true).length
+    ? best[0].row.name
+    : null;
 }
 
 /** Nomi aniq moslari oldinda, ≤ 5. */
@@ -655,6 +717,11 @@ export class CashAssistantGatewayController {
       };
     }
     const proposal = { ...ai, market_name: ai.market_name ?? null };
+    // AI `market_name` — faqat haqiqiy o'tkazmada; aks holda u to'lov oluvchi.
+    if (proposal.market_name && !acceptsTransfer({ ...proposal, text })) {
+      proposal.counterparty_name ??= proposal.market_name;
+      proposal.market_name = null;
+    }
     // Kontragent nomi market / kuryer / filial ro'yxatida — amal turi shundan.
     let lookup = await this.lookupCounterparty(
       proposal.operation,
@@ -669,7 +736,8 @@ export class CashAssistantGatewayController {
         [];
     } else {
       const pair = dashPair(text);
-      if (pair) {
+      // «A - B … naqd» — o'tkazma emas (faqat Click / karta).
+      if (pair && inferMethodFromText(text, 'courier_receive') !== 'cash') {
         const [source, rows] = await Promise.all([
           this.lookupCounterparty('courier_receive', pair.from, user),
           this.candidatesOrNull('market', pair.to, user),
@@ -704,6 +772,21 @@ export class CashAssistantGatewayController {
       proposal.category_id = null;
     }
     proposal.method ??= inferMethodFromText(text, proposal.operation);
+    // AI qisqartirgan nom → matndagi to'liq nom (bot aniq nomzodni tanlaydi).
+    const ownType = CANDIDATE_TYPE_BY_OPERATION[proposal.operation];
+    if (ownType) {
+      proposal.counterparty_name =
+        fullNameFromText(
+          text,
+          lookup.byType.get(ownType) ?? [],
+          proposal.counterparty_name,
+        ) ?? proposal.counterparty_name;
+    }
+    if (proposal.market_name) {
+      proposal.market_name =
+        fullNameFromText(text, marketRows, proposal.market_name) ??
+        proposal.market_name;
+    }
     const candidates = orderCandidates(lookup.byType, proposal);
     const local = receiptChecks({
       operation: proposal.operation,
@@ -939,7 +1022,11 @@ export class CashAssistantGatewayController {
             req.user,
             LIST_FETCH_LIMIT,
           )
-        ).sort((a, b) => a.name.localeCompare(b.name, 'uz'));
+        ).sort((a, b) =>
+          // Oddiy lotin tartibi (veb ro'yxatlari kabi): «uz» da Ch / Sh
+          // alifbo oxirida — «Chilonzor» oxirgi sahifaga tushib qolardi.
+          a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }),
+        );
         const slice = all.slice(
           (page - 1) * CANDIDATE_PAGE_SIZE,
           page * CANDIDATE_PAGE_SIZE,

@@ -1068,8 +1068,21 @@ export class CashierService implements OnModuleDestroy {
         cashier_input: { draft_id: draft.id, f, at: Date.now() },
       },
     }));
+    // (staging sinovi 2026-12-17) Nom o'rniga ro'yxatdan ham tanlash mumkin.
+    const list =
+      f === 'who' || f === 'mk'
+        ? [
+            [
+              await this.button(ctx, draft, "📋 Ro'yxatdan tanlash", 'edit', {
+                f: 'list',
+                v: `${f}:1`,
+              }),
+            ],
+          ]
+        : null;
     await ctx.reply(`${prompts[f]}\n<i>Bekor qilish: «bekor»</i>`, {
       parse_mode: 'HTML',
+      ...(list ? { reply_markup: { inline_keyboard: list } } : {}),
     });
   }
 
@@ -1162,6 +1175,8 @@ export class CashierService implements OnModuleDestroy {
       await this.showPreview(ctx, draft);
       return;
     }
+    // Ro'yxatdan tanlanadi — kutilgan nom kiritishi bekor.
+    await this.clearInput(ctx);
     const current = Math.min(Math.max(Math.trunc(page) || 1, 1), 100);
     let items: CashierCandidate[] = [];
     let hasMore = false;

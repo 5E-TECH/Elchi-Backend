@@ -11,12 +11,16 @@ import { Roles } from '../../enums';
  *   over_48  48 ≤ soat < 72 — «48 soatdan oshgan»
  *   over_72  soat ≥ 72     — «72 soatdan oshgan»
  *   any      kuryerdagi hammasi
+ *   none     ochiq (yo'lda / kutilmoqda / mijoz kutilmoqda), lekin kuryer
+ *            qo'lida EMAS — `any` ning to'ldiruvchisi (E01, ega 2026-12-17:
+ *            «Qaytgan» chipi). Soat oralig'i va saralash yo'q.
  */
 export const COURIER_HOLD_FILTERS = [
   'any',
   'near_48',
   'over_48',
   'over_72',
+  'none',
 ] as const;
 export type CourierHoldFilter = (typeof COURIER_HOLD_FILTERS)[number];
 
