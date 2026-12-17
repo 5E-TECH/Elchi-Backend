@@ -11,6 +11,13 @@
 #
 #   bash scripts/di-boot-smoke.sh                 # hamma servis
 #   bash scripts/di-boot-smoke.sh notification-service order-service
+#
+# 2026-12-17: servislar PARALLEL (CI 15 servis ketma-ket ~5 daq edi: har biri
+# build + 12 s kutish). Avval yo'q bundle'lar SMOKE_BUILD_JOBS (sukut 2) tadan
+# build qilinadi (har servisning o'z dist/apps/<svc> papkasi), keyin har
+# bundle SMOKE_SECONDS (sukut 12) davomida, SMOKE_BOOT_JOBS (sukut 5) tadan
+# ishga tushiriladi — build bilan bir vaqtda emas, DI vaqti siqilmasin.
+# Natija servislar tartibida chiqadi; tekshiruv mezoni o'zgarmagan.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
@@ -43,16 +50,47 @@ export REFRESH_TOKEN_KEY="$(rand_hex 32)"
 export PORT=0
 
 DI_ERROR="can't resolve dependencies|UnknownDependenciesException|UndefinedDependencyException|UndefinedModuleException|Config validation error"
+SMOKE_SECONDS="${SMOKE_SECONDS:-12}"
+BUILD_JOBS="${SMOKE_BUILD_JOBS:-2}"
+BOOT_JOBS="${SMOKE_BOOT_JOBS:-5}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# Fonda ko'pi bilan $1 ta jarayon qolguncha kutadi.
+throttle() {
+  while [ "$(jobs -rp | wc -l)" -ge "$1" ]; do sleep 0.2; done
+}
+
+# 1) Build: faqat bundle'i yo'q servislar.
+for svc in "${SERVICES[@]}"; do
+  [ -f "dist/apps/${svc}/main.js" ] && continue
+  throttle "$BUILD_JOBS"
+  (
+    npx nest build "$svc" >"$work/$svc.build" 2>&1 \
+      && [ -f "dist/apps/${svc}/main.js" ] \
+      || touch "$work/$svc.build-failed"
+  ) &
+done
+wait
+
+# 2) Boot: DB/RMQ'siz qisqa ishga tushirish, chiqishi faylga.
+for svc in "${SERVICES[@]}"; do
+  [ -f "$work/$svc.build-failed" ] && continue
+  throttle "$BOOT_JOBS"
+  timeout "$SMOKE_SECONDS" node "dist/apps/${svc}/main.js" >"$work/$svc.boot" 2>&1 &
+done
+wait
+
+# 3) Natija — servislar tartibida.
 failed=0
 for svc in "${SERVICES[@]}"; do
-  bundle="dist/apps/${svc}/main.js"
-  if [ ! -f "$bundle" ]; then
-    npx nest build "$svc" >/dev/null 2>&1 || { echo "❌ $svc: build yiqildi"; failed=1; continue; }
-  fi
-  out=$(timeout "${SMOKE_SECONDS:-12}" node "$bundle" 2>&1)
-  if grep -qE "$DI_ERROR" <<<"$out"; then
+  if [ -f "$work/$svc.build-failed" ]; then
+    echo "❌ $svc: build yiqildi"
+    tail -n 20 "$work/$svc.build"
+    failed=1
+  elif grep -qE "$DI_ERROR" "$work/$svc.boot"; then
     echo "❌ $svc:"
-    grep -E "$DI_ERROR" <<<"$out" | head -3
+    grep -E "$DI_ERROR" "$work/$svc.boot" | head -3
     failed=1
   else
     echo "✅ $svc: DI hal bo'ldi"

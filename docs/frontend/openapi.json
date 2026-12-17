@@ -3628,6 +3628,43 @@
         ]
       }
     },
+    "/orders/external/check-duplicates": {
+      "post": {
+        "description": "Javob: `data.items[]` = `{key, verdict, match, phone_matches}`. `verdict`: `ok` (bazada yo'q), `pending` (shu saytdan yaratilgan, hali qabul qilinmagan), `received` (allaqachon qabul qilingan — `match.received_at`, `match.received_by`), `cancelled` (avval bekor qilingan / qaytgan), `qr_taken` (QR boshqa market yoki manba buyurtmasiga band). `phone_matches` faqat `ok` da: shu marketda shu telefonli yangi / qabul qilingan / yo'ldagi buyurtmalar (oxirgi 7 kun, ≤ 5), `same_products` — mahsulot nomi bir xil.",
+        "operationId": "OrderGatewayController_checkExternalDuplicates",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalDuplicateCheckDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Check scanned site parcels for duplicates",
+        "tags": [
+          "Orders"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "registrator",
+          "manager"
+        ]
+      }
+    },
     "/orders/external/receive": {
       "post": {
         "operationId": "OrderGatewayController_receiveExternalOrders",
@@ -35264,6 +35301,61 @@
         },
         "required": [
           "tokens"
+        ]
+      },
+      "ExternalDuplicateCheckItemDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "example": "qr:ADS-104233",
+            "description": "Frontend qatori kaliti — javobda qaytadi"
+          },
+          "qr_code": {
+            "type": "string",
+            "example": "ADS-104233",
+            "description": "Posilkadagi saytning QR qiymati"
+          },
+          "external_id": {
+            "type": "string",
+            "example": "104233",
+            "description": "Saytdagi buyurtma ID"
+          },
+          "phone": {
+            "type": "string",
+            "example": "+998901234567"
+          },
+          "product_names": {
+            "example": [
+              "Krem 50 ml"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "ExternalDuplicateCheckDto": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "example": "7"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalDuplicateCheckItemDto"
+            }
+          }
+        },
+        "required": [
+          "integration_id",
+          "items"
         ]
       },
       "ReceiveExternalOrdersDto": {

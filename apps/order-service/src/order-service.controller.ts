@@ -2077,6 +2077,20 @@ export class OrderServiceController {
     );
   }
 
+  /**
+   * Sayt skanida dublikat tekshiruvi (2026-12-17) — faqat o'qiydi, qabul
+   * yopiq bo'lsa ham ishlaydi (operator posilkani ro'yxatga qo'shadi xolos).
+   */
+  @MessagePattern({ cmd: 'order.external.check_duplicates' })
+  checkExternalDuplicates(
+    @Payload() data: { integration_id?: string; items?: unknown },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.lifecycleService.checkExternalDuplicates(data ?? {}),
+    );
+  }
+
   @MessagePattern({ cmd: 'order.external.find_all' })
   findAllExternal(
     @Payload()
