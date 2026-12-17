@@ -116,7 +116,18 @@ superadmin: `GET /health/notification-bot` → `bot.error_kind` (`token_rejected
    TELEGRAM_WEBHOOK_URL=https://<api domeni>/telegram/webhook/elchi
    ```
 3. Deploy (konteynerlar yangi env bilan ko'tariladi).
-4. `npm run telegram:setup` — `setWebhook(url, secret_token, allowed_updates=[message, callback_query, my_chat_member])`, `setMyCommands`, `getWebhookInfo` tekshiruvi. Port ochish SHART EMAS — TLS'ni Cloudflare 443 da beradi.
+4. `npm run telegram:setup` — `setWebhook(url, secret_token, allowed_updates=[message, edited_message, callback_query, my_chat_member])`, `setMyCommands`, `getWebhookInfo` tekshiruvi. Port ochish SHART EMAS — TLS'ni Cloudflare 443 da beradi.
+   - `edited_message` (BE #964, 2026-12-17): kassir yordamchisi tahrirlangan xabarga javob beradi. Ro'yxat (`TELEGRAM_ALLOWED_UPDATES`) o'zgarganda skript QAYTA yurgiziladi. Polling rejimi ro'yxatni o'zi oladi.
+   - Servis konteynerida `scripts/` yo'q (faqat `dist`). Konteynerda xuddi shu chaqiruv token va sekret env'dan olinib bajariladi, qiymatlar ekranga chiqmaydi:
+     ```bash
+     docker exec <notification konteyneri> node -e '
+       const e = process.env, api = (m, b) => fetch(`https://api.telegram.org/bot${e.TELEGRAM_BOT_TOKEN}/${m}`,
+         { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b ?? {}) }).then(r => r.json());
+       api("setWebhook", { url: e.TELEGRAM_WEBHOOK_URL, secret_token: e.TELEGRAM_WEBHOOK_SECRET,
+         allowed_updates: ["message", "edited_message", "callback_query", "my_chat_member"] })
+         .then(r => { console.log("setWebhook", r.ok, r.description ?? ""); return api("getWebhookInfo"); })
+         .then(r => console.log(JSON.stringify({ url: r.result.url, allowed_updates: r.result.allowed_updates, pending: r.result.pending_update_count })));'
+     ```
 5. Tekshiruv: `GET /health/readiness` → NOTIFICATION `ok`; `notification-service:3016/metrics` → `bot_token_healthy{bot="elchi"} 1`.
 
 ## 4. Token aylantirish
