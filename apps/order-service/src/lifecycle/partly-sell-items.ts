@@ -107,3 +107,49 @@ export function matchPartlySellItems<T extends ExistingOrderItem>(
 
   return { matches, cancelledItems };
 }
+
+/** Mahsulot turi: katalog id'si, katalogsiz qatorda — nomi. */
+const productKey = (item: ExistingOrderItem): string =>
+  item.product_id !== null && item.product_id !== undefined
+    ? `id:${String(item.product_id)}`
+    : `name:${String(item.product_name ?? '')
+        .trim()
+        .toLowerCase()}`;
+
+/**
+ * Qisman sotuv HAQIQATAN arzonroqmi (ega, e2e 2026-12-16) — izohdagi
+ * «!!! Buyurtma arzonroqqa sotildi!» faqat shunda yoziladi.
+ *
+ * Buyurtma qatorlarida birlik narxi YO'Q (faqat buyurtma summasi), shuning
+ * uchun faqat aniq bilinadigan holatlarda «ha»:
+ *  • narx tushirib sotuv (mahsulot soni o'zgarmagan, summa kam) — doim;
+ *  • hamma qator bitta mahsulot turi — birlik narxi = summa / jami dona;
+ *    sotilgan dona shu narxdan (1 so'm yaxlitlash bilan) arzon bo'lsa.
+ * Har xil mahsulotli buyurtmada qaysi biri qancha turishi noma'lum — izoh
+ * yozilmaydi (birlik narxida sotilgan bo'lishi mumkin; bekor qilingan qism
+ * summasi bola buyurtmada baribir ko'rinadi).
+ */
+export function isPartlySoldCheaper(input: {
+  priceCutOnly: boolean;
+  price: number;
+  oldTotalPrice: number;
+  existingItems: ExistingOrderItem[];
+  matches: Array<{ quantity: number }>;
+}): boolean {
+  const price = Number(input.price) || 0;
+  const oldTotal = Number(input.oldTotalPrice) || 0;
+  if (input.priceCutOnly) return price < oldTotal;
+  const oldQty = input.existingItems.reduce(
+    (sum, item) => sum + (Number(item.quantity) || 0),
+    0,
+  );
+  const soldQty = input.matches.reduce(
+    (sum, match) => sum + (Number(match.quantity) || 0),
+    0,
+  );
+  if (oldQty <= 0 || soldQty <= 0 || oldTotal <= 0) return false;
+  const kinds = new Set(input.existingItems.map(productKey));
+  if (kinds.size !== 1) return false;
+  const fairPrice = (oldTotal * soldQty) / oldQty;
+  return price < fairPrice - 1;
+}

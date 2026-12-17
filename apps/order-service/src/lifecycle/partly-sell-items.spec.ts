@@ -1,5 +1,5 @@
 import { RpcException } from '@nestjs/microservices';
-import { matchPartlySellItems } from './partly-sell-items';
+import { isPartlySoldCheaper, matchPartlySellItems } from './partly-sell-items';
 
 /**
  * QISMAN SOTUV — qatorlarni moslash.
@@ -172,5 +172,94 @@ describe('matchPartlySellItems — rad etiladigan so`rovlar (xabarlar avvalgidek
       statusCode,
       message,
     });
+  });
+});
+
+describe('isPartlySoldCheaper — «arzonroqqa sotildi» izohi (ega, e2e 2026-12-16)', () => {
+  const line = (
+    id: string,
+    product_id: string | null,
+    quantity: number,
+    product_name: string | null = null,
+  ) => ({
+    id,
+    product_id,
+    product_name,
+    quantity,
+  });
+
+  it('narx tushirib sotuv (soni o‘zgarmagan) — doim arzonroq', () => {
+    expect(
+      isPartlySoldCheaper({
+        priceCutOnly: true,
+        price: 350_000,
+        oldTotalPrice: 500_000,
+        existingItems: [line('1', '4', 1)],
+        matches: [{ quantity: 1 }],
+      }),
+    ).toBe(true);
+  });
+
+  it('birlik narxida (2 × 50 000 dan 1 tasi 50 000) — izoh YO‘Q', () => {
+    expect(
+      isPartlySoldCheaper({
+        priceCutOnly: false,
+        price: 50_000,
+        oldTotalPrice: 100_000,
+        existingItems: [line('1', '4', 2)],
+        matches: [{ quantity: 1 }],
+      }),
+    ).toBe(false);
+  });
+
+  it('birlik narxidan arzon (2 × 50 000 dan 1 tasi 40 000) — izoh bor', () => {
+    expect(
+      isPartlySoldCheaper({
+        priceCutOnly: false,
+        price: 40_000,
+        oldTotalPrice: 100_000,
+        existingItems: [line('1', '4', 2)],
+        matches: [{ quantity: 1 }],
+      }),
+    ).toBe(true);
+  });
+
+  it('yaxlitlash (3 × 33 333,33) — 1 so‘m farq arzon hisoblanmaydi', () => {
+    expect(
+      isPartlySoldCheaper({
+        priceCutOnly: false,
+        price: 33_333,
+        oldTotalPrice: 100_000,
+        existingItems: [line('1', '4', 3)],
+        matches: [{ quantity: 1 }],
+      }),
+    ).toBe(false);
+  });
+
+  it('katalogsiz bir xil nomli qatorlar — bitta tur', () => {
+    expect(
+      isPartlySoldCheaper({
+        priceCutOnly: false,
+        price: 100_000,
+        oldTotalPrice: 300_000,
+        existingItems: [
+          line('1', null, 1, 'Ko‘ylak'),
+          line('2', null, 2, ' ko‘ylak '),
+        ],
+        matches: [{ quantity: 1 }, { quantity: 0 }],
+      }),
+    ).toBe(false);
+  });
+
+  it('har xil mahsulot — narxi noma‘lum, izoh yozilmaydi', () => {
+    expect(
+      isPartlySoldCheaper({
+        priceCutOnly: false,
+        price: 10_000,
+        oldTotalPrice: 150_000,
+        existingItems: [line('1', '4', 1), line('2', '5', 1)],
+        matches: [{ quantity: 1 }, { quantity: 0 }],
+      }),
+    ).toBe(false);
   });
 });
