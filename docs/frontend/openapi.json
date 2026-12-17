@@ -3207,6 +3207,20 @@
             }
           },
           {
+            "name": "cash_handover",
+            "required": false,
+            "in": "query",
+            "description": "«Pul holati» filtri (ega 2026-12-07): `open` — topshirilmagan, `partial` — qisman yoki oldindan topshirilgan puldan yopiladi, `handed` — topshirilgan. Guruh ro'yxatdagi `handover` belgisi bilan AYNI: kuryer — o'z bo'g'ini (kuryer → filial / HQ); menejer / filial / superadmin — eng ilg'or bo'g'in (filial → HQ; pul hali kuryerda bo'lsa — kuryer bo'g'ini). «Topshiriladigan pul yo'q» hech biriga kirmaydi. Faqat courier, manager, branch, superadmin, admin — boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.",
+            "schema": {
+              "enum": [
+                "open",
+                "partial",
+                "handed"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "cancel_stage",
             "required": false,
             "in": "query",
@@ -4073,6 +4087,20 @@
             }
           },
           {
+            "name": "cash_handover",
+            "required": false,
+            "in": "query",
+            "description": "«Pul holati» filtri (ega 2026-12-07): `open` — topshirilmagan, `partial` — qisman yoki oldindan topshirilgan puldan yopiladi, `handed` — topshirilgan. Guruh ro'yxatdagi `handover` belgisi bilan AYNI: kuryer — o'z bo'g'ini (kuryer → filial / HQ); menejer / filial / superadmin — eng ilg'or bo'g'in (filial → HQ; pul hali kuryerda bo'lsa — kuryer bo'g'ini). «Topshiriladigan pul yo'q» hech biriga kirmaydi. Faqat courier, manager, branch, superadmin, admin — boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.",
+            "schema": {
+              "enum": [
+                "open",
+                "partial",
+                "handed"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "cancel_stage",
             "required": false,
             "in": "query",
@@ -4287,6 +4315,20 @@
               "enum": [
                 "REGIONAL",
                 "HQ"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "cash_handover",
+            "required": false,
+            "in": "query",
+            "description": "«Pul holati» filtri (ega 2026-12-07): `open` — topshirilmagan, `partial` — qisman yoki oldindan topshirilgan puldan yopiladi, `handed` — topshirilgan. Guruh ro'yxatdagi `handover` belgisi bilan AYNI: kuryer — o'z bo'g'ini (kuryer → filial / HQ); menejer / filial / superadmin — eng ilg'or bo'g'in (filial → HQ; pul hali kuryerda bo'lsa — kuryer bo'g'ini). «Topshiriladigan pul yo'q» hech biriga kirmaydi. Faqat courier, manager, branch, superadmin, admin — boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.",
+            "schema": {
+              "enum": [
+                "open",
+                "partial",
+                "handed"
               ],
               "type": "string"
             }
