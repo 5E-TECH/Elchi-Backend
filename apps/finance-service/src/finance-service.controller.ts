@@ -175,6 +175,7 @@ export class FinanceServiceController {
       id: string;
       include_correctable?: boolean;
       include_receipts?: boolean;
+      include_market_transfer?: boolean;
     },
     @Ctx() context: RmqContext,
   ) {
@@ -182,6 +183,7 @@ export class FinanceServiceController {
       this.financeService.findHistoryById(data.id, {
         include_correctable: data.include_correctable === true,
         include_receipts: data.include_receipts === true,
+        include_market_transfer: data.include_market_transfer === true,
       }),
     );
   }

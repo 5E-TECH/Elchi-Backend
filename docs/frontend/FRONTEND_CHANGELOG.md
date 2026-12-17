@@ -23,6 +23,25 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-17 — Tarix tafsiloti: «Marketga o'tkazma» qarshi tomoni (`market_transfer`)
+
+Deploy: **api-gateway**, **finance-service**. Migratsiya yo'q. FE (Elchi-Frontend `FinanceHistoryDetailPopup`) shu bilan birga.
+
+- ➕ [gateway/finance] `GET /finance/history/:id` → `market_transfer` (faqat superadmin, admin, menejer,
+  registrator; kuryer va marketda kalit yo'q). `click_to_market` yozuvida
+  `{ variant, leg, amount, market: { id, name, phone_number }, from: { kind: 'branch'|'courier', id, name,
+  phone_number, manager: { id, name, phone_number } | null, via_branch: { id, name } | null } }`, boshqa
+  yozuvda (naqd, click, eski `transfer_id` siz, shakl topilmadi) — `null`.
+- `leg`: `payer` — pulni o'tkazgan filial / kuryer kassasi yozuvi, `market` — market kassasi yozuvi, `trace` —
+  oraliq iz (MAIN ning +X/−X, kuryer → filial → market da filialning +X/−X). `variant`: `branch_click_market`
+  (filial → market), `courier_click` (kuryer → MAIN → market), `courier_click_branch` (kuryer → filial → market).
+- `from.manager` — filialning hozirgi faol menejeri (`branch.contact`), faqat `kind: 'branch'`;
+  `from.via_branch` — `courier_click_branch` da pul o'tgan filial. `amount` — o'tkazmaning hamma oyog'idagi bir
+  xil summa. Nom va telefonlar fail-open (`null`).
+- 🔧 FE: `leg: 'payer'` — «Qayerga» o'rnida «Qaysi marketga» (market + telefon; ilgari yozuvni kiritgan xodim
+  chiqardi); `leg: 'market'` — «Kimdan tushdi» (filial + «Menejer: …» + telefon, yoki kuryer + telefon +
+  «… orqali»; ilgari marketning o'zi chiqardi); `trace` va kalit yo'q — avvalgidek.
+
 ### 2026-12-17 — `courier_hold=none`: ochiq, lekin kuryer qo'lida emas («Qaytgan» chipi)
 
 Deploy: **order-service**, **api-gateway**. Migratsiya, env yo'q.

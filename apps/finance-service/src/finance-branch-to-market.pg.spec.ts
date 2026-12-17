@@ -645,6 +645,148 @@ describePg('Filialdan marketga o`tkazma — haqiqiy Postgres', () => {
     expect(advances()).toEqual([['branch_to_hq', BRANCH, 200_000, 'gw:bm-10']]);
   });
 
+  it('⭐ (2026-12-17, Dilshod) tafsilot `market_transfer`: filial oyog`ida — qaysi marketga, market oyog`ida — kimdan tushdi (filial + menejer); summa bir xil; MAIN — trace; bayroqsiz — kalit yo`q', async () => {
+    branch.send.mockImplementation((pattern: { cmd?: string }) =>
+      of({
+        statusCode: 200,
+        data:
+          pattern?.cmd === 'branch.contact'
+            ? {
+                id: BRANCH,
+                name: 'Buxoro filiali',
+                phone_number: null,
+                manager: {
+                  id: MANAGER,
+                  name: 'Akmal Karimov',
+                  phone_number: '+998915551234',
+                },
+              }
+            : {
+                id: BRANCH,
+                type: 'REGIONAL',
+                cashbox_debt_enabled: branchDebt,
+              },
+      }),
+    );
+    const identityImpl = identityClient.send.getMockImplementation()!;
+    identityClient.send.mockImplementation(
+      (pattern: { cmd: string }, payload: any) =>
+        pattern.cmd === 'identity.user.find_by_id' &&
+        String(payload?.id) === MARKET
+          ? of({
+              data: {
+                id: MARKET,
+                name: 'Baraka Shop',
+                role: 'market',
+                phone_number: '+998901234567',
+                cashbox_debt_enabled: marketDebt,
+              },
+            })
+          : identityImpl(pattern, payload),
+    );
+    try {
+      await toMarket(250_000, 'gw:bm-mt');
+      const all = await legs();
+      expect(all).toHaveLength(4);
+      const find = (boxType: Cashbox_type, op: Operation_type) =>
+        all.find((row) => row.box === boxType && row.op === op)!;
+      const detail = async (id: string, include = true) =>
+        (
+          (await service.findHistoryById(id, {
+            include_market_transfer: include,
+          })) as any
+        ).data;
+
+      const branchLeg = await detail(
+        find(Cashbox_type.BRANCH, Operation_type.EXPENSE).id,
+      );
+      const marketLeg = await detail(
+        find(Cashbox_type.FOR_MARKET, Operation_type.EXPENSE).id,
+      );
+      const from = {
+        kind: 'branch',
+        id: BRANCH,
+        name: 'Buxoro filiali',
+        phone_number: null,
+        manager: {
+          id: MANAGER,
+          name: 'Akmal Karimov',
+          phone_number: '+998915551234',
+        },
+        via_branch: null,
+      };
+      const market = {
+        id: MARKET,
+        name: 'Baraka Shop',
+        phone_number: '+998901234567',
+      };
+      expect(branchLeg.market_transfer).toEqual({
+        variant: 'branch_click_market',
+        leg: 'payer',
+        amount: 250_000,
+        market,
+        from,
+      });
+      expect(marketLeg.market_transfer).toEqual({
+        variant: 'branch_click_market',
+        leg: 'market',
+        amount: 250_000,
+        market,
+        from,
+      });
+      // Ikkala oynada bir xil summa (yozuvning o'zi ham).
+      expect(Number(branchLeg.amount)).toBe(250_000);
+      expect(Number(marketLeg.amount)).toBe(250_000);
+
+      // MAIN ning +X / −X — iz.
+      for (const op of [Operation_type.INCOME, Operation_type.EXPENSE]) {
+        expect(
+          (await detail(find(Cashbox_type.MAIN, op).id)).market_transfer,
+        ).toMatchObject({
+          leg: 'trace',
+        });
+      }
+      // Bayroqsiz (kuryer / market roli) — kalit umuman yo'q.
+      expect(
+        await detail(
+          find(Cashbox_type.FOR_MARKET, Operation_type.EXPENSE).id,
+          false,
+        ),
+      ).not.toHaveProperty('market_transfer');
+
+      // Filial kontakti javob bermasa — tafsilot baribir, nom / menejer `null`.
+      branch.send.mockImplementation(() => {
+        throw new Error('branch-service down');
+      });
+      expect(
+        (await detail(find(Cashbox_type.FOR_MARKET, Operation_type.EXPENSE).id))
+          .market_transfer,
+      ).toMatchObject({
+        leg: 'market',
+        market,
+        from: { kind: 'branch', id: BRANCH, name: null, manager: null },
+      });
+    } finally {
+      identityClient.send.mockImplementation(identityImpl);
+    }
+  });
+
+  it('(2026-12-17) oddiy filial → bosh ofis (naqd) — `market_transfer: null`', async () => {
+    await service.paymentFromBranchToMain({
+      branch_id: BRANCH,
+      amount: 100_000,
+      payment_method: PaymentMethod.CASH,
+      created_by: '1',
+      dedup_epoch: 'gw:bm-mt-cash',
+    });
+    for (const row of await legs()) {
+      const res: any = await service.findHistoryById(row.id, {
+        include_market_transfer: true,
+      });
+      expect(res.data.market_transfer).toBeNull();
+    }
+  });
+
   it('⭐ T6 (2026-11-26, ega): istalgan oyoqdan QAYTARILADI — filial +X, MAIN sof 0, market +X; 4 teskari qator; daftar hq_to_market → branch_to_hq; summa tahriri — 409 reverse_only', async () => {
     const before = {
       branch: await box(BRANCH, Cashbox_type.BRANCH),
