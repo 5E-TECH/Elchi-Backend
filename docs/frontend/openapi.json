@@ -806,6 +806,19 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "name": "extra_cost_approval",
+            "required": false,
+            "in": "query",
+            "description": "(ega 2026-12-17) «Xarajat tasdig'i»: required — market qo'shimcha xarajatni tasdiqlaydi (`extra_cost_requires_approval: true`), not_required — «Tasdiqsiz» (faqat xabar oladi). Berilsa faqat marketlar chiqadi; boshqa filtrlar bilan AND; `meta.total` / `countsByRole` filtrdan keyin. Boshqa qiymat — 400.",
+            "schema": {
+              "enum": [
+                "required",
+                "not_required"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {

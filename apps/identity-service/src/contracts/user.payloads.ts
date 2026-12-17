@@ -126,6 +126,12 @@ export interface UserFilterQuery {
    */
   telegram_linked?: boolean | string | null;
   /**
+   * (ega 2026-12-17) GET /users «Xarajat tasdig'i»: `required` — market
+   * qo'shimcha xarajatni tasdiqlaydi (`extra_cost_requires_approval = true`),
+   * `not_required` — «Tasdiqsiz». Berilsa faqat marketlar chiqadi.
+   */
+  extra_cost_approval?: string | null;
+  /**
    * T7 (QPq2C1co) — faqat `identity.market.find_all` (GET /markets):
    * `<xodim id>` — shu mas'ulga biriktirilgan, `none` — sukutdagi marketlar.
    */

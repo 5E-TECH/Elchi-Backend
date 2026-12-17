@@ -43,6 +43,10 @@ yangilansin). Migratsiya / env yo'q. Market bo'yicha kalit avvalgidek `extra_cos
   yozing — market uni ko'radi». Tekshiruv amaldan oldin (isbot yuklanmaydi, «Yo'lda» qabul qilinmaydi).
   🔧 Sotish / bekor / qisman sotish oynasida xarajat > 0 bo'lsa izohni «Xarajat sababi» deb majburiy qiling.
   Carrier API va bot `extraCost` yubormaydi — ularga ta'sir yo'q; market tasdig'ini qayta ijro tekshirilmaydi.
+- 🆕 [gateway/identity] `GET /users?extra_cost_approval=required|not_required` — «Xarajat tasdig'i» filtri
+  (faqat marketlar; `meta.total` / `countsByRole` filtrdan keyin; boshqa qiymat — 400). Qatorda
+  `extra_cost_requires_approval` avvaldan bor. 🔧 «Marketlar» tabida filtr va har qatorda kalit (superadmin/admin,
+  `PATCH /admin/markets/:id`).
 
 ### 2026-12-17 — Tarix tafsiloti: «Marketga o'tkazma» qarshi tomoni (`market_transfer`)
 

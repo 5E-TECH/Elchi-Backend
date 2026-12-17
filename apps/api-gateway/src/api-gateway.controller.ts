@@ -1495,6 +1495,17 @@ export class ApiGatewayController {
       'filtrlar bilan AND; `meta.total` / `countsByRole` filtrdan keyin. ' +
       'Boshqa qiymat — 400.',
   })
+  @ApiQuery({
+    name: 'extra_cost_approval',
+    required: false,
+    enum: ['required', 'not_required'],
+    description:
+      "(ega 2026-12-17) «Xarajat tasdig'i»: required — market qo'shimcha " +
+      'xarajatni tasdiqlaydi (`extra_cost_requires_approval: true`), ' +
+      'not_required — «Tasdiqsiz» (faqat xabar oladi). Berilsa faqat ' +
+      'marketlar chiqadi; boshqa filtrlar bilan AND; `meta.total` / ' +
+      '`countsByRole` filtrdan keyin. Boshqa qiymat — 400.',
+  })
   @ApiOkResponse({
     description:
       'User list. YEThmZBn / kGIjOciz: har qatorda `branch_id: string | null` ' +
@@ -1523,9 +1534,12 @@ export class ApiGatewayController {
     @Query('limit') limit?: string,
     @Req() req?: { user: JwtUser },
     @Query('telegram_linked') telegramLinked?: string,
+    @Query('extra_cost_approval') extraCostApproval?: string,
   ) {
     const resolvedRegionId = region_id ?? regionId;
     const telegramLinkedFilter = this.parseTelegramLinkedFilter(telegramLinked);
+    const extraCostApprovalFilter =
+      this.parseExtraCostApprovalFilter(extraCostApproval);
     const requesterRoles = (req?.user?.roles ?? []).map((item) =>
       String(item ?? '').toLowerCase(),
     );
@@ -1602,6 +1616,8 @@ export class ApiGatewayController {
               region_id: resolvedRegionId,
               // yA31z7Rr — server tomonda (sahifalash va total to'g'ri).
               telegram_linked: telegramLinkedFilter,
+              // (ega 2026-12-17) «Xarajat tasdig'i» — faqat marketlar.
+              extra_cost_approval: extraCostApprovalFilter,
               // 2CBnPAeg — menejer ko'lami identity SO'ROVIDA: faqat menejer
               // filialining a'zolari (2026-11-04 dan har qanday rol uchun;
               // bo'sh massiv — hech kim). Ilgari sahifa olingandan KEYIN
@@ -1662,6 +1678,25 @@ export class ApiGatewayController {
     }
 
     return response;
+  }
+
+  /**
+   * (ega 2026-12-17) `?extra_cost_approval=required|not_required` (katta-kichik
+   * harf farqsiz). Bo'sh — filtr yo'q; boshqa qiymat — 400.
+   */
+  private parseExtraCostApprovalFilter(
+    value?: string,
+  ): 'required' | 'not_required' | undefined {
+    const normalized = String(value ?? '')
+      .trim()
+      .toLowerCase();
+    if (!normalized) return undefined;
+    if (normalized === 'required' || normalized === 'not_required') {
+      return normalized;
+    }
+    throw new BadRequestException(
+      "extra_cost_approval faqat required yoki not_required bo'lishi mumkin",
+    );
   }
 
   /**
