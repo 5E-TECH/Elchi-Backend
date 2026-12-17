@@ -7,9 +7,12 @@ import {
   NotificationChannel,
   NotificationPriority,
   Order_status,
+  requestContext,
 } from '@app/common';
 import {
+  buildExtraCostChargedNotice,
   buildExtraCostDecisionNotice,
+  extraCostRequesterReason,
   formatExtraCostWaitPeriod,
 } from '../notification/extra-cost-notifications';
 import {
@@ -246,6 +249,60 @@ describe('GykuOz8f — xabar matni va turlar ro‘yxati', () => {
       });
     },
   );
+
+  it('order.extra_cost_charged — ro‘yxatda: ORDER, marketga, o‘chirib bo‘lmaydi, in_app + realtime + telegram', () => {
+    expect(findNotificationType('order.extra_cost_charged')).toMatchObject({
+      key: 'order.extra_cost_charged',
+      category: NotificationCategory.ORDER,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: 'extra_cost:{{approval_id}}',
+      default_audience: ['market'],
+      user_can_mute: false,
+      default_channels: [
+        NotificationChannel.IN_APP,
+        NotificationChannel.REALTIME,
+        NotificationChannel.TELEGRAM,
+      ],
+    });
+  });
+});
+
+describe('(ega 2026-12-17) xarajat sababi va «yozildi» matni', () => {
+  it('extraCostRequesterReason: izoh — bo‘shliqlar siqiladi; bo‘sh / satr emas — null; uzun — qisqartiriladi', () => {
+    expect(
+      extraCostRequesterReason({ comment: '  Manzilga\n chaqirib   oldi ' }),
+    ).toBe('Manzilga chaqirib oldi');
+    expect(extraCostRequesterReason({ comment: '   ' })).toBeNull();
+    expect(extraCostRequesterReason({ comment: 123 })).toBeNull();
+    expect(extraCostRequesterReason({})).toBeNull();
+    expect(extraCostRequesterReason(null)).toBeNull();
+    const long = extraCostRequesterReason({ comment: 'a'.repeat(400) })!;
+    expect(long).toHaveLength(300);
+    expect(long.endsWith('…')).toBe(true);
+  });
+
+  it('buildExtraCostChargedNotice: qisman sotuv, noma’lum rol — «Xodim», tovar va sabab bilan', () => {
+    const notice = buildExtraCostChargedNotice({
+      orderId: '42',
+      action: 'partly_sell',
+      amount: '15000.00',
+      actorRole: 'superadmin',
+      actorName: null,
+      reason: 'Uygacha',
+      products: 'Krem ×1',
+    });
+    expect(notice).toEqual({
+      title: "Qo'shimcha xarajat yozildi: buyurtma EL-100042",
+      body: [
+        'Buyurtma EL-100042 qisman sotildi.',
+        "Xodim 15 000 so'm qo'shimcha xarajat yozdi.",
+        'Sabab: Uygacha',
+        'Tovarlar: Krem ×1',
+        'Xarajat balansingizdan yechildi — marketingiz uchun tasdiq talab qilinmaydi.',
+      ].join('\n'),
+      link: '/extra-costs?tab=approved',
+    });
+  });
 });
 
 describe('GykuOz8f — tasdiqlandi xabari (sotuv tranzaksiyasida)', () => {
@@ -649,7 +706,7 @@ describe('GykuOz8f — tasdiqsiz yozilgan xarajat qatori (`immediate`)', () => {
     ...overrides,
   });
 
-  it('⭐ qayta ijro emas — `approved` + `immediate` qatori, qaror maydonlari bo‘sh, xabar yo‘q', async () => {
+  it('⭐ qayta ijro emas — `approved` + `immediate` qatori, qaror maydonlari bo‘sh; market egasiga «yozildi» xabari', async () => {
     const { svc, table, manager, outbox } = setup([]);
 
     await svc.applyExtraCostApprovalsOnExecution(
@@ -677,7 +734,94 @@ describe('GykuOz8f — tasdiqsiz yozilgan xarajat qatori (`immediate`)', () => {
       decided_by_user_id: null,
       decided_at: expect.any(Date),
     });
-    expect(outbox.enqueue).not.toHaveBeenCalled();
+    // (ega 2026-12-17) Tasdiqsiz market rad eta olmaydi, lekin bilib turadi —
+    // xabar SHU tranzaksiyada (outbox { manager }), tugmasiz.
+    const sent = notices(outbox);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].options).toEqual({ manager });
+    expect(sent[0].payload).toMatchObject({
+      type: 'order.extra_cost_charged',
+      recipient_id: '501',
+      group_key: `extra_cost:${String(table.rows[0].id)}`,
+      channels: ['in_app', 'realtime', 'telegram'],
+      link: '/extra-costs?tab=approved',
+      title: "Qo'shimcha xarajat yozildi: buyurtma EL-107001",
+      data: expect.objectContaining({
+        approval_id: String(table.rows[0].id),
+        order_id: '7001',
+        order_number: 'EL-107001',
+        action: 'sell',
+        amount: 10000,
+        mode: 'immediate',
+        reason: 'Yo‘l xarajati',
+        telegram_media: ['proof/a.jpg'],
+        telegram_cabinet_link: true,
+      }),
+    });
+    const body = String(sent[0].payload.body);
+    expect(body).toContain('Buyurtma EL-107001 sotildi.');
+    expect(body).toContain("Kuryer 10 000 so'm qo'shimcha xarajat yozdi.");
+    expect(body).toContain('Sabab: Yo‘l xarajati');
+    expect(body).toContain('tasdiq talab qilinmaydi');
+    expect((sent[0].payload.data as Row).telegram_buttons).toBeUndefined();
+  });
+
+  it('⭐ «yozildi» xabari: menejer ismi kontekstdan, faqat nomi bor tovarlar; sababsiz — «Sabab» qatori yo‘q', async () => {
+    const { svc, manager, outbox } = setup([]);
+
+    await requestContext.run({ userName: 'Ali Valiyev' }, () =>
+      svc.applyExtraCostApprovalsOnExecution(
+        manager,
+        '7003',
+        { id: '201', roles: ['manager'], branch_id: '77' },
+        undefined,
+        immediate({
+          action: 'cancel',
+          amount: 25000,
+          payload: { extraCost: 25000, comment: '   ' },
+          items: [
+            {
+              order_item_id: '1',
+              product_id: '11',
+              product_name: 'Telefon g‘ilofi',
+              quantity: 2,
+            },
+            {
+              order_item_id: '2',
+              product_id: '12',
+              product_name: null,
+              quantity: 1,
+            },
+          ],
+        }),
+      ),
+    );
+
+    const [notice] = notices(outbox);
+    const body = String(notice.payload.body);
+    expect(body).toContain('Buyurtma EL-107003 bekor qilindi.');
+    expect(body).toContain(
+      "Menejer Ali Valiyev 25 000 so'm qo'shimcha xarajat yozdi.",
+    );
+    expect(body).toContain('Tovarlar: Telefon g‘ilofi ×2');
+    expect(body).not.toContain('Tovar #12');
+    expect(body).not.toContain('Sabab:');
+    expect(notice.payload.data).toMatchObject({ reason: null });
+  });
+
+  it('⭐ xabarni navbatga qo‘yib bo‘lmadi — xato tashqariga chiqadi (sotuv tranzaksiyasi qaytadi)', async () => {
+    const { svc, manager, outbox } = setup([]);
+    outbox.enqueue.mockRejectedValue(new Error('outbox yozilmadi'));
+
+    await expect(
+      svc.applyExtraCostApprovalsOnExecution(
+        manager,
+        '7001',
+        { id: '301', roles: ['courier'] },
+        undefined,
+        immediate(),
+      ),
+    ).rejects.toThrow('outbox yozilmadi');
   });
 
   it('menejer — rol manager, filialsiz — requester_branch_id null; bekor / qisman sotuv amali', async () => {
@@ -728,8 +872,8 @@ describe('GykuOz8f — tasdiqsiz yozilgan xarajat qatori (`immediate`)', () => {
     expect(table.row('7')!.immediate).toBeUndefined();
   });
 
-  it('hamkor / tizim amali yoki marketsiz buyurtma — qator yozilmaydi (ogohlantirish); xarajat 0 — jim', async () => {
-    const { svc, table, manager, logger } = setup([]);
+  it('hamkor / tizim amali yoki marketsiz buyurtma — qator ham, xabar ham yo‘q (ogohlantirish); xarajat 0 — jim', async () => {
+    const { svc, table, manager, logger, outbox } = setup([]);
 
     await svc.applyExtraCostApprovalsOnExecution(
       manager,
@@ -756,9 +900,10 @@ describe('GykuOz8f — tasdiqsiz yozilgan xarajat qatori (`immediate`)', () => {
     );
     expect(table.rows).toHaveLength(0);
     expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(outbox.enqueue).not.toHaveBeenCalled();
   });
 
-  it('⭐ orqaga qaytarishda tasdiqsiz qator `reversed`, xabar yo‘q', async () => {
+  it('⭐ orqaga qaytarishda tasdiqsiz qator `reversed`, qaytarish xabari yo‘q', async () => {
     const { svc, table, manager, outbox } = setup([]);
     await svc.applyExtraCostApprovalsOnExecution(
       manager,
@@ -767,6 +912,8 @@ describe('GykuOz8f — tasdiqsiz yozilgan xarajat qatori (`immediate`)', () => {
       undefined,
       immediate(),
     );
+    // Yozilganda — bitta «yozildi» xabari; qaytarishda yangisi yo'q.
+    outbox.enqueue.mockClear();
 
     await svc.closeExtraCostApprovalsOnRollback(manager, '7001', { id: '1' });
 

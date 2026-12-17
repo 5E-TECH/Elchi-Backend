@@ -806,6 +806,19 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "name": "extra_cost_approval",
+            "required": false,
+            "in": "query",
+            "description": "(ega 2026-12-17) «Xarajat tasdig'i»: required — market qo'shimcha xarajatni tasdiqlaydi (`extra_cost_requires_approval: true`), not_required — «Tasdiqsiz» (faqat xabar oladi). Berilsa faqat marketlar chiqadi; boshqa filtrlar bilan AND; `meta.total` / `countsByRole` filtrdan keyin. Boshqa qiymat — 400.",
+            "schema": {
+              "enum": [
+                "required",
+                "not_required"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -35967,7 +35980,8 @@
         "properties": {
           "comment": {
             "type": "string",
-            "example": "Customer accepted with discount"
+            "example": "Customer accepted with discount",
+            "description": "(ega 2026-12-17) `extraCost > 0` bo'lsa MAJBURIY — xarajat sababi (kamida 3 belgi, aks holda 400); market uni xabarda va «Qo'shimcha xarajatli buyurtmalar» sahifasida ko'radi (`requester_comment`)."
           },
           "extraCost": {
             "type": "number",
@@ -36015,7 +36029,8 @@
           },
           "comment": {
             "type": "string",
-            "example": "Mijoz telefonni ko‘tarmadi"
+            "example": "Mijoz telefonni ko‘tarmadi",
+            "description": "(ega 2026-12-17) `extraCost > 0` bo'lsa MAJBURIY — xarajat sababi (kamida 3 belgi, aks holda 400); market uni xabarda va «Qo'shimcha xarajatli buyurtmalar» sahifasida ko'radi (`requester_comment`)."
           },
           "extraCost": {
             "type": "number",
@@ -36157,7 +36172,8 @@
           },
           "comment": {
             "type": "string",
-            "example": "Customer bought only 1 unit"
+            "example": "Customer bought only 1 unit",
+            "description": "(ega 2026-12-17) `extraCost > 0` bo'lsa MAJBURIY — xarajat sababi (kamida 3 belgi, aks holda 400); market uni xabarda va «Qo'shimcha xarajatli buyurtmalar» sahifasida ko'radi (`requester_comment`)."
           },
           "proofFileKeys": {
             "description": "Xarajat isboti uchun yuklangan fayl kalitlari (rasm/video). Market sotishda isbot talab qilsa va extraCost > 0 bo'lsa majburiy.",

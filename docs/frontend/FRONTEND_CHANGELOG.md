@@ -23,6 +23,31 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-17 — Qo'shimcha xarajat: «Tasdiqsiz» marketga xabar, sabab majburiy va marketga ko'rinadi
+
+Deploy: **api-gateway**, **order-service** (+ `libs/common` bildirishnoma katalogi — notification-service ham
+yangilansin). Migratsiya / env yo'q. Market bo'yicha kalit avvalgidek `extra_cost_requires_approval`
+(`PATCH /admin/markets/:id`, faqat superadmin/admin; o'zgarish `activity_logs` da).
+
+- 🆕 [notification] `order.extra_cost_charged` — market `extra_cost_requires_approval = false` («Tasdiqsiz»)
+  bo'lsa, kuryer/menejer xarajat yozganda market EGASIGA (in_app + realtime + telegram, o'chirib bo'lmaydi):
+  «Qo'shimcha xarajat yozildi: buyurtma EL-…», matnda amal, kim, summa, `Sabab: …`, tovarlar va «tasdiq talab
+  qilinmaydi». Tugma yo'q, `link: /extra-costs?tab=approved`, `data: { approval_id, order_id, order_number,
+  action, amount, mode: 'immediate', reason, products }`. Xabar xarajat bilan bitta tranzaksiyada.
+- ✏️ [order] `order.extra_cost_requested` (tasdiq so'rovi) matniga `Sabab: …` qatori, `data.reason`.
+- ✏️ [order] `GET /orders/extra-costs` qatorlari, `extra-cost-approvals` va buyurtmadagi `extra_cost_request` →
+  yangi `requester_comment: string | null` — xarajat yozuvchining izohi (sotish / bekor / qisman sotish
+  `comment`), bo'shliqlar siqilgan, ≤300 belgi. 🔧 Marketga «Sabab» sifatida ko'rsating.
+- ⚠️ [gateway] `POST /orders/sell/:id`, `/orders/cancel/:id`, `/orders/partly-sell/:id`: `extraCost > 0` bo'lsa
+  `comment` MAJBURIY (bo'shliqsiz kamida 3 belgi), aks holda 400 «Qo'shimcha xarajat sababini «Izoh» maydoniga
+  yozing — market uni ko'radi». Tekshiruv amaldan oldin (isbot yuklanmaydi, «Yo'lda» qabul qilinmaydi).
+  🔧 Sotish / bekor / qisman sotish oynasida xarajat > 0 bo'lsa izohni «Xarajat sababi» deb majburiy qiling.
+  Carrier API va bot `extraCost` yubormaydi — ularga ta'sir yo'q; market tasdig'ini qayta ijro tekshirilmaydi.
+- 🆕 [gateway/identity] `GET /users?extra_cost_approval=required|not_required` — «Xarajat tasdig'i» filtri
+  (faqat marketlar; `meta.total` / `countsByRole` filtrdan keyin; boshqa qiymat — 400). Qatorda
+  `extra_cost_requires_approval` avvaldan bor. 🔧 «Marketlar» tabida filtr va har qatorda kalit (superadmin/admin,
+  `PATCH /admin/markets/:id`).
+
 ### 2026-12-17 — Tarix tafsiloti: «Marketga o'tkazma» qarshi tomoni (`market_transfer`)
 
 Deploy: **api-gateway**, **finance-service**. Migratsiya yo'q. FE (Elchi-Frontend `FinanceHistoryDetailPopup`) shu bilan birga.
