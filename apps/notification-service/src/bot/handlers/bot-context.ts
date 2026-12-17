@@ -26,6 +26,11 @@ export interface BotContext {
       reply_markup?: InlineKeyboardMarkup;
       /** Shu xabarga javob (iqtibos). */
       reply_to_message_id?: number;
+      /**
+       * (2026-12-17) Kassir «⏳» xabari — kechikib yuborilsa outbox uni
+       * qoralamaga bog'laydi yoki (karta allaqachon chiqqan bo'lsa) o'chiradi.
+       */
+      cashier_draft_id?: string;
     },
   ): Promise<OutboxSendResult>;
 }

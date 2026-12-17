@@ -1390,10 +1390,30 @@ export class UserServiceService implements OnModuleInit {
       telegram_linked: this.normalizeTelegramLinkedFilter(
         query.telegram_linked,
       ),
+      extra_cost_approval: this.normalizeExtraCostApprovalFilter(
+        query.extra_cost_approval,
+      ),
       page,
       limit,
       skip: (page - 1) * limit,
     };
+  }
+
+  /**
+   * (ega 2026-12-17) `required` → true, `not_required` → false; berilmagan /
+   * bo'sh — filtr yo'q; boshqa qiymat — 400 (RMQ'da ValidationPipe yo'q).
+   */
+  private normalizeExtraCostApprovalFilter(
+    value: unknown,
+  ): boolean | undefined {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    if (value === 'required') return true;
+    if (value === 'not_required') return false;
+    this.badRequest(
+      "extra_cost_approval faqat required yoki not_required bo'lishi mumkin",
+    );
   }
 
   /**
@@ -3732,6 +3752,7 @@ export class UserServiceService implements OnModuleInit {
       branch_scope_user_ids,
       branch_scope_market_owner_id,
       telegram_linked,
+      extra_cost_approval,
       page,
       limit,
       skip,
@@ -3782,6 +3803,19 @@ export class UserServiceService implements OnModuleInit {
         telegram_linked
           ? "COALESCE(admin.telegram_id, '') <> ''"
           : "COALESCE(admin.telegram_id, '') = ''",
+      );
+    }
+
+    // (ega 2026-12-17) «Xarajat tasdig'i: Tasdiq bilan / Tasdiqsiz» — faqat
+    // marketlar (boshqa rollarda ustun ma'nosiz). `baseQb` da: total va
+    // countsByRole ham filtrdan keyin.
+    if (extra_cost_approval !== undefined) {
+      baseQb.andWhere(
+        'admin.role = :extraCostMarketRole AND admin.extra_cost_requires_approval = :extraCostRequired',
+        {
+          extraCostMarketRole: Roles.MARKET,
+          extraCostRequired: extra_cost_approval,
+        },
       );
     }
 

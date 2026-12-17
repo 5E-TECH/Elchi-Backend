@@ -78,7 +78,7 @@ describe('OrderGatewayController — HTTP kodi javob tanasiga mos', () => {
 
     const res = await request(http())
       .post('/orders/cancel/17')
-      .send({ extraCost: 5000, comment: '' });
+      .send({ extraCost: 5000, comment: 'Mijoz kutdirdi' });
 
     expect(res.status).toBe(202);
     expect(res.body).toEqual(approvalBody);
@@ -89,17 +89,33 @@ describe('OrderGatewayController — HTTP kodi javob tanasiga mos', () => {
 
     const sell = await request(http())
       .post('/orders/sell/17')
-      .send({ extraCost: 5000, comment: '' });
+      .send({ extraCost: 5000, comment: 'Mijoz kutdirdi' });
     const partly = await request(http())
       .post('/orders/partly-sell/17')
       .send({
         order_item_info: [{ product_id: '4', quantity: 3 }],
         totalPrice: 1500000,
         extraCost: 5000,
+        comment: 'Bitta qaytarildi',
       });
 
     expect(sell.status).toBe(202);
     expect(partly.status).toBe(202);
+  });
+
+  it("ega 2026-12-17: extraCost > 0 va sababsiz (izoh bo'sh) — HTTP 400, order-service'ga so'rov ketmaydi", async () => {
+    orderSend.mockClear();
+
+    const sell = await request(http())
+      .post('/orders/sell/17')
+      .send({ extraCost: 5000, comment: '  ' });
+    const cancel = await request(http())
+      .post('/orders/cancel/17')
+      .send({ extraCost: 5000 });
+
+    expect(sell.status).toBe(400);
+    expect(cancel.status).toBe(400);
+    expect(orderSend).not.toHaveBeenCalled();
   });
 
   it('cancel {extraCost: 0} -> odatiy javob kodi tanadagidek (regressiya)', async () => {

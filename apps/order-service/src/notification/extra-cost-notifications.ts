@@ -16,7 +16,85 @@ export type ExtraCostNotificationType =
   // (GykuOz8f) so'rov yozgan kuryer / menejerga — market qarori yoki yopilish.
   | 'order.extra_cost_approved'
   | 'order.extra_cost_rejected'
-  | 'order.extra_cost_voided';
+  | 'order.extra_cost_voided'
+  // (ega 2026-12-17) «Tasdiqsiz» marketga — xarajat darhol yozildi (faqat
+  // xabar, tugmasiz).
+  | 'order.extra_cost_charged';
+
+/** Xabar va ro'yxatda ko'rinadigan sabab matnining chegarasi (belgi). */
+export const EXTRA_COST_REASON_MAX_LENGTH = 300;
+
+/** Majburiy sababning eng kam uzunligi (bo'sh joylarsiz, belgi). */
+export const EXTRA_COST_REASON_MIN_LENGTH = 3;
+
+/**
+ * (ega 2026-12-17) Xarajat yozuvchining sababi — sotish / qisman sotish /
+ * bekor qilishdagi `comment` (so'rovning `operation_payload` ida). Marketga
+ * xabarda va «Qo'shimcha xarajatli buyurtmalar» sahifasida ko'rsatiladi.
+ * Yo'q yoki bo'sh — `null`; uzun matn qisqartiriladi.
+ */
+export function extraCostRequesterReason(payload: unknown): string | null {
+  const raw =
+    payload && typeof payload === 'object'
+      ? (payload as Record<string, unknown>).comment
+      : null;
+  const value = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+  if (!value) return null;
+  return value.length > EXTRA_COST_REASON_MAX_LENGTH
+    ? `${value.slice(0, EXTRA_COST_REASON_MAX_LENGTH - 1).trimEnd()}…`
+    : value;
+}
+
+/** Amal natijasi: «sotildi» / «qisman sotildi» / «bekor qilindi». */
+export function extraCostActionDone(action: unknown): string {
+  return action === 'cancel'
+    ? 'bekor qilindi'
+    : action === 'partly_sell'
+      ? 'qisman sotildi'
+      : 'sotildi';
+}
+
+/** Yozuvchi roli — xabar matni uchun. */
+export function extraCostActorLabel(role: unknown): string {
+  const value = typeof role === 'string' ? role.toLowerCase() : '';
+  if (value === 'courier') return 'Kuryer';
+  if (value === 'manager') return 'Menejer';
+  return 'Xodim';
+}
+
+/**
+ * (ega 2026-12-17) «Tasdiqsiz» market — xarajat amal bilan BIRGA darhol
+ * yozildi; market rad eta olmaydi, faqat bilib turadi: qaysi buyurtma,
+ * qancha, kim, nima sababdan. Tugma yo'q (faqat «Kabinetda ochish»).
+ */
+export function buildExtraCostChargedNotice(input: {
+  orderId: unknown;
+  action: unknown;
+  amount: unknown;
+  actorRole: unknown;
+  actorName?: string | null;
+  reason?: string | null;
+  products?: string | null;
+}): { title: string; body: string; link: string } {
+  const orderId = text(input.orderId);
+  const orderNumber = formatOrderNumber(orderId) ?? `#${orderId}`;
+  const actorName = text(input.actorName);
+  const reason = text(input.reason);
+  const products = text(input.products);
+  return {
+    title: `Qo'shimcha xarajat yozildi: buyurtma ${orderNumber}`,
+    body: [
+      `Buyurtma ${orderNumber} ${extraCostActionDone(input.action)}.`,
+      `${extraCostActorLabel(input.actorRole)}${actorName ? ` ${actorName}` : ''} ${formatSom(input.amount)} qo'shimcha xarajat yozdi.`,
+      reason ? `Sabab: ${reason}` : null,
+      products ? `Tovarlar: ${products}` : null,
+      'Xarajat balansingizdan yechildi — marketingiz uchun tasdiq talab qilinmaydi.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    link: '/extra-costs?tab=approved',
+  };
+}
 
 /** "250 000 so'm" — `numeric` satr ham to'g'ri. */
 export function formatSom(value: unknown): string {

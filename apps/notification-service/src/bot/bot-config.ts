@@ -20,6 +20,9 @@ export type BotMode = 'webhook' | 'polling' | 'off';
 /** `allowed_updates` — setWebhook ham, getUpdates ham shu ro'yxat bilan. */
 export const TELEGRAM_ALLOWED_UPDATES: readonly string[] = Object.freeze([
   'message',
+  // (2026-12-17) Kassir: xabar tahrirlansa — «karta eski matn bo'yicha».
+  // Webhook rejimida `npm run telegram:setup` qayta yurgizilgach kela boshlaydi.
+  'edited_message',
   'callback_query',
   'my_chat_member',
 ]);
