@@ -170,6 +170,7 @@
     ],
     "coverageDirectory": "./coverage",
     "testEnvironment": "node",
+    "testSequencer": "<rootDir>/tests/jest/balanced-shard-sequencer.js",
     "roots": [
       "<rootDir>/apps/",
       "<rootDir>/libs/"
