@@ -123,6 +123,7 @@ import {
   isValidTransferReturnStatusTransition,
   mapInitialStatusForTracking as mapInitialOrderStatusForTracking,
 } from '../domain/order-status.machine';
+import { withRollbackCreditNote } from './rollback-credit-note';
 import {
   computeRollbackCourierCashboxDelta,
   computeSaleMarketPaymentLimit,
@@ -7147,6 +7148,41 @@ export class OrderLifecycleService {
           ? await this.rollbackCashbox(rbBranchId, Cashbox_type.BRANCH)
           : null;
 
+        /**
+         * Ega 2026-12-18: daftarga yozilgan kredit/debet (naqd ko'chmaydi) —
+         * o'sha tomonning «Tuzatish» qatori izohida aniq summa bilan
+         * (`rollback-credit-note.ts`). Kredit yo'q — izoh avvalgidek.
+         */
+        const marketRollbackComment =
+          settledLedger &&
+          settledLedger.marketDebit !== 0 &&
+          settledLedger.marketId === String(order.market_id ?? '')
+            ? withRollbackCreditNote(
+                rollbackComment,
+                'market',
+                settledLedger.marketDebit,
+              )
+            : rollbackComment;
+        const courierRollbackComment =
+          remittedCourierCredit &&
+          remittedCourierCredit.courierId === saleCourierId
+            ? withRollbackCreditNote(
+                rollbackComment,
+                'courier',
+                remittedCarryCredit(remittedCourierCredit),
+              )
+            : rollbackComment;
+        const branchRollbackComment =
+          settledLedger &&
+          settledLedger.branchCredit !== 0 &&
+          settledLedger.branchId === String(rbBranchId ?? '')
+            ? withRollbackCreditNote(
+                rollbackComment,
+                'branch',
+                settledLedger.branchCredit,
+              )
+            : rollbackComment;
+
         // market leg (reverse)
         if (saleMarketIncome > 0) {
           await pay({
@@ -7157,7 +7193,7 @@ export class OrderLifecycleService {
             source_type: Source_type.CORRECTION,
             source_id: String(order.id),
             created_by: String(requester.id),
-            comment: rollbackComment,
+            comment: marketRollbackComment,
           });
         } else if (saleMarketExpense > 0) {
           await pay({
@@ -7168,7 +7204,7 @@ export class OrderLifecycleService {
             source_type: Source_type.CORRECTION,
             source_id: String(order.id),
             created_by: String(requester.id),
-            comment: rollbackComment,
+            comment: marketRollbackComment,
           });
         }
 
@@ -7186,7 +7222,7 @@ export class OrderLifecycleService {
               source_type: Source_type.CORRECTION,
               source_id: String(order.id),
               created_by: String(requester.id),
-              comment: rollbackComment,
+              comment: courierRollbackComment,
             });
           } else if (saleCourierExpense > 0) {
             await pay({
@@ -7197,7 +7233,7 @@ export class OrderLifecycleService {
               source_type: Source_type.CORRECTION,
               source_id: String(order.id),
               created_by: String(requester.id),
-              comment: rollbackComment,
+              comment: courierRollbackComment,
             });
           }
         }
@@ -7213,7 +7249,7 @@ export class OrderLifecycleService {
               source_type: Source_type.CORRECTION,
               source_id: String(order.id),
               created_by: String(requester.id),
-              comment: rollbackComment,
+              comment: branchRollbackComment,
             });
           } else if (saleBranchCashboxAmount < 0) {
             await pay({
@@ -7224,7 +7260,7 @@ export class OrderLifecycleService {
               source_type: Source_type.CORRECTION,
               source_id: String(order.id),
               created_by: String(requester.id),
-              comment: rollbackComment,
+              comment: branchRollbackComment,
             });
           }
         }
