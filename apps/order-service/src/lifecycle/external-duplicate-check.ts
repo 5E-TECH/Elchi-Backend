@@ -11,11 +11,13 @@ import { formatOrderNumber, Order_status } from '@app/common';
  * Ega qarorlari (2026-12-17):
  *  - Q1: qabul qilingan buyurtmaning QR'i qayta skanerlansa — TO'SILADI;
  *  - Q2: telefon bo'yicha — yangi / qabul qilingan / yo'lda, oxirgi 7 kun;
- *  - Q3: bekor qilingan / qaytgan buyurtmaning QR'i — ogohlantiriladi.
- *    ⚠️ Yangi buyurtma hozircha YARATILMAYDI: `qr_code_token` bazada noyob
- *    emas va skanerlar `findOne` bilan qidiradi — bir QR ikki buyurtmada
- *    bo'lsa, skaner tasodifiy birini topadi. Eski yorliqni «arxivlash» —
- *    ega qarori kutilmoqda.
+ *  - Q3: bekor qilingan / qaytgan buyurtmaning QR'i — ogohlantiriladi va
+ *    QABUL QILINMAYDI. Qat'iy qoida (ega, 2026-12-17): «har bir buyurtma
+ *    boshdan oxirigacha yo olib berilishi yoki marketga qaytarilishi kerak»
+ *    — eski QR arxivlanmaydi, shu QR bilan yangi buyurtma ochilmaydi.
+ *    Texnik sabab ham bor: `qr_code_token` bazada noyob emas va skanerlar
+ *    `findOne` bilan qidiradi — bir QR ikki buyurtmada bo'lsa, skaner
+ *    tasodifiy birini topardi.
  */
 
 export const DUPLICATE_CHECK_MAX_ITEMS = 50;
