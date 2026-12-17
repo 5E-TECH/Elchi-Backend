@@ -345,6 +345,8 @@ export class CourierService {
     const body: Record<string, unknown> = {};
     if (op === 'cancel' && options.reason) body.reason = options.reason;
     if (op === 'cnd') body.reason = options.reason;
+    // (ega 2026-12-18) Qaytarish sababi majburiy (gateway 400 aks holda).
+    if (op === 'rollback' && options.reason) body.reason = options.reason;
     if (options.proofFileKeys?.length)
       body.proofFileKeys = options.proofFileKeys;
     if (op === 'sell' && options.oldItemCollected) body.oldItemCollected = true;

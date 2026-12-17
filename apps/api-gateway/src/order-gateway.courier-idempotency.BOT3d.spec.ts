@@ -76,7 +76,8 @@ describe('BOT-3d — kuryer amali Idempotency-Key → request_id', () => {
     ],
     [
       'rollback',
-      (c, key, sub = '25') => c.rollbackOrder('81', {}, req(sub, key)),
+      (c, key, sub = '25') =>
+        c.rollbackOrder('81', { reason: 'mistake' }, req(sub, key)),
     ],
   ])(
     '⭐ %s: ayni kalit — ayni request_id; boshqa foydalanuvchi — boshqa; kalitsiz — UUID',
@@ -100,7 +101,11 @@ describe('BOT-3d — kuryer amali Idempotency-Key → request_id', () => {
   it('255 belgidan uzun kalit → 400', () => {
     const { controller } = make();
     expect(() =>
-      controller.rollbackOrder('81', {}, req('25', 'k'.repeat(256))),
+      controller.rollbackOrder(
+        '81',
+        { reason: 'mistake' },
+        req('25', 'k'.repeat(256)),
+      ),
     ).toThrow(/255/);
   });
 });

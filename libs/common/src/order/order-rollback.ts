@@ -65,3 +65,92 @@ export interface OrderRollbackEligibility {
   code: OrderRollbackErrorCode | null;
   message: string | null;
 }
+
+/**
+ * Ega 2026-12-18 (qaytarish 3-bosqich): qaytarish SABABI MAJBURIY — yopiq
+ * ro'yxat + «Boshqa» (matn majburiy). `POST /orders/rollback/:id` (sayt va
+ * bot) `reason` kodini yuboradi; matn buyurtma tarixiga (jurnal `reason`)
+ * va kassa tarixidagi qaytarish qatori izohiga yoziladi.
+ *
+ * Kargo (provayder) qaytarishi `order.rollback_waiting` ni to'g'ridan-to'g'ri
+ * chaqiradi — u yerda sabab yo'q va talab qilinmaydi.
+ */
+export const ORDER_ROLLBACK_REASONS = {
+  mistake: 'Adashib bosildi',
+  wrong_order: "Boshqa buyurtma o'rniga bosildi",
+  wrong_amount: "Summa yoki mahsulot noto'g'ri kiritildi",
+  customer_changed_mind: "Mijoz fikrini o'zgartirdi",
+  other: 'Boshqa',
+} as const;
+
+export type OrderRollbackReason = keyof typeof ORDER_ROLLBACK_REASONS;
+
+export const ORDER_ROLLBACK_REASON_CODES = Object.keys(
+  ORDER_ROLLBACK_REASONS,
+) as OrderRollbackReason[];
+
+/** «Boshqa» izohi: kamida / ko'pi bilan belgi (trim qilingan). */
+export const ORDER_ROLLBACK_REASON_COMMENT_MIN = 3;
+export const ORDER_ROLLBACK_REASON_COMMENT_MAX = 300;
+
+export const ORDER_ROLLBACK_REASON_MESSAGES = {
+  required: 'Qaytarish sababini tanlang',
+  invalid: "Noto'g'ri qaytarish sababi",
+  commentRequired: `«Boshqa» sababini yozing (kamida ${ORDER_ROLLBACK_REASON_COMMENT_MIN} belgi)`,
+  commentTooLong: `Qaytarish izohi ${ORDER_ROLLBACK_REASON_COMMENT_MAX} belgidan oshmasin`,
+} as const;
+
+export interface ResolvedOrderRollbackReason {
+  code: OrderRollbackReason;
+  comment: string | null;
+  /** Odam o'qiydigan matn: «Adashib bosildi», «Boshqa: …», «… — izoh». */
+  text: string;
+}
+
+export type OrderRollbackReasonResult =
+  | { ok: true; reason: ResolvedOrderRollbackReason }
+  | { ok: false; message: string };
+
+/**
+ * `{ reason, reason_comment }` → tekshirilgan sabab. `reason` umuman yo'q —
+ * `required` xatosi (chaqiruvchi sabab ixtiyoriy bo'lgan yo'lda buni o'zi
+ * hal qiladi). Izoh har kodga ixtiyoriy, «Boshqa» da majburiy.
+ */
+export function resolveOrderRollbackReason(input: {
+  reason?: unknown;
+  reason_comment?: unknown;
+}): OrderRollbackReasonResult {
+  const raw =
+    typeof input.reason === 'string' ? input.reason.trim().toLowerCase() : '';
+  if (!raw) {
+    return { ok: false, message: ORDER_ROLLBACK_REASON_MESSAGES.required };
+  }
+  if (!(ORDER_ROLLBACK_REASON_CODES as string[]).includes(raw)) {
+    return { ok: false, message: ORDER_ROLLBACK_REASON_MESSAGES.invalid };
+  }
+  const code = raw as OrderRollbackReason;
+  const comment =
+    typeof input.reason_comment === 'string'
+      ? input.reason_comment.replace(/\s+/g, ' ').trim()
+      : '';
+  if (comment.length > ORDER_ROLLBACK_REASON_COMMENT_MAX) {
+    return {
+      ok: false,
+      message: ORDER_ROLLBACK_REASON_MESSAGES.commentTooLong,
+    };
+  }
+  if (code === 'other' && comment.length < ORDER_ROLLBACK_REASON_COMMENT_MIN) {
+    return {
+      ok: false,
+      message: ORDER_ROLLBACK_REASON_MESSAGES.commentRequired,
+    };
+  }
+  const label = ORDER_ROLLBACK_REASONS[code];
+  const text =
+    code === 'other'
+      ? `${label}: ${comment}`
+      : comment
+        ? `${label} — ${comment}`
+        : label;
+  return { ok: true, reason: { code, comment: comment || null, text } };
+}

@@ -6573,7 +6573,7 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -36250,8 +36250,30 @@
             ],
             "example": "waiting",
             "description": "Rollback target status. Default: 'waiting'. 'cancelled' — sold / paid / partly_paid / closed buyurtmani «Bekor qilingan» ga qaytaradi (sotuv kassa oyoqlari va foydasi 'waiting' dagidek teskari yoziladi). 'cancelled_sent' — faqat kuryer."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "mistake",
+              "wrong_order",
+              "wrong_amount",
+              "customer_changed_mind",
+              "other"
+            ],
+            "example": "mistake",
+            "description": "Qaytarish sababi (majburiy): `mistake` — «Adashib bosildi», `wrong_order` — «Boshqa buyurtma o'rniga bosildi», `wrong_amount` — «Summa yoki mahsulot noto'g'ri kiritildi», `customer_changed_mind` — «Mijoz fikrini o'zgartirdi», `other` — «Boshqa». `other` da `reason_comment` majburiy. Matn buyurtma tarixiga va kassa tarixidagi qaytarish qatori izohiga yoziladi."
+          },
+          "reason_comment": {
+            "type": "string",
+            "example": "Mijoz ertaga oladi",
+            "minLength": 3,
+            "maxLength": 300,
+            "description": "Sabab izohi: `reason: other` da majburiy (≥3 belgi), boshqalarida ixtiyoriy; ≤300 belgi."
           }
-        }
+        },
+        "required": [
+          "reason"
+        ]
       },
       "InitiateOrderReturnRequestDto": {
         "type": "object",

@@ -31,6 +31,12 @@ import {
   ORDER_LIST_STATUS_FILTER_VALUES,
   Where_deliver,
   ExtraCostRejectReason,
+  ORDER_ROLLBACK_REASON_CODES,
+  ORDER_ROLLBACK_REASON_COMMENT_MAX,
+  ORDER_ROLLBACK_REASON_COMMENT_MIN,
+  ORDER_ROLLBACK_REASON_MESSAGES,
+  ORDER_ROLLBACK_REASONS,
+  type OrderRollbackReason,
 } from '@app/common';
 import {
   IsOrderCreateDistrict,
@@ -278,7 +284,7 @@ export class CreateOrderRequestDto {
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
-  @IsIn(ORDER_FULFILLMENT_MODES as unknown as string[], {
+  @IsIn(ORDER_FULFILLMENT_MODES, {
     message: "fulfillment faqat 'auto' yoki 'hq' bo'lishi mumkin",
   })
   fulfillment?: OrderFulfillmentMode;
@@ -1361,6 +1367,38 @@ export class RollbackOrderRequestDto {
   @IsOptional()
   @IsEnum(RollbackOrderTargetStatusDto)
   target_status?: RollbackOrderTargetStatusDto;
+
+  // Ega 2026-12-18 (qaytarish 3-bosqich): sabab MAJBURIY.
+  @ApiProperty({
+    enum: ORDER_ROLLBACK_REASON_CODES,
+    example: 'mistake',
+    description:
+      'Qaytarish sababi (majburiy): ' +
+      ORDER_ROLLBACK_REASON_CODES.map(
+        (code) => `\`${code}\` — «${ORDER_ROLLBACK_REASONS[code]}»`,
+      ).join(', ') +
+      '. `other` da `reason_comment` majburiy. Matn buyurtma tarixiga va ' +
+      'kassa tarixidagi qaytarish qatori izohiga yoziladi.',
+  })
+  @IsIn(ORDER_ROLLBACK_REASON_CODES, {
+    message: ORDER_ROLLBACK_REASON_MESSAGES.required,
+  })
+  reason!: OrderRollbackReason;
+
+  @ApiPropertyOptional({
+    example: 'Mijoz ertaga oladi',
+    minLength: ORDER_ROLLBACK_REASON_COMMENT_MIN,
+    maxLength: ORDER_ROLLBACK_REASON_COMMENT_MAX,
+    description:
+      `Sabab izohi: \`reason: other\` da majburiy (≥${ORDER_ROLLBACK_REASON_COMMENT_MIN} belgi), ` +
+      `boshqalarida ixtiyoriy; ≤${ORDER_ROLLBACK_REASON_COMMENT_MAX} belgi.`,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(ORDER_ROLLBACK_REASON_COMMENT_MAX, {
+    message: ORDER_ROLLBACK_REASON_MESSAGES.commentTooLong,
+  })
+  reason_comment?: string;
 }
 
 export class CreateOrderByTelegramBotRequestDto {

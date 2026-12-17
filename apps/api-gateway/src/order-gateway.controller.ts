@@ -217,6 +217,7 @@ import {
   type AiOrderExtractRequest,
   type AiOrderExtractResponse,
   type OrderFulfillmentMode,
+  resolveOrderRollbackReason,
 } from '@app/common';
 import { successRes } from '../../../libs/common/helpers/response';
 import { Roles } from './auth/roles.decorator';
@@ -9905,12 +9906,15 @@ export class OrderGatewayController {
       'RolesGuard umumiy 403 (kodsiz; `NOT_ALLOWED_ROLE` faqat ro‘yxatdagi `rollback` maydonida). Timeout 60 s.',
   })
   @ApiParam({ name: 'id', description: 'Order ID (id)' })
-  @ApiBody({ type: RollbackOrderRequestDto, required: false })
+  @ApiBody({ type: RollbackOrderRequestDto })
   rollbackOrder(
     @Param('id') id: string,
     @Body() dto: RollbackOrderRequestDto,
     @Req() req: CourierOpRequest,
   ) {
+    // (ega 2026-12-18) Sabab majburiy; «Boshqa» — izoh bilan. Amaldan OLDIN.
+    const reason = resolveOrderRollbackReason(dto ?? {});
+    if (!reason.ok) throw new BadRequestException(reason.message);
     // D1–D4 (2026-11-19): rollback daftar + kassa teskarisini bitta
     // tranzaksiyada yozadi — sotish / bekor qilish bilan bir xil 60 s.
     return firstValueFrom(

@@ -23,6 +23,26 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-18 — ⚠️ Buyurtmani qaytarish: sabab MAJBURIY (`POST /orders/rollback/:id`)
+
+Deploy: **api-gateway**, **order-service**, **notification-service** (bot). Migratsiya / env yo'q.
+**FE PR bilan BIRGA chiqsin** — eski FE sababsiz yuboradi va 400 oladi.
+
+- ⚠️ Tana: `reason` (majburiy) — `mistake` «Adashib bosildi», `wrong_order` «Boshqa buyurtma o'rniga
+  bosildi», `wrong_amount` «Summa yoki mahsulot noto'g'ri kiritildi», `customer_changed_mind` «Mijoz
+  fikrini o'zgartirdi», `other` «Boshqa». `reason_comment` — `other` da majburiy (≥3 belgi), boshqalarida
+  ixtiyoriy, ≤300 belgi. `target_status` avvalgidek ixtiyoriy.
+- Xatolar (400, `message`): «Qaytarish sababini tanlang», «Noto'g'ri qaytarish sababi», ««Boshqa»
+  sababini yozing (kamida 3 belgi)», «Qaytarish izohi 300 belgidan oshmasin». Sababsiz so'rov
+  order-service'ga yetmaydi (kassa tegilmaydi).
+- Natija: buyurtma tarixida (`GET /orders/:id/tracking`, rollback hodisasining `audit.note`) sabab matni
+  («Adashib bosildi», «Boshqa: …», «… — izoh»); kassa tarixidagi qaytarish qatori izohi
+  `[ROLLBACK] Sabab: <matn>` (+ ` · <buyurtma izohi>`). `[ROLLBACK]` boshi o'zgarmagan.
+- 🔧 FE: qaytarish oynasida sabab tanlovi (5 ta) + «Boshqa» da matn maydoni; `Idempotency-Key` sabab
+  o'zgarsa yangilansin (ayni kalit + boshqa tana → 422).
+- Bot: kuryer «↩️ Ortga qaytarish» → avval sabab (4 ta, «Boshqa» saytda) → «✅ Ha».
+- Kargo (provayder) qaytarishi o'zgarmagan — sabab talab qilinmaydi.
+
 ### 2026-12-18 — Buyurtmalar ro'yxatida «Pul holati» filtri (`cash_handover`)
 
 Deploy: **order-service**, **api-gateway**. Migratsiya / env / backfill yo'q. FE'siz ham xavfsiz (parametr ixtiyoriy).

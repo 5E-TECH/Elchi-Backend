@@ -108,6 +108,8 @@ import {
   WAREHOUSE_ERROR_CODES,
   ORDER_ROLLBACK_ERROR_CODES,
   CARRIER_DISPATCH_COURIER_CHANGED_EVENT,
+  resolveOrderRollbackReason,
+  type ResolvedOrderRollbackReason,
 } from '@app/common';
 
 import type { EntityManager } from 'typeorm';
@@ -6404,12 +6406,26 @@ export class OrderLifecycleService {
   async rollbackOrderToWaiting(
     requester: { id: string; roles?: string[]; branch_id?: string | null },
     id: string,
-    dto?: { target_status?: 'waiting' | 'cancelled' | 'cancelled_sent' },
+    dto?: {
+      target_status?: 'waiting' | 'cancelled' | 'cancelled_sent';
+      reason?: string;
+      reason_comment?: string;
+    },
     requestId?: string,
   ) {
     const rollbackTarget = String(dto?.target_status ?? 'waiting')
       .trim()
       .toLowerCase() as 'waiting' | 'cancelled' | 'cancelled_sent';
+    // (ega 2026-12-18) Qaytarish sababi: sayt/bot yo'lida gateway majburiy
+    // qiladi; bu yerda — berilgan bo'lsa tekshiriladi (kargo yo'lida yo'q).
+    let rollbackReason: ResolvedOrderRollbackReason | null = null;
+    if (dto?.reason !== undefined && dto?.reason !== null) {
+      const resolved = resolveOrderRollbackReason(dto);
+      if (!resolved.ok) {
+        throw new RpcException({ statusCode: 400, message: resolved.message });
+      }
+      rollbackReason = resolved.reason;
+    }
 
     /**
      * A-F9 — bir nechta rolli JWT: rol ustuvorligi eligibility bilan AYNAN
@@ -6677,7 +6693,11 @@ export class OrderLifecycleService {
       centerTariff: financialActor?.tariff_center,
       homeTariff: financialActor?.tariff_home,
     });
-    const rollbackComment = `[ROLLBACK] ${order.comment || ''}`.trim();
+    // (ega 2026-12-18) Kassa tarixidagi qaytarish qatori — sabab bilan.
+    // `[ROLLBACK]` boshi o'zgarmaydi (finance bog'lash va FE belgisi shundan).
+    const rollbackComment = rollbackReason
+      ? `[ROLLBACK] Sabab: ${rollbackReason.text}${order.comment ? ` · ${order.comment}` : ''}`
+      : `[ROLLBACK] ${order.comment || ''}`.trim();
     const totalPrice = Number(order.total_price ?? 0);
 
     /**
@@ -7408,6 +7428,14 @@ export class OrderLifecycleService {
       ...this.custody.auditActor(requester),
       metadata: {
         rollback_target: rollbackTarget,
+        // (ega 2026-12-18) Buyurtma tarixida «izoh» (tracking audit `note`).
+        ...(rollbackReason
+          ? {
+              reason: rollbackReason.text,
+              reason_code: rollbackReason.code,
+              reason_comment: rollbackReason.comment,
+            }
+          : {}),
         reversed_legs: reversedLegs,
         merged_partial_children: mergedPartialChildren,
         // Qaysi kassalar teskari yozildi — sotuv yozgan oyoqlar (M1/LC-01).

@@ -1471,7 +1471,12 @@ export class OrderServiceController {
     data: {
       id: string;
       requester: { id: string; roles?: string[] };
-      dto?: { target_status?: 'waiting' | 'cancelled' | 'cancelled_sent' };
+      dto?: {
+        target_status?: 'waiting' | 'cancelled' | 'cancelled_sent';
+        /** (ega 2026-12-18) Sayt/bot — majburiy (gateway); kargo yo'lida yo'q. */
+        reason?: string;
+        reason_comment?: string;
+      };
       request_id?: string;
     },
     @Ctx() context: RmqContext,
