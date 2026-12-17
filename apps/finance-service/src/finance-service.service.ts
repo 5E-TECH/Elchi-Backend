@@ -109,6 +109,12 @@ import {
   matchRollbackReversals,
   rollbackKindOf,
 } from './cashbox-history-rollback-link';
+import {
+  buildMarketTransferView,
+  marketTransferIds,
+  type MarketTransferLookup,
+  type MarketTransferView,
+} from './cashbox-history-market-transfer';
 // PR-D: alohida yo'l — `jest.mock('@app/common')` qiladigan spec'lar ham ko'rsin.
 import {
   MONEY_MAX,
@@ -186,9 +192,11 @@ import {
 import {
   attachCorrectionViews,
   buildTransferView,
+  classifyTransfer,
   evaluateCorrectable,
   isBranchTransferType,
   isCorrectableType,
+  loadTransferLegs,
   readWindowSetting,
   resolveRootHistoryId,
   transferPartyIds,
@@ -3449,7 +3457,12 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
 
   async findHistoryById(
     id: string,
-    options: { include_correctable?: boolean; include_receipts?: boolean } = {},
+    options: {
+      include_correctable?: boolean;
+      include_receipts?: boolean;
+      /** (2026-12-17) «Marketga o'tkazma» qarshi tomoni — faqat xodimlarga (gateway). */
+      include_market_transfer?: boolean;
+    } = {},
   ) {
     try {
       this.assertBigIntId(id, 'id');
@@ -3485,23 +3498,33 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       // (mUhkJHmi) `correctableBlock` faqat xom `history` ni o'qiydi va xatoni
       // o'zi `null` ga aylantiradi — enrichment bilan PARALLEL: nom
       // so'rovlari (≤ 1500 ms) zanjir oxiriga qo'shilmaydi.
-      const [[enrichedHistory], correctable, parties, passThrough, restated] =
-        await Promise.all([
-          this.enrichHistoryWithUsers([history]).then((rows) =>
-            this.withCorrections(
-              rows,
-              options.include_receipts === true ? 'full' : 'none',
-            ),
+      const [
+        [enrichedHistory],
+        correctable,
+        parties,
+        passThrough,
+        restated,
+        marketTransfer,
+      ] = await Promise.all([
+        this.enrichHistoryWithUsers([history]).then((rows) =>
+          this.withCorrections(
+            rows,
+            options.include_receipts === true ? 'full' : 'none',
           ),
-          options.include_correctable
-            ? this.correctableBlock(history)
-            : Promise.resolve(undefined),
-          this.historyDetailParties(history),
-          // (2026-11-26) O'tkazma izi — tafsilotda belgi va juft qator.
-          this.passThroughOf([history]),
-          // J2LZT8tG — kechikkan tuzatishdan keyingi qayta hisoblangan qoldiq.
-          this.restatedOf([history]),
-        ]);
+        ),
+        options.include_correctable
+          ? this.correctableBlock(history)
+          : Promise.resolve(undefined),
+        this.historyDetailParties(history),
+        // (2026-11-26) O'tkazma izi — tafsilotda belgi va juft qator.
+        this.passThroughOf([history]),
+        // J2LZT8tG — kechikkan tuzatishdan keyingi qayta hisoblangan qoldiq.
+        this.restatedOf([history]),
+        // (2026-12-17) «Marketga o'tkazma»: qaysi marketga / kimdan tushdi.
+        options.include_market_transfer
+          ? this.marketTransferOf(history)
+          : Promise.resolve(undefined),
+      ]);
       // Ega 2026-12-07 (#7175): qaytarish qatori qaysi sotuvni bekor qilgani
       // (va sotuv qatori qachon qaytarilgani) — o'qishda hisoblanadi.
       const rollbackLink = await this.rollbackLinkOf(history).catch(() => ({}));
@@ -3516,6 +3539,9 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           order,
           ...rollbackLink,
           ...(options.include_correctable ? { correctable } : {}),
+          ...(options.include_market_transfer
+            ? { market_transfer: marketTransfer ?? null }
+            : {}),
         },
         200,
         'Cashbox history detail',
@@ -3630,6 +3656,105 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           : null,
       card,
     };
+  }
+
+  /**
+   * (2026-12-17, Dilshod) `market_transfer` — «Marketga o'tkazma»
+   * (`click_to_market`) yozuvining qarshi tomoni: filial / kuryer kassasida
+   * pul qaysi marketga o'tkazilgani, market kassasida pul kimdan tushgani
+   * (filial + menejeri yoki kuryer). Shakl `classifyTransfer` dan (T6 bilan
+   * bir qoida); boshqa usul, `transfer_id` siz eski yozuv, buzilgan guruh —
+   * `null`. Nom / telefon so'rovlari fail-open (topilmasa — `null`), xato
+   * tafsilotni to'xtatmaydi.
+   */
+  private async marketTransferOf(
+    history: HistoryWithCashbox,
+  ): Promise<MarketTransferView | null> {
+    try {
+      if (
+        history.payment_method !== PaymentMethod.CLICK_TO_MARKET ||
+        !history.transfer_id
+      ) {
+        return null;
+      }
+      const legs = await loadTransferLegs(
+        this.dataSource.manager,
+        String(history.transfer_id),
+      );
+      const ids = marketTransferIds(classifyTransfer(legs), String(history.id));
+      if (!ids) return null;
+      const userIds = [ids.market_id, ids.courier_id].filter(
+        (value): value is string => Boolean(value),
+      );
+      const [users, branch] = await Promise.all([
+        this.loadUsersByIds(userIds).catch(
+          () => new Map<string, PublicUserSummary | null>(),
+        ),
+        ids.branch_id
+          ? this.transferBranchContact(ids.branch_id)
+          : Promise.resolve(null),
+      ]);
+      return buildMarketTransferView(ids, { users, branch });
+    } catch (error) {
+      this.logger.warn(
+        `market_transfer olinmadi (history=${String(history.id)}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * `branch.contact` — filial nomi, telefoni va hozirgi faol menejeri
+   * (buyurtma tafsilotidagi filial kontakti bilan bir manba). Fail-open.
+   */
+  private async transferBranchContact(
+    branchId: string,
+  ): Promise<MarketTransferLookup['branch']> {
+    if (!this.branchClient || !/^\d+$/.test(branchId)) return null;
+    try {
+      const response = await rmqSend<unknown>(
+        this.branchClient,
+        { cmd: 'branch.contact' },
+        { id: branchId },
+        {
+          timeoutMs: FinanceServiceService.TRANSFER_NAME_TIMEOUT_MS,
+          retries: 0,
+        },
+      );
+      const branch = this.extractResponseData<{
+        name?: unknown;
+        phone_number?: unknown;
+        manager?: {
+          id?: unknown;
+          name?: unknown;
+          phone_number?: unknown;
+        } | null;
+      }>(response);
+      if (!branch) return null;
+      const str = (value: unknown) =>
+        typeof value === 'string' && value.trim() ? value.trim() : null;
+      const managerId =
+        typeof branch.manager?.id === 'string' ||
+        typeof branch.manager?.id === 'number'
+          ? String(branch.manager.id)
+          : '';
+      return {
+        name: str(branch.name),
+        phone_number: str(branch.phone_number),
+        manager: managerId
+          ? {
+              id: managerId,
+              name: str(branch.manager?.name),
+              phone_number: str(branch.manager?.phone_number),
+            }
+          : null,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `market_transfer: filial kontakti olinmadi (branch=${branchId}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
   }
 
   private async historyDetailCard(

@@ -606,6 +606,62 @@ describe('FinanceGatewayController', () => {
     );
   });
 
+  it('(2026-12-17) history/:id — `include_market_transfer` faqat xodimlarga (SA, admin, menejer, registrator); kuryer va market — false', async () => {
+    const cases: Array<
+      [Record<string, unknown>, Record<string, unknown>, boolean]
+    > = [
+      [
+        { sub: '1', roles: ['superadmin'] },
+        { user_id: '0', cashbox_type: 'main' },
+        true,
+      ],
+      [
+        { sub: '3', roles: ['admin'] },
+        { user_id: '0', cashbox_type: 'main' },
+        true,
+      ],
+      [
+        { sub: '2', roles: ['manager'], branch_id: '16' },
+        { user_id: '16', cashbox_type: 'branch' },
+        true,
+      ],
+      [
+        { sub: '16', roles: ['market'] },
+        { user_id: '16', cashbox_type: 'for_market' },
+        false,
+      ],
+      [
+        { sub: '26', roles: ['courier'] },
+        { user_id: '26', cashbox_type: 'for_courier' },
+        false,
+      ],
+    ];
+    for (const [user, cashbox, expected] of cases) {
+      const { controller, financeClient } = setup();
+      financeClient.send.mockReturnValue(of({ data: { id: '9', cashbox } }));
+      await controller.findHistoryById('9', { user } as any);
+      expect(financeClient.send).toHaveBeenCalledWith(
+        { cmd: 'finance.history.find_by_id' },
+        expect.objectContaining({ id: '9', include_market_transfer: expected }),
+      );
+    }
+
+    const { controller, financeClient } = setup();
+    jest.spyOn(controller as any, 'resolveOwnBranchId').mockResolvedValue('16');
+    financeClient.send.mockReturnValue(
+      of({
+        data: { id: '9', cashbox: { user_id: '16', cashbox_type: 'branch' } },
+      }),
+    );
+    await controller.findHistoryById('9', {
+      user: { sub: '7', roles: ['registrator'] },
+    });
+    expect(financeClient.send).toHaveBeenCalledWith(
+      { cmd: 'finance.history.find_by_id' },
+      expect.objectContaining({ include_market_transfer: true }),
+    );
+  });
+
   it('forbids market users from opening non-market cashbox history details', async () => {
     const { controller, financeClient } = setup();
     const req = {
