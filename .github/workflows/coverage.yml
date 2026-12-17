@@ -1,0 +1,63 @@
+# Butun unit to'plam coverage bilan — FAQAT ma'lumot uchun (hech narsani
+# to'smaydi, deploy'ga bog'lanmagan).
+#
+# 2026-12-17 gacha bu ci.yml dagi `coverage-summary` job'i edi: har PR'da
+# `lint-typecheck-test` ni kutib, keyin butun to'plamni QAYTA yurgizardi
+# (~13 daq) va PR CI'ning ~18 daqiqasidan ~13 tasini olardi. Testlarning
+# o'zi ci.yml `unit-tests` shard'larida yuradi (merge'ni shular to'sadi).
+# Coverage'ni shard'larda yig'ish yo'li sinab ko'rildi: instrumentatsiya
+# testlarni ~2,3× sekinlashtiradi — PR yo'lida foydasi yo'q.
+#
+# Endi: dev'ga har merge'dan keyin + qo'lda (Actions → Coverage → Run
+# workflow, istalgan branch). Natija run sahifasining Summary qismida.
+name: Coverage
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage-summary:
+    runs-on: ubuntu-latest
+    # Butun to'plam coverage bilan bitta jobda: 2026-11 da 9-10 daqiqaga yetdi va
+    # 10 daqiqalik chegarada bekor qilina boshladi (testlar shard'larda yashil).
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests with coverage
+        run: |
+          set -o pipefail
+          npx jest --coverage --coverageReporters=text-summary 2>&1 | tee jest-coverage.log
+        continue-on-error: true
+
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          {
+            echo '### Coverage (unit, butun to'"'"'plam)'
+            echo '```'
+            sed -n '/Coverage summary/,/^Lines/p' jest-coverage.log | sed 's/\x1b\[[0-9;]*m//g'
+            grep -E '^(Test Suites|Tests):' jest-coverage.log | sed 's/\x1b\[[0-9;]*m//g'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
