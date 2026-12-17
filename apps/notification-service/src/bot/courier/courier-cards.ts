@@ -2,6 +2,8 @@ import {
   escapeTelegramHtml,
   cabinetLinks,
   formatOrderNumber,
+  ORDER_ROLLBACK_REASONS,
+  type OrderRollbackReason,
 } from '@app/common';
 import type { InlineKeyboardButton } from '../telegram.types';
 import { STATUS_EMOJI } from '../handlers/market.handler';
@@ -69,6 +71,34 @@ export const CND_REASONS: ReadonlyArray<{ code: string; label: string }> = [
   { code: 'reschedule', label: "📅 Mijoz boshqa kunga ko'chirdi" },
   { code: 'no_address', label: '🧭 Manzil topilmadi' },
 ];
+
+/**
+ * (ega 2026-12-18) Qaytarish sababi — gateway `reason` kodi (majburiy).
+ * «Boshqa» (matn majburiy) botda yo'q — u saytda.
+ */
+const ROLLBACK_REASON_EMOJI: Record<
+  Exclude<OrderRollbackReason, 'other'>,
+  string
+> = {
+  mistake: '👆',
+  wrong_order: '🔀',
+  wrong_amount: '🧮',
+  customer_changed_mind: '🙋',
+};
+
+export const ROLLBACK_REASONS: ReadonlyArray<{ code: string; label: string }> =
+  (
+    Object.keys(ROLLBACK_REASON_EMOJI) as Array<
+      keyof typeof ROLLBACK_REASON_EMOJI
+    >
+  ).map((code) => ({
+    code,
+    label: `${ROLLBACK_REASON_EMOJI[code]} ${ORDER_ROLLBACK_REASONS[code]}`,
+  }));
+
+export function rollbackReasonValid(code: string): boolean {
+  return ROLLBACK_REASONS.some((item) => item.code === code);
+}
 
 /** Yetkazib bo'lmadi sababi → gateway `reason` (≥10 belgi). */
 export function cndReasonText(code: string): string | null {

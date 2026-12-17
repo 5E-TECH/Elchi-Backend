@@ -32,6 +32,7 @@ import {
   CANCEL_REASONS,
   CND_REASONS,
   COURIER_ACTIONS,
+  ROLLBACK_REASONS,
   COURIER_LIST_EXPIRED_TEXT,
   OP_LABEL,
   STATUS_LABEL_UZ,
@@ -39,6 +40,7 @@ import {
   cancelReasonValid,
   cndReasonText,
   formatSum,
+  rollbackReasonValid,
   oldItemToCollect,
   proofRequired,
   type CourierOp,
@@ -616,8 +618,13 @@ export class CourierActions {
     const orderId = str(action.order_id);
     const actor = await ctx.actor();
     if (!isOp(op) || !orderId || !actor) return;
-    if (op === 'cancel' || op === 'cnd') {
-      const reasons = op === 'cancel' ? CANCEL_REASONS : CND_REASONS;
+    if (op === 'cancel' || op === 'cnd' || op === 'rollback') {
+      const reasons =
+        op === 'cancel'
+          ? CANCEL_REASONS
+          : op === 'cnd'
+            ? CND_REASONS
+            : ROLLBACK_REASONS;
       const rows: InlineKeyboardButton[][] = [];
       for (const reason of reasons) {
         rows.push([
@@ -667,7 +674,11 @@ export class CourierActions {
     const valid =
       op === 'cancel'
         ? cancelReasonValid(reason)
-        : Boolean(cndReasonText(reason));
+        : op === 'rollback'
+          ? rollbackReasonValid(reason)
+          : op === 'cnd'
+            ? Boolean(cndReasonText(reason))
+            : false;
     if (!valid) return;
     await this.askConfirm(ctx, actor.user_id, op, orderId, reason);
   }

@@ -742,6 +742,64 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       });
     }, 60_000);
 
+    it('⭐ (ega 2026-12-18) sabab: noto`g`ri — 400, hech narsa o`zgarmaydi; to`g`ri — kassa izohi va jurnalda', async () => {
+      await addOrder('7001');
+      await sell(COURIER, '7001');
+      const before = await snapshot();
+      const bad = await lifecycle
+        .rollbackOrderToWaiting(
+          MANAGER as never,
+          '7001',
+          { reason: 'other', reason_comment: ' ' },
+          'rb-reason-bad',
+        )
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      expect((bad as { getError: () => Row }).getError()).toEqual(
+        expect.objectContaining({
+          statusCode: 400,
+          message: '«Boshqa» sababini yozing (kamida 3 belgi)',
+        }),
+      );
+      expect(await orderStatus('7001')).toBe(Order_status.SOLD);
+      expect(await snapshot()).toEqual(before);
+
+      const log = (lifecycle as unknown as { activityLog: { log: jest.Mock } })
+        .activityLog.log;
+      log.mockClear();
+      await lifecycle.rollbackOrderToWaiting(
+        MANAGER,
+        '7001',
+        { reason: 'other', reason_comment: '  Mijoz   ertaga oladi ' },
+        'rb-reason-ok',
+      );
+      await relay();
+      await assertInvariants();
+      expect(await orderStatus('7001')).toBe(Order_status.WAITING);
+      const comments: Row[] = await financeDb.query(
+        `SELECT DISTINCT comment FROM "${financeSchema}".cashbox_history
+          WHERE source_type = 'correction' AND source_id = '7001'`,
+      );
+      expect(comments.length).toBeGreaterThan(0);
+      for (const row of comments) {
+        expect(row.comment).toBe(
+          '[ROLLBACK] Sabab: Boshqa: Mijoz ertaga oladi',
+        );
+      }
+      const rollbackLog = log.mock.calls
+        .map(([entry]) => entry as Row)
+        .find((entry) => entry.action === 'order.rollback');
+      expect(rollbackLog?.metadata).toEqual(
+        expect.objectContaining({
+          reason: 'Boshqa: Mijoz ertaga oladi',
+          reason_code: 'other',
+          reason_comment: 'Mijoz ertaga oladi',
+        }),
+      );
+    }, 60_000);
+
     it.each([
       ['menejer (D1)', MANAGER],
       ['superadmin (M6)', SUPERADMIN],

@@ -491,6 +491,8 @@ describe('TGREPL — kuryer boti: almashtirish buyurtmasini sotish', () => {
     expect(backend.inner.orders.get('101')!.status).toBe('sold');
     const rollback = ctx.actions.dataOf(COURIER_ACTIONS.op).at(-1)!;
     await press(ctx, rollback);
+    // (ega 2026-12-18) Avval sabab, keyin tasdiq.
+    await press(ctx, lastButtons(ctx)['👆 Adashib bosildi']);
     await press(ctx, lastButtons(ctx)['✅ Ha']);
     expect(backend.inner.orders.get('101')!.status).toBe('waiting');
     expect(backend.inner.orders.get('101')!.replacement_state).toBe(

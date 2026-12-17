@@ -217,6 +217,7 @@ import {
   type AiOrderExtractRequest,
   type AiOrderExtractResponse,
   type OrderFulfillmentMode,
+  resolveOrderRollbackReason,
 } from '@app/common';
 import { successRes } from '../../../libs/common/helpers/response';
 import { Roles } from './auth/roles.decorator';
@@ -374,6 +375,13 @@ type OrderListFilters = {
    * market — boshqa rol 403; noto'g'ri qiymat 400.
    */
   courier_hold?: string | string[];
+  /**
+   * «Pul holati» (ega 2026-12-07 «Topshirish»): `open` (topshirilmagan) |
+   * `partial` (qisman / oldindan topshirilgan) | `handed` (topshirilgan) —
+   * ro'yxatdagi `handover` belgisi bilan AYNI guruh. Faqat kuryer, menejer,
+   * filial, superadmin, admin — boshqa rol 403; noto'g'ri qiymat 400.
+   */
+  cash_handover?: string;
 };
 
 type OrderListRequest =
@@ -424,6 +432,16 @@ const CANCEL_STAGE_QUERY_DOC =
   'by branch (received, not in a return post); hq = cancelled + held by HQ; market = handed over to market ' +
   '(`returned_to_market`, warehouse returns excluded, plus pre-F4 `closed` / cancelled held by the market). Combined with all other filters and the role scope (AND); with ' +
   '`cancel_stage` the implicit cancelled-inventory tab mode is off. Unknown value — 400.';
+
+const CASH_HANDOVER_QUERY_DOC =
+  '«Pul holati» filtri (ega 2026-12-07): `open` — topshirilmagan, `partial` — qisman yoki oldindan topshirilgan ' +
+  "puldan yopiladi, `handed` — topshirilgan. Guruh ro'yxatdagi `handover` belgisi bilan AYNI: kuryer — o'z bo'g'ini " +
+  "(kuryer → filial / HQ); menejer / filial / superadmin — eng ilg'or bo'g'in (filial → HQ; pul hali kuryerda bo'lsa — " +
+  "kuryer bo'g'ini). «Topshiriladigan pul yo'q» hech biriga kirmaydi. Faqat courier, manager, branch, superadmin, admin " +
+  "— boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.";
+const CASH_HANDOVER_FILTERS = ['open', 'partial', 'handed'] as const;
+const CASH_HANDOVER_FORBIDDEN_MESSAGE =
+  '«Pul holati» filtri faqat kuryer, menejer va superadmin uchun';
 
 const WAREHOUSE_ID_QUERY_MAX = BigInt('9223372036854775807');
 /** VkKDSNNn: `warehouse_id` — musbat bigint (aks holda PG «out of range» 500). */
@@ -5689,6 +5707,12 @@ export class OrderGatewayController {
     description: CANCEL_STAGE_QUERY_DOC,
     example: 'branch,hq',
   })
+  @ApiQuery({
+    name: 'cash_handover',
+    required: false,
+    enum: CASH_HANDOVER_FILTERS,
+    description: CASH_HANDOVER_QUERY_DOC,
+  })
   async findAll(
     @Query('market_id') market_id?: string,
     @Query('customer_id') customer_id?: string,
@@ -5717,6 +5741,7 @@ export class OrderGatewayController {
     @Query('warehouse_id') warehouse_id?: string,
     @Query('warehouse_kind') warehouse_kind?: string,
     @Query('courier_hold') courier_hold?: string | string[],
+    @Query('cash_handover') cash_handover?: string,
   ) {
     const request = await this.resolveOrderListRequest(
       {
@@ -5743,6 +5768,7 @@ export class OrderGatewayController {
         warehouse_id,
         warehouse_kind,
         courier_hold,
+        cash_handover,
       },
       req?.user,
       page,
@@ -5933,6 +5959,12 @@ export class OrderGatewayController {
     description: CANCEL_STAGE_QUERY_DOC,
     example: 'branch,hq',
   })
+  @ApiQuery({
+    name: 'cash_handover',
+    required: false,
+    enum: CASH_HANDOVER_FILTERS,
+    description: CASH_HANDOVER_QUERY_DOC,
+  })
   async exportOrdersExcel(
     @Res() res: Response,
     @Req() req: { user: JwtUser },
@@ -5959,6 +5991,7 @@ export class OrderGatewayController {
     @Query('warehouse_id') warehouse_id?: string,
     @Query('warehouse_kind') warehouse_kind?: string,
     @Query('courier_hold') courier_hold?: string | string[],
+    @Query('cash_handover') cash_handover?: string,
   ): Promise<void> {
     const request = await this.resolveOrderListRequest(
       {
@@ -5984,6 +6017,7 @@ export class OrderGatewayController {
         warehouse_id,
         warehouse_kind,
         courier_hold,
+        cash_handover,
       },
       req?.user,
     );
@@ -6185,6 +6219,12 @@ export class OrderGatewayController {
       },
     },
   })
+  @ApiQuery({
+    name: 'cash_handover',
+    required: false,
+    enum: CASH_HANDOVER_FILTERS,
+    description: CASH_HANDOVER_QUERY_DOC,
+  })
   async statusCounts(
     @Req() req: { user: JwtUser },
     @Query('market_id') market_id?: string,
@@ -6207,6 +6247,7 @@ export class OrderGatewayController {
     @Query('warehouse_id') warehouse_id?: string,
     @Query('warehouse_kind') warehouse_kind?: string,
     @Query('courier_hold') courier_hold?: string | string[],
+    @Query('cash_handover') cash_handover?: string,
   ) {
     const filters: OrderListFilters = {
       market_id,
@@ -6228,6 +6269,7 @@ export class OrderGatewayController {
       warehouse_id,
       warehouse_kind,
       courier_hold,
+      cash_handover,
     };
     const user = req?.user;
     // Ikkala doira ham GET /orders'ning o'zi: «Barchasi» (holatsiz) va
@@ -6469,6 +6511,7 @@ export class OrderGatewayController {
       warehouse_id,
       warehouse_kind,
       courier_hold,
+      cash_handover,
     } = filters;
     // onXzDc5n: kuryerdagi buyurtmalar filtri — noto'g'ri qiymat 400.
     const parsedCourierHold = parseCourierHoldFilter(courier_hold);
@@ -6478,6 +6521,19 @@ export class OrderGatewayController {
       );
     }
     const courierHold = parsedCourierHold.filter;
+    // «Pul holati» — noto'g'ri qiymat 400 (rol tekshiruvi pastda, doira bilan).
+    const cashHandoverRaw =
+      cash_handover === undefined || cash_handover === null
+        ? ''
+        : String(cash_handover).trim().toLowerCase();
+    if (
+      cashHandoverRaw &&
+      !(CASH_HANDOVER_FILTERS as readonly string[]).includes(cashHandoverRaw)
+    ) {
+      throw new BadRequestException(
+        `cash_handover noto'g'ri: ${String(cash_handover)} (ruxsat: ${CASH_HANDOVER_FILTERS.join(', ')})`,
+      );
+    }
     // VkKDSNNn: ombor filtrlari — noto'g'ri qiymat 400 (order-service'ga yetmaydi).
     const normalizedWarehouseId = warehouse_id
       ? String(warehouse_id).trim()
@@ -6734,6 +6790,35 @@ export class OrderGatewayController {
         : normalizedCourierIds.length
           ? normalizedCourierIds
           : undefined;
+    // «Pul holati»: kim ko'radi — order-service `handoverViewerRole` bilan AYNI
+    // ustuvorlik (superadmin/admin > menejer/filial > kuryer). Registrator,
+    // market va boshqalar belgini ko'rmaydi — 403.
+    let cashHandover:
+      | {
+          stage: string;
+          viewer: { role: string; id?: string; branch_id?: string };
+        }
+      | undefined;
+    if (cashHandoverRaw) {
+      const isBranchStaffViewer =
+        normalizedRoles.includes(RoleEnum.MANAGER) ||
+        normalizedRoles.includes(RoleEnum.BRANCH);
+      if (isSystemPrivilegedRequester) {
+        cashHandover = { stage: cashHandoverRaw, viewer: { role: 'admin' } };
+      } else if (isBranchStaffViewer && resolvedBranchId) {
+        cashHandover = {
+          stage: cashHandoverRaw,
+          viewer: { role: 'manager', branch_id: String(resolvedBranchId) },
+        };
+      } else if (isCourier && requesterId) {
+        cashHandover = {
+          stage: cashHandoverRaw,
+          viewer: { role: 'courier', id: String(requesterId) },
+        };
+      } else {
+        throw new ForbiddenException(CASH_HANDOVER_FORBIDDEN_MESSAGE);
+      }
+    }
 
     if (isCourier && isCancelledTab) {
       return {
@@ -6813,6 +6898,8 @@ export class OrderGatewayController {
         ...(cancelStages ? { cancel_stages: cancelStages } : {}),
         // onXzDc5n: order-service `courierHoldSql` + soat oralig'i.
         ...(courierHold ? { courier_hold: courierHold } : {}),
+        // «Pul holati»: order-service `cash_handover` (FIFO / SQL).
+        ...(cashHandover ? { cash_handover: cashHandover } : {}),
       },
       ...(logistRegionIds ? { logistRegionIds } : {}),
     };
@@ -9819,12 +9906,15 @@ export class OrderGatewayController {
       'RolesGuard umumiy 403 (kodsiz; `NOT_ALLOWED_ROLE` faqat ro‘yxatdagi `rollback` maydonida). Timeout 60 s.',
   })
   @ApiParam({ name: 'id', description: 'Order ID (id)' })
-  @ApiBody({ type: RollbackOrderRequestDto, required: false })
+  @ApiBody({ type: RollbackOrderRequestDto })
   rollbackOrder(
     @Param('id') id: string,
     @Body() dto: RollbackOrderRequestDto,
     @Req() req: CourierOpRequest,
   ) {
+    // (ega 2026-12-18) Sabab majburiy; «Boshqa» — izoh bilan. Amaldan OLDIN.
+    const reason = resolveOrderRollbackReason(dto ?? {});
+    if (!reason.ok) throw new BadRequestException(reason.message);
     // D1–D4 (2026-11-19): rollback daftar + kassa teskarisini bitta
     // tranzaksiyada yozadi — sotish / bekor qilish bilan bir xil 60 s.
     return firstValueFrom(

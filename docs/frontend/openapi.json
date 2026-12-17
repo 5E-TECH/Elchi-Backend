@@ -3207,6 +3207,20 @@
             }
           },
           {
+            "name": "cash_handover",
+            "required": false,
+            "in": "query",
+            "description": "«Pul holati» filtri (ega 2026-12-07): `open` — topshirilmagan, `partial` — qisman yoki oldindan topshirilgan puldan yopiladi, `handed` — topshirilgan. Guruh ro'yxatdagi `handover` belgisi bilan AYNI: kuryer — o'z bo'g'ini (kuryer → filial / HQ); menejer / filial / superadmin — eng ilg'or bo'g'in (filial → HQ; pul hali kuryerda bo'lsa — kuryer bo'g'ini). «Topshiriladigan pul yo'q» hech biriga kirmaydi. Faqat courier, manager, branch, superadmin, admin — boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.",
+            "schema": {
+              "enum": [
+                "open",
+                "partial",
+                "handed"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "cancel_stage",
             "required": false,
             "in": "query",
@@ -4073,6 +4087,20 @@
             }
           },
           {
+            "name": "cash_handover",
+            "required": false,
+            "in": "query",
+            "description": "«Pul holati» filtri (ega 2026-12-07): `open` — topshirilmagan, `partial` — qisman yoki oldindan topshirilgan puldan yopiladi, `handed` — topshirilgan. Guruh ro'yxatdagi `handover` belgisi bilan AYNI: kuryer — o'z bo'g'ini (kuryer → filial / HQ); menejer / filial / superadmin — eng ilg'or bo'g'in (filial → HQ; pul hali kuryerda bo'lsa — kuryer bo'g'ini). «Topshiriladigan pul yo'q» hech biriga kirmaydi. Faqat courier, manager, branch, superadmin, admin — boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.",
+            "schema": {
+              "enum": [
+                "open",
+                "partial",
+                "handed"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "cancel_stage",
             "required": false,
             "in": "query",
@@ -4287,6 +4315,20 @@
               "enum": [
                 "REGIONAL",
                 "HQ"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "cash_handover",
+            "required": false,
+            "in": "query",
+            "description": "«Pul holati» filtri (ega 2026-12-07): `open` — topshirilmagan, `partial` — qisman yoki oldindan topshirilgan puldan yopiladi, `handed` — topshirilgan. Guruh ro'yxatdagi `handover` belgisi bilan AYNI: kuryer — o'z bo'g'ini (kuryer → filial / HQ); menejer / filial / superadmin — eng ilg'or bo'g'in (filial → HQ; pul hali kuryerda bo'lsa — kuryer bo'g'ini). «Topshiriladigan pul yo'q» hech biriga kirmaydi. Faqat courier, manager, branch, superadmin, admin — boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.",
+            "schema": {
+              "enum": [
+                "open",
+                "partial",
+                "handed"
               ],
               "type": "string"
             }
@@ -6531,7 +6573,7 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -36208,8 +36250,30 @@
             ],
             "example": "waiting",
             "description": "Rollback target status. Default: 'waiting'. 'cancelled' — sold / paid / partly_paid / closed buyurtmani «Bekor qilingan» ga qaytaradi (sotuv kassa oyoqlari va foydasi 'waiting' dagidek teskari yoziladi). 'cancelled_sent' — faqat kuryer."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "mistake",
+              "wrong_order",
+              "wrong_amount",
+              "customer_changed_mind",
+              "other"
+            ],
+            "example": "mistake",
+            "description": "Qaytarish sababi (majburiy): `mistake` — «Adashib bosildi», `wrong_order` — «Boshqa buyurtma o'rniga bosildi», `wrong_amount` — «Summa yoki mahsulot noto'g'ri kiritildi», `customer_changed_mind` — «Mijoz fikrini o'zgartirdi», `other` — «Boshqa». `other` da `reason_comment` majburiy. Matn buyurtma tarixiga va kassa tarixidagi qaytarish qatori izohiga yoziladi."
+          },
+          "reason_comment": {
+            "type": "string",
+            "example": "Mijoz ertaga oladi",
+            "minLength": 3,
+            "maxLength": 300,
+            "description": "Sabab izohi: `reason: other` da majburiy (≥3 belgi), boshqalarida ixtiyoriy; ≤300 belgi."
           }
-        }
+        },
+        "required": [
+          "reason"
+        ]
       },
       "InitiateOrderReturnRequestDto": {
         "type": "object",
