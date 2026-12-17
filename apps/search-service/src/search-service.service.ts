@@ -96,6 +96,41 @@ const ROLES_WITH_OWN_SEARCH_SCOPE = [
 /** Hamma rolga ochiq geo hujjatlar (viloyat/tuman) — faqat nom (PII/pul yo'q). */
 const GEO_TYPES = ['region', 'district'];
 
+/**
+ * Ega 2026-12-07 — kuryer va filial xodimiga (menejer, filial, registrator)
+ * HQ marketga to'laganmi-yo'qmi KO'RINMAYDI: ular uchun `paid` /
+ * `partly_paid` — `sold` (gateway `shouldMaskMarketPayment` bilan AYNI
+ * qoida). Buyurtma hujjatining `content` i holatdan boshlanadi va `tags` da
+ * holat bor — `q=paid` bilan kuryer qaysi buyurtmasi marketga to'langanini
+ * ajratib olardi. Bu rollar uchun moslash niqoblangan holat bilan.
+ */
+const MARKET_PAYMENT_MASK_ROLES = [
+  'courier',
+  'manager',
+  'branch',
+  'registrator',
+];
+const MARKET_PAYMENT_UNMASKED_ROLES = [
+  'superadmin',
+  'admin',
+  'market',
+  'market_operator',
+];
+
+export function masksMarketPaymentInSearch(roles: string[]): boolean {
+  return (
+    roles.some((role) => MARKET_PAYMENT_MASK_ROLES.includes(role)) &&
+    !roles.some((role) => MARKET_PAYMENT_UNMASKED_ROLES.includes(role))
+  );
+}
+
+/** Buyurtma `content` i: boshidagi `paid` / `partly_paid` → `sold`. */
+const MASKED_CONTENT_SQL =
+  "(CASE WHEN doc.source = 'order' THEN regexp_replace(doc.content, '^(partly_paid|paid)( |$)', 'sold\\2') ELSE doc.content END)";
+/** `tags` dagi `paid` / `partly_paid` → `sold`. */
+const MASKED_TAGS_SQL =
+  "array_replace(array_replace(doc.tags, 'partly_paid', 'sold'), 'paid', 'sold')";
+
 @Injectable()
 export class SearchServiceService {
   constructor(
@@ -233,8 +268,11 @@ export class SearchServiceService {
             "doc.metadata->>'phone_number'",
           )}`
         : '';
+      const maskPaid = masksMarketPaymentInSearch(roles);
+      const contentSql = maskPaid ? MASKED_CONTENT_SQL : 'doc.content';
+      const tagsSql = maskPaid ? MASKED_TAGS_SQL : 'doc.tags';
       qb.andWhere(
-        `(doc.title ILIKE :qLike OR doc.content ILIKE :qLike OR :qRaw = ANY(doc.tags)${phoneSql})`,
+        `(doc.title ILIKE :qLike OR ${contentSql} ILIKE :qLike OR :qRaw = ANY(${tagsSql})${phoneSql})`,
         {
           qLike: `%${q}%`,
           qRaw: q,

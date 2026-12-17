@@ -524,6 +524,27 @@ describe('xWsCAA5N — streamOrdersXlsx (chegara va uzilish)', () => {
     expect(jami[col('products')]).toBe(1_000);
   });
 
+  it('ega 2026-12-07: kuryer / filial xodimi faylida «Sotilgan» kartasi «to‘langan» demaydi', async () => {
+    const summarySold = async (maskMarketPayment?: boolean) => {
+      const { stream, body } = fakeRes();
+      const ended = new Promise((resolve) => stream.on('end', resolve));
+      await streamOrdersXlsx(stream, pages(3), { maskMarketPayment });
+      await ended;
+      const wb = await loadBook(body());
+      return sheetRows(wb, 'Xulosa')
+        .flat()
+        .filter(
+          (cell): cell is string =>
+            typeof cell === 'string' && /\d ta( ·|$)/.test(cell),
+        );
+    };
+    expect((await summarySold(false)).join(' ')).toMatch(
+      /ta · sotilgan, to'langan, qisman/,
+    );
+    const masked = await summarySold(true);
+    expect(masked.join(' ')).not.toMatch(/to'langan/);
+  });
+
   it('qidiruv 1 000 mijozdan oshgan — DIQQAT tepada va oxirida', async () => {
     const { stream, body } = fakeRes();
     const ended = new Promise((resolve) => stream.on('end', resolve));
