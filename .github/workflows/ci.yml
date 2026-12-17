@@ -29,11 +29,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # ESLint gating — caller may not have run it locally
-      - name: Lint
-        run: npx eslint --max-warnings 0 'apps/**/*.ts' 'libs/**/*.ts'
-        # eslint config may not exist in all branches; soft-fail until adopted
-        continue-on-error: true
+      # ESLint gating — caller may not have run it locally.
+      # Soft-fail (eski qoidabuzarliklar ko'p — hozircha hech narsani to'smaydi).
+      # 2026-12-17: FONDA ishga tushadi va keyingi qadamlar bilan parallel yuradi
+      # (yolg'iz o'zi 2,5–3,5 daq edi, job'ning yarmi). Natija job oxiridagi
+      # «Lint» qadamida chiqadi — o'sha log va annotatsiyalar bilan.
+      - name: Lint (start in background)
+        run: |
+          # set +e: step `bash -e` bilan yuradi — eslint yiqilsa ham kod yozilsin.
+          # Fon jarayoni step'ning stdout/stderr'ini ushlamasin (step osilmaydi).
+          (
+            set +e
+            npx eslint --max-warnings 0 'apps/**/*.ts' 'libs/**/*.ts' \
+              > "$RUNNER_TEMP/eslint.log" 2>&1
+            echo $? > "$RUNNER_TEMP/eslint.exit"
+          ) < /dev/null > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/eslint.pid"
 
       # Type-check every service in the monorepo. Each call uses its own
       # tsconfig.app.json so service-specific path mappings are honoured.
@@ -132,6 +143,18 @@ jobs:
           npx nest build api-gateway
           npx nest build integration-service
           npx nest build ai-service
+
+      # Fondagi ESLint natijasi (yuqoridagi «Lint (start in background)»).
+      - name: Lint
+        if: ${{ !cancelled() }}
+        # eslint config may not exist in all branches; soft-fail until adopted
+        continue-on-error: true
+        run: |
+          # Jarayon tugaguncha (o'lib qolsa ham) kutadi — abadiy osilmaydi.
+          pid="$(cat "$RUNNER_TEMP/eslint.pid")"
+          while kill -0 "$pid" 2>/dev/null; do sleep 2; done
+          cat "$RUNNER_TEMP/eslint.log"
+          exit "$(cat "$RUNNER_TEMP/eslint.exit" 2>/dev/null || echo 1)"
 
   # BLOCKING: the full suite is green (the 3 legacy red specs were repaired),
   # so it now gates merges — this is what puts the settlement / dedup-epoch /
