@@ -1285,6 +1285,19 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       expect(res.message).toContain(`Market ${MARKET_SHARE} so'm`);
       expect(res.message).not.toContain('Filialga');
       expect(await orderStatus('7001')).toBe(Order_status.WAITING);
+      // SA PAID → WAITING: marketga qarz va sotuv snapshoti ham tozalanadi
+      // (oddiy WAITING yo'lidagidek) — «Kutilmoqda» da eski summa qolmaydi.
+      const [paidReset] = await orderDb.query(
+        `SELECT to_be_paid::float AS to_be_paid, paid_amount::float AS paid_amount,
+                sale_collectible_amount
+           FROM "${orderSchema}".orders WHERE id = $1`,
+        ['7001'],
+      );
+      expect(paidReset).toEqual({
+        to_be_paid: 0,
+        paid_amount: 0,
+        sale_collectible_amount: null,
+      });
       // Naqd ko'chmaydi: HQ kassasi joyida.
       expect(await balance('0', Cashbox_type.MAIN)).toBe(mainBefore);
       expect(await snapshot()).toEqual({

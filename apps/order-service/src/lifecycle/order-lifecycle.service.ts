@@ -212,6 +212,7 @@ import {
   resolveExtraCostScope,
 } from './extra-cost-page';
 import {
+  isPartlySoldCheaper,
   matchPartlySellItems,
   type PartlySellRequestItem,
 } from './partly-sell-items';
@@ -6242,8 +6243,7 @@ export class OrderLifecycleService {
     if (
       sanitized.source !== undefined &&
       sanitized.source !== null &&
-      String(sanitized.source as string).toLowerCase() !==
-        String(Order_source.BRANCH)
+      String(sanitized.source).toLowerCase() !== String(Order_source.BRANCH)
     ) {
       delete sanitized.source;
     }
@@ -7286,6 +7286,12 @@ export class OrderLifecycleService {
           {
             status: Order_status.WAITING,
             paid_amount: 0,
+            // Sotuv oyoqlari yuqorida teskari yozildi (`reverseSaleLegs`):
+            // oddiy WAITING yo'lidagidek marketga qarz va sotuv snapshoti ham
+            // tozalanadi — aks holda «Kutilmoqda» buyurtmada eski `to_be_paid`
+            // ko'rinardi va keyingi rollback eski naqd bilan hisoblanardi.
+            to_be_paid: 0,
+            sale_collectible_amount: null,
             sold_at: null,
             ...extraCostReset,
             ...saleMarketPaidReset,
@@ -17107,13 +17113,6 @@ export class OrderLifecycleService {
     if (pendingApproval) {
       return pendingApproval;
     }
-    const finalComment = this.generateSaleComment(
-      order.comment,
-      dto?.comment,
-      appliedExtraCost,
-      ['Buyurtma arzonroqqa sotildi!'],
-    );
-
     // Qo'shimcha xarajat AYNAN qaysi kassadan yechiladi — daftar oyoqlari ham
     // shuncha kamayadi (`sellOrder` bilan bir xil).
     const extraCostLegs = this.resolveExtraCostSettlementLegs({
@@ -17191,6 +17190,26 @@ export class OrderLifecycleService {
      */
     const partnerItemSplit = splitPartlySellItems(itemMatches);
     const cancelledTotalPrice = Math.max(oldTotalPrice - price, 0);
+    /**
+     * Ega (e2e 2026-12-16): «!!! Buyurtma arzonroqqa sotildi!» FAQAT haqiqatan
+     * arzonroq sotilganda — birlik narxida sotilgan qisman sotuvda (2 dona ×
+     * 50 000 dan 1 donasi 50 000 ga) izohga yozilmaydi
+     * (`isPartlySoldCheaper`).
+     */
+    const finalComment = this.generateSaleComment(
+      order.comment,
+      dto?.comment,
+      appliedExtraCost,
+      isPartlySoldCheaper({
+        priceCutOnly: isPriceCutOnly,
+        price,
+        oldTotalPrice,
+        existingItems,
+        matches: itemMatches,
+      })
+        ? ['Buyurtma arzonroqqa sotildi!']
+        : [],
+    );
     // Bola buyurtmaning filiali va egasi faqat bola ochilganda kerak — narx
     // tushirib sotuvda filiali aniqlanmagan buyurtma keraksiz 400 olmasin.
     const cancelledBranchId = isPriceCutOnly
@@ -17917,7 +17936,7 @@ export class OrderLifecycleService {
       );
     }
 
-    return this.updateFull(id, dto as UpdateFullDto, requester);
+    return this.updateFull(id, dto, requester);
   }
 
   /**

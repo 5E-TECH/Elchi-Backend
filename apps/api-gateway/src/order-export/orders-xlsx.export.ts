@@ -510,7 +510,12 @@ const SUMMARY_TOP = 15;
 function writeOrdersSummary(
   workbook: Workbook,
   totals: OrderExportTotals,
-  o: { subtitle: string; now: Date; warnings: readonly string[] },
+  o: {
+    subtitle: string;
+    now: Date;
+    warnings: readonly string[];
+    maskMarketPayment?: boolean;
+  },
 ): void {
   const sheet = addReportSheet(workbook, 'Xulosa', SUMMARY_WIDTHS, {
     tab: REPORT_COLORS.action,
@@ -545,7 +550,11 @@ function writeOrdersSummary(
       label: "Sotilgan, so'm",
       value: sold.sum,
       tone: 'success',
-      sub: `${formatCount(sold.count)} ta · sotilgan, to'langan, qisman`,
+      // Ega 2026-12-07: kuryer / filial xodimiga market to'lovi ko'rinmaydi
+      // (qatorlarda «Sotilgan») — kartada ham «to'langan» so'zi yo'q.
+      sub: o.maskMarketPayment
+        ? `${formatCount(sold.count)} ta`
+        : `${formatCount(sold.count)} ta · sotilgan, to'langan, qisman`,
     },
     {
       label: "Bekor va qaytgan, so'm",
@@ -587,6 +596,11 @@ export interface OrderExportOptions {
    * market / viloyat NOMI birinchi sahifa qatorlaridan olinadi.
    */
   subtitle?: (rows: ReadonlyArray<Record<string, unknown>>) => string;
+  /**
+   * Kuryer / filial xodimi (`shouldMaskMarketPayment`): «Xulosa» dagi
+   * «Sotilgan» kartasi «to'langan, qisman» demaydi — ular uchun bitta holat.
+   */
+  maskMarketPayment?: boolean;
 }
 
 /**
@@ -722,7 +736,12 @@ export async function streamOrdersXlsx(
 
     list.finish(headRow, firstRow, lastRow);
     sheet.commit();
-    writeOrdersSummary(workbook, totals, { subtitle, now, warnings });
+    writeOrdersSummary(workbook, totals, {
+      subtitle,
+      now,
+      warnings,
+      maskMarketPayment: options.maskMarketPayment === true,
+    });
     await workbook.commit();
     return { status: 'completed', total, written, truncated };
   } catch (error) {

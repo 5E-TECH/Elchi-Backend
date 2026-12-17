@@ -6044,6 +6044,7 @@ export class OrderGatewayController {
     };
 
     const result = await streamOrdersXlsx(res, fetchPage, {
+      maskMarketPayment: shouldMaskMarketPayment(roles),
       // Banner: davr / holat matni; nomlar — birinchi sahifa qatorlaridan.
       subtitle: (rows) =>
         orderExportSubtitle(
