@@ -107,7 +107,8 @@ function makeOrderService() {
   const service = Object.create(OrderLifecycleService.prototype) as Row;
   Object.assign(service, {
     // Qulf alohida sinovda (`lifecycle/external-duplicate-check.spec.ts`).
-    withExternalImportLock: (_id: string, work: () => Promise<unknown>) => work(),
+    withExternalImportLock: (_id: string, work: () => Promise<unknown>) =>
+      work(),
     lookup,
     identityClient: {},
     orderRepo: { findOne: jest.fn().mockResolvedValue(null) },

@@ -836,19 +836,28 @@ export class ReceiveByScanDto {
 }
 
 export class ExternalDuplicateCheckItemDto {
-  @ApiProperty({ example: 'qr:ADS-104233', description: 'Frontend qatori kaliti — javobda qaytadi' })
+  @ApiProperty({
+    example: 'qr:ADS-104233',
+    description: 'Frontend qatori kaliti — javobda qaytadi',
+  })
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
   key!: string;
 
-  @ApiPropertyOptional({ example: 'ADS-104233', description: 'Posilkadagi saytning QR qiymati' })
+  @ApiPropertyOptional({
+    example: 'ADS-104233',
+    description: 'Posilkadagi saytning QR qiymati',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(200)
   qr_code?: string;
 
-  @ApiPropertyOptional({ example: '104233', description: 'Saytdagi buyurtma ID' })
+  @ApiPropertyOptional({
+    example: '104233',
+    description: 'Saytdagi buyurtma ID',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(200)

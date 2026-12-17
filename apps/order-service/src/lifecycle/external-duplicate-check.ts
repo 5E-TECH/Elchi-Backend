@@ -53,11 +53,7 @@ const PENDING_STATUSES: ReadonlySet<string> = new Set([
  * - `qr_taken` — QR boshqa market / manba buyurtmasiga band.
  */
 export type ExternalDuplicateVerdict =
-  | 'ok'
-  | 'pending'
-  | 'received'
-  | 'cancelled'
-  | 'qr_taken';
+  'ok' | 'pending' | 'received' | 'cancelled' | 'qr_taken';
 
 export interface ExternalDuplicateCheckItem {
   /** Frontend qatori kaliti — javobda o'zgarmay qaytadi. */
@@ -119,11 +115,8 @@ const timeOf = (value: Date | string | null | undefined): number => {
 };
 
 /** Mahsulot nomi solishtirish uchun: kichik harf, ortiqcha bo'shliqsiz. */
-export const productKey = (name: unknown): string =>
-  String(name ?? '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
+export const productKey = (name: string | null | undefined): string =>
+  (name ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 /**
  * Bitta skan uchun QR / sayt ID bo'yicha topilgan qatorlardan hukm.
@@ -193,7 +186,9 @@ export function toPhoneMatch(
       quantity: Number(item.quantity ?? 0) || 0,
     }))
     .filter((item) => item.name);
-  const wanted = new Set((scannedProducts ?? []).map(productKey).filter(Boolean));
+  const wanted = new Set(
+    (scannedProducts ?? []).map(productKey).filter(Boolean),
+  );
   return {
     id: String(row.id),
     order_number: formatOrderNumber(row.id) ?? null,

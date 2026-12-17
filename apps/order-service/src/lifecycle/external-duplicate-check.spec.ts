@@ -23,7 +23,9 @@ type Row = Record<string, any>;
  */
 
 const CTX = { operator: 'external_adosh', marketId: '500' };
-const row = (over: Partial<DuplicateCandidateRow> = {}): DuplicateCandidateRow => ({
+const row = (
+  over: Partial<DuplicateCandidateRow> = {},
+): DuplicateCandidateRow => ({
   id: '101',
   status: Order_status.NEW,
   market_id: '500',
@@ -58,16 +60,22 @@ describe('classifyDuplicate — hukm', () => {
     Order_status.CANCELLED_SENT,
     Order_status.RETURNED_TO_MARKET,
   ])('Q3: %s → cancelled', (status) => {
-    expect(classifyDuplicate([row({ status })], CTX).verdict).toBe(
-      'cancelled',
-    );
+    expect(classifyDuplicate([row({ status })], CTX).verdict).toBe('cancelled');
   });
 
   it('faol buyurtma bekor qilinganidan ustun', () => {
     const result = classifyDuplicate(
       [
-        row({ id: '1', status: Order_status.CANCELLED_SENT, createdAt: '2026-12-17T10:00:00Z' }),
-        row({ id: '2', status: Order_status.RECEIVED, createdAt: '2026-12-10T10:00:00Z' }),
+        row({
+          id: '1',
+          status: Order_status.CANCELLED_SENT,
+          createdAt: '2026-12-17T10:00:00Z',
+        }),
+        row({
+          id: '2',
+          status: Order_status.RECEIVED,
+          createdAt: '2026-12-10T10:00:00Z',
+        }),
       ],
       CTX,
     );
@@ -118,27 +126,49 @@ describe('toPhoneMatch / normalizeDuplicateCheckItems', () => {
   it('kalitsiz qator tashlanadi, satrlar kesiladi', () => {
     expect(
       normalizeDuplicateCheckItems([
-        { key: ' a ', qr_code: ' QR ', external_id: 7, product_names: [' P ', ''] },
+        {
+          key: ' a ',
+          qr_code: ' QR ',
+          external_id: 7,
+          product_names: [' P ', ''],
+        },
         { qr_code: 'no-key' },
         null,
       ]),
     ).toEqual([
-      { key: 'a', qr_code: 'QR', external_id: '7', phone: null, product_names: ['P'] },
+      {
+        key: 'a',
+        qr_code: 'QR',
+        external_id: '7',
+        phone: null,
+        product_names: ['P'],
+      },
     ]);
   });
 });
 
-function svc(opts: { byQr?: Row[]; byExternalId?: Row[]; phoneRows?: Row[] } = {}) {
+function svc(
+  opts: { byQr?: Row[]; byExternalId?: Row[]; phoneRows?: Row[] } = {},
+) {
   rmqSend.mockReset();
   const find = jest.fn((args: Row) => {
     if (args.where?.qr_code_token) return Promise.resolve(opts.byQr ?? []);
-    if (args.where?.external_id) return Promise.resolve(opts.byExternalId ?? []);
+    if (args.where?.external_id)
+      return Promise.resolve(opts.byExternalId ?? []);
     if (args.where?.customer_id) return Promise.resolve(opts.phoneRows ?? []);
     return Promise.resolve([]);
   });
   const trackingFind = jest.fn().mockResolvedValue([
-    { order_id: '101', created_at: new Date('2026-12-17T09:05:00Z'), changed_by: '77' },
-    { order_id: '101', created_at: new Date('2026-12-17T11:00:00Z'), changed_by: '78' },
+    {
+      order_id: '101',
+      created_at: new Date('2026-12-17T09:05:00Z'),
+      changed_by: '77',
+    },
+    {
+      order_id: '101',
+      created_at: new Date('2026-12-17T11:00:00Z'),
+      changed_by: '78',
+    },
   ]);
   const s = Object.create(OrderLifecycleService.prototype) as Row;
   Object.assign(s, {
@@ -172,7 +202,9 @@ describe('checkExternalDuplicates', () => {
 
     const res = await s.checkExternalDuplicates({
       integration_id: '5',
-      items: [{ key: 'k1', qr_code: 'QR-1', external_id: 'X1', phone: '901112233' }],
+      items: [
+        { key: 'k1', qr_code: 'QR-1', external_id: 'X1', phone: '901112233' },
+      ],
     });
 
     expect(res.data.items).toEqual([
@@ -208,7 +240,10 @@ describe('checkExternalDuplicates', () => {
     });
     expect(find).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ operator: 'external_adosh', isDeleted: false }),
+        where: expect.objectContaining({
+          operator: 'external_adosh',
+          isDeleted: false,
+        }),
       }),
     );
   });
@@ -228,7 +263,14 @@ describe('checkExternalDuplicates', () => {
 
     const res = await s.checkExternalDuplicates({
       integration_id: '5',
-      items: [{ key: 'k', qr_code: 'NEW-QR', phone: '0901112233', product_names: ['soat'] }],
+      items: [
+        {
+          key: 'k',
+          qr_code: 'NEW-QR',
+          phone: '0901112233',
+          product_names: ['soat'],
+        },
+      ],
     });
 
     expect(rmqSend).toHaveBeenCalledWith(
@@ -237,8 +279,13 @@ describe('checkExternalDuplicates', () => {
       { search: '+998901112233', limit: 50 },
       expect.anything(),
     );
-    const phoneQuery = find.mock.calls.find(([a]) => a.where?.customer_id)?.[0];
-    expect(phoneQuery).toMatchObject({ where: { market_id: '500', isDeleted: false }, take: 5 });
+    const phoneQuery = find.mock.calls.find(
+      ([a]) => a.where?.customer_id,
+    )?.[0] as Row;
+    expect(phoneQuery).toMatchObject({
+      where: { market_id: '500', isDeleted: false },
+      take: 5,
+    });
     expect(phoneQuery.where.status.value).toEqual([
       Order_status.NEW,
       Order_status.RECEIVED,
@@ -264,7 +311,10 @@ describe('checkExternalDuplicates', () => {
       integration_id: '5',
       items: [{ key: 'k', qr_code: 'Q', phone: '+998901112233' }],
     });
-    expect(res.data.items[0]).toMatchObject({ verdict: 'ok', phone_matches: [] });
+    expect(res.data.items[0]).toMatchObject({
+      verdict: 'ok',
+      phone_matches: [],
+    });
   });
 
   it('bo`sh yoki 50 dan ko`p — 400', async () => {
@@ -287,7 +337,7 @@ describe('receiveExternalOrders — bir sayt importi qulf ostida', () => {
     const runner = {
       connect: jest.fn().mockResolvedValue(undefined),
       release: jest.fn().mockResolvedValue(undefined),
-      query: jest.fn((sql: string) => {
+      query: jest.fn<Promise<unknown>, [string, unknown[]?]>((sql) => {
         if (sql.includes('pg_try_advisory_lock')) {
           calls.push('try');
           return Promise.resolve([{ ok: results.shift() ?? false }]);

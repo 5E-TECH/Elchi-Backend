@@ -28,7 +28,8 @@ function svc() {
 
   Object.assign(s, {
     // Qulf alohida sinovda (`lifecycle/external-duplicate-check.spec.ts`).
-    withExternalImportLock: (_id: string, work: () => Promise<unknown>) => work(),
+    withExternalImportLock: (_id: string, work: () => Promise<unknown>) =>
+      work(),
     orderRepo: { findOne: jest.fn().mockResolvedValue(null) },
     lookup: {
       getIntegrationById: jest.fn().mockResolvedValue({

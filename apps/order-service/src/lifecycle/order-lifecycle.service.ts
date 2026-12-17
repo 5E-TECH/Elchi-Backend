@@ -13890,7 +13890,10 @@ export class OrderLifecycleService {
         );
         for (const user of Array.isArray(response?.data) ? response.data : []) {
           const name = typeof user?.name === 'string' ? user.name.trim() : '';
-          if (name && (typeof user.id === 'string' || typeof user.id === 'number')) {
+          if (
+            name &&
+            (typeof user.id === 'string' || typeof user.id === 'number')
+          ) {
             names.set(String(user.id), name);
           }
         }
