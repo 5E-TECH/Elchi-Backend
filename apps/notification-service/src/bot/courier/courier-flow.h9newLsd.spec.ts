@@ -253,7 +253,7 @@ describe('h9newLsd — /ishim', () => {
       }),
     )!;
     expect(courierCardText(view).length).toBeLessThanOrEqual(4096);
-    expect(formatSum('1000' as unknown)).toBe("1 000 so'm");
+    expect(formatSum('1000')).toBe("1 000 so'm");
     expect(formatSum('1250000.50')).toBe("1 250 001 so'm");
     expect(formatSum(null)).toBe("0 so'm");
   });
@@ -447,6 +447,36 @@ describe('MO2MLPGo — 4 ta holat tugmasi', () => {
     expect(
       String((post.body as { reason: string }).reason).length,
     ).toBeGreaterThanOrEqual(10);
+  });
+
+  it('⭐ (ega 2026-12-18) Ortga qaytarish — avval sabab (yopiq ro‘yxat, «Boshqa» yo‘q), gateway’ga kod ketadi', async () => {
+    const { ctx, gateway } = setup([gatewayOrder('103', 'waiting')]);
+    await openList(ctx);
+    await press(ctx, lastButtons(ctx)['✅ Sotildi']);
+    await press(ctx, lastButtons(ctx)['✅ Ha']);
+    expect(gateway.orders.get('103')!.status).toBe('sold');
+    const rollback = ctx.actions.dataOf(COURIER_ACTIONS.op).at(-1)!;
+    await press(ctx, rollback);
+    expect(sentTexts(ctx).at(-1)).toBe(
+      '#103 — ↩️ Ortga qaytarish. Sababni tanlang:',
+    );
+    expect(Object.keys(lastButtons(ctx))).toEqual([
+      '👆 Adashib bosildi',
+      "🔀 Boshqa buyurtma o'rniga bosildi",
+      "🧮 Summa yoki mahsulot noto'g'ri kiritildi",
+      "🙋 Mijoz fikrini o'zgartirdi",
+      '⬅️ Orqaga',
+    ]);
+    const posts = () => gateway.calls.filter((call) => call.method === 'POST');
+    expect(posts()).toHaveLength(1);
+    await press(ctx, lastButtons(ctx)["🙋 Mijoz fikrini o'zgartirdi"]);
+    await press(ctx, lastButtons(ctx)['✅ Ha']);
+    const post = posts().at(-1)!;
+    expect(post.path).toBe('/orders/rollback/103');
+    expect(post.body).toEqual({ reason: 'customer_changed_mind' });
+    expect(shownTexts(ctx).join('\n')).toContain(
+      '#103 — «kutilmoqda» holatiga qaytarildi',
+    );
   });
 
   it('⬅️ Orqaga — amal bajarilmaydi', async () => {

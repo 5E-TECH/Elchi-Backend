@@ -1247,6 +1247,16 @@ export function fakeOrdersGateway(
             body: { message: 'Order not found or not in waiting status' },
           });
         }
+        // (ega 2026-12-18) Gateway kabi: qaytarish sababi majburiy.
+        if (
+          kind === 'rollback' &&
+          !(body as { reason?: unknown } | undefined)?.reason
+        ) {
+          return Promise.resolve({
+            status: 400,
+            body: { message: ['Qaytarish sababini tanlang'] },
+          });
+        }
         const conditions: string[] =
           order.market?.expense_proof_conditions ?? [];
         const keys =
