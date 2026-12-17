@@ -8469,6 +8469,8 @@ export class IntegrationServiceService {
    *    o'tmagan (kalitli) turda (login yangi token olgan bo'lsa bosh manzildagi
    *    403 kalit haqida hech narsa demaydi).
    *  - `endpoint` berilsa — avvalgidek qat'iy: faqat 2xx muvaffaqiyat.
+   *  - SAYT (`category='site'`, 2026-12-17, Meya): kalit bosh manzilda emas,
+   *    QR qidiruv yo'lida sinaladi — `siteHealthProbe` ga qarang.
    *
    * Login turida token DOIM yangi olinadi: keshdagi token bilan sinov
    * almashtirilgan parolni «ishlayapti» deb ko'rsatardi.
@@ -8499,12 +8501,13 @@ export class IntegrationServiceService {
       this.notFound('integration not found');
     }
 
-    const method = (input?.method ?? 'GET').toUpperCase() as HttpMethod;
     const explicitEndpoint = String(input?.endpoint ?? '').trim();
-    const url = this.buildExternalUrl(
-      integration.api_url,
-      explicitEndpoint || '/',
-    );
+    const probe = explicitEndpoint ? null : this.siteHealthProbe(integration);
+    const method =
+      probe?.method ?? ((input?.method ?? 'GET').toUpperCase() as HttpMethod);
+    const url =
+      probe?.url ??
+      this.buildExternalUrl(integration.api_url, explicitEndpoint || '/');
     const isLogin = integration.auth_type === 'login';
     const useAuth = input?.use_auth ?? true;
     const startedAt = Date.now();
@@ -8520,6 +8523,8 @@ export class IntegrationServiceService {
       response_time_ms: Date.now() - startedAt,
       method,
       url,
+      /** Kalit qayerda sinaldi: `qr_search` — sayt QR yo'li, `base` — bosh manzil. */
+      probe: probe ? ('qr_search' as const) : ('base' as const),
       integration: target,
     });
     const failed = (
@@ -8534,7 +8539,7 @@ export class IntegrationServiceService {
         ...details(status, authVerified),
       });
 
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...(probe?.headers ?? {}) };
     let authVerified = false;
     if (useAuth) {
       try {
@@ -8562,10 +8567,23 @@ export class IntegrationServiceService {
       const response = await this.outboundFetch(url, {
         method,
         headers,
+        ...(probe?.body !== undefined ? { body: probe.body } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       });
       status = response.status;
     } catch (error) {
+      /**
+       * QR yo'li boshqa sahifaga yo'naltirsa — ko'pincha kalitsiz so'rov
+       * login sahifasiga ketgani (yoki yo'l noto'g'ri). «Aloqa bor» deyilmaydi.
+       */
+      if (error instanceof SsrfRedirectBlockedError && probe) {
+        return failed(
+          'endpoint_failed',
+          "QR yo'li boshqa sahifaga yo'naltirdi — kalit yoki QR yo'li noto'g'ri bo'lishi mumkin",
+          null,
+          authVerified,
+        );
+      }
       // Yo'naltirish (bosh manzil → hujjat sahifasi) — server javob berdi;
       // unga ergashilmaydi (SSRF), sinov uchun shu yetarli.
       if (error instanceof SsrfRedirectBlockedError && !explicitEndpoint) {
@@ -8588,7 +8606,11 @@ export class IntegrationServiceService {
       );
     }
 
-    if (status === 401 || (status === 403 && !authVerified)) {
+    /**
+     * 403: bosh manzilda login o'tgan bo'lsa kalit haqida hech narsa demaydi;
+     * QR yo'lida esa — shu yo'lga ruxsat yo'q, ya'ni kalit yaramaydi.
+     */
+    if (status === 401 || (status === 403 && (!authVerified || probe))) {
       return failed(
         'auth_rejected',
         `Sayt kirish kalitini qabul qilmadi (HTTP ${status})`,
@@ -8600,6 +8622,14 @@ export class IntegrationServiceService {
       return failed(
         'server_error',
         `Saytning o'zida xato (HTTP ${status})`,
+        status,
+        authVerified,
+      );
+    }
+    if (probe && status === 405) {
+      return failed(
+        'endpoint_failed',
+        `QR yo'li ${method} so'rovini qabul qilmadi (HTTP 405) — QR sozlamasidagi usulni tekshiring`,
         status,
         authVerified,
       );
@@ -8617,6 +8647,79 @@ export class IntegrationServiceService {
       200,
       'Aloqa bor',
     );
+  }
+
+  /** Sayt kalitini sinashda yuboriladigan soxta QR — hech bir buyurtmaga mos emas. */
+  static readonly SITE_HEALTH_PROBE_QR = 'ELCHI-ALOQA-SINOVI';
+
+  /**
+   * SAYT «KIRISH» SINOVI — QR QIDIRUV YO'LIDA (2026-12-17, Meya).
+   *
+   * ⚠️ Bosh manzildagi `GET /` kalitni tekshirmaydi: ko'p saytda u yerda yo'l
+   * yo'q va javob kalitga bog'liq emas. Meya
+   * (`…/integrations/elchi_pochta/5/`) u yerda kalit bilan ham, kalitsiz ham
+   * `401 {"ok":false}` qaytaradi — to'g'ri kalit «Sayt kirish kalitini qabul
+   * qilmadi» deb chiqardi.
+   *
+   * Endi saytning O'Z QR yo'liga (`external_search`: yo'l, usul, maydon,
+   * shablon, sarlavhalar — `searchByQr` bilan bir xil) soxta QR yuboriladi:
+   * 401/403 — kalit yaramaydi; «topilmadi» (404, 400, `success:false`) —
+   * kalit o'tdi. Soxta QR hech bir buyurtmaga mos emas, saytda hech narsa
+   * o'zgarmaydi.
+   *
+   * `null` — sayt emas yoki QR so'rovi kalitsiz (`use_auth: false`):
+   * avvalgidek bosh manzil sinaladi.
+   */
+  private siteHealthProbe(integration: ExternalIntegration): {
+    method: HttpMethod;
+    url: string;
+    headers: Record<string, string>;
+    body?: string;
+  } | null {
+    if (integration.category !== 'site') return null;
+    const search = this.toSyncConfig(integration).external_search ?? {};
+    if (search.use_auth === false) return null;
+
+    const qr = IntegrationServiceService.SITE_HEALTH_PROBE_QR;
+    const method = (search.method ?? 'POST').toUpperCase() as HttpMethod;
+    const qrField = toText(search.qr_field).trim() || 'qr_code';
+    const endpoint =
+      toText(search.endpoint).trim() ||
+      this.defaultQrSearchEndpoint(integration);
+    const context = { qr_code: qr };
+    const fromTemplate = (template?: Record<string, unknown>) =>
+      (this.interpolate(template ?? {}, context) as Record<string, unknown>) ??
+      {};
+    const url = this.buildExternalUrl(integration.api_url, endpoint);
+
+    if (method === 'GET') {
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries({
+        ...fromTemplate(search.query_template),
+        [qrField]: qr,
+      })) {
+        if (value !== undefined && value !== null) {
+          query.set(key, toText(value));
+        }
+      }
+      return {
+        method,
+        url: `${url}${url.includes('?') ? '&' : '?'}${query.toString()}`,
+        headers: { ...(search.headers ?? {}) },
+      };
+    }
+    return {
+      method,
+      url,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(search.headers ?? {}),
+      },
+      body: JSON.stringify({
+        ...fromTemplate(search.body_template),
+        [qrField]: qr,
+      }),
+    };
   }
 
   /** Sinov xabari uchun qisqa sabab (login xatosining ichki takrori olinadi). */
