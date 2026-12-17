@@ -23,6 +23,17 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-18 — Kuryer ro'yxatida ham «Pul holati» filtri (`GET /orders/courier/orders?cash_handover=`)
+
+✏️ api-gateway · Migratsiya / env yo'q. Parametr ixtiyoriy — eski FE o'zgarishsiz.
+
+- `GET /orders/courier/orders` (va `courier-orders`) — `cash_handover=open|partial|handed`, `GET /orders` bilan
+  AYNI ma'no: kuryer — o'z bo'g'ini (kuryer → filial / HQ), menejer / filial — filial bo'g'ini. Registrator — 403,
+  noto'g'ri qiymat — 400. «Bekor qilingan» tabida (`status=cancelled`) e'tiborsiz.
+- `GET /orders/courier/orders/counts` (tab sonlari) o'zgarmadi — filtrsiz.
+
+→ FE: kuryer ro'yxatining «Barchasi» tabida «Pul holati: Topshirilmagan / Qisman / Topshirilgan».
+
 ### 2026-12-18 — Menejer kuryer nomidan sotsa: kuryerga xabar (`order.sold_for_courier`)
 
 🟢 info · order-service, notification-service
