@@ -1,8 +1,13 @@
 import { SALARY_VIA_PAYOUT_MESSAGE } from '@app/common';
 import {
   CASHIER_SALARY_TEXT,
+  bannerLines,
   buildComment,
   buildOperationRequest,
+  cancelledBanner,
+  cardLook,
+  confirmLabel,
+  otherDayMention,
   effectiveAmount,
   categoriesOf,
   counterpartyMatchOf,
@@ -513,12 +518,12 @@ describe('kontragent nomi ro‘yxatda (ega 2026-12-17)', () => {
       balance: -1_200_000,
     });
     const html = renderPreview({ proposal: p, parse: parsed, hasPhoto: false });
-    expect(html).toContain("🏪 Marketga to'lov");
+    expect(html).toContain("🟧🟧🟧 <b>Marketga to'lov</b>");
     expect(html).toContain('Market: 8810');
     expect(html).toContain(
       "«8810» marketlar ro'yxatida topildi — shuning uchun «Marketga to'lov».",
     );
-    expect(html).toContain('✅ Tasdiqlash');
+    expect(html).toContain('✅ tugmani bosing');
   });
 
   it('admin amalni o‘zgartirsa — izoh yo‘q; boshqa turdagi nomzod tanlanadi', () => {
@@ -749,7 +754,7 @@ describe('maosh kategoriyasi (BE #863 — faqat «Maosh to‘lash»)', () => {
     expect(text).toContain('Kategoriya: Xodimlar oyligi');
     expect(text).toContain('Maosh bot orqali emas');
     expect(text).toContain('Yetishmaydi:</b> boshqa kategoriya');
-    expect(text).not.toContain('✅ Tasdiqlash');
+    expect(text).not.toContain('✅ tugmani bosing');
     // Eslatma o'zi shu matn bo'lsa — ikki marta yozilmaydi.
     const once = renderPreview({
       proposal: p,
@@ -764,5 +769,212 @@ describe('maosh kategoriyasi (BE #863 — faqat «Maosh to‘lash»)', () => {
     expect(isSalaryRejection(SALARY_VIA_PAYOUT_MESSAGE)).toBe(true);
     expect(isSalaryRejection('Kassada mablag‘ yetarli emas')).toBe(false);
     expect(isSalaryRejection('')).toBe(false);
+  });
+});
+
+describe('rangli karta va aniq tasdiq tugmasi (ega 2026-12-17)', () => {
+  it.each([
+    [base(), '🟥', 'Xarajat', '−'],
+    [base({ operation: 'market_payment' }), '🟧', "Marketga to'lov", '−'],
+    [base({ operation: 'courier_receive' }), '🟩', 'Kuryerdan kirim', '+'],
+    [
+      base({ operation: 'branch_receive', method: 'card' }),
+      '🟩',
+      'Filialdan kirim',
+      '+',
+    ],
+    [
+      base({ operation: 'courier_receive', method: 'card_to_market' }),
+      '🟦',
+      "O'tkazma: kuryer → market",
+      '',
+    ],
+    [
+      base({ operation: 'branch_receive', method: 'card_to_market' }),
+      '🟦',
+      "O'tkazma: filial → market",
+      '',
+    ],
+    [base({ operation: 'card_transfer' }), '🟪', 'Kartadan kartaga', ''],
+    [
+      base({ operation: 'card_convert', convert_direction: 'card_to_cash' }),
+      '🟪',
+      'Karta → naqd',
+      '',
+    ],
+    [base({ operation: 'unknown' }), '⬜', 'Amal aniqlanmadi', ''],
+  ])(
+    '%#: rang va ishora bosh kassaga ta’sirga qarab',
+    (p, mark, title, sign) => {
+      expect(cardLook(p)).toMatchObject({ mark, title, sign });
+    },
+  );
+
+  it('⭐ karta birinchi qatori — rangli sarlavha, ikkinchisi — ishorali summa va ta’sir', () => {
+    const html = renderPreview({
+      proposal: base(),
+      parse: parse(),
+      hasPhoto: false,
+    });
+    const [first, second] = html.split('\n');
+    expect(first).toBe('🟥🟥🟥 <b>Xarajat</b>');
+    expect(second).toBe("<b>− 2 000 000 so'm</b> — bosh kassadan chiqadi");
+    expect(html).not.toContain('Amal:');
+    expect(bannerLines(base({ operation: 'courier_receive' }), 50_000)[1]).toBe(
+      "<b>+ 50 000 so'm</b> — bosh kassaga kiradi",
+    );
+    expect(
+      bannerLines(
+        base({ operation: 'courier_receive', method: 'card_to_market' }),
+        20_000,
+      )[1],
+    ).toBe("<b>20 000 so'm</b> — bosh kassaga tegmaydi");
+    // Summa yozilmagan — karta baribir chiqadi, summa so'raladi.
+    expect(bannerLines(base(), null)[1]).toContain('yozilmagan');
+  });
+
+  it('⭐ tasdiq tugmasi AYNAN amalni yozadi', () => {
+    const pr = parse();
+    expect(confirmLabel(base(), pr)).toBe('✅ Xarajat yozish: 2 000 000 naqd');
+    expect(
+      confirmLabel(
+        base({
+          operation: 'market_payment',
+          typed_amount: 15_000,
+          counterparty: { id: '7', title: 'eBaazar', balance: -50_000 },
+        }),
+        pr,
+      ),
+    ).toBe("✅ To'lash: eBaazar — 15 000 naqd");
+    expect(
+      confirmLabel(
+        base({
+          operation: 'courier_receive',
+          typed_amount: 50_000,
+          method: 'card',
+          counterparty: { id: '9', title: 'Rizo', balance: 0 },
+        }),
+        pr,
+      ),
+    ).toBe('✅ Qabul qilish: Rizo — 50 000 karta');
+    expect(
+      confirmLabel(
+        base({
+          operation: 'branch_receive',
+          typed_amount: 20_000,
+          method: 'card_to_market',
+          counterparty: { id: '2', title: 'Chilonzor filiali', balance: 0 },
+          market: { id: '7', title: 'eBaazar', balance: 0 },
+        }),
+        pr,
+      ),
+    ).toBe("✅ O'tkazish: Chilonzor f… → eBaazar 20 000");
+    expect(
+      confirmLabel(
+        base({
+          operation: 'card_transfer',
+          typed_amount: 5_000,
+          from_card_id: '11',
+          to_card_id: '12',
+        }),
+        pr,
+      ),
+    ).toBe("✅ O'tkazish: Humo → Uzcard 5 000");
+    expect(
+      confirmLabel(
+        base({
+          operation: 'card_convert',
+          typed_amount: 10_000,
+          convert_direction: 'cash_to_card',
+        }),
+        pr,
+      ),
+    ).toBe('✅ Naqdni kartaga: 10 000');
+  });
+
+  it('bekor qilingan karta — kulrang, summa ustidan chiziq; taklifsiz — null', () => {
+    expect(cancelledBanner(base())).toBe(
+      "⬜⬜⬜ <b>Xarajat</b> — bekor qilindi\n<s>2 000 000 so'm</s>",
+    );
+    expect(cancelledBanner(null)).toBeNull();
+  });
+
+  it.each([
+    ['kecha Baraka ga 2 mln naqd', 'kecha'],
+    ['Kechagi ijara 2 mln', 'Kechagi'],
+    ["o'tgan kuni eBaazarga 15 ming", "o'tgan kuni"],
+    ['15-dekabr ijara 2 mln', '15-dekabr'],
+    ['3 dekabrdagi ijara 2 mln', '3 dekabrdagi'],
+    ['вчера эбазару 15 тыс', 'вчера'],
+    ['кеча Эбазарга 15 минг', 'кеча'],
+  ])('boshqa kun: «%s» → «%s»', (text, word) => {
+    expect(otherDayMention(text)).toBe(word);
+  });
+
+  it.each([
+    'kechasi qorovulga 200 ming',
+    'Baraka ga ijara 2 mln',
+    '2 marta 100 ming berdim',
+    "o'tgan oyning qarzi 500 ming",
+    '',
+  ])('boshqa kun emas: «%s»', (text) => {
+    expect(otherDayMention(text)).toBeNull();
+  });
+
+  it('⭐ «kecha» — ogohlantirish: amal BUGUNGI sana bilan yoziladi', () => {
+    const html = renderPreview({
+      proposal: base(),
+      parse: parse(),
+      hasPhoto: false,
+      sourceText: 'kecha Baraka ga ijara 2 mln naqd',
+    });
+    expect(html).toContain('⚠️ <b>Diqqat:</b>');
+    expect(html).toContain('BUGUNGI sana bilan yoziladi');
+  });
+
+  it('albomdagi izohsiz rasm — eslatma; chek qayerga ketishi aniq yoziladi', () => {
+    const album = renderPreview({
+      proposal: base({ operation: 'market_payment' }),
+      parse: parse(),
+      hasPhoto: true,
+      album: true,
+    });
+    expect(album).toContain('Albomdagi rasm');
+    expect(album).toContain("Chek faqat o'qildi — bu amal turida");
+    const settings = {
+      manual_expense: { photo_required: true },
+      hq_transfer: { photo_required: false },
+    };
+    expect(
+      renderPreview({
+        proposal: base({ method: 'card', card_id: '11' }),
+        parse: parse({ receipt_settings: settings }),
+        hasPhoto: true,
+      }),
+    ).toContain('Chek rasmi kassa amaliga biriktiriladi');
+    expect(
+      renderPreview({
+        proposal: base({
+          operation: 'courier_receive',
+          method: 'card',
+          card_id: '11',
+        }),
+        parse: parse({ receipt_settings: settings }),
+        hasPhoto: true,
+      }),
+    ).toContain('chek sozlamasi o‘chiq'.replace('‘', "'"));
+  });
+
+  it('natija kartasi ham rangli sarlavha bilan', () => {
+    const html = renderDone({
+      proposal: base(),
+      parse: parse(),
+      amount: 2_000_000,
+    });
+    expect(html.split('\n').slice(0, 3)).toEqual([
+      '🟥🟥🟥 <b>Xarajat</b>',
+      "<b>− 2 000 000 so'm</b> — bosh kassadan chiqadi",
+      '✅ <b>Kassaga yozildi</b>',
+    ]);
   });
 });

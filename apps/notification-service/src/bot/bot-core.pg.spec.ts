@@ -11,6 +11,7 @@ import { TelegramOrderCards1716000000122 } from '../../../../migrations/17160000
 import { TelegramOrderCardsPending1716000000191 } from '../../../../migrations/1716000000191-TelegramOrderCardsPending';
 import { TelegramOutboxDeliveryBlocks1716000000192 } from '../../../../migrations/1716000000192-TelegramOutboxDeliveryBlocks';
 import { TelegramOutboxPartsSent1716000000199 } from '../../../../migrations/1716000000199-TelegramOutboxPartsSent';
+import { TelegramCashierDrafts1716000000285 } from '../../../../migrations/1716000000285-TelegramCashierDrafts';
 import { TelegramBotAction } from '../entities/telegram-bot-action.entity';
 import { TelegramMarket } from '../entities/telegram-market.entity';
 import { TelegramOutbox } from '../entities/telegram-outbox.entity';
@@ -38,6 +39,7 @@ import {
   makeFetch,
   makeTransport,
   okResponse,
+  sentBodies,
   telegramResponse,
 } from './testing/bot-kit-spec';
 
@@ -558,6 +560,89 @@ const migration = new TelegramBotCore1716000000120();
             WHERE order_id = 81 AND chat_id = '-100555'`,
         );
         expect(card.message_id).not.toBeNull();
+      });
+
+      it('⭐ kassir «⏳» kechikib yuborildi: karta hali chiqmagan → qoralamaga bog`lanadi; karta chiqib bo`lgan → kechikkan «⏳» o`chiriladi', async () => {
+        await db.query(`DELETE FROM notification_schema.telegram_outbox`);
+        const runner = db.createQueryRunner();
+        try {
+          await new TelegramCashierDrafts1716000000285().up(runner);
+        } finally {
+          await runner.release();
+        }
+        const fresh = '11111111-1111-4111-8111-111111111111';
+        const carded = '22222222-2222-4222-8222-222222222222';
+        await db.query(
+          `DELETE FROM notification_schema.telegram_cashier_drafts WHERE id IN ($1, $2)`,
+          [fresh, carded],
+        );
+        await db.query(
+          `INSERT INTO notification_schema.telegram_cashier_drafts
+             (id, chat_id, actor_user_id, status, message_id)
+           VALUES ($1, '777', 5, 'parsing', NULL), ($2, '777', 5, 'preview', 900)`,
+          [fresh, carded],
+        );
+        const fetchMock = makeFetch();
+        const env = {
+          TELEGRAM_BOT_TOKEN: '1234567890:ENV_TOKEN_aaaaaaaaaaaaaaaaaaaaaaaaa',
+        };
+        const outbox = new BotOutboxService(
+          db.getRepository(TelegramOutbox),
+          makeTransport(fetchMock, env),
+          makeChannels() as never,
+          {
+            get: (key: string) => (env as Record<string, unknown>)[key],
+          } as never,
+        );
+        // 1) Birinchi urinish yiqiladi (429), keyin yuboriladi — karta hali yo'q.
+        fetchMock.mockResolvedValueOnce(
+          telegramResponse(429, {
+            ok: false,
+            description: 'Too Many Requests: retry after 1',
+            parameters: { retry_after: 1 },
+          }),
+        );
+        const late = await outbox.send({
+          chatId: '777',
+          text: '⏳',
+          source: 'bot.reply',
+          cashierDraftId: fresh,
+        });
+        expect(late.status).toBe('queued');
+        await db.query(
+          `UPDATE notification_schema.telegram_outbox SET next_attempt_at = now()`,
+        );
+        fetchMock.mockResolvedValueOnce(okResponse({ message_id: 501 }));
+        expect(await outbox.processDue()).toBe(1);
+        let [draft]: Array<{ message_id: string | null }> = await db.query(
+          `SELECT message_id FROM notification_schema.telegram_cashier_drafts WHERE id = $1`,
+          [fresh],
+        );
+        expect(String(draft.message_id)).toBe('501');
+
+        // 2) Karta allaqachon alohida chiqqan (message_id = 900) — kechikkan
+        // «⏳» o'chiriladi, kartaning xabari o'zgarmaydi.
+        fetchMock.mockResolvedValueOnce(okResponse({ message_id: 502 }));
+        fetchMock.mockResolvedValueOnce(okResponse(true));
+        await outbox.send({
+          chatId: '777',
+          text: '⏳',
+          source: 'bot.reply',
+          cashierDraftId: carded,
+        });
+        [draft] = await db.query(
+          `SELECT message_id FROM notification_schema.telegram_cashier_drafts WHERE id = $1`,
+          [carded],
+        );
+        expect(String(draft.message_id)).toBe('900');
+        const methods = fetchMock.mock.calls.map(([url]) =>
+          String(url).split('/').at(-1),
+        );
+        expect(methods.at(-1)).toBe('deleteMessage');
+        expect(sentBodies(fetchMock).at(-1)).toMatchObject({
+          chat_id: '777',
+          message_id: 502,
+        });
       });
     });
 

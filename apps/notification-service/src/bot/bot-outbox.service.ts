@@ -41,6 +41,14 @@ export interface OutboxMessage {
   cardOrderId?: string | null;
 
   /**
+   * (2026-12-17) Kassir qoralamasining «⏳» xabari. Birinchi urinish yiqilib
+   * keyin yuborilsa: qoralamada hali xabar yo'q — shu xabar bog'lanadi
+   * (karta shuni tahrirlaydi); karta allaqachon alohida chiqqan bo'lsa —
+   * kechikkan «⏳» o'chiriladi (chatda osilib qolmaydi).
+   */
+  cashierDraftId?: string | null;
+
+  /**
    * (BOT-3c) Yakuniy natija (`sent` / `dead`) shu inbox qatorlarining
    * `delivery.telegram` iga yoziladi — `queued` / `retrying` jim qolmaydi.
    */
@@ -205,6 +213,9 @@ export class BotOutboxService implements OnModuleDestroy {
     if (message.reply_to_message_id) {
       payload.reply_to_message_id = message.reply_to_message_id;
     }
+    if (message.cashierDraftId) {
+      payload.cashier_draft_id = message.cashierDraftId;
+    }
     const maxAttempts = Math.max(1, message.maxAttempts ?? OUTBOX_MAX_ATTEMPTS);
     const notificationIds = message.notificationIds?.length
       ? message.notificationIds.map(String)
@@ -282,6 +293,7 @@ export class BotOutboxService implements OnModuleDestroy {
       reply_markup?: InlineKeyboardMarkup;
       disable_web_page_preview?: boolean;
       reply_to_message_id?: number;
+      cashier_draft_id?: string;
     };
     try {
       const result = (await this.transport.sendMessage(
@@ -329,6 +341,13 @@ export class BotOutboxService implements OnModuleDestroy {
       if (row.card_order_id && result?.message_id) {
         await this.recordCard(
           row.card_order_id,
+          row.chat_id,
+          result.message_id,
+        );
+      }
+      if (payload.cashier_draft_id && result?.message_id) {
+        await this.recordCashierWorking(
+          String(payload.cashier_draft_id),
           row.chat_id,
           result.message_id,
         );
@@ -441,6 +460,36 @@ export class BotOutboxService implements OnModuleDestroy {
    */
   onCardSent(listener: (orderId: string) => Promise<unknown>): void {
     this.cardSent = listener;
+  }
+
+  /**
+   * (2026-12-17) Kassir «⏳» xabari: qoralamada xabar yo'q bo'lsa — bog'lanadi;
+   * bor bo'lsa (karta kechikish paytida alohida chiqqan) — bu xabar o'chiriladi.
+   * Staging 2026-12-17: birinchi urinish yiqilib, «⏳» kartadan keyin chiqib
+   * chatda osilib qolgan edi.
+   */
+  private async recordCashierWorking(
+    draftId: string,
+    chatId: string,
+    messageId: number,
+  ): Promise<void> {
+    try {
+      const bound = rowsOf<{ id: string }>(
+        await this.outbox.query(
+          `UPDATE "notification_schema"."telegram_cashier_drafts"
+              SET "message_id" = $2, "updated_at" = now()
+            WHERE "id" = $1 AND "message_id" IS NULL
+          RETURNING "id"`,
+          [draftId, String(messageId)],
+        ),
+      );
+      if (bound.length) return;
+      await this.transport.deleteMessage(chatId, messageId);
+    } catch (error) {
+      this.logger.warn(
+        `kassir «⏳» xabari bog'lanmadi: ${this.transport.describe(error)}`,
+      );
+    }
   }
 
   /** (BOT-3 #4) Kechikib yuborilgan guruh kartasi — message_id yoziladi. */

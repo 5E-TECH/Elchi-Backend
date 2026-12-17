@@ -662,6 +662,20 @@ export function makeCashierDraftsStore(now: () => number = Date.now) {
     }),
     query: jest.fn((sql: string, params: unknown[]) => {
       const copy = (r: Record<string, any>) => JSON.parse(JSON.stringify(r));
+      // (2026-12-17) Tahrirlangan xabar: asl xabar bo'yicha qoralamalar.
+      if (/"input"->>'message_id'/.test(sql)) {
+        const [chatId, messageId] = params as [string, string];
+        return Promise.resolve(
+          [...rows.values()]
+            .filter(
+              (r) =>
+                live(r) &&
+                String(r.chat_id) === String(chatId) &&
+                String(r.input?.message_id ?? '') === messageId,
+            )
+            .map((r) => ({ status: r.status })),
+        );
+      }
       // Qotganlarni tiklash (`WITH stale`).
       if (/WITH stale/.test(sql)) {
         const [staleMs] = params as [number];
@@ -1017,6 +1031,21 @@ export const textUpdate = (
     message_id: options.messageId ?? 1,
     chat: { id: options.chatId ?? 111, type: options.chatType ?? 'private' },
     from: { id: options.fromId ?? options.chatId ?? 111 },
+    text,
+  },
+});
+
+/** (2026-12-17) Tahrirlangan xabar (`edited_message`). */
+export const editedUpdate = (
+  text: string,
+  options: { chatId?: number; chatType?: string; messageId?: number } = {},
+) => ({
+  update_id: 50,
+  edited_message: {
+    message_id: options.messageId ?? 1,
+    chat: { id: options.chatId ?? 111, type: options.chatType ?? 'private' },
+    from: { id: options.chatId ?? 111 },
+    edit_date: 1,
     text,
   },
 });

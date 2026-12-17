@@ -158,6 +158,202 @@ export const OPERATION_LABELS: Record<CashierOperation, string> = {
   unknown: '❔ Aniqlanmadi',
 };
 
+/**
+ * (ega 2026-12-17) Karta rangi — BOSH KASSAGA ta'sir: 🟥 xarajat, 🟧 marketga
+ * to'lov (chiqim), 🟩 kuryer / filialdan kirim, 🟦 o'tkazma (bosh kassaga
+ * tegmaydi), 🟪 kartalar orasida / naqd ↔ karta, ⬜ aniqlanmagan / bekor.
+ * Xodim kartani o'qimasdan bir qarashda ajratadi; AI xato qilsa rang
+ * «kutilganidek emas» bo'lib ko'rinadi.
+ */
+export interface CashierLook {
+  mark: string;
+  title: string;
+  effect: string;
+  sign: '−' | '+' | '';
+}
+
+/** Kuryer / filialdan «Marketga o'tkazma» (Click marketga). */
+export const isMarketTransfer = (
+  p: Pick<CashierProposal, 'operation' | 'method'>,
+): boolean =>
+  p.method === 'card_to_market' &&
+  (p.operation === 'courier_receive' || p.operation === 'branch_receive');
+
+export function cardLook(
+  p: Pick<CashierProposal, 'operation' | 'method' | 'convert_direction'>,
+): CashierLook {
+  if (isMarketTransfer(p)) {
+    return {
+      mark: '🟦',
+      title:
+        p.operation === 'courier_receive'
+          ? "O'tkazma: kuryer → market"
+          : "O'tkazma: filial → market",
+      effect: 'bosh kassaga tegmaydi',
+      sign: '',
+    };
+  }
+  switch (p.operation) {
+    case 'expense':
+      return {
+        mark: '🟥',
+        title: 'Xarajat',
+        effect: 'bosh kassadan chiqadi',
+        sign: '−',
+      };
+    case 'market_payment':
+      return {
+        mark: '🟧',
+        title: "Marketga to'lov",
+        effect: 'bosh kassadan chiqadi, market qarzi yopiladi',
+        sign: '−',
+      };
+    case 'courier_receive':
+      return {
+        mark: '🟩',
+        title: 'Kuryerdan kirim',
+        effect: 'bosh kassaga kiradi',
+        sign: '+',
+      };
+    case 'branch_receive':
+      return {
+        mark: '🟩',
+        title: 'Filialdan kirim',
+        effect: 'bosh kassaga kiradi',
+        sign: '+',
+      };
+    case 'card_transfer':
+      return {
+        mark: '🟪',
+        title: 'Kartadan kartaga',
+        effect: "kartalar orasida, jami o'zgarmaydi",
+        sign: '',
+      };
+    case 'card_convert':
+      return {
+        mark: '🟪',
+        title:
+          p.convert_direction === 'card_to_cash'
+            ? 'Karta → naqd'
+            : p.convert_direction === 'cash_to_card'
+              ? 'Naqd → karta'
+              : 'Naqd ↔ karta',
+        effect: "kassa ichida, jami o'zgarmaydi",
+        sign: '',
+      };
+    default:
+      return {
+        mark: '⬜',
+        title: 'Amal aniqlanmadi',
+        effect: 'amal turini tanlang',
+        sign: '',
+      };
+  }
+}
+
+/** Kartaning ikki birinchi qatori: rangli sarlavha va ishorali summa. */
+export function bannerLines(
+  p: Pick<CashierProposal, 'operation' | 'method' | 'convert_direction'>,
+  amount: number | null,
+  mark?: string,
+): [string, string] {
+  const look = cardLook(p);
+  const sum =
+    amount === null
+      ? 'Summa: — (yozilmagan)'
+      : `${look.sign ? `${look.sign} ` : ''}${formatSum(amount)} so'm`;
+  return [
+    `${(mark ?? look.mark).repeat(3)} <b>${esc(look.title)}</b>`,
+    `<b>${sum}</b> — ${look.effect}`,
+  ];
+}
+
+/** Bekor qilingan karta — kulrang sarlavha, summa ustidan chiziq. */
+export function cancelledBanner(p: CashierProposal | null): string | null {
+  if (!p?.operation) return null;
+  const look = cardLook(p);
+  const amount = effectiveAmount(p);
+  return [
+    `${'⬜'.repeat(3)} <b>${esc(look.title)}</b> — bekor qilindi`,
+    ...(amount === null ? [] : [`<s>${formatSum(amount)} so'm</s>`]),
+  ].join('\n');
+}
+
+const nameClip = (value: unknown, max: number): string => {
+  const text =
+    typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+};
+
+/**
+ * (ega 2026-12-17) «Tasdiqlash» o'rniga AYNAN bajariladigan amal — xodim
+ * bosayotgan paytda o'qiydi (oxirgi tekshiruv): «✅ To'lash: eBaazar —
+ * 15 000 naqd». Uzun nom qisqartiriladi (kartaning o'zida to'liq).
+ */
+export function confirmLabel(
+  p: CashierProposal,
+  parse: Pick<CashierParse, 'cards'>,
+): string {
+  const amount = effectiveAmount(p);
+  const sum = amount === null ? '' : formatSum(amount);
+  const how =
+    p.method === 'cash' ? ' naqd' : p.method === 'card' ? ' karta' : '';
+  const who = nameClip(p.counterparty?.title, 14);
+  let label: string;
+  if (isMarketTransfer(p)) {
+    label = `O'tkazish: ${nameClip(p.counterparty?.title, 12)} → ${nameClip(p.market?.title, 12)} ${sum}`;
+  } else {
+    switch (p.operation) {
+      case 'expense':
+        label = `Xarajat yozish: ${sum}${how}`;
+        break;
+      case 'market_payment':
+        label = `To'lash: ${who} — ${sum}${how}`;
+        break;
+      case 'courier_receive':
+      case 'branch_receive':
+        label = `Qabul qilish: ${who} — ${sum}${how}`;
+        break;
+      case 'card_transfer':
+        label = `O'tkazish: ${nameClip(cardName(parse.cards, p.from_card_id), 12)} → ${nameClip(cardName(parse.cards, p.to_card_id), 12)} ${sum}`;
+        break;
+      case 'card_convert':
+        label =
+          p.convert_direction === 'card_to_cash'
+            ? `Kartadan naqdga: ${sum}`
+            : `Naqdni kartaga: ${sum}`;
+        break;
+      default:
+        label = 'Tasdiqlash';
+    }
+  }
+  return `✅ ${label}`.replace(/\s+/g, ' ').trim();
+}
+
+const cardName = (
+  cards: readonly CashIntentCardRef[] | undefined,
+  id: string | null | undefined,
+): string => {
+  if (!id) return '?';
+  const card = (cards ?? []).find((c) => c.id === id);
+  return card?.name || (card?.last4 ? `*${card.last4}` : `#${id}`);
+};
+
+/**
+ * (2026-12-17) Matnda boshqa kun («kecha», «15-dekabr») — amal BUGUNGI sana
+ * bilan yoziladi (kunlik hisobotda boshqa kunga tushadi). «kechasi» (tunda)
+ * — sana emas.
+ */
+const OTHER_DAY_RE =
+  /(^|[^\p{L}])(kecha|kechagi|o['ʻ’‘`]?tgan\s+(?:kun|kuni|hafta|oy)|oldingi\s+kun|avvalgi\s+kun|вчера|позавчера|кеча|ўтган\s+кун|\d{1,2}[\s-]?(?:yanvar|fevral|mart(?!a)|aprel|may|iyun|iyul|avgust|sentabr|sentyabr|oktabr|oktyabr|noyabr|dekabr|январ|феврал|март|апрел|май|июн|июл|август|сентябр|октябр|ноябр|декабр)\p{L}*)(?![\p{L}])/iu;
+
+export function otherDayMention(
+  text: string | null | undefined,
+): string | null {
+  const match = OTHER_DAY_RE.exec(String(text ?? ''));
+  return match ? match[2] : null;
+}
+
 export const METHOD_LABELS: Record<CashierMethod, string> = {
   cash: '💵 Naqd',
   card: '💳 Karta',
@@ -651,17 +847,18 @@ export function renderPreview(input: {
   parse: CashierParse;
   hasPhoto: boolean;
   notice?: string | null;
+  /** Adminning asl matni — «kecha» kabi boshqa kun eslatmasi uchun. */
+  sourceText?: string | null;
+  /** Albomdagi izohsiz rasm. */
+  album?: boolean;
 }): string {
   const { proposal: p, parse } = input;
   const lines: string[] = [];
   // Eslatma oddiy matn (server xabari ham) — HTML kartaga escape qilinadi.
   if (input.notice) lines.push(esc(input.notice), '');
-  lines.push('🧾 <b>Kassa amali — tekshiring va tasdiqlang</b>', '');
-  lines.push(`Amal: <b>${esc(OPERATION_LABELS[p.operation])}</b>`);
-  const amount = effectiveAmount(p);
-  lines.push(
-    `Summa: <b>${amount === null ? '—' : `${formatSum(amount)} so'm`}</b>`,
-  );
+  // (ega 2026-12-17) Birinchi qator — rangli sarlavha: chatlar ro'yxati va
+  // bildirishnomada ham amal turi va summa darhol ko'rinadi.
+  lines.push(...bannerLines(p, effectiveAmount(p)), '');
   if (p.operation === 'card_transfer') {
     lines.push(
       `Kartadan: ${esc(cardTitle(parse.cards, p.from_card_id) ?? '—')}`,
@@ -714,6 +911,11 @@ export function renderPreview(input: {
     if (transfer) lines.push(`ℹ️ <i>${esc(transfer)}</i>`);
   }
   if (p.comment) lines.push(`Izoh: ${esc(clip(p.comment, 160))}`);
+  if (input.album) {
+    lines.push(
+      '🖼 <i>Albomdagi rasm: Telegram izohni faqat birinchi rasmga yozadi — bu chek uchun kim / kimga va summani tekshiring.</i>',
+    );
+  }
   const r = parse.receipt;
   if (r) {
     const bits = [
@@ -730,7 +932,25 @@ export function renderPreview(input: {
   } else if (input.hasPhoto) {
     lines.push("📎 Rasm: chek sifatida o'qilmadi");
   }
+  // (2026-12-17) Chek qayerga ketadi — xodim adashmasin: chek sozlamasi
+  // yoqiq karta / o'tkazma amalida kassa amaliga biriktiriladi; qolganida
+  // faqat o'qiladi (summa, karta, takror tekshiruvi), saqlanmaydi.
+  if (input.hasPhoto && p.operation !== 'unknown') {
+    lines.push(
+      receiptRequired(p, parse.receipt_settings)
+        ? '📎 <i>Chek rasmi kassa amaliga biriktiriladi.</i>'
+        : receiptKindFor(p)
+          ? "📎 <i>Chek faqat o'qildi — chek sozlamasi o'chiq, kassa tarixiga biriktirilmaydi.</i>"
+          : "📎 <i>Chek faqat o'qildi — bu amal turida kassa tarixiga biriktirilmaydi.</i>",
+    );
+  }
   const warnings = warningLines(p, parse);
+  const otherDay = otherDayMention(input.sourceText);
+  if (otherDay) {
+    warnings.push(
+      `Matnda «${otherDay}» — amal BUGUNGI sana bilan yoziladi (kunlik hisobotda bugungi kunga tushadi)`,
+    );
+  }
   if (warnings.length) {
     lines.push('', '⚠️ <b>Diqqat:</b>', ...warnings.map((w) => `• ${esc(w)}`));
   }
@@ -745,7 +965,10 @@ export function renderPreview(input: {
       `❗ <b>Yetishmaydi:</b> ${missing.map((f) => FIELD_LABELS[f]).join(', ')}`,
     );
   } else {
-    lines.push('', "Hammasi to'g'ri bo'lsa — ✅ Tasdiqlash.");
+    lines.push(
+      '',
+      "Hammasi to'g'ri bo'lsa — pastdagi yashil ✅ tugmani bosing.",
+    );
   }
   return lines.join('\n');
 }
@@ -785,10 +1008,9 @@ export function renderDone(input: {
 }): string {
   const { proposal: p, parse } = input;
   const lines = [
+    ...bannerLines(p, input.amount),
     '✅ <b>Kassaga yozildi</b>',
     '',
-    `Amal: <b>${esc(OPERATION_LABELS[p.operation])}</b>`,
-    `Summa: <b>${formatSum(input.amount)} so'm</b>`,
   ];
   if (p.operation === 'card_transfer') {
     lines.push(
