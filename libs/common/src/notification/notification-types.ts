@@ -291,6 +291,25 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
         NotificationChannel.TELEGRAM,
       ],
     }),
+    // Ega 2026-12-18 (qaytarish/topshirish 3-bosqich): menejer kuryer
+    // QO'LIDAGI buyurtmani kuryer nomidan sotdi (LC-04) — naqd kuryer
+    // kassasiga yozildi, kuryer bilishi shart. Ilova + shaxsiy Telegram.
+    // Yakka sotuv — buyurtma boshiga; «Tezkor amal» — kuryer bo'yicha BITTA
+    // jamlangan xabar. Har dispatch yangi qator.
+    def({
+      key: 'order.sold_for_courier',
+      category: NotificationCategory.ORDER,
+      priority: NotificationPriority.NORMAL,
+      group_key_pattern: null,
+      label_uz: 'Buyurtma siz nomingizdan sotildi',
+      default_audience: [Roles.COURIER],
+      user_can_mute: true,
+      default_channels: [
+        NotificationChannel.IN_APP,
+        NotificationChannel.REALTIME,
+        NotificationChannel.TELEGRAM,
+      ],
+    }),
     // Q-B (ega 2026-12-09): kargo SOTILGAN posilkani «qaytdi» dedi — sotuv
     // avtomatik bekor qilinmadi (to'xtatildi) yoki bekor bo'ldi, lekin
     // sotuvchiga oldin to'langan (qarz). Superadminlarga; buyurtma boshiga

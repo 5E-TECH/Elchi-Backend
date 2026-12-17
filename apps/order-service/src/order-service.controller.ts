@@ -1176,6 +1176,12 @@ export class OrderServiceController {
       };
       requester: { id: string; roles?: string[]; branch_id?: string | null };
       request_id?: string;
+      /**
+       * Ega 2026-12-18: «Tezkor amal» — menejer kuryer nomidan sotsa kuryerga
+       * xabar har buyurtmada EMAS, yakunda jamlab (`order.sold_for_courier.notify`).
+       * `dto` dan tashqarida — idempotentlik xeshiga kirmaydi.
+       */
+      courier_notice?: 'batch';
     },
     @Ctx() context: RmqContext,
   ) {
@@ -1191,8 +1197,26 @@ export class OrderServiceController {
           data.id,
           data.dto ?? {},
           data.request_id,
+          data.courier_notice === 'batch' ? { courierNotice: 'batch' } : {},
         ),
     );
+  }
+
+  /**
+   * Ega 2026-12-18: «Tezkor amal» yakuni — menejer kuryer nomidan sotgan
+   * buyurtmalar bo'yicha har kuryerga BITTA jamlangan xabar (ilova + shaxsiy
+   * Telegram). Gateway `POST /orders/bulk/sell` dan so'raydi; fail-open.
+   */
+  @MessagePattern({ cmd: 'order.sold_for_courier.notify' })
+  notifySoldForCourier(
+    @Payload()
+    data: {
+      manager_id: string;
+      dedupe_key: string;
+      notices: Array<{ order_id: string; courier_id: string; amount: number }>;
+    },
+  ) {
+    return this.lifecycleService.notifySoldForCourierBatch(data);
   }
 
   /**

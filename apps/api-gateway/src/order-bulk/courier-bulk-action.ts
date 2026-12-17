@@ -154,3 +154,42 @@ export async function runCourierBulkSequential(
   }
   return { succeeded, failed };
 }
+
+/**
+ * Ega 2026-12-18: menejer kuryer nomidan sotgan buyurtma (order-service
+ * `order.sell` javobidagi `data.sold_for_courier`). «Tezkor amal» yakunida
+ * kuryerga BITTA jamlangan xabar uchun yig'iladi.
+ */
+export type SoldForCourierNotice = {
+  order_id: string;
+  courier_id: string;
+  amount: number;
+};
+
+/** Sotuv javobidan kuryer xabari; kuryer nomidan sotilmagan — `null`. */
+export function soldForCourierNoticeOf(
+  orderId: string,
+  response: unknown,
+): SoldForCourierNotice | null {
+  const data =
+    response && typeof response === 'object' && 'data' in response
+      ? (response as { data?: unknown }).data
+      : null;
+  const sold =
+    data && typeof data === 'object'
+      ? (data as { sold_for_courier?: unknown }).sold_for_courier
+      : null;
+  if (!sold || typeof sold !== 'object') return null;
+  const rawCourierId = (sold as { courier_id?: unknown }).courier_id;
+  const courierId =
+    typeof rawCourierId === 'string' || typeof rawCourierId === 'number'
+      ? String(rawCourierId).trim()
+      : '';
+  if (!/^\d+$/.test(courierId) || courierId === '0') return null;
+  const amount = Number((sold as { amount?: unknown }).amount ?? 0);
+  return {
+    order_id: String(orderId),
+    courier_id: courierId,
+    amount: Number.isFinite(amount) ? amount : 0,
+  };
+}

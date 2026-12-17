@@ -14,6 +14,7 @@ import {
   createHash,
   randomBytes,
   randomInt,
+  randomUUID,
   timingSafeEqual,
 } from 'node:crypto';
 import { Order, OrderReplacementState } from '../entities/order.entity';
@@ -735,6 +736,11 @@ export type ExtraCostApprovalClaim = {
 /** Sotish / bekor qilish / qisman sotishning ichki (RMQ'dan kelmaydigan) parametrlari. */
 export type ExtraCostExecutionOptions = {
   extraCostApproval?: ExtraCostApprovalClaim;
+};
+
+/** `sellOrder` ichki opsiyalari (ega 2026-12-18 — kuryerga xabar). */
+export type SellExecutionOptions = ExtraCostExecutionOptions & {
+  courierNotice?: 'batch';
 };
 
 /**
@@ -14487,8 +14493,14 @@ export class OrderLifecycleService {
       oldItemCollected?: boolean | string;
     },
     requestId?: string,
-    /** (hwTkXsGi) Ichki: market tasdig'ini qayta ijro (claim). */
-    options?: ExtraCostExecutionOptions,
+    /**
+     * (hwTkXsGi) Ichki: market tasdig'ini qayta ijro (claim).
+     * `courierNotice: 'batch'` — «Tezkor amal» (`POST /orders/bulk/sell`):
+     * menejer kuryer nomidan sotganda kuryerga xabar shu yerda YOZILMAYDI,
+     * gateway yakunda kuryer bo'yicha bitta jamlangan xabar so'raydi
+     * (`order.sold_for_courier.notify`).
+     */
+    options?: SellExecutionOptions,
   ) {
     /**
      * T0UGh8bL — `paidAmount` = SOTUVCHI MARKETGA TO'G'RIDAN-TO'G'RI BERGAN
@@ -15227,6 +15239,22 @@ export class OrderLifecycleService {
         hasCourier: Boolean(courierCashbox),
       });
 
+      // Ega 2026-12-18: menejer kuryer nomidan sotdi — kuryerga xabar
+      // (ilova + shaxsiy Telegram), sotuv bilan BITTA tranzaksiyada (rollback
+      // bo'lsa xabar ham yo'q). «Tezkor amal» — gateway yakunda jamlaydi.
+      if (onBehalfCourierId && options?.courierNotice !== 'batch') {
+        await this.orderNotifications?.onSoldForCourier(
+          {
+            courier_id: onBehalfCourierId,
+            manager_id: String(requester.id),
+            manager_name: onBehalfManager?.name ?? null,
+            orders: [{ id: String(order.id), amount: collectible }],
+            dedupe_key: `sell:${String(order.id)}:${dedupEpoch}`,
+          },
+          tx,
+        );
+      }
+
       await queryRunner.commitTransaction();
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -15333,10 +15361,68 @@ export class OrderLifecycleService {
         paid_amount: paidAfter,
         sale_market_paid_amount: marketPaidAtSale,
         ...(extraCostRequest ? { extra_cost_request: extraCostRequest } : {}),
+        // Ega 2026-12-18: menejer kuryer nomidan sotdi — kim nomidan va naqd
+        // summa («Tezkor amal» kuryerga jamlangan xabar uchun shundan oladi).
+        ...(onBehalfCourierId
+          ? {
+              sold_for_courier: {
+                courier_id: onBehalfCourierId,
+                amount: collectible,
+              },
+            }
+          : {}),
       },
       200,
       'Order sold',
     );
+  }
+
+  /**
+   * Ega 2026-12-18: «Tezkor amal» (`POST /orders/bulk/sell`) yakuni — menejer
+   * kuryer nomidan sotgan buyurtmalar kuryer bo'yicha guruhlanadi va har
+   * kuryerga BITTA xabar outbox'ga yoziladi. Sotuvlar allaqachon commit
+   * bo'lgan — xabar fail-open (xato faqat WARN, javob `sent` soni).
+   */
+  async notifySoldForCourierBatch(input: {
+    manager_id?: unknown;
+    dedupe_key?: unknown;
+    notices?: unknown;
+  }) {
+    const managerId = String(input?.manager_id ?? '').trim();
+    const dedupeKey = String(input?.dedupe_key ?? '').trim();
+    const byCourier = new Map<string, Array<{ id: string; amount: number }>>();
+    for (const raw of Array.isArray(input?.notices) ? input.notices : []) {
+      const notice = (raw ?? {}) as {
+        order_id?: unknown;
+        courier_id?: unknown;
+        amount?: unknown;
+      };
+      const courierId = String(notice.courier_id ?? '').trim();
+      const orderId = String(notice.order_id ?? '').trim();
+      if (!/^\d+$/.test(courierId) || !/^\d+$/.test(orderId)) continue;
+      const amount = Number(notice.amount ?? 0);
+      const list = byCourier.get(courierId) ?? [];
+      list.push({ id: orderId, amount: Number.isFinite(amount) ? amount : 0 });
+      byCourier.set(courierId, list);
+    }
+    if (!byCourier.size || !this.orderNotifications) {
+      return successRes({ sent: 0 }, 200, 'OK');
+    }
+    const manager = /^\d+$/.test(managerId)
+      ? await this.lookup.getUserById(managerId).catch(() => undefined)
+      : undefined;
+    let sent = 0;
+    for (const [courierId, orders] of byCourier) {
+      const ok = await this.orderNotifications.onSoldForCourier({
+        courier_id: courierId,
+        manager_id: managerId,
+        manager_name: manager?.name ?? null,
+        orders,
+        dedupe_key: `bulk:${dedupeKey || randomUUID()}`,
+      });
+      if (ok) sent += 1;
+    }
+    return successRes({ sent }, 200, 'OK');
   }
 
   async cancelOrder(

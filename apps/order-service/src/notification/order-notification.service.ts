@@ -27,6 +27,11 @@ import {
 import type { MyContacts } from '@app/common';
 import { Order } from '../entities/order.entity';
 import { CANCEL_REASON_UZ } from '../domain/cancel-reason';
+import {
+  buildSoldForCourierPayload,
+  type SoldForCourierNoticeInput,
+  type SoldForCourierPayload,
+} from './sold-for-courier-notice';
 
 /**
  * HODISA → BILDIRISHNOMA (OA16fdSq / ePpLHPX2) — order-service pilot.
@@ -1052,6 +1057,48 @@ export class OrderNotificationService implements OnApplicationBootstrap {
           err instanceof Error ? err.message : 'unknown'
         }`,
       );
+    }
+  }
+
+  /**
+   * Ega 2026-12-18: menejer kuryer nomidan sotdi — kuryerga xabar
+   * (`sold-for-courier-notice.ts`). `manager` berilsa — sotuv tranzaksiyasida
+   * (rollback bo'lsa xabar ham yo'q); berilmasa («Tezkor amal» yakuni) —
+   * fail-open, xato faqat WARN.
+   */
+  async onSoldForCourier(
+    input: SoldForCourierNoticeInput,
+    manager?: EntityManager,
+  ): Promise<boolean> {
+    let payload: SoldForCourierPayload | null = null;
+    try {
+      payload = buildSoldForCourierPayload(input);
+    } catch (err) {
+      this.logger.warn(
+        `sold-for-courier payload (courier=${String(input?.courier_id)}) qurilmadi: ${
+          err instanceof Error ? err.message : 'unknown'
+        }`,
+      );
+    }
+    if (!payload) return false;
+
+    const inTransaction = Boolean(manager?.queryRunner?.isTransactionActive);
+    try {
+      await this.outbox.enqueue(
+        NOTIFICATION_OUTBOX_TARGET,
+        NOTIFICATION_DISPATCH_PATTERN,
+        payload,
+        manager ? { manager } : {},
+      );
+      return true;
+    } catch (err) {
+      if (inTransaction) throw err;
+      this.logger.warn(
+        `sold-for-courier (courier=${String(input.courier_id)}) outbox'ga yozilmadi: ${
+          err instanceof Error ? err.message : 'unknown'
+        }`,
+      );
+      return false;
     }
   }
 

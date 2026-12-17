@@ -23,6 +23,24 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-18 — Menejer kuryer nomidan sotsa: kuryerga xabar (`order.sold_for_courier`)
+
+🟢 info · order-service, notification-service
+
+- Menejer kuryer QO'LIDAGI buyurtmani sotganda (yakka `POST /orders/sell/:id`
+  yoki «Tezkor amal» `POST /orders/bulk/sell`) kuryerga yangi bildirishnoma
+  `order.sold_for_courier` keladi: ilova ichi + realtime + shaxsiy Telegram.
+  Matn: kim (menejer), qaysi buyurtma(lar), naqd summa. «Tezkor amal» da
+  kuryer bo'yicha BITTA jamlangan xabar (20 tasi alohida emas).
+- Havola (`link`): bitta buyurtma — `/orders/edit/:id`, bir nechta — `/orders`.
+- `POST /orders/sell/:id` javobi (`data`) — kuryer nomidan sotuvda qo'shimcha
+  `sold_for_courier: { courier_id, amount }` (amount — naqd, narx − onlayn).
+  Ixtiyoriy maydon, mavjud klient o'zgarishsiz ishlaydi.
+- Bildirishnoma sozlamalarida (o'chirish mumkin) yangi tur «Buyurtma siz
+  nomingizdan sotildi» katalogdan avtomatik chiqadi.
+
+→ Frontendda majburiy ish yo'q.
+
 ### 2026-12-18 — ⚠️ Buyurtmani qaytarish: sabab MAJBURIY (`POST /orders/rollback/:id`)
 
 Deploy: **api-gateway**, **order-service**, **notification-service** (bot). Migratsiya / env yo'q.
