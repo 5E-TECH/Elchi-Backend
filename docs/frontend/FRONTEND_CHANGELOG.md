@@ -26,7 +26,8 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 ### 2026-12-18 — ⚠️ Buyurtmani qaytarish: sabab MAJBURIY (`POST /orders/rollback/:id`)
 
 Deploy: **api-gateway**, **order-service**, **notification-service** (bot). Migratsiya / env yo'q.
-**FE PR bilan BIRGA chiqsin** — eski FE sababsiz yuboradi va 400 oladi.
+**FE [Elchi-Frontend#550] bilan BIRGA chiqsin** — eski FE sababsiz yuboradi va 400 oladi (eski BE esa
+`forbidNonWhitelisted` sababli yangi FE'ning `reason` maydonini rad etadi).
 
 - ⚠️ Tana: `reason` (majburiy) — `mistake` «Adashib bosildi», `wrong_order` «Boshqa buyurtma o'rniga
   bosildi», `wrong_amount` «Summa yoki mahsulot noto'g'ri kiritildi», `customer_changed_mind` «Mijoz
