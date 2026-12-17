@@ -23,6 +23,19 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-18 — Buyurtmalar ro'yxatida «Pul holati» filtri (`cash_handover`)
+
+Deploy: **order-service**, **api-gateway**. Migratsiya / env / backfill yo'q. FE'siz ham xavfsiz (parametr ixtiyoriy).
+
+- 🆕 [gateway] `GET /orders`, `GET /orders/status-counts`, `GET /orders/export/excel` — `cash_handover=open|partial|handed`:
+  `open` — topshirilmagan, `partial` — qisman yoki oldindan topshirilgan puldan yopiladi, `handed` — topshirilgan.
+  Guruh ro'yxatdagi `handover` belgisi (`cashHandoverBadge`) bilan AYNI — rang bo'yicha: `warning` (`open`,
+  `at_courier`) → `open`, `info` (`partial`, `covered`) → `partial`, `success` (`handed`) → `handed`;
+  `nothing_due` hech biriga kirmaydi. Kuryer — o'z bo'g'ini; menejer / filial / superadmin — eng ilg'or bo'g'in.
+  Faqat courier, manager, branch, superadmin, admin — boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.
+  → FE: kuryer va menejer ro'yxati filtrlariga «Pul holati: Topshirilmagan / Qisman / Topshirilgan» (registrator,
+  market — yo'q).
+
 ### 2026-12-17 — Qo'shimcha xarajat: «Tasdiqsiz» marketga xabar, sabab majburiy va marketga ko'rinadi
 
 Deploy: **api-gateway**, **order-service** (+ `libs/common` bildirishnoma katalogi — notification-service ham

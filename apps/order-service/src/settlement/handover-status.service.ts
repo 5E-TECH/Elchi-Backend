@@ -9,6 +9,10 @@ import { OrderLookupService } from '../lookup/order-lookup.service';
 import { successRes } from '../../../../libs/common/helpers/response';
 import { branchToHqLeg } from './order-settlement.service';
 import {
+  cashHandoverGroupOf,
+  type CashHandoverFilter,
+} from './cash-handover-filter';
+import {
   coverageIdentityHolds,
   simulateCarryCoverage,
   type HandoverCoverage,
@@ -463,6 +467,142 @@ export class HandoverStatusService {
       );
       return this.unavailable(
         "Topshirish holatini o'qib bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+      );
+    }
+  }
+
+  // ── Ro'yxat filtri «Pul holati»: ochiq / qisman ───────────────────────────
+
+  /**
+   * GET /orders `cash_handover=open|partial` — FIFO qoplashi kerak bo'lgan
+   * guruhlar uchun buyurtma id'lari (belgi bilan AYNI bosqich:
+   * `statusForOrders`). `handed` SQL bilan (`cashHandoverHandedSql`), bu
+   * yerga kelmaydi. Faqat ochiq qatorlar (PENDING / COURIER_SETTLED) — ular
+   * soni kassa tarkibi bilan bir xil tartibda (minglab emas, yuzlab).
+   *
+   * Xato — 503 (filtr jimgina bo'sh ro'yxat bermaydi).
+   */
+  async orderIdsForCashFilter(filter: CashHandoverFilter): Promise<string[]> {
+    if (filter.stage === 'handed') return [];
+    const { viewer } = filter;
+    try {
+      const repo = this.dataSource.getRepository(OrderSettlement);
+      const candidates: OrderSettlement[] =
+        viewer.role === 'courier'
+          ? await repo.find({
+              where: {
+                kind: 'sale',
+                isDeleted: false,
+                courier_id: String(viewer.id),
+                status: SettlementStatus.PENDING,
+              },
+            })
+          : await repo.find({
+              where: {
+                kind: 'sale',
+                isDeleted: false,
+                status: In([
+                  SettlementStatus.PENDING,
+                  SettlementStatus.COURIER_SETTLED,
+                ]),
+                ...(viewer.role === 'manager'
+                  ? { branch_id: String(viewer.branch_id) }
+                  : {}),
+              },
+            });
+      if (!candidates?.length) return [];
+
+      // Kuryer FIFO — PENDING sotuv qatorining kuryerlari.
+      const courierIds = [
+        ...new Set(
+          candidates
+            .filter(
+              (row) =>
+                row.status === SettlementStatus.PENDING &&
+                Boolean(norm(row.courier_id)),
+            )
+            .map((row) => norm(row.courier_id)),
+        ),
+      ];
+      // Filial FIFO — faqat xodim ko'rinishida (kuryer filial bo'g'inini
+      // ko'rmaydi).
+      const branchIds =
+        viewer.role === 'courier'
+          ? []
+          : [
+              ...new Set(
+                candidates
+                  .filter(
+                    (row) =>
+                      row.status === SettlementStatus.COURIER_SETTLED &&
+                      Boolean(norm(row.branch_id)),
+                  )
+                  .map((row) => norm(row.branch_id)),
+              ),
+            ];
+      const [courierRows, courierCarry, branchOpenRows, branchCarry, hqId] =
+        await Promise.all([
+          this.pendingCourierRows(courierIds),
+          this.loadCarries('courier_to_branch', courierIds),
+          this.branchRows(branchIds, [SettlementStatus.COURIER_SETTLED]),
+          this.loadCarries('branch_to_hq', branchIds),
+          branchIds.length ? this.hqBranchId() : Promise.resolve(null),
+        ]);
+      const courierStage = new Map<string, HandoverStage>();
+      for (const courierId of courierIds) {
+        const result = this.coverage(
+          courierRows.filter((row) => norm(row.courier_id) === courierId),
+          (row) => Number(row.courier_amount ?? 0) || 0,
+          courierCarry.get(courierId) ?? 0,
+        );
+        for (const item of result.rows) {
+          courierStage.set(item.id, stageOf(item));
+        }
+      }
+      const branchStage = new Map<string, HandoverStage>();
+      for (const branchId of branchIds) {
+        // C10: HQ nomidagi `branch_to_hq` qoldig'i hisobga olinmaydi.
+        const carry = branchId === hqId ? 0 : (branchCarry.get(branchId) ?? 0);
+        const result = this.coverage(
+          branchOpenRows.filter((row) => norm(row.branch_id) === branchId),
+          (row) => branchToHqLeg(row),
+          carry,
+        );
+        for (const item of result.rows) {
+          branchStage.set(item.id, stageOf(item));
+        }
+      }
+
+      const ids: string[] = [];
+      for (const row of candidates) {
+        const id = String(row.id);
+        let stage: string | null | undefined;
+        if (viewer.role === 'courier') {
+          stage = courierStage.get(id);
+        } else if (row.status === SettlementStatus.PENDING) {
+          // Pul hali kuryerda: kuryer bo'g'ini (belgi `staffCourier.*`);
+          // kuryersiz filial qatori — «Pul kuryerda» (`at_courier`); ikkalasi
+          // ham yo'q — belgi yo'q.
+          stage = norm(row.courier_id)
+            ? courierStage.get(id)
+            : norm(row.branch_id)
+              ? 'at_courier'
+              : null;
+        } else if (norm(row.branch_id)) {
+          stage = branchStage.get(id);
+        }
+        if (cashHandoverGroupOf(stage) === filter.stage) {
+          ids.push(String(row.order_id));
+        }
+      }
+      return [...new Set(ids)];
+    } catch (error) {
+      if (error instanceof RpcException) throw error;
+      this.logger.warn(
+        `cash_handover filter failed: ${(error as Error)?.message ?? error}`,
+      );
+      return this.unavailable(
+        "Pul holati filtrini qo'llab bo'lmadi — birozdan so'ng qayta urinib ko'ring",
       );
     }
   }

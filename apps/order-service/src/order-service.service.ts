@@ -93,6 +93,12 @@ import {
   type CourierHoldFilter,
 } from './courier-hold/courier-hold';
 import {
+  cashHandoverHandedSql,
+  normalizeCashHandoverFilter,
+  type CashHandoverFilter,
+} from './settlement/cash-handover-filter';
+import { HandoverStatusService } from './settlement/handover-status.service';
+import {
   buildSaleQuotePayload,
   fetchSaleDeliveryQuote,
   isSalePricingEngineActive,
@@ -532,6 +538,15 @@ export type OrderListQuery = {
    * («Qaytgan» chipi; saralash oddiy). Gateway qiymat va rolni tekshiradi.
    */
   courier_hold?: CourierHoldFilter;
+  /**
+   * «Pul holati» filtri (ega 2026-12-07 «Topshirish»): `open` | `partial` |
+   * `handed` + kim ko'radi (gateway roldan quradi). `handed` — SQL; `open` /
+   * `partial` — FIFO bilan `cash_handover_order_ids` ga (`findAll` /
+   * `statusCounts` o'zi to'ldiradi).
+   */
+  cash_handover?: CashHandoverFilter;
+  /** Ichki: `cash_handover` (open/partial) natijasi — buyurtma id'lari. */
+  cash_handover_order_ids?: string[];
   fetch_all?: boolean | string;
   fetchAll?: boolean | string;
   disable_pagination?: boolean;
@@ -653,7 +668,45 @@ export class OrderServiceService {
     private readonly custody: OrderCustodyService,
     // 6kHnNH9j: `warehouse: { id, name, branch_id }` boyitishi (ixtiyoriy).
     @Optional() private readonly orderWarehouse?: OrderWarehouseService,
+    // «Pul holati» filtri (open/partial — FIFO qoplashi).
+    @Optional() private readonly handoverStatus?: HandoverStatusService,
   ) {}
+
+  /**
+   * «Pul holati» filtri: noto'g'ri / doirasiz filtr — hech narsa (fail-closed);
+   * `open` / `partial` — FIFO bo'yicha id'lar. `handed` — `buildOrderListQuery`
+   * da SQL.
+   */
+  private async resolveCashHandover<T extends OrderListQuery>(
+    query: T,
+  ): Promise<T> {
+    if (query?.cash_handover === undefined || query.cash_handover === null) {
+      return query;
+    }
+    const filter = normalizeCashHandoverFilter(query.cash_handover);
+    if (!filter) {
+      return {
+        ...query,
+        cash_handover: undefined,
+        cash_handover_order_ids: [],
+      };
+    }
+    if (filter.stage === 'handed') {
+      return { ...query, cash_handover: filter };
+    }
+    if (!this.handoverStatus) {
+      throw new RpcException({
+        statusCode: 503,
+        message: 'Pul holati filtri hozir mavjud emas',
+      });
+    }
+    return {
+      ...query,
+      cash_handover: filter,
+      cash_handover_order_ids:
+        await this.handoverStatus.orderIdsForCashFilter(filter),
+    };
+  }
 
   async auditLogQuery(q: ActivityLogQuery) {
     return this.activityLog.query(q ?? {});
@@ -1218,7 +1271,8 @@ export class OrderServiceService {
     return resolveCourierShareShare(courier, courierTariff);
   }
 
-  async findAll(query: OrderListQuery) {
+  async findAll(rawQuery: OrderListQuery) {
+    const query = await this.resolveCashHandover(rawQuery);
     const {
       fetch_all,
       fetchAll,
@@ -1387,6 +1441,37 @@ export class OrderServiceService {
   }
 
   /**
+   * «Pul holati» filtri: `handed` — `EXISTS` sotuv qatori (SQL); `open` /
+   * `partial` — `resolveCashHandover` hisoblagan id'lar. Id'lar
+   * hisoblanmagan `open` / `partial` (yoki noto'g'ri filtr) — hech narsa.
+   */
+  private applyCashHandoverFilter(
+    qb: SelectQueryBuilder<Order>,
+    filter: CashHandoverFilter | undefined,
+    orderIds: string[] | undefined,
+  ): void {
+    if (filter?.stage === 'handed') {
+      const table = this.orderSettlementRepo.metadata.tablePath
+        .split('.')
+        .map((part) => `"${part}"`)
+        .join('.');
+      const { sql, params } = cashHandoverHandedSql(filter, table, 'order');
+      qb.andWhere(sql, params);
+      return;
+    }
+    if (filter || Array.isArray(orderIds)) {
+      const ids = (orderIds ?? []).filter((id) => /^\d{1,18}$/.test(id));
+      if (!ids.length) {
+        qb.andWhere('1 = 0');
+        return;
+      }
+      qb.andWhere('order.id = ANY(:cashHandoverIds::bigint[])', {
+        cashHandoverIds: ids,
+      });
+    }
+  }
+
+  /**
    * GaBIPi3Z — GET /orders filtrlari (sahifalash/saralashsiz) BITTA joyda:
    * `findAll` (ro'yxat + `total`) va `statusCounts` (tab sonlari) aynan shu
    * qurilmadan foydalanadi — tab soni va ro'yxat `total`i bir-biridan farq
@@ -1441,6 +1526,8 @@ export class OrderServiceService {
       unbatched_only,
       branch_physical_only,
       courier_hold,
+      cash_handover,
+      cash_handover_order_ids,
     } = query;
     const useCourierHistory =
       include_courier_history === true ||
@@ -1601,6 +1688,7 @@ export class OrderServiceService {
       // E01: `none` — ochiq, lekin kuryer qo'lida emas.
       applyCourierHoldFilter(qb, courier_hold, new Date(), 'order');
     }
+    this.applyCashHandoverFilter(qb, cash_handover, cash_handover_order_ids);
     if (typeof return_requested === 'boolean') {
       qb.andWhere('order.return_requested = :return_requested', {
         return_requested,
@@ -2377,7 +2465,8 @@ export class OrderServiceService {
     new_incoming: number | null;
     search_truncated: boolean;
   }> {
-    const listQuery = async (raw: OrderListQuery & { search?: string }) => {
+    const listQuery = async (input: OrderListQuery & { search?: string }) => {
+      const raw = await this.resolveCashHandover(input ?? {});
       const { search, ...rest } = raw ?? {};
       const resolved = await this.resolveListSearch(search);
       if (resolved.empty) {
