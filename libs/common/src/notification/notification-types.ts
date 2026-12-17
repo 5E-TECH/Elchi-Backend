@@ -708,6 +708,23 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
         NotificationChannel.TELEGRAM,
       ],
     }),
+    // (ega 2026-12-17) «Tasdiqsiz» market (`extra_cost_requires_approval =
+    // false`): xarajat darhol yozildi — market rad eta olmaydi, faqat bilib
+    // turadi (buyurtma, summa, kim, sabab). Tugmasiz.
+    def({
+      key: 'order.extra_cost_charged',
+      category: NotificationCategory.ORDER,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: 'extra_cost:{{approval_id}}',
+      label_uz: "Qo'shimcha xarajat yozildi (tasdiqsiz)",
+      default_audience: [Roles.MARKET],
+      user_can_mute: false,
+      default_channels: [
+        NotificationChannel.IN_APP,
+        NotificationChannel.REALTIME,
+        NotificationChannel.TELEGRAM,
+      ],
+    }),
     // (GykuOz8f) So'rov yozgan kuryer / menejerga: market tasdiqladi
     // (yoki muddat o'tib avtomatik), rad etdi, so'rov yopildi (void).
     // Havola — «Qo'shimcha xarajatli buyurtmalar» sahifasi.

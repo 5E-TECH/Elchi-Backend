@@ -774,6 +774,62 @@ type Snapshot = {
       });
     }, 120_000);
 
+    /** `notification.dispatch` outbox qatorlari — berilgan tur bo'yicha. */
+    const dispatched = (type: string): Promise<Row[]> =>
+      orderDb.query(
+        `SELECT payload FROM "${orderSchema}".outbox_events
+         WHERE pattern = 'notification.dispatch' AND payload->>'type' = $1
+         ORDER BY id`,
+        [type],
+      );
+
+    it("⭐ (ega 2026-12-17) tasdiqsiz E — market egasiga «yozildi» xabari outbox'da sotuv bilan BIRGA, BIR marta; tasdiq bilan marketda — yo'q", async () => {
+      const base = await run({ approvalRequired: false }, async () => {
+        await addOrder('7001', C);
+        await lifecycle.sellOrder(
+          COURIER,
+          '7001',
+          { extraCost: E, comment: 'Manzilga chaqirib oldi' },
+          'sell-7001',
+        );
+        await settle();
+      });
+      // Pul — bugungi «tasdiqsiz E» bilan bir xil (xabar pulga tegmaydi).
+      expect(base.orders['7001']).toMatchObject({ extra_cost: E });
+      const rows: Row[] = await orderDb.query(
+        `SELECT id::text AS id, status, immediate
+         FROM "${orderSchema}".order_extra_cost_approvals`,
+      );
+      expect(rows).toEqual([
+        expect.objectContaining({ status: 'approved', immediate: true }),
+      ]);
+      const charged = await dispatched('order.extra_cost_charged');
+      expect(charged).toHaveLength(1);
+      expect(charged[0].payload).toMatchObject({
+        recipient_id: MARKET_ID,
+        group_key: `extra_cost:${rows[0].id}`,
+        channels: ['in_app', 'realtime', 'telegram'],
+        data: {
+          approval_id: rows[0].id,
+          order_id: '7001',
+          amount: E,
+          mode: 'immediate',
+          reason: 'Manzilga chaqirib oldi',
+        },
+      });
+      expect(String(charged[0].payload.body)).toContain(
+        'Sabab: Manzilga chaqirib oldi',
+      );
+      expect(await dispatched('order.extra_cost_requested')).toHaveLength(0);
+
+      // Tasdiq bilan market — so'rov (✅/❌), «yozildi» xabari yo'q.
+      await run({ approvalRequired: true }, async () => {
+        expectDeferred(await sell('7001', C, E));
+      });
+      expect(await dispatched('order.extra_cost_charged')).toHaveLength(0);
+      expect(await dispatched('order.extra_cost_requested')).toHaveLength(1);
+    }, 120_000);
+
     it('⭐ (a) tasdiq kuryer topshirishidan OLDIN — yakun bugungi «tasdiqsiz E» bilan AYNAN', async () => {
       const base = await baselineOneOrder();
       const deferred = await run({ approvalRequired: true }, async () => {

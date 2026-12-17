@@ -459,7 +459,12 @@ describe('GykuOz8f — pageExtraCosts', () => {
 
   const pageRows = () => {
     const entities = [
-      approval({ id: '9', immediate: true, status: 'approved' }),
+      approval({
+        id: '9',
+        immediate: true,
+        status: 'approved',
+        operation_payload: { extraCost: 10000, comment: ' Manzilga chaqirdi ' },
+      }),
       approval({
         id: '8',
         order_id: '7002',
@@ -538,6 +543,8 @@ describe('GykuOz8f — pageExtraCosts', () => {
       requested_by: { id: '301', name: 'Ali Kuryer' },
       proof_count: 2,
       reject_reason_label: null,
+      // (ega 2026-12-17) Yozuvchi sababi — market «nega yozildi» ni ko'radi.
+      requester_comment: 'Manzilga chaqirdi',
     });
     // Mijoz kartasida telefon yo'q — buyurtmadagi qo'shimcha raqam.
     expect(rejected).toMatchObject({
@@ -552,6 +559,7 @@ describe('GykuOz8f — pageExtraCosts', () => {
     expect(pending).toMatchObject({
       id: '7',
       immediate: false,
+      requester_comment: null,
       customer: null,
       requested_by: { id: '302', name: null },
     });

@@ -311,6 +311,7 @@ import {
   type OrderExportPage,
 } from './order-export/orders-xlsx.export';
 import { orderExportSubtitle } from './order-export/order-export-subtitle';
+import { assertExtraCostReason } from './extra-cost-reason';
 
 /**
  * (BOT-3d) Kuryer amali so'rovi. `Idempotency-Key` `req.headers` dan o'qiladi
@@ -9297,6 +9298,8 @@ export class OrderGatewayController {
     @UploadedFile() proof: UploadedProofFile | undefined,
     @Req() req: CourierOpRequest,
   ) {
+    // (ega 2026-12-17) Xarajat sababi majburiy — amaldan OLDIN.
+    assertExtraCostReason(dto);
     const dtoWithProof = await this.withUploadedProof(dto, proof, req.user);
     // (2026-11-12) «Yo'lda» — avval avtomatik qabul (tracking: Kutilmoqda).
     await this.autoReceiveOnRoadOrder(id, req);
@@ -9371,6 +9374,8 @@ export class OrderGatewayController {
     @UploadedFile() proof: UploadedProofFile | undefined,
     @Req() req: CourierOpRequest,
   ) {
+    // (ega 2026-12-17) Xarajat sababi majburiy — amaldan OLDIN.
+    assertExtraCostReason(dto);
     const dtoWithProof = await this.withUploadedProof(dto, proof, req.user);
     // (2026-11-12) «Yo'lda» — avval avtomatik qabul (tracking: Kutilmoqda).
     await this.autoReceiveOnRoadOrder(id, req);
@@ -9712,6 +9717,8 @@ export class OrderGatewayController {
     @UploadedFile() proof: UploadedProofFile | undefined,
     @Req() req: CourierOpRequest,
   ) {
+    // (ega 2026-12-17) Xarajat sababi majburiy — amaldan OLDIN.
+    assertExtraCostReason(dto);
     const dtoWithProof = await this.withUploadedProof(dto, proof, req.user);
     // (2026-11-12) «Yo'lda» — avval avtomatik qabul (tracking: Kutilmoqda).
     await this.autoReceiveOnRoadOrder(id, req);

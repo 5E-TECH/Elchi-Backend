@@ -927,7 +927,11 @@ export class HandoverCancelledOrdersToMarketRequestDto extends OrdersArrayDto {
 }
 
 export class SellOrderRequestDto {
-  @ApiPropertyOptional({ example: 'Customer accepted with discount' })
+  @ApiPropertyOptional({
+    example: 'Customer accepted with discount',
+    description:
+      "(ega 2026-12-17) `extraCost > 0` bo'lsa MAJBURIY — xarajat sababi (kamida 3 belgi, aks holda 400); market uni xabarda va «Qo'shimcha xarajatli buyurtmalar» sahifasida ko'radi (`requester_comment`).",
+  })
   @IsOptional()
   @IsString()
   comment?: string;
@@ -1006,7 +1010,11 @@ export class CancelOrderRequestDto {
   @IsEnum(CancelReason)
   reason?: CancelReason;
 
-  @ApiPropertyOptional({ example: 'Mijoz telefonni ko‘tarmadi' })
+  @ApiPropertyOptional({
+    example: 'Mijoz telefonni ko‘tarmadi',
+    description:
+      "(ega 2026-12-17) `extraCost > 0` bo'lsa MAJBURIY — xarajat sababi (kamida 3 belgi, aks holda 400); market uni xabarda va «Qo'shimcha xarajatli buyurtmalar» sahifasida ko'radi (`requester_comment`).",
+  })
   @IsOptional()
   @IsString()
   comment?: string;
@@ -1179,7 +1187,11 @@ export class PartlySellOrderRequestDto {
   @Min(0, { message: "Qo'shimcha xarajat manfiy bo'lishi mumkin emas" })
   extraCost?: number;
 
-  @ApiPropertyOptional({ example: 'Customer bought only 1 unit' })
+  @ApiPropertyOptional({
+    example: 'Customer bought only 1 unit',
+    description:
+      "(ega 2026-12-17) `extraCost > 0` bo'lsa MAJBURIY — xarajat sababi (kamida 3 belgi, aks holda 400); market uni xabarda va «Qo'shimcha xarajatli buyurtmalar» sahifasida ko'radi (`requester_comment`).",
+  })
   @IsOptional()
   @IsString()
   comment?: string;

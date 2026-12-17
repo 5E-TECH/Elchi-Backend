@@ -176,8 +176,10 @@ import {
   type ProviderSaleReversalBlock,
 } from './provider-sale-reversal';
 import {
+  buildExtraCostChargedNotice,
   enqueueExtraCostDecisionNotification,
   enqueueExtraCostNotification,
+  extraCostRequesterReason,
   type ExtraCostDecisionApproval,
   type ExtraCostDecisionKind,
   formatSom,
@@ -3328,6 +3330,11 @@ export class OrderLifecycleService {
    * false, `decided_at` hozir. Orqaga qaytarishda boshqa tasdiqlanganlar kabi
    * `reversed` bo'ladi. Hamkor / tizim amali (id raqam emas) yoki marketsiz
    * buyurtma — yozilmaydi (ustunlar bigint NOT NULL).
+   *
+   * (ega 2026-12-17) «Tasdiqsiz» market rad eta olmaydi, lekin bilib turadi:
+   * market egasiga `order.extra_cost_charged` (ilova + realtime + Telegram) —
+   * qaysi buyurtma, qancha, kim, sabab. Xabar outbox'ga SHU tranzaksiyada:
+   * xarajat yozilsa — xabar ham, sotuv qaytsa — ikkalasi ham qaytadi.
    */
   private async recordImmediateExtraCost(
     tx: EntityManager,
@@ -3346,7 +3353,7 @@ export class OrderLifecycleService {
       return;
     }
     const repo = tx.getRepository(OrderExtraCostApproval);
-    await repo.save(
+    const saved = await repo.save(
       repo.create({
         order_id: String(orderId),
         market_id: marketId,
@@ -3364,6 +3371,55 @@ export class OrderLifecycleService {
         decided_at: new Date(),
         items: write.items ?? null,
       }),
+    );
+    await this.notifyExtraCostCharged(tx, saved);
+  }
+
+  /**
+   * (ega 2026-12-17) Tasdiqsiz yozilgan xarajat haqida market egasiga xabar.
+   * Tranzaksiya ichida RPC yo'q: tovar nomlari snapshot'dan (nomsiz qatorlar
+   * tashlab ketiladi), yozuvchi ismi so'rov kontekstidan.
+   */
+  private async notifyExtraCostCharged(
+    tx: EntityManager,
+    approval: OrderExtraCostApproval,
+  ): Promise<void> {
+    const named = (approval.items ?? []).filter((item) =>
+      Boolean(item?.product_name),
+    );
+    const products = formatExtraCostItems(named);
+    const reason = extraCostRequesterReason(approval.operation_payload);
+    const notice = buildExtraCostChargedNotice({
+      orderId: approval.order_id,
+      action: approval.action,
+      amount: approval.amount,
+      actorRole: approval.requested_by_role,
+      actorName: requestContext.get()?.userName ?? null,
+      reason,
+      products: products || null,
+    });
+    await enqueueExtraCostNotification(
+      this.outbox,
+      {
+        type: 'order.extra_cost_charged',
+        approvalId: String(approval.id),
+        orderId: String(approval.order_id),
+        marketId: String(approval.market_id),
+        link: notice.link,
+        title: notice.title,
+        body: notice.body,
+        data: {
+          order_number: orderNumberOf(approval.order_id) || null,
+          action: approval.action,
+          amount: Number(approval.amount ?? 0),
+          mode: 'immediate',
+          reason,
+          products: products || null,
+          telegram_media: (approval.proof_file_keys ?? []).slice(0, 10),
+          telegram_cabinet_link: true,
+        },
+      },
+      { manager: tx },
     );
   }
 
@@ -3575,6 +3631,7 @@ export class OrderLifecycleService {
       mode: approval.mode ?? 'replay',
       action: approval.action,
       amount: Number(approval.amount ?? 0),
+      requester_comment: extraCostRequesterReason(approval.operation_payload),
       items,
       auto_approve_at: this.extraCostAutoApproveAt(approval),
       created_at: approval.createdAt ?? null,
@@ -3625,6 +3682,9 @@ export class OrderLifecycleService {
       const actorName = requestContext.get()?.userName;
       const actorLabel = isManager ? 'Menejer' : 'Kuryer';
       const products = formatExtraCostItems(items);
+      // (ega 2026-12-17) Market «nega yozildi» ni ko'rsin — rad etishlarning
+      // ko'pi «sabab ko'rsatilmagan» edi.
+      const reason = extraCostRequesterReason(approval.operation_payload);
       await enqueueExtraCostNotification(this.outbox, {
         type: 'order.extra_cost_requested',
         approvalId: String(approval.id),
@@ -3634,6 +3694,7 @@ export class OrderLifecycleService {
         body: [
           `Buyurtma ${orderNumber} allaqachon ${done}.`,
           `${actorLabel}${actorName ? ` ${actorName}` : ''} ${formatSom(approval.amount)} qo'shimcha xarajat yozdi.`,
+          reason ? `Sabab: ${reason}` : null,
           products ? `Tovarlar: ${products}` : null,
           `Buyurtma summasi: ${formatSom(order.total_price)}`,
           `Tasdiqlansa — ${formatSom(approval.amount)} xarajat yoziladi; rad etilsa — yozilmaydi (buyurtma holati o'zgarmaydi).`,
@@ -3644,6 +3705,7 @@ export class OrderLifecycleService {
           action: approval.action,
           amount: Number(approval.amount ?? 0),
           mode: 'deferred',
+          reason,
           products: products || null,
           telegram_media: (approval.proof_file_keys ?? []).slice(0, 10),
           telegram_buttons: [
@@ -4387,6 +4449,9 @@ export class OrderLifecycleService {
         : null,
       action: approval.action,
       amount: Number(approval.amount ?? 0),
+      // (ega 2026-12-17) Yozuvchi sababi (sotish / bekor izohi) — market
+      // «nega yozildi» ni ko'radi.
+      requester_comment: extraCostRequesterReason(approval.operation_payload),
       proof_file_keys: approval.proof_file_keys ?? [],
       status: approval.status,
       decided_by_user_id: approval.decided_by_user_id
@@ -4769,6 +4834,7 @@ export class OrderLifecycleService {
             ? 'Qisman sotuv'
             : 'Sotuv';
       const courierName = requestContext.get()?.userName;
+      const reason = extraCostRequesterReason(approval.operation_payload);
       await enqueueExtraCostNotification(this.outbox, {
         type: 'order.extra_cost_requested',
         approvalId: String(approval.id),
@@ -4779,6 +4845,7 @@ export class OrderLifecycleService {
           `Amal: ${actionLabel}`,
           `Summa: ${formatSom(approval.amount)}`,
           courierName ? `Kuryer: ${courierName}` : null,
+          reason ? `Sabab: ${reason}` : null,
           `Buyurtma summasi: ${formatSom(order.total_price)}`,
         ]
           .filter(Boolean)
@@ -4786,6 +4853,7 @@ export class OrderLifecycleService {
         data: {
           action: approval.action,
           amount: Number(approval.amount ?? 0),
+          reason,
           telegram_media: (approval.proof_file_keys ?? []).slice(0, 10),
           telegram_buttons: [
             [
