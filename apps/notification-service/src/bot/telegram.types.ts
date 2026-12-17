@@ -77,6 +77,8 @@ export interface TelegramChatMemberUpdated {
 export interface TelegramUpdate {
   update_id: number;
   message?: TelegramMessage;
+  /** (2026-12-17) Tahrirlangan xabar — faqat kassir yordamchisi javob beradi. */
+  edited_message?: TelegramMessage;
   callback_query?: TelegramCallbackQuery;
   my_chat_member?: TelegramChatMemberUpdated;
 }
@@ -84,6 +86,11 @@ export interface TelegramUpdate {
 export interface InlineKeyboardButton {
   text: string;
   callback_data?: string;
+  /**
+   * (Bot API 9.4, 2026-02) Tugma rangi: `success` yashil, `danger` qizil,
+   * `primary` ko'k. Eski Telegram ilovalari e'tiborsiz qoldiradi.
+   */
+  style?: 'primary' | 'success' | 'danger';
   url?: string;
   web_app?: { url: string };
 }

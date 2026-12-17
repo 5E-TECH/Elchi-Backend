@@ -104,8 +104,22 @@ export class CashierHandler implements BotMessageHandler {
     await this.cashier.start(ctx, actor.user_id, {
       ...(caption ? { text: caption } : {}),
       file,
+      // Albomdagi izohsiz rasm — izoh boshqa (birinchi) rasmda qolgan.
+      ...(message.media_group_id && !caption ? { album: true } : {}),
     });
     return true;
+  }
+
+  /**
+   * (2026-12-17) Yuborilgan xabar tahrirlandi — kassir kartasi bo'lsa,
+   * «karta eski matn bo'yicha» (yoki «allaqachon yozilgan») deb javob.
+   */
+  async handleEdited(ctx: BotContext): Promise<void> {
+    const edited = ctx.update.edited_message;
+    if (!edited) return;
+    const actor = await this.cashierActor(ctx);
+    if (!actor) return;
+    await this.cashier.handleEdited(ctx, Number(edited.message_id));
   }
 }
 

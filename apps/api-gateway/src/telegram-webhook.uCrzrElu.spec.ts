@@ -167,7 +167,12 @@ describe('uCrzrElu — scripts/telegram-setup.ts', () => {
           return Promise.resolve({
             url: 'https://api.elchipochta.uz/telegram/webhook/elchi',
             pending_update_count: 0,
-            allowed_updates: ['message', 'callback_query', 'my_chat_member'],
+            allowed_updates: [
+              'message',
+              'edited_message',
+              'callback_query',
+              'my_chat_member',
+            ],
           });
         }
         return Promise.resolve(true);
@@ -190,6 +195,8 @@ describe('uCrzrElu — scripts/telegram-setup.ts', () => {
         secret_token: SECRET,
         allowed_updates: expect.arrayContaining([
           'message',
+          // (2026-12-17) kassir: tahrirlangan xabarga javob.
+          'edited_message',
           'callback_query',
           'my_chat_member',
         ]),
@@ -231,7 +238,7 @@ describe('uCrzrElu — scripts/telegram-setup.ts', () => {
         url: 'https://x.uz/hook',
         secret: SECRET,
       }),
-    ).rejects.toThrow(/my_chat_member|callback_query/);
+    ).rejects.toThrow(/my_chat_member|callback_query|edited_message/);
   });
 });
 

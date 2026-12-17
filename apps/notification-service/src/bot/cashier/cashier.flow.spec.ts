@@ -3,14 +3,19 @@ import { SALARY_VIA_PAYOUT_MESSAGE } from '@app/common';
 import {
   adminActor,
   callbackUpdate,
+  editedUpdate,
   makeRouter,
   sentTexts,
   textUpdate,
 } from '../testing/bot-kit-spec';
 import {
   CASHIER_ALREADY_DONE_TEXT,
+  CASHIER_EDIT_CLOSED_TEXT,
+  CASHIER_EDIT_DONE_TEXT,
+  CASHIER_EDIT_OPEN_TEXT,
   CASHIER_UNKNOWN_TEXT,
   CASHIER_WORKING_TEXT,
+  looksLikeCash,
 } from './cashier.service';
 
 /**
@@ -156,12 +161,25 @@ function setup(
       .filter((e) => e.msg?.text)
       .sort((a, b) => a.order - b.order)
       .at(-1)!.msg;
-    const buttons = Object.fromEntries(
-      (last.reply_markup?.inline_keyboard ?? [])
-        .flat()
-        .map((b) => [b.text, b.callback_data ?? '']),
+    const flat = (last.reply_markup?.inline_keyboard ?? []).flat();
+    const buttons: Record<string, string> = Object.fromEntries(
+      flat.map((b) => [b.text, b.callback_data ?? '']),
     );
-    return { text: last.text ?? '', buttons };
+    // (2026-12-17) Tasdiqlash tugmasi aynan amalni yozadi («✅ To'lash: …») —
+    // testlarda «✅ Tasdiqlash» nomi bilan ham topiladi.
+    const confirm = flat.find((b) => b.text.startsWith('✅ '));
+    if (confirm) buttons['✅ Tasdiqlash'] = confirm.callback_data ?? '';
+    return {
+      text: last.text ?? '',
+      buttons,
+      rows: (last.reply_markup?.inline_keyboard ?? []).map((row) =>
+        row.map((b) => b.text),
+      ),
+      confirmText: confirm?.text ?? null,
+      styles: Object.fromEntries(
+        flat.map((b) => [b.text, (b as { style?: string }).style ?? '']),
+      ),
+    };
   };
   const send = async (text: string, updateId = 1) => {
     await ctx.router.dispatch(
@@ -767,5 +785,166 @@ describe('Bot kassir — maosh kategoriyasi (faqat ilovadagi «Maosh to‘lash»
     expect(text).toContain("ilovadagi Kassa → «Maosh to'lash» orqali");
     expect(text).not.toContain('tuzatib qayta tasdiqlang');
     expect(t.draft().status).toBe('preview');
+  });
+});
+
+describe('Bot kassir — rangli karta va bo‘shliqlar (ega 2026-12-17)', () => {
+  const photoUpdate = (
+    updateId: number,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    update_id: updateId,
+    message: {
+      message_id: 10 + updateId,
+      chat: { id: CHAT, type: 'private' },
+      from: { id: CHAT },
+      photo: [
+        {
+          file_id: `ph${updateId}`,
+          file_unique_id: `u${updateId}`,
+          width: 800,
+          height: 600,
+          file_size: 90_000,
+        },
+      ],
+      ...extra,
+    },
+  });
+
+  it('⭐ tasdiq — alohida qatorda, yashil va AYNAN amal bilan; Bekor — qizil', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    const preview = t.card();
+    expect(preview.text.split('\n')[0]).toBe('🟥🟥🟥 <b>Xarajat</b>');
+    expect(preview.confirmText).toBe('✅ Xarajat yozish: 2 000 000 naqd');
+    expect(preview.rows.at(-2)).toEqual([preview.confirmText]);
+    expect(preview.rows.at(-1)).toEqual(['✏️ Tuzatish', '❌ Bekor']);
+    expect(preview.styles[preview.confirmText!]).toBe('success');
+    expect(preview.styles['❌ Bekor']).toBe('danger');
+    expect(preview.styles['✏️ Tuzatish']).toBe('');
+  });
+
+  it('⭐ bekor qilingan karta — kulrang sarlavha, summa chizilgan', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    await t.press('❌ Bekor');
+    const text = t.card().text;
+    expect(text).toContain('⬜⬜⬜ <b>Xarajat</b> — bekor qilindi');
+    expect(text).toContain("<s>2 000 000 so'm</s>");
+    expect(t.calls('/finance/cashbox/')).toHaveLength(0);
+  });
+
+  it('⭐ xabar tahrirlansa — «karta eski matn bo‘yicha»; yozilgandan keyin — «tahrir hisobga olinmaydi»', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    const confirmData = t.card().buttons['✅ Tasdiqlash'];
+    const before = sentTexts(t.ctx).length;
+    await t.ctx.router.dispatch(
+      'elchi',
+      editedUpdate('Baraka MChJ ga ijara 3 mln naqd', { chatId: CHAT }),
+    );
+    expect(sentTexts(t.ctx).slice(before)).toEqual([CASHIER_EDIT_OPEN_TEXT]);
+    // Karta va qoralama o'zgarmagan — AI qayta chaqirilmaydi.
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(1);
+    expect(t.draft().proposal.typed_amount).toBe(2_000_000);
+
+    await t.ctx.router.dispatch(
+      'elchi',
+      callbackUpdate(confirmData, { chatId: CHAT }),
+    );
+    await t.ctx.router.dispatch(
+      'elchi',
+      editedUpdate('Baraka MChJ ga ijara 3 mln naqd', { chatId: CHAT }),
+    );
+    expect(sentTexts(t.ctx).at(-1)).toBe(CASHIER_EDIT_DONE_TEXT);
+    expect(t.calls('/finance/cashbox/spend')).toHaveLength(1);
+  });
+
+  it('bekor qilingan karta xabari tahrirlansa — «yangi xabar qilib yuboring»', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    await t.press('❌ Bekor');
+    await t.ctx.router.dispatch(
+      'elchi',
+      editedUpdate('Baraka MChJ ga ijara 3 mln naqd', { chatId: CHAT }),
+    );
+    expect(sentTexts(t.ctx).at(-1)).toBe(CASHIER_EDIT_CLOSED_TEXT);
+  });
+
+  it('kassirga aloqasiz tahrir va guruhdagi tahrir — jim', async () => {
+    const t = setup();
+    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    const before = sentTexts(t.ctx).length;
+    await t.ctx.router.dispatch(
+      'elchi',
+      editedUpdate('salom', { chatId: CHAT, messageId: 99 }),
+    );
+    expect(
+      await t.ctx.router.dispatch(
+        'elchi',
+        editedUpdate('2 mln', { chatId: -100500, chatType: 'supergroup' }),
+      ),
+    ).toBe('ignored');
+    expect(sentTexts(t.ctx).length).toBe(before);
+  });
+
+  it('⭐ albomdagi izohsiz rasm — tahlil qilinadi, kartada «kim / summani tekshiring»', async () => {
+    const t = setup();
+    await t.ctx.router.dispatch(
+      'elchi',
+      photoUpdate(31, { media_group_id: 'g1' }),
+    );
+    await t.ctx.cashierService!.idle();
+    expect(t.draft().input.album).toBe(true);
+    const form = t.calls('/finance/cash-assistant/parse')[0][3] as FormData;
+    expect(form.get('photo')).toBeTruthy();
+    expect(form.get('text')).toBeNull();
+    expect(t.card().text).toContain('Albomdagi rasm');
+  });
+
+  it('izohli rasm (albom bo‘lsa ham) — eslatma yo‘q', async () => {
+    const t = setup();
+    await t.ctx.router.dispatch(
+      'elchi',
+      photoUpdate(32, {
+        media_group_id: 'g1',
+        caption: 'Baraka MChJ ijara naqd',
+      }),
+    );
+    await t.ctx.cashierService!.idle();
+    expect(t.draft().input.album).toBeUndefined();
+    expect(t.card().text).not.toContain('Albomdagi rasm');
+  });
+
+  it('⭐ summasiz xabar («eBaazarga pul berdim») — AI chaqiriladi, karta summani so‘raydi', async () => {
+    const t = setup({
+      parse: {
+        proposal: {
+          operation: 'market_payment',
+          amount: null,
+          category_id: null,
+          counterparty_name: 'eBaazar',
+        },
+      },
+    });
+    await t.send('eBaazarga pul berdim');
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(1);
+    const preview = t.card();
+    expect(preview.text.split('\n')[0]).toBe("🟧🟧🟧 <b>Marketga to'lov</b>");
+    expect(preview.text).toContain('yozilmagan');
+    expect(preview.confirmText).toBeNull();
+  });
+
+  it.each([
+    ['Эбазарга ўн беш минг бердим', true],
+    ['eBaazarga o‘n besh mingni berdim', true],
+    ['eBaazarga pul berdim', true],
+    ['Rizodan pul oldim', true],
+    ['ярим миллион бердим', true],
+    ['Salom', false],
+    ['Qandaysiz?', false],
+    ['uyda qoldim', false],
+  ])('looksLikeCash(«%s») = %s', (text, expected) => {
+    expect(looksLikeCash(text)).toBe(expected);
   });
 });

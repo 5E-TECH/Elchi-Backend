@@ -191,6 +191,30 @@ export class BotRouterService implements OnModuleDestroy {
       }
     }
 
+    // (2026-12-17) Tahrirlangan xabar — faqat shaxsiy chatda, faqat kassir
+    // yordamchisi javob beradi («karta eski matn bo'yicha»). Guruhlardagi
+    // tahrirlar limit va navbatga tushmasdan jim tashlanadi.
+    if (update.edited_message) {
+      const edited = update.edited_message;
+      if (edited.chat?.type !== 'private' || !this.cashier) return 'ignored';
+      const editedChatId = String(edited.chat.id);
+      const allowed = await this.limiter.inbound(editedChatId, true);
+      if (!allowed.allowed) {
+        botUpdatesTotal.inc({ bot: this.slug, type: 'dropped_rate' });
+        return 'dropped';
+      }
+      botUpdatesTotal.inc({ bot: this.slug, type: 'edited_message' });
+      return this.sequencer.run(editedChatId, async () => {
+        try {
+          await this.cashier!.handleEdited(
+            this.buildContext(update, editedChatId),
+          );
+        } catch (error) {
+          this.logger.warn(`edited_message: ${this.transport.describe(error)}`);
+        }
+      });
+    }
+
     const chatId = chatIdOf(update);
     if (!chatId) return 'ignored';
     const type = update.callback_query ? 'callback_query' : 'message';
@@ -412,8 +436,12 @@ export class BotRouterService implements OnModuleDestroy {
   }
 
   private buildContext(update: TelegramUpdate, chatId: string): BotContext {
-    const message = update.message ?? update.callback_query?.message;
-    const from = update.message?.from ?? update.callback_query?.from;
+    const message =
+      update.message ?? update.callback_query?.message ?? update.edited_message;
+    const from =
+      update.message?.from ??
+      update.callback_query?.from ??
+      update.edited_message?.from;
     const chatType = String(message?.chat?.type ?? 'private');
     let actorPromise: Promise<BotActor | null> | null = null;
     let sessionPromise: Promise<BotSession> | null = null;
@@ -436,6 +464,7 @@ export class BotRouterService implements OnModuleDestroy {
           parse_mode: extra?.parse_mode,
           reply_markup: extra?.reply_markup,
           reply_to_message_id: extra?.reply_to_message_id,
+          cashierDraftId: extra?.cashier_draft_id ?? null,
           source: 'bot.reply',
         }),
     };

@@ -4,7 +4,11 @@ import { ModuleRef } from '@nestjs/core';
 import { Interval } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { IDEMPOTENCY_ERROR_CODES, deterministicUuid } from '@app/common';
+import {
+  IDEMPOTENCY_ERROR_CODES,
+  deterministicUuid,
+  escapeTelegramHtml as esc,
+} from '@app/common';
 import {
   TelegramCashierDraft,
   TelegramCashierDraftInput,
@@ -54,6 +58,8 @@ import {
   receiptRequired,
   refOf,
   looksLikeNewOperation,
+  cancelledBanner,
+  confirmLabel,
   renderDone,
   renderPreview,
   serverMessage,
@@ -104,6 +110,12 @@ export const CASHIER_EMPTY_TEXT =
 export const CASHIER_MISSING_TEXT =
   '❗ Avval yetishmayotgan maydonlarni to‘ldiring.';
 export const CASHIER_INPUT_CANCELLED_TEXT = '↩️ Kiritish bekor qilindi.';
+export const CASHIER_EDIT_OPEN_TEXT =
+  "✏️ Xabar tahrirlandi, lekin karta ESKI matn bo'yicha qoldi. Kartadagi «✏️ Tuzatish» ni bosing yoki to'g'ri matnni yangi xabar qilib yuboring.";
+export const CASHIER_EDIT_CLOSED_TEXT =
+  "✏️ Xabar tahrirlandi — bot tahrirni o'qimaydi. To'g'ri matnni yangi xabar qilib yuboring.";
+export const CASHIER_EDIT_DONE_TEXT =
+  "⚠️ Bu xabar bo'yicha amal allaqachon kassaga yozilgan — tahrir hisobga olinmaydi. Xato bo'lsa, kassa tarixidan (web) tuzating.";
 export const CASHIER_BAD_AMOUNT_TEXT =
   '🤔 Summani tushunmadim — masalan «2 mln», «500 ming» yoki «1 500 000» deb yozing (bekor qilish: «bekor»).';
 export const CASHIER_NOT_FOUND_TEXT =
@@ -181,10 +193,23 @@ const inputStateOf = (value: unknown): CashierInputState | null => {
 const endsInput = (text: string) =>
   /^(bekor|отмена|cancel|stop)$/i.test(text.trim());
 
-/** Kassa amaliga o'xshaydi: raqam yoki summa so'zi (salom-xabarga AI chaqirilmaydi). */
+/**
+ * Summa so'zi. (2026-12-17) «ming\b» — «mingni», «minga» o'tmasdi; kirillcha
+ * «минг», «ярим», «млрд» yo'q edi — «Эбазарга ўн беш минг бердим» ga bot
+ * umuman javob bermasdi.
+ */
+const CASH_AMOUNT_WORD_RE =
+  /(mln|million|mlrd|ming|yarim|миллион|млн|млрд|минг|ярим|тыс)/i;
+/**
+ * (2026-12-17) Summasiz pul fe'li («eBaazarga pul berdim») — AI chaqiriladi,
+ * karta «Summani yozish» ni so'raydi (avval bot jim edi).
+ */
+const CASH_VERB_RE =
+  /(?:^|[^\p{L}])(?:berdim|oldim|to['ʻ’‘`]?ladim|o['ʻ’‘`]?tkazdim|tashladim|qabul\s*qildim|xarajat|chiqim|kirim|бердим|олдим|тўладим|ўтказдим|ташладим|харажат|заплатил|получил|перевел|перевёл|отдал|взял)/iu;
+
+/** Kassa amaliga o'xshaydi: raqam, summa so'zi yoki pul fe'li (salom-xabarga AI chaqirilmaydi). */
 export const looksLikeCash = (text: string): boolean =>
-  /\d/.test(text) ||
-  /(mln|million|mlrd|ming\b|yarim|миллион|млн|тыс)/i.test(text);
+  /\d/.test(text) || CASH_AMOUNT_WORD_RE.test(text) || CASH_VERB_RE.test(text);
 
 const COUNTERPARTY_PATH: Record<CashierCounterpartyType, string> = {
   market: 'market',
@@ -291,10 +316,11 @@ export class CashierService implements OnModuleDestroy {
     }
     // Yangi xabar — oldingi qoralamaning kutilgan kiritishi bekor.
     await this.clearInput(ctx);
-    const working = await ctx.reply(
-      CASHIER_WORKING_TEXT,
-      source ? { reply_to_message_id: source } : undefined,
-    );
+    const working = await ctx.reply(CASHIER_WORKING_TEXT, {
+      ...(source ? { reply_to_message_id: source } : {}),
+      // Kechikib yuborilsa — outbox bog'laydi yoki (karta chiqqan) o'chiradi.
+      cashier_draft_id: id,
+    });
     const messageId = working.result?.message_id;
     if (messageId) {
       await this.drafts.update({ id }, { message_id: String(messageId) });
@@ -617,6 +643,8 @@ export class CashierService implements OnModuleDestroy {
       parse,
       hasPhoto,
       notice: notice ?? (locked ? CASHIER_UNKNOWN_TEXT : null),
+      sourceText: str(draft.input?.text),
+      album: draft.input?.album === true,
     });
     const rows = await this.previewRows(ctx, draft, proposal, parse, hasPhoto);
     await this.show(ctx, draft, text, rows, 'HTML');
@@ -734,10 +762,24 @@ export class CashierService implements OnModuleDestroy {
     for (const [field, f, label] of cardFields) {
       if (missing.includes(field)) rows.push([await b(label, 'edit', { f })]);
     }
-    const last: InlineKeyboardButton[] = [];
-    if (!missing.length) last.push(await b('✅ Tasdiqlash', 'confirm'));
-    last.push(await b('✏️ Tuzatish', 'edit'), await b('❌ Bekor', 'cancel'));
-    rows.push(last);
+    // (ega 2026-12-17) Tasdiqlash — alohida qator, yashil, AYNAN amal bilan
+    // («✅ To'lash: eBaazar — 15 000 naqd»); Bekor — qizil.
+    if (!missing.length) {
+      rows.push([
+        await this.button(
+          ctx,
+          draft,
+          confirmLabel(p, parse),
+          'confirm',
+          {},
+          'success',
+        ),
+      ]);
+    }
+    rows.push([
+      await b('✏️ Tuzatish', 'edit'),
+      await this.button(ctx, draft, '❌ Bekor', 'cancel', {}, 'danger'),
+    ]);
     return rows;
   }
 
@@ -1384,6 +1426,8 @@ export class CashierService implements OnModuleDestroy {
     const result = { ...this.resultOf(draft) };
     let receiptId: string | null = null;
     const kind = receiptKindFor(p);
+    // Chek faqat sozlama majburiy qilganda yuklanadi: o'chiq bo'lsa finance
+    // `POST /finance/receipts` ni o'zi rad etadi (RECEIPT_DISABLED).
     if (
       kind &&
       receiptRequired(p, parse.receipt_settings) &&
@@ -1641,12 +1685,49 @@ export class CashierService implements OnModuleDestroy {
     }
     await this.clearInput(ctx);
     const wasUnknown = before ? this.locked(before) : false;
+    const text = wasUnknown
+      ? CASHIER_CLOSED_UNKNOWN_TEXT
+      : CASHIER_CANCELLED_TEXT;
+    // (ega 2026-12-17) Bekor qilingan karta — kulrang sarlavha bilan (tarixda
+    // nima bekor bo'lgani ko'rinadi).
+    const banner = cancelledBanner(
+      draft.proposal ? this.proposalOf(draft) : null,
+    );
     await this.show(
       ctx,
       draft,
-      wasUnknown ? CASHIER_CLOSED_UNKNOWN_TEXT : CASHIER_CANCELLED_TEXT,
+      banner ? `${banner}\n${esc(text)}` : text,
       [],
+      banner ? 'HTML' : undefined,
     );
+  }
+
+  /**
+   * (2026-12-17) Admin yuborilgan xabarini TAHRIRLADI — karta eski matn
+   * bo'yicha qolgan (xodim «tuzatdim» deb o'ylamasin). Kassir xabari
+   * bo'lmasa — jim.
+   */
+  async handleEdited(ctx: BotContext, messageId: number): Promise<void> {
+    if (!Number.isInteger(messageId) || messageId <= 0) return;
+    const rows = rowsOf<{ status: TelegramCashierDraftStatus }>(
+      await this.drafts.query(
+        `SELECT "status" FROM "notification_schema"."telegram_cashier_drafts"
+          WHERE "chat_id" = $1 AND "input"->>'message_id' = $2
+            AND "expires_at" > now()`,
+        [ctx.chatId, String(messageId)],
+      ),
+    );
+    if (!rows.length) return;
+    const has = (...statuses: TelegramCashierDraftStatus[]) =>
+      rows.some((row) => statuses.includes(row.status));
+    // Yozilgan (yoki yozilayotgan) — tahrir hisobga olinmaydi; ochiq karta —
+    // «Tuzatish»; bekor / yiqilgan — yangi xabar.
+    const text = has('done', 'confirming')
+      ? CASHIER_EDIT_DONE_TEXT
+      : has('preview', 'parsing')
+        ? CASHIER_EDIT_OPEN_TEXT
+        : CASHIER_EDIT_CLOSED_TEXT;
+    await ctx.reply(text, { reply_to_message_id: messageId });
   }
 
   private async explainState(
@@ -1787,9 +1868,11 @@ export class CashierService implements OnModuleDestroy {
     text: string,
     action: keyof typeof CASHIER_ACTIONS,
     extra: Record<string, unknown> = {},
+    style?: InlineKeyboardButton['style'],
   ): Promise<InlineKeyboardButton> {
     return {
       text,
+      ...(style ? { style } : {}),
       callback_data: await this.actions.create({
         chatId: ctx.chatId,
         action: CASHIER_ACTIONS[action],
