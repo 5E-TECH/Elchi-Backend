@@ -141,6 +141,7 @@ import {
   OrderListReceiptPageDto,
   OrderReceiptFieldsDto,
   ReceiveByScanDto,
+  ExternalDuplicateCheckDto,
   PartlySellOrderRequestDto,
   RollbackOrderRequestDto,
   ScanAssignOrderRequestDto,
@@ -5147,6 +5148,45 @@ export class OrderGatewayController {
         }
         throw error;
       });
+  }
+
+  /**
+   * SAYT SKANIDA DUBLIKAT TEKSHIRUVI (2026-12-17). «Tashqi saytlar» skan
+   * ekrani har skanda chaqiradi: QR yoki sayt ID bazada bormi (holati, EL
+   * raqami, kim qachon qabul qilgan) va shu marketda shu telefonli faol
+   * buyurtmalar (oxirgi 7 kun). Faqat o'qiydi — `verdict` bo'yicha qaror
+   * frontendda (qabul qilingan / band QR — qatorga qo'shilmaydi).
+   */
+  @Post('external/check-duplicates')
+  @Throttle(SCAN_THROTTLE)
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    RoleEnum.SUPERADMIN,
+    RoleEnum.ADMIN,
+    RoleEnum.REGISTRATOR,
+    RoleEnum.MANAGER,
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Check scanned site parcels for duplicates',
+    description:
+      "Javob: `data.items[]` = `{key, verdict, match, phone_matches}`. `verdict`: `ok` (bazada yo'q), `pending` (shu saytdan yaratilgan, hali qabul qilinmagan), `received` (allaqachon qabul qilingan — `match.received_at`, `match.received_by`), `cancelled` (avval bekor qilingan / qaytgan), `qr_taken` (QR boshqa market yoki manba buyurtmasiga band). `phone_matches` faqat `ok` da: shu marketda shu telefonli yangi / qabul qilingan / yo'ldagi buyurtmalar (oxirgi 7 kun, ≤ 5), `same_products` — mahsulot nomi bir xil.",
+  })
+  @ApiBody({ type: ExternalDuplicateCheckDto })
+  checkExternalDuplicates(@Body() dto: ExternalDuplicateCheckDto) {
+    return firstValueFrom(
+      this.orderClient
+        .send({ cmd: 'order.external.check_duplicates' }, dto)
+        .pipe(timeout(15000)),
+    ).catch((error: unknown) => {
+      if (error instanceof TimeoutError) {
+        throw new GatewayTimeoutException(
+          'Buyurtma xizmati vaqtida javob bermadi (timeout)',
+        );
+      }
+      throw error;
+    });
   }
 
   @Post('external/receive')
