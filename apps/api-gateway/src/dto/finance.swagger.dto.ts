@@ -1075,7 +1075,10 @@ export class PaySalaryRequestDto {
   @IsIn(['cash', 'click', 'bank'])
   method!: 'cash' | 'click' | 'bank';
 
-  @ApiPropertyOptional({ example: '12', description: 'Faqat click: nomli karta' })
+  @ApiPropertyOptional({
+    example: '12',
+    description: 'Faqat click: nomli karta',
+  })
   @IsOptional()
   @IsString()
   @Matches(/^\d+$/)
@@ -2274,7 +2277,8 @@ export class UploadReceiptSwaggerDto extends UploadReceiptRequestDto {
   @ApiProperty({
     type: 'string',
     format: 'binary',
-    description: 'Chek rasmi: jpeg / png / webp, ≤ 5 MB (EXIF tozalanadi)',
+    description:
+      "Chek rasmi: jpeg / png / webp, ≤ 5 MB (EXIF tozalanadi). PDF — 1-sahifasi PNG bo'lib saqlanadi",
   })
   photo!: unknown;
 }

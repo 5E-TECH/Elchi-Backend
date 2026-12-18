@@ -855,6 +855,8 @@ export function renderPreview(input: {
   sourceText?: string | null;
   /** Albomdagi izohsiz rasm. */
   album?: boolean;
+  /** (2026-12-18) Chek PDF bo'lib kelgan — 1-sahifasi rasm qilib biriktiriladi. */
+  pdf?: boolean;
 }): string {
   const { proposal: p, parse } = input;
   const lines: string[] = [];
@@ -934,7 +936,11 @@ export function renderPreview(input: {
     ].filter(Boolean);
     lines.push(`📎 Chek: ${bits.join(' · ') || "o'qilmadi"}`);
   } else if (input.hasPhoto) {
-    lines.push("📎 Rasm: chek sifatida o'qilmadi");
+    lines.push(
+      input.pdf
+        ? "📎 PDF: chek sifatida o'qilmadi"
+        : "📎 Rasm: chek sifatida o'qilmadi",
+    );
   }
   // (2026-12-17) Chek qayerga ketadi — xodim adashmasin: chek sozlamasi
   // yoqiq karta / o'tkazma amalida kassa amaliga biriktiriladi; qolganida
@@ -942,7 +948,9 @@ export function renderPreview(input: {
   if (input.hasPhoto && p.operation !== 'unknown') {
     lines.push(
       receiptRequired(p, parse.receipt_settings)
-        ? '📎 <i>Chek rasmi kassa amaliga biriktiriladi.</i>'
+        ? input.pdf
+          ? '📎 <i>PDF chek (1-sahifasi rasm qilib) kassa amaliga biriktiriladi.</i>'
+          : '📎 <i>Chek rasmi kassa amaliga biriktiriladi.</i>'
         : receiptKindFor(p)
           ? "📎 <i>Chek faqat o'qildi — chek sozlamasi o'chiq, kassa tarixiga biriktirilmaydi.</i>"
           : "📎 <i>Chek faqat o'qildi — bu amal turida kassa tarixiga biriktirilmaydi.</i>",

@@ -22,6 +22,7 @@ import {
   isFileLinkKey,
   readFileLinkToken,
 } from './file-link';
+import { setPdfRendererForTesting } from './cash-assistant/pdf-receipt';
 import { FinanceGatewayController } from './finance-gateway.controller';
 
 /**
@@ -136,6 +137,52 @@ describe('T3-1 — gateway: kassa cheki sozlamalari va yuklash', () => {
       .set('x-test-role', role)
       .field('kind', kind)
       .attach('photo', body, { filename: name, contentType });
+
+  it('⭐ PDF chek (2026-12-18): 1-sahifasi PNG bo`lib saqlanadi; o`qilmasa — 400, fayl yuklanmaydi', async () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF');
+    try {
+      happyFinance();
+      file.send.mockImplementation(() => of({ data: { key: KEY } }));
+      setPdfRendererForTesting(() => Promise.resolve(png));
+      const res = await upload(
+        'superadmin',
+        'courier_to_hq',
+        pdf,
+        'chek.pdf',
+        'application/pdf',
+      );
+      expect(res.status).toBe(201);
+      const [[, uploadPayload]] = cmd(file.send, 'file.upload');
+      expect(uploadPayload).toMatchObject({
+        file_name: 'receipt.png',
+        mime_type: 'image/png',
+      });
+      const [[, draftPayload]] = cmd(
+        finance.send,
+        'finance.receipt.create_draft',
+      );
+      expect(draftPayload.mime).toBe('image/png');
+
+      file.send.mockClear();
+      setPdfRendererForTesting(() => Promise.resolve(null));
+      const bad = await upload(
+        'superadmin',
+        'courier_to_hq',
+        pdf,
+        'chek.pdf',
+        'application/pdf',
+      );
+      expect(bad.status).toBe(400);
+      expect(JSON.stringify(bad.body)).toContain("PDF chekni o'qib bo'lmadi");
+      expect(cmd(file.send, 'file.upload')).toHaveLength(0);
+    } finally {
+      setPdfRendererForTesting(null);
+    }
+  });
 
   it('⭐ yuklash: avval upload_check, EXIF tozalanadi, sha256 tozalangan baytdan, cashbox-receipt papkasi; javobda 300 s havola, kalit yo`q', async () => {
     happyFinance();

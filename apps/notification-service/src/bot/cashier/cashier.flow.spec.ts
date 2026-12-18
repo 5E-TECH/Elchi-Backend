@@ -948,3 +948,80 @@ describe('Bot kassir — rangli karta va bo‘shliqlar (ega 2026-12-17)', () => 
     expect(looksLikeCash(text)).toBe(expected);
   });
 });
+
+describe('Bot kassir — PDF chek (ega 2026-12-18)', () => {
+  const docUpdate = (
+    updateId: number,
+    document: Record<string, unknown>,
+    caption?: string,
+  ) => ({
+    update_id: updateId,
+    message: {
+      message_id: 40 + updateId,
+      chat: { id: CHAT, type: 'private' },
+      from: { id: CHAT },
+      ...(caption ? { caption } : {}),
+      document: { file_id: `doc${updateId}`, file_size: 120_000, ...document },
+    },
+  });
+
+  it('⭐ PDF hujjat — tahlilga `receipt.pdf` (application/pdf); chek majburiy bo‘lsa shu PDF biriktiriladi', async () => {
+    const t = setup({
+      parse: {
+        proposal: { method: 'card', card_id: '11' },
+        receipt_settings: {
+          manual_expense: { photo_required: true },
+          hq_transfer: { photo_required: false },
+        },
+      },
+      route: (_m, path) =>
+        path === '/finance/receipts'
+          ? { status: 201, body: { data: { receipt_id: '601' } } }
+          : undefined,
+    });
+    await t.ctx.router.dispatch(
+      'elchi',
+      docUpdate(
+        41,
+        { mime_type: 'application/pdf', file_name: 'Click_chek.pdf' },
+        'Baraka MChJ ijara kartadan',
+      ),
+    );
+    await t.ctx.cashierService!.idle();
+    expect(t.draft().input.file).toEqual({
+      file_id: 'doc41',
+      mime: 'application/pdf',
+    });
+    const form = t.calls('/finance/cash-assistant/parse')[0][3] as FormData;
+    const sent = form.get('photo') as File;
+    expect(sent.type).toBe('application/pdf');
+    expect(sent.name).toBe('receipt.pdf');
+    expect(t.card().text).toContain(
+      'PDF chek (1-sahifasi rasm qilib) kassa amaliga biriktiriladi',
+    );
+    await t.press('✅ Tasdiqlash');
+    const receipt = t.calls('/finance/receipts')[0][3] as FormData;
+    expect((receipt.get('photo') as File).type).toBe('application/pdf');
+    expect(t.calls('/finance/cashbox/spend')[0][3]).toMatchObject({
+      receipt_id: '601',
+    });
+  });
+
+  it('turisiz, lekin `.pdf` nomli hujjat — PDF; boshqa fayl (zip) — «SURAT yoki PDF» yo‘naltiruvi', async () => {
+    const t = setup();
+    await t.ctx.router.dispatch(
+      'elchi',
+      docUpdate(42, { file_name: 'chek.PDF' }, 'Baraka MChJ ijara kartadan'),
+    );
+    await t.ctx.cashierService!.idle();
+    expect(t.draft().input.file.mime).toBe('application/pdf');
+
+    const before = t.calls('/finance/cash-assistant/parse').length;
+    await t.ctx.router.dispatch(
+      'elchi',
+      docUpdate(43, { mime_type: 'application/zip', file_name: 'a.zip' }),
+    );
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(before);
+    expect(sentTexts(t.ctx).at(-1)).toContain('SURAT yoki PDF');
+  });
+});

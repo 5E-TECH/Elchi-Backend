@@ -147,6 +147,11 @@ import {
   downscaleAiImage,
 } from './ai-order/ai-image-resize';
 import {
+  PDF_RECEIPT_UNREADABLE_MESSAGE,
+  isPdfUpload,
+  pdfFirstPageToPng,
+} from './cash-assistant/pdf-receipt';
+import {
   buildFileLinkUrl,
   FILE_LINK_TTL_SECONDS,
   type OriginRequest,
@@ -1769,10 +1774,10 @@ export class FinanceGatewayController {
       "`receivable.hq_couriers` — `GET /finance/cashbox/hq-couriers` ro'yxati bilan bir to'plam (count == total); " +
       "`payable` — `amount` == `all-info.berilishi_kerak` (barcha market kassalarining imzoli yig'indisi: " +
       "avans / qarzdor marketlar ham ayriladi); `markets_count` — summaga kirgan (nol bo'lmagan) market kassalari soni; " +
-      "`top_markets[]` — eng katta musbat kassalar (kamayish tartibida); " +
+      '`top_markets[]` — eng katta musbat kassalar (kamayish tartibida); ' +
       "`others` («Yana N ta») — qolgan barcha nol bo'lmagan kassalar, manfiylari bilan " +
       '(top + others == amount, top soni + others.count == markets_count). ' +
-      "`share` — segbar ulushi (%): top + max(others, 0) ga nisbatan; manfiy `others` ulushi 0. " +
+      '`share` — segbar ulushi (%): top + max(others, 0) ga nisbatan; manfiy `others` ulushi 0. ' +
       'Manba javob bermasa tegishli blok `null` (sahifa ishlayveradi).',
   })
   @ApiOkResponse({
@@ -5667,7 +5672,7 @@ export class FinanceGatewayController {
   @ApiOperation({
     summary: '(T3) Kassa cheki rasmini yuklash (qoralama)',
     description:
-      "`photo` — jpeg / png / webp, ≤ 5 MB, turi magic-bytes bilan tekshiriladi, EXIF/XMP tozalanadi, shaxsiy saqlanadi. `kind`: faqat superadmin/admin — har tur; menejer va boshqalar 403 (63HO6cBU: filialda «Kassadan xarajat» yo'q). Rasm o'chiq turga → 400 `RECEIPT_DISABLED` (fayl yuklanmaydi). 201 → `{ receipt_id, kind, state: 'draft', photo_url, photo_url_expires_in: 300 }`. Qoralama 24 soat ichida operatsiyaga biriktirilmasa o'chiriladi; biriktirilgan chek va rasmi saqlanib qoladi. BE-C (2026-11-10): chek faqat karta (`click`) operatsiyasiga biriktiriladi — `manual_expense` ham faqat karta chiqimi uchun (naqd chiqimda yuklamang: `receipt_id` → 400 `RECEIPT_NOT_APPLICABLE`). 2026-11-12: `courier_to_hq` / `branch_to_hq` — «O'tkazma» (`click`) VA «Marketga o'tkazma» (`click_to_market`), ikkalasi `hq_transfer` sozlamasiga bo'ysunadi.",
+      "`photo` — jpeg / png / webp, ≤ 5 MB, turi magic-bytes bilan tekshiriladi, EXIF/XMP tozalanadi, shaxsiy saqlanadi. PDF (≤ 5 MB, 2026-12-18) — 1-sahifasi PNG ga aylantirilib saqlanadi; o'qilmasa (buzilgan / parolli) — 400. `kind`: faqat superadmin/admin — har tur; menejer va boshqalar 403 (63HO6cBU: filialda «Kassadan xarajat» yo'q). Rasm o'chiq turga → 400 `RECEIPT_DISABLED` (fayl yuklanmaydi). 201 → `{ receipt_id, kind, state: 'draft', photo_url, photo_url_expires_in: 300 }`. Qoralama 24 soat ichida operatsiyaga biriktirilmasa o'chiriladi; biriktirilgan chek va rasmi saqlanib qoladi. BE-C (2026-11-10): chek faqat karta (`click`) operatsiyasiga biriktiriladi — `manual_expense` ham faqat karta chiqimi uchun (naqd chiqimda yuklamang: `receipt_id` → 400 `RECEIPT_NOT_APPLICABLE`). 2026-11-12: `courier_to_hq` / `branch_to_hq` — «O'tkazma» (`click`) VA «Marketga o'tkazma» (`click_to_market`), ikkalasi `hq_transfer` sozlamasiga bo'ysunadi.",
   })
   @UseInterceptors(
     FileInterceptor('photo', {
@@ -5690,10 +5695,21 @@ export class FinanceGatewayController {
       { cmd: 'finance.receipt.upload_check' },
       { kind: dto.kind, requester_roles: roles, ...scope },
     );
-    const mime = String(photo?.mimetype ?? '').toLowerCase();
-    const buffer = photo?.buffer;
+    let mime = String(photo?.mimetype ?? '').toLowerCase();
+    let buffer = photo?.buffer;
     if (!buffer || !buffer.length) {
       throw new BadRequestException('photo fayli majburiy');
+    }
+    // (ega 2026-12-18) PDF chek — 1-sahifasi PNG bo'lib saqlanadi (veb va AI
+    // tekshiruvi rasm o'qiydi).
+    if (isPdfUpload(mime, buffer)) {
+      if (buffer.length > CASHBOX_RECEIPT_MAX_BYTES) {
+        throw new BadRequestException('Fayl hajmi 5 MB dan oshmasligi kerak');
+      }
+      const png = await pdfFirstPageToPng(buffer);
+      if (!png) throw new BadRequestException(PDF_RECEIPT_UNREADABLE_MESSAGE);
+      buffer = png;
+      mime = 'image/png';
     }
     if (!SHIFT_PHOTO_MIME_TYPES.has(mime)) {
       throw new BadRequestException(
