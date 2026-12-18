@@ -51,6 +51,7 @@ function setup() {
   const qb: Record<string, jest.Mock> = {
     select: jest.fn().mockReturnThis(),
     addSelect: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
     leftJoinAndSelect: jest.fn().mockReturnThis(),
     where: capture(conds),
     andWhere: capture(conds),
@@ -96,8 +97,14 @@ function setup() {
     {} as any, // lookup
   );
   jest.spyOn(service as any, 'enrichOrders').mockResolvedValue([]);
-  return { service, conds, bracketConds };
+  return { service, conds, bracketConds, qb };
 }
+
+/** 2026-12-19: telefonga o'xshash 4+ raqam — buyurtmaning o'z qo'shimcha raqami ham (OR). */
+const extraCond = (digits: string) => ({
+  sql: "regexp_replace(order.extra_number, '[^0-9]', '', 'g') LIKE :search_extra_digits",
+  params: { search_extra_digits: `%${digits}%` },
+});
 
 const customers = (count: number) => ({
   data: Array.from({ length: count }, (_, i) => ({ id: String(i + 1) })),
@@ -141,6 +148,7 @@ describe('findAllEnriched — qidiruv', () => {
         sql: 'order.id IN (:...search_order_ids)',
         params: { search_order_ids: ['1251175', '1151175'] },
       },
+      extraCond('1251175'),
     ]);
     expect(res.search_truncated).toBe(false);
   });
@@ -160,6 +168,7 @@ describe('findAllEnriched — qidiruv', () => {
         sql: 'order.customer_id IN (:...customer_ids)',
         params: { customer_ids: ['1', '2'] },
       },
+      extraCond('1251175'),
     ]);
   });
 
@@ -214,6 +223,7 @@ describe('findAllEnriched — qidiruv', () => {
       search: 'ali',
       limit: 1001,
       match_extra_number: true,
+      partial_phone_digits: true,
     });
     expect(res.search_truncated).toBe(true);
     const used = conds.find((c) => c.params && 'customer_ids' in c.params)
@@ -262,11 +272,13 @@ describe('findAllEnriched — qidiruv', () => {
         search,
         limit: 1001,
         match_extra_number: true,
+        partial_phone_digits: true,
       });
       const customerCond = {
         sql: 'order.customer_id IN (:...customer_ids)',
         params: { customer_ids: ['50'] },
       };
+      // Buyurtmaning o'z qo'shimcha raqami — normallashtirilgan milliy 9 raqam bilan (2026-12-19).
       if (orderNumber) {
         expect(bracketConds).toEqual([
           {
@@ -274,11 +286,12 @@ describe('findAllEnriched — qidiruv', () => {
             params: { search_order_id: orderNumber },
           },
           customerCond,
+          extraCond('330991009'),
         ]);
       } else {
-        expect(conds).toContainEqual(customerCond);
-        expect(conds.some((c) => c.sql === '<brackets>')).toBe(false);
+        expect(bracketConds).toEqual([customerCond, extraCond('330991009')]);
       }
+      expect(conds.some((c) => c.sql === '<brackets>')).toBe(true);
     },
   );
 
@@ -394,6 +407,7 @@ describe("findAllEnriched — «EL-…» faqat ID bo'yicha (FoCaUF10)", () => {
       search: '903456744',
       limit: 1001,
       match_extra_number: true,
+      partial_phone_digits: true,
     });
   });
 
@@ -431,5 +445,117 @@ describe("findAllEnriched — «EL-…» faqat ID bo'yicha (FoCaUF10)", () => {
       sql: 'order.customer_id = :customer_id',
       params: { customer_id: '77' },
     });
+  });
+});
+
+/**
+ * Ega 2026-12-19: «mijoz qo'shimcha raqami bilan ham search ishlaydimi? … EL- shart emas qilish kerak, terilgan
+ * raqamni ham telefon ham ID bo'yicha qidirib bersin». Staging'da «71104» (qo'shimcha raqam oxiri) «Natija
+ * topilmadi» berardi, «71103» (asosiy raqam oxiri) esa topardi; «100653» o'nlab telefon mosliklari ostida qolib
+ * ketishi mumkin edi.
+ */
+describe('findAllEnriched — qisman raqam, buyurtmaning qo`shimcha raqami va ID birinchi (2026-12-19)', () => {
+  beforeEach(() => rmqSendMock.mockReset());
+
+  it('⭐ «71104» — mijoz topilmasa ham bo`sh emas: id YOKI buyurtmaning qo`shimcha raqami', async () => {
+    const { service, bracketConds } = setup();
+    rmqSendMock.mockResolvedValue({ data: [] });
+
+    const res = (await service.findAllEnriched({
+      search: '71104',
+      page: 1,
+      limit: 10,
+    })) as ListResult;
+
+    expect(bracketConds).toEqual([
+      {
+        sql: 'order.id = :search_order_id',
+        params: { search_order_id: '71104' },
+      },
+      extraCond('71104'),
+    ]);
+    expect(res.search_truncated).toBe(false);
+  });
+
+  it.each([
+    ['77 11 04', '771104'],
+    ['11-04', '1104'],
+  ])(
+    '%p — buyurtma qo`shimcha raqami raqamlari bilan (%p)',
+    async (search, digits) => {
+      const { service, bracketConds } = setup();
+      rmqSendMock.mockResolvedValue(customers(1));
+
+      await service.findAllEnriched({ search, page: 1, limit: 10 });
+
+      expect(bracketConds).toEqual([
+        {
+          sql: 'order.customer_id IN (:...customer_ids)',
+          params: { customer_ids: ['1'] },
+        },
+        extraCond(digits),
+      ]);
+    },
+  );
+
+  it.each(['104', 'Ali', 'EL-100653'])(
+    '%p — buyurtma qo`shimcha raqami sharti yo`q (3 raqam, matn yoki «EL-»)',
+    async (search) => {
+      const { service, conds, bracketConds } = setup();
+      rmqSendMock.mockResolvedValue(customers(1));
+
+      await service.findAllEnriched({ search, page: 1, limit: 10 });
+
+      expect(
+        [...conds, ...bracketConds].some((c) => c.sql.includes('extra_number')),
+      ).toBe(false);
+    },
+  );
+
+  it('⭐ «100653» — raqami aynan mos buyurtma telefon mosliklaridan OLDIN (tartib)', async () => {
+    const { service, qb } = setup();
+    rmqSendMock.mockResolvedValue(customers(3));
+
+    await service.findAllEnriched({ search: '100653', page: 1, limit: 10 });
+
+    expect(qb.addSelect).toHaveBeenCalledWith(
+      'CASE WHEN order.id IN (:...search_rank_ids) THEN 0 ELSE 1 END',
+      'order_search_rank',
+    );
+    expect(qb.setParameter).toHaveBeenCalledWith('search_rank_ids', [
+      '100653',
+      '653',
+    ]);
+    expect(qb.orderBy).toHaveBeenCalledWith('order_search_rank', 'ASC');
+    expect(qb.addOrderBy.mock.calls).toEqual([
+      ['order.createdAt', 'DESC'],
+      ['order.id', 'DESC'],
+    ]);
+  });
+
+  it('foydalanuvchi o`zi saralasa (sort_by) — tartib o`zgarmaydi', async () => {
+    const { service, qb } = setup();
+    rmqSendMock.mockResolvedValue(customers(3));
+
+    await service.findAllEnriched({
+      search: '100653',
+      sort_by: 'total_price',
+      sort_dir: 'asc',
+      page: 1,
+      limit: 10,
+    });
+
+    expect(qb.setParameter).not.toHaveBeenCalled();
+    expect(qb.orderBy).toHaveBeenCalledWith('order.total_price', 'ASC');
+  });
+
+  it('faqat ID bo`yicha qidiruv («EL-100653») va matn («Ali») — tartib odatdagidek', async () => {
+    for (const search of ['EL-100653', 'Ali']) {
+      const { service, qb } = setup();
+      rmqSendMock.mockResolvedValue(customers(2));
+      await service.findAllEnriched({ search, page: 1, limit: 10 });
+      expect(qb.setParameter).not.toHaveBeenCalled();
+      expect(qb.orderBy).toHaveBeenCalledWith('order.createdAt', 'DESC');
+    }
   });
 });
