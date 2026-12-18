@@ -49128,6 +49128,11 @@
           },
           "summary": {
             "$ref": "#/components/schemas/MarketStockSummaryDto"
+          },
+          "hq_tier_enabled": {
+            "type": "boolean",
+            "example": false,
+            "description": "Markaziy ombor pog'onasi kaliti (`WAREHOUSE_HQ_TIER_ENABLED`) yoqiqmi — global, omborga bog'liq emas. `false` bo'lsa Markaziy ombor qoldig'i buyurtmalarga ulanmagan (FE eslatmasi shunga qarab). Eski backend javobida maydon yo'q."
           }
         },
         "required": [
@@ -49137,7 +49142,8 @@
           "total",
           "page",
           "limit",
-          "summary"
+          "summary",
+          "hq_tier_enabled"
         ]
       },
       "UpdateMarketWarehouseOrderRequestDto": {
@@ -49558,6 +49564,11 @@
                 "$ref": "#/components/schemas/WarehouseListSummaryDto"
               }
             ]
+          },
+          "hq_tier_enabled": {
+            "type": "boolean",
+            "example": false,
+            "description": "Markaziy ombor pog'onasi kaliti (`WAREHOUSE_HQ_TIER_ENABLED`) yoqiqmi — global, omborga bog'liq emas. `false` bo'lsa Markaziy ombor qoldig'i buyurtmalarga ulanmagan (FE eslatmasi shunga qarab). Eski backend javobida maydon yo'q."
           }
         },
         "required": [
@@ -49566,7 +49577,8 @@
           "page",
           "limit",
           "counts",
-          "summary"
+          "summary",
+          "hq_tier_enabled"
         ]
       },
       "CreateWarehouseRequestDto": {
@@ -49732,6 +49744,11 @@
             "type": "number",
             "example": 86,
             "description": "«Harakatlar» tab soni"
+          },
+          "hq_tier_enabled": {
+            "type": "boolean",
+            "example": false,
+            "description": "Markaziy ombor pog'onasi kaliti (`WAREHOUSE_HQ_TIER_ENABLED`) yoqiqmi — global, omborga bog'liq emas. `false` bo'lsa Markaziy ombor qoldig'i buyurtmalarga ulanmagan (FE eslatmasi shunga qarab). Eski backend javobida maydon yo'q."
           }
         },
         "required": [
@@ -49744,7 +49761,8 @@
           "created_at",
           "updated_at",
           "summary",
-          "movements_count"
+          "movements_count",
+          "hq_tier_enabled"
         ]
       },
       "UpdateWarehouseRequestDto": {
