@@ -19,10 +19,16 @@ import {
 
 /** Bot kassir yordamchisi — faqat admin / superadmin (superadmin yoqqan bo'lsa). */
 export const CASHIER_ROLES: readonly string[] = [Roles.ADMIN, Roles.SUPERADMIN];
-const CASHIER_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'];
+/** (ega 2026-12-18) PDF chek ham — gateway 1-sahifasini rasmga aylantiradi. */
+const CASHIER_FILE_MIME = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+];
 
 export const CASHIER_MEDIA_TEXT =
-  '📷 Chekni SURAT sifatida yuboring — JPG/PNG/WebP, 5 MB gacha.';
+  '📷 Chekni SURAT yoki PDF qilib yuboring — JPG/PNG/WebP/PDF, 5 MB gacha.';
 export const CASHIER_TEXT_TOO_LONG_TEXT = `✂️ Matn juda uzun (${CASH_INTENT_TEXT_MAX_CHARS} belgigacha) — qisqartirib yuboring.`;
 
 /** Yoqilgan kassir: shaxsiy chat, admin/superadmin, `bot_cashier_enabled`. */
@@ -89,9 +95,15 @@ export class CashierHandler implements BotMessageHandler {
       if (size) file = { file_id: size.file_id, mime: 'image/jpeg' };
     } else {
       const document = message.document!;
-      const mime = String(document.mime_type ?? '').toLowerCase();
+      const declared = String(document.mime_type ?? '').toLowerCase();
+      // Ba'zi ilovalar PDF ni turisiz yuboradi — fayl nomi bo'yicha.
+      const mime =
+        !CASHIER_FILE_MIME.includes(declared) &&
+        /\.pdf$/i.test(String(document.file_name ?? ''))
+          ? 'application/pdf'
+          : declared;
       if (
-        CASHIER_IMAGE_MIME.includes(mime) &&
+        CASHIER_FILE_MIME.includes(mime) &&
         (document.file_size ?? 0) <= CASHIER_IMAGE_MAX_BYTES
       ) {
         file = { file_id: document.file_id, mime };

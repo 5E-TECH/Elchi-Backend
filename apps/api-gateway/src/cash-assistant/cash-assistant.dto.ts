@@ -31,7 +31,7 @@ export class CashAssistantParseSwaggerDto extends CashAssistantParseRequestDto {
     format: 'binary',
     required: false,
     description:
-      "Ixtiyoriy chek / o'tkazma skrinshoti: jpeg / png / webp, ≤ 5 MB. SAQLANMAYDI — faqat o'qiladi (biriktirish — tasdiqdan keyin `POST /finance/receipts`).",
+      "Ixtiyoriy chek / o'tkazma skrinshoti: jpeg / png / webp yoki PDF (1-sahifasi o'qiladi), ≤ 5 MB. SAQLANMAYDI — faqat o'qiladi (biriktirish — tasdiqdan keyin `POST /finance/receipts`).",
   })
   photo?: unknown;
 }

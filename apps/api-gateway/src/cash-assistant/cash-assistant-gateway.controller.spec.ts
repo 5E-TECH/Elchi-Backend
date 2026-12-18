@@ -28,6 +28,7 @@ import {
   resolveCounterpartyOperation,
   resolveTransferOperation,
 } from './cash-assistant-gateway.controller';
+import { setPdfRendererForTesting } from './pdf-receipt';
 
 /**
  * Bot kassir yordamchisi — `POST /finance/cash-assistant/parse`:
@@ -1593,5 +1594,79 @@ describe('egasining cheklari — hurmat so`zlari va o`xshash nomzod (staging 202
     expect(res.data.market_candidates).toEqual([
       { type: 'market', id: '55', name: '5555', balance: null },
     ]);
+  });
+});
+
+describe('PDF chek (ega 2026-12-18)', () => {
+  afterEach(() => {
+    setPdfRendererForTesting(null);
+    setSharpForTesting(undefined);
+  });
+  // 1×1 PNG
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF');
+
+  it('⭐ PDF → 1-sahifa PNG: AI ga image/png, sha256 PNG dan; octet-stream ham; o`qilmasa — 400', async () => {
+    setSharpForTesting(null);
+    const rendered: Buffer[] = [];
+    setPdfRendererForTesting((pdf) => {
+      rendered.push(pdf);
+      return Promise.resolve(PNG);
+    });
+    const { controller, ai } = make({
+      ai: () =>
+        okProposal({
+          operation: 'expense',
+          amount: null,
+          method: 'card',
+          category_id: '14',
+          counterparty_name: null,
+        }),
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: 'ofis ijarasi' },
+      { buffer: PDF, mimetype: 'application/pdf', size: PDF.length },
+    );
+    expect(rendered).toEqual([PDF]);
+    const payload = ai!.send.mock.calls[0][1] as any;
+    expect(payload.media_type).toBe('image/png');
+    expect(Buffer.from(payload.image_base64, 'base64').subarray(0, 4)).toEqual(
+      PNG.subarray(0, 4),
+    );
+    expect(res.data.photo_sha256).toMatch(/^[a-f0-9]{64}$/);
+
+    // Telegram ba'zan turisiz (octet-stream) beradi — mazmuni PDF bo'lsa yetadi.
+    await controller.parse(
+      { user },
+      { text: 'ofis ijarasi' },
+      { buffer: PDF, mimetype: 'application/octet-stream', size: PDF.length },
+    );
+    expect(rendered).toHaveLength(2);
+
+    setPdfRendererForTesting(() => Promise.resolve(null));
+    await expect(
+      controller.parse(
+        { user },
+        { text: 'ofis ijarasi' },
+        { buffer: PDF, mimetype: 'application/pdf', size: PDF.length },
+      ),
+    ).rejects.toThrow("PDF chekni o'qib bo'lmadi");
+
+    // PDF deb e'lon qilingan, mazmuni boshqa — rasm sifatida rad etiladi.
+    await expect(
+      controller.parse(
+        { user },
+        { text: 'ofis ijarasi' },
+        {
+          buffer: Buffer.from('hello'),
+          mimetype: 'application/pdf',
+          size: 5,
+        },
+      ),
+    ).rejects.toThrow('Faqat jpeg, png yoki webp');
   });
 });
