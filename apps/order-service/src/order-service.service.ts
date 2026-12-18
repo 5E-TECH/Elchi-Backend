@@ -35,6 +35,7 @@ import {
   legacyExtraCostItems,
   withExtraCostItemNames,
 } from './lifecycle/extra-cost-deferred';
+import { extraCostRequesterReason } from './notification/extra-cost-notifications';
 import {
   ActivityLogService,
   ActivityLogQuery,
@@ -3990,6 +3991,10 @@ export class OrderServiceService {
       mode: row.mode ?? 'replay',
       action: row.action,
       amount: Number(row.amount ?? 0),
+      // (ega 2026-12-17) Yozuvchi sababi — amal javobidagi
+      // `extraCostRequestView` bilan bir xil; buyurtma tafsilotida market
+      // uni «Xarajat sababi» deb ko'radi (GET /orders/:id shu yerdan).
+      requester_comment: extraCostRequesterReason(row.operation_payload),
       items,
       auto_approve_at: computeExtraCostAutoApproveAt(row),
       created_at: row.createdAt ? new Date(row.createdAt).toISOString() : null,
