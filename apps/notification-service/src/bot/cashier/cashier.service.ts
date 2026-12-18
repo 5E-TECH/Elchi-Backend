@@ -513,7 +513,7 @@ export class CashierService implements OnModuleDestroy {
         form.append(
           'photo',
           new Blob([new Uint8Array(downloaded.buffer)], { type: mime }),
-          `receipt.${mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'}`,
+          this.fileNameOf(mime),
         );
       } catch (error) {
         this.logger.warn(
@@ -603,12 +603,28 @@ export class CashierService implements OnModuleDestroy {
   }
 
   private mimeOf(declared: string | undefined, filePath: string): string {
+    // (ega 2026-12-18) PDF chek — gateway 1-sahifasini rasmga aylantiradi.
+    if (declared === 'application/pdf' || /\.pdf$/i.test(filePath)) {
+      return 'application/pdf';
+    }
     if (declared === 'image/png' || /\.png$/i.test(filePath))
       return 'image/png';
     if (declared === 'image/webp' || /\.webp$/i.test(filePath)) {
       return 'image/webp';
     }
     return 'image/jpeg';
+  }
+
+  private fileNameOf(mime: string): string {
+    const ext =
+      mime === 'application/pdf'
+        ? 'pdf'
+        : mime === 'image/png'
+          ? 'png'
+          : mime === 'image/webp'
+            ? 'webp'
+            : 'jpg';
+    return `receipt.${ext}`;
   }
 
   // ───────────────────────── karta ─────────────────────────
@@ -645,6 +661,7 @@ export class CashierService implements OnModuleDestroy {
       notice: notice ?? (locked ? CASHIER_UNKNOWN_TEXT : null),
       sourceText: str(draft.input?.text),
       album: draft.input?.album === true,
+      pdf: draft.input?.file?.mime === 'application/pdf',
     });
     const rows = await this.previewRows(ctx, draft, proposal, parse, hasPhoto);
     await this.show(ctx, draft, text, rows, 'HTML');
@@ -1570,7 +1587,7 @@ export class CashierService implements OnModuleDestroy {
       form.append(
         'photo',
         new Blob([new Uint8Array(downloaded.buffer)], { type: mime }),
-        `receipt.${mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'}`,
+        this.fileNameOf(mime),
       );
       const res = await this.gateway.request(
         telegramId,

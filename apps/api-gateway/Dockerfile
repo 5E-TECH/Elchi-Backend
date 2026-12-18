@@ -27,7 +27,9 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json ./
 # DejaVu fonts give the printer PDF (apps/api-gateway/src/printer) full
 # Cyrillic + Latin coverage; without them pdfkit falls back to Helvetica.
-RUN apk add --no-cache font-dejavu
+# poppler-utils (pdftoppm): PDF kassa cheki — 1-sahifasi PNG ga aylantiriladi
+# (apps/api-gateway/src/cash-assistant/pdf-receipt.ts).
+RUN apk add --no-cache font-dejavu poppler-utils
 COPY --from=builder /app/dist ./dist
 # qUEE0Bgd: ilova root ostida ishlamaydi. Fayllar root'niki bo'lib qoladi (ilova
 # o'z kodini o'zgartira olmaydi), chown yo'q — umumiy qatlamlar buzilmaydi. USER

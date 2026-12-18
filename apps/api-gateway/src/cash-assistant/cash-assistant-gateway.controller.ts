@@ -49,6 +49,11 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { prepareReceiptAiImage } from '../finance-gateway.controller';
 import {
+  PDF_RECEIPT_UNREADABLE_MESSAGE,
+  isPdfUpload,
+  pdfFirstPageToPng,
+} from './pdf-receipt';
+import {
   CashAssistantCandidatesQueryDto,
   CashAssistantParseRequestDto,
   CashAssistantParseSwaggerDto,
@@ -723,7 +728,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi',
     description:
-      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp ≤ 5 MB, saqlanmaydi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance, weak? }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda yoki harf xatosi bilan); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance, weak? }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda yoki harf xatosi bilan); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
   })
   @UseInterceptors(
     FileInterceptor('photo', {
@@ -739,7 +744,7 @@ export class CashAssistantGatewayController {
   ) {
     const user = req.user;
     const text = String(dto?.text ?? '').trim();
-    const image = photo?.buffer?.length ? this.readPhoto(photo) : null;
+    const image = photo?.buffer?.length ? await this.readPhoto(photo) : null;
     if (!text && !image) {
       throw new BadRequestException('Matn yoki chek rasmi kerak');
     }
@@ -929,10 +934,22 @@ export class CashAssistantGatewayController {
     };
   }
 
-  /** `POST /finance/receipts` bilan bir xil tekshiruv; sha256 — saqlanadigan fayl bilan bir xil. */
-  private readPhoto(photo: { buffer?: Buffer; mimetype?: string }) {
-    const buffer = photo.buffer as Buffer;
-    const mime = String(photo.mimetype ?? '').toLowerCase();
+  /**
+   * `POST /finance/receipts` bilan bir xil tekshiruv; sha256 — saqlanadigan
+   * fayl bilan bir xil. PDF chek — 1-sahifasi PNG (chek yuklashdagidek).
+   */
+  private async readPhoto(photo: { buffer?: Buffer; mimetype?: string }) {
+    let buffer = photo.buffer as Buffer;
+    let mime = String(photo.mimetype ?? '').toLowerCase();
+    if (isPdfUpload(mime, buffer)) {
+      if (buffer.length > CASHBOX_RECEIPT_MAX_BYTES) {
+        throw new BadRequestException('Fayl hajmi 5 MB dan oshmasligi kerak');
+      }
+      const png = await pdfFirstPageToPng(buffer);
+      if (!png) throw new BadRequestException(PDF_RECEIPT_UNREADABLE_MESSAGE);
+      buffer = png;
+      mime = 'image/png';
+    }
     if (!MIME_TYPES.has(mime)) {
       throw new BadRequestException(
         'Faqat jpeg, png yoki webp rasm qabul qilinadi',
