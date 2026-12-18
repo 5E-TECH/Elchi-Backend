@@ -9,6 +9,7 @@ import {
   cardLook,
   confirmLabel,
   otherDayMention,
+  overBalanceLine,
   effectiveAmount,
   categoriesOf,
   counterpartyMatchOf,
@@ -29,6 +30,7 @@ import {
   renderPreview,
   splitOperations,
   suspicionReasons,
+  warningLines,
   withOperation,
   type CashierParse,
   type CashierProposal,
@@ -1088,5 +1090,97 @@ describe('egasining cheklari (staging 2026-12-18) — o`xshash nomzod o`zi tanla
         'ramzi',
       )?.id,
     ).toBe('6');
+  });
+});
+
+describe('(2026-12-18 staging sinovi) kartada oldindan ogohlantirish', () => {
+  const now = new Date('2026-12-18T15:00:00Z');
+
+  it('kuryer kassasidan ko`p summa — «qabul qilib bo`lmaydi»; teng yoki kam — yo`q', () => {
+    const over = base({
+      operation: 'courier_receive',
+      typed_amount: 1_200_000,
+      counterparty: { id: '7', title: 'Fatxulla', balance: 0 },
+    });
+    expect(overBalanceLine(over)).toBe(
+      "Kuryer «Fatxulla» kassasida 0 — 1 200 000 qabul qilib bo'lmaydi (kassadagidan ko'p). Summani yoki kuryerni tekshiring",
+    );
+    expect(
+      overBalanceLine({
+        ...over,
+        counterparty: { id: '7', title: 'Fatxulla', balance: 1_200_000 },
+      }),
+    ).toBeNull();
+    // Kassa noma'lum — ogohlantirish yo'q.
+    expect(
+      overBalanceLine({ ...over, counterparty: { id: '7', title: 'F' } }),
+    ).toBeNull();
+  });
+
+  it('market / filial — qoldiq qanchaga tushishi va «qarzga ishlamasa rad etiladi»', () => {
+    expect(
+      overBalanceLine(
+        base({
+          operation: 'market_payment',
+          typed_amount: 500_000,
+          counterparty: { id: '5', title: 'eBaazar', balance: -7_645_000 },
+        }),
+      ),
+    ).toBe(
+      "Market «eBaazar» kassasida −7 645 000 — summa undan ko'p, kassasi −8 145 000 bo'ladi. Market qarzga ishlamasa, server rad etadi",
+    );
+    expect(
+      overBalanceLine(
+        base({
+          operation: 'branch_receive',
+          typed_amount: 300_000,
+          counterparty: { id: '3', title: 'Chilonzor', balance: 100_000 },
+        }),
+      ),
+    ).toContain('Filial «Chilonzor» kassasida 100 000');
+    // Xarajatda kontragent kassasi yo'q.
+    expect(overBalanceLine(base())).toBeNull();
+  });
+
+  it('summa hali tanlanmagan (chek ≠ yozilgan) — kassa ogohlantirishi yo`q', () => {
+    expect(
+      overBalanceLine(
+        base({
+          operation: 'courier_receive',
+          typed_amount: 400_000,
+          receipt_amount: 420_000,
+          counterparty: { id: '7', title: 'F', balance: 0 },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('eski chek (3 kundan) kartada ko`rinadi; yangi chekda — yo`q', () => {
+    const receipt = (date: string) =>
+      parse({
+        receipt: {
+          amount: 2_500_000,
+          currency: 'UZS',
+          date,
+          recipient_name: null,
+          recipient_card_last4: null,
+          payer_name: null,
+          payer_card_last4: null,
+          bank: null,
+          reference: null,
+        },
+      });
+    expect(warningLines(base(), receipt('10.12.2026'), now)).toEqual([
+      'Chek sanasi (10.12.2026) 3 kundan eski — shu chek avval kiritilmaganini tekshiring',
+    ]);
+    expect(warningLines(base(), receipt('18.12.2026 13:20'), now)).toEqual([]);
+    const html = renderPreview({
+      proposal: base(),
+      parse: receipt('10.12.2026'),
+      hasPhoto: true,
+      now,
+    });
+    expect(html).toContain('⚠️ <b>Diqqat:</b>');
+    expect(html).toContain('3 kundan eski');
   });
 });

@@ -1002,7 +1002,16 @@ export class CashierService implements OnModuleDestroy {
     await this.show(
       ctx,
       draft,
-      `${renderPreview({ proposal: p, parse, hasPhoto: Boolean(draft.input?.file?.file_id) })}\n\n✏️ <b>Nimani tuzatamiz?</b>`,
+      // (2026-12-18) Asosiy karta bilan bir xil matn — PDF / albom / boshqa kun
+      // eslatmasi tuzatish menyusida yo'qolmasin.
+      `${renderPreview({
+        proposal: p,
+        parse,
+        hasPhoto: Boolean(draft.input?.file?.file_id),
+        sourceText: str(draft.input?.text),
+        album: draft.input?.album === true,
+        pdf: draft.input?.file?.mime === 'application/pdf',
+      })}\n\n✏️ <b>Nimani tuzatamiz?</b>`,
       [...pairs(items), back],
       'HTML',
     );

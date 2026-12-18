@@ -1656,7 +1656,8 @@ describe('PDF chek (ega 2026-12-18)', () => {
       ),
     ).rejects.toThrow("PDF chekni o'qib bo'lmadi");
 
-    // PDF deb e'lon qilingan, mazmuni boshqa — rasm sifatida rad etiladi.
+    // (2026-12-18 staging sinovi) PDF deb e'lon qilingan, mazmuni boshqa —
+    // «faqat rasm» emas, PDF o'qilmadi deb aytiladi.
     await expect(
       controller.parse(
         { user },
@@ -1667,6 +1668,20 @@ describe('PDF chek (ega 2026-12-18)', () => {
           size: 5,
         },
       ),
-    ).rejects.toThrow('Faqat jpeg, png yoki webp');
+    ).rejects.toThrow("PDF chekni o'qib bo'lmadi");
+
+    // Boshqa tur (masalan, .docx) — xabarda PDF ham bor.
+    await expect(
+      controller.parse(
+        { user },
+        { text: 'ofis ijarasi' },
+        {
+          buffer: Buffer.from('PK\x03\x04docx'),
+          mimetype:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          size: 9,
+        },
+      ),
+    ).rejects.toThrow('Faqat JPG, PNG, WebP rasm yoki PDF qabul qilinadi');
   });
 });
