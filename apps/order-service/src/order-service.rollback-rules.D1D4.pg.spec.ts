@@ -809,7 +809,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       expect(comments.length).toBeGreaterThan(0);
       for (const row of comments) {
         expect(row.comment).toBe(
-          '[ROLLBACK] Sabab: Boshqa: Mijoz ertaga oladi',
+          '[ROLLBACK] EL-107001 · Sabab: Boshqa: Mijoz ertaga oladi',
         );
       }
       const rollbackLog = log.mock.calls
@@ -858,7 +858,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
             Cashbox_type.FOR_COURIER,
           ),
         ).toEqual([
-          `[ROLLBACK] Sabab: Adashib bosildi · Kredit ${COURIER_SHARE_TEXT}: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi`,
+          `[ROLLBACK] EL-107001 · Sabab: Adashib bosildi · Kredit ${COURIER_SHARE_TEXT}: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi`,
         ]);
         // Filial va market — kredit yo'q, izoh avvalgidek.
         for (const comment of [
@@ -869,7 +869,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
             Cashbox_type.FOR_MARKET,
           )),
         ]) {
-          expect(comment).toBe('[ROLLBACK] Sabab: Adashib bosildi');
+          expect(comment).toBe('[ROLLBACK] EL-107001 · Sabab: Adashib bosildi');
         }
 
         // Qayta sotuv: kuryer yangi topshirig'ida kreditni ishlatadi.
@@ -1240,12 +1240,12 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       expect(
         await correctionComments('7001', COURIER_ID, Cashbox_type.FOR_COURIER),
       ).toEqual([
-        `[ROLLBACK] Sabab: Adashib bosildi · Kredit ${COURIER_SHARE_TEXT}: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi`,
+        `[ROLLBACK] EL-107001 · Sabab: Adashib bosildi · Kredit ${COURIER_SHARE_TEXT}: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi`,
       ]);
       expect(
         await correctionComments('7001', MARKET_ID, Cashbox_type.FOR_MARKET),
       ).toEqual([
-        `[ROLLBACK] Sabab: Adashib bosildi · ${MARKET_SHARE_TEXT} bu buyurtma uchun oldin olingan — keyingi to'lovdan ushlab qolinadi`,
+        `[ROLLBACK] EL-107001 · Sabab: Adashib bosildi · ${MARKET_SHARE_TEXT} bu buyurtma uchun oldin olingan — keyingi to'lovdan ushlab qolinadi`,
       ]);
       // Kuryer sotuvida filial kassasi oyog'i yo'q — filial krediti
       // (`branch_to_hq`) hozircha faqat daftarda (kassa tarixida qator yo'q).

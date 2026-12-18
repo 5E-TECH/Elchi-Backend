@@ -123,7 +123,10 @@ import {
   isValidTransferReturnStatusTransition,
   mapInitialStatusForTracking as mapInitialOrderStatusForTracking,
 } from '../domain/order-status.machine';
-import { withRollbackCreditNote } from './rollback-credit-note';
+import {
+  rollbackHistoryComment,
+  withRollbackCreditNote,
+} from './rollback-credit-note';
 import {
   computeRollbackCourierCashboxDelta,
   computeSaleMarketPaymentLimit,
@@ -6700,11 +6703,14 @@ export class OrderLifecycleService {
       centerTariff: financialActor?.tariff_center,
       homeTariff: financialActor?.tariff_home,
     });
-    // (ega 2026-12-18) Kassa tarixidagi qaytarish qatori — sabab bilan.
-    // `[ROLLBACK]` boshi o'zgarmaydi (finance bog'lash va FE belgisi shundan).
-    const rollbackComment = rollbackReason
-      ? `[ROLLBACK] Sabab: ${rollbackReason.text}${order.comment ? ` · ${order.comment}` : ''}`
-      : `[ROLLBACK] ${order.comment || ''}`.trim();
+    // (ega 2026-12-18) Kassa tarixidagi qaytarish qatori — buyurtma raqami va
+    // sabab bilan. `[ROLLBACK]` boshi o'zgarmaydi (finance bog'lash va FE
+    // belgisi shundan).
+    const rollbackComment = rollbackHistoryComment({
+      orderId: order.id,
+      reasonText: rollbackReason?.text ?? null,
+      orderComment: order.comment ?? null,
+    });
     const totalPrice = Number(order.total_price ?? 0);
 
     /**

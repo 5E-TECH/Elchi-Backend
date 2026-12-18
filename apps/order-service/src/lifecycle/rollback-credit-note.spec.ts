@@ -1,5 +1,6 @@
 import {
   rollbackCreditNote,
+  rollbackHistoryComment,
   withRollbackCreditNote,
 } from './rollback-credit-note';
 
@@ -53,6 +54,41 @@ describe('rollbackCreditNote — kassa tarixidagi kredit matni', () => {
     expect(comment.startsWith('[ROLLBACK]')).toBe(true);
     expect(comment).toBe(
       "[ROLLBACK] Sabab: Adashib bosildi · Kredit 1 000 so'm: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi",
+    );
+  });
+
+  it('⭐ ega «Izohga yozilsin»: izohda buyurtma raqami, sabab va buyurtma izohi', () => {
+    expect(
+      rollbackHistoryComment({
+        orderId: 641,
+        reasonText: 'Adashib bosildi',
+        orderComment: null,
+      }),
+    ).toBe('[ROLLBACK] EL-100641 · Sabab: Adashib bosildi');
+    expect(
+      rollbackHistoryComment({
+        orderId: '641',
+        reasonText: 'Boshqa: mijoz ertaga oladi',
+        orderComment: ' Eshik oldida ',
+      }),
+    ).toBe(
+      '[ROLLBACK] EL-100641 · Sabab: Boshqa: mijoz ertaga oladi · Eshik oldida',
+    );
+    // Sababsiz (eski chaqiruv) va raqamsiz — bo'sh bo'laklar tashlanadi.
+    expect(rollbackHistoryComment({ orderId: 641 })).toBe(
+      '[ROLLBACK] EL-100641',
+    );
+    expect(rollbackHistoryComment({ orderId: null, orderComment: 'x' })).toBe(
+      '[ROLLBACK] x',
+    );
+    expect(
+      withRollbackCreditNote(
+        rollbackHistoryComment({ orderId: 641, reasonText: 'Adashib bosildi' }),
+        'courier',
+        120000,
+      ),
+    ).toBe(
+      "[ROLLBACK] EL-100641 · Sabab: Adashib bosildi · Kredit 120 000 so'm: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi",
     );
   });
 });

@@ -27,6 +27,11 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 🟢 info · order-service
 
+- Har bir qaytarish «Tuzatish» qatori izohi endi buyurtma raqami bilan
+  boshlanadi (ega «Izohga yozilsin»): `[ROLLBACK] EL-100641 · Sabab: Adashib bosildi`.
+  «Tuzatish» qatori FE'da buyurtmaga bog'lanmaydi (`correction` — buyurtma
+  manbasi emas), shuning uchun raqam izohda; kim bosgani — `created_by_user`
+  (qator ostida, avvalgidek).
 - Pul allaqachon yuqoriga o'tgan buyurtma qaytarilsa, daftarga yoziladigan
   kredit/debet endi o'sha tomonning `[ROLLBACK]` CORRECTION qatori izohida
   (`comment`) aniq summa bilan:

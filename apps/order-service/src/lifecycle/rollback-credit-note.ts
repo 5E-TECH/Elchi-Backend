@@ -10,11 +10,34 @@
  * uchun foydalanuvchi faqat «−120 000» ni ko'rardi va nima bo'lganini
  * tushunmasdi.
  *
- * Yangi pul qatori QO'SHILMAYDI (balans o'zgarmaydi): o'sha tomonning
- * «Tuzatish» qatori izohiga kredit matni qo'shiladi. Buyurtma raqami
- * (`source_id`), kim bosdi (`created_by`) va sabab o'sha qatorda allaqachon.
+ * Yangi pul qatori QO'SHILMAYDI (balans o'zgarmaydi, ega 2026-12-18 «Izohga
+ * yozilsin»): o'sha tomonning «Tuzatish» qatori izohiga buyurtma raqami,
+ * sabab va kredit matni yoziladi. Kim bosgani — qatorning `created_by` i
+ * (kassa tarixida qator ostida ism bilan chiqadi).
  */
+import { formatOrderNumber } from '@app/common';
+
 export type RollbackCreditParty = 'courier' | 'branch' | 'market';
+
+/**
+ * «Tuzatish» qatori izohi: `[ROLLBACK] EL-100641 · Sabab: … · <buyurtma izohi>`.
+ * `[ROLLBACK]` boshi O'ZGARMAYDI (finance `rollbackKindOf` va FE belgisi
+ * `startsWith`/`includes` bilan taniydi). Kassa tarixida «Tuzatish» qatori
+ * buyurtmaga bog'lanmaydi (`correction` — buyurtma manbasi emas), shuning
+ * uchun raqam izohda.
+ */
+export function rollbackHistoryComment(input: {
+  orderId: unknown;
+  reasonText?: string | null;
+  orderComment?: string | null;
+}): string {
+  const parts = [
+    formatOrderNumber(input.orderId),
+    input.reasonText?.trim() ? `Sabab: ${input.reasonText.trim()}` : '',
+    input.orderComment?.trim() ?? '',
+  ].filter(Boolean);
+  return `[ROLLBACK] ${parts.join(' · ')}`.trim();
+}
 
 const money = (value: number) =>
   `${Math.round(Math.abs(value))
