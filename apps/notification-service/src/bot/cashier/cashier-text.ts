@@ -893,6 +893,8 @@ export function renderPreview(input: {
   pdf?: boolean;
   /** Eski chek ogohlantirishi uchun «hozir» (testlarda qat'iy sana). */
   now?: Date;
+  /** (ega 2026-12-18) Ovozli buyruqdan eshitilgan matn — admin tekshirsin. */
+  voice?: string | null;
 }): string {
   const { proposal: p, parse } = input;
   const lines: string[] = [];
@@ -901,6 +903,9 @@ export function renderPreview(input: {
   // (ega 2026-12-17) Birinchi qator — rangli sarlavha: chatlar ro'yxati va
   // bildirishnomada ham amal turi va summa darhol ko'rinadi.
   lines.push(...bannerLines(p, effectiveAmount(p)), '');
+  if (input.voice) {
+    lines.push(`🎙 <i>Eshitildi:</i> «${esc(clip(input.voice, 300))}»`, '');
+  }
   if (p.operation === 'card_transfer') {
     lines.push(
       `Kartadan: ${esc(cardTitle(parse.cards, p.from_card_id) ?? '—')}`,
@@ -993,7 +998,7 @@ export function renderPreview(input: {
     );
   }
   const warnings = warningLines(p, parse, input.now ?? new Date());
-  const otherDay = otherDayMention(input.sourceText);
+  const otherDay = otherDayMention(input.sourceText ?? input.voice);
   if (otherDay) {
     warnings.push(
       `Matnda «${otherDay}» — amal BUGUNGI sana bilan yoziladi (kunlik hisobotda bugungi kunga tushadi)`,

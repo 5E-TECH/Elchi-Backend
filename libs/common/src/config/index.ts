@@ -1146,6 +1146,23 @@ export const aiValidationSchema = Joi.object({
   AI_UI_MAX_OUTPUT_PRICE_USD: Joi.number().positive().empty('').default(25),
   /** Moliya rasmlari (balans skrinshoti, chek) modeli; bo'sh — kod sukuti. */
   AI_FINANCE_VISION_MODEL: Joi.string().empty('').optional(),
+  /**
+   * (ega 2026-12-18) Bot kassir ovozli buyrug'i — ElevenLabs Scribe kaliti.
+   * FAQAT ai-service'ning `.env.ai-secrets` faylida; bo'sh — ovoz o'chiq.
+   */
+  ELEVENLABS_API_KEY: Joi.string().trim().empty('').optional(),
+  /** Scribe modeli (`scribe_v2` sukut; `scribe_v3` — aniqroq, sinovdan keyin). */
+  AI_STT_MODEL: Joi.string()
+    .trim()
+    .empty('')
+    .pattern(/^scribe_[a-z0-9_]+$/)
+    .default('scribe_v2'),
+  /** Ovoz tili (ISO-639, masalan `uz`); bo'sh — avtomatik (o'zbek-rus aralash). */
+  AI_STT_LANGUAGE: Joi.string()
+    .trim()
+    .empty('')
+    .pattern(/^[a-z]{2,3}$/)
+    .optional(),
   /** be-brief §6.1: kalit/model sozlamasi navbati (DLX'siz, saqlanmaydi). */
   RABBITMQ_AI_CONFIG_QUEUE: Joi.string().empty('').default('ai_config_queue'),
   // Modellar. ⚠️ AI_ORDER_VISION_MODEL = AI_ORDER_MODEL — matn va rasm
