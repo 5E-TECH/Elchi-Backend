@@ -164,3 +164,88 @@ describe('GykuOz8f — pending_extra_cost_approval (buyurtma javobida)', () => {
     );
   });
 });
+
+describe("(ega 2026-12-17) extra_cost_request.requester_comment — buyurtma javobida (GET /orders/:id, ro'yxatlar)", () => {
+  it('⭐ yozuvchi sababi (`operation_payload.comment`) ko‘rinadi — tasdiqsiz yozilgan va kutilayotgan so‘rovda; izohsiz eski so‘rov — null', async () => {
+    const createdAt = new Date('2026-12-18T13:13:19Z');
+    const base = {
+      items: [],
+      createdAt,
+      reject_reason: null,
+      auto_approved: false,
+      auto_approve_from: createdAt,
+      auto_retry_at: null,
+      reminder_sent_at: null,
+    };
+    const query = jest.fn((sql: string) =>
+      Promise.resolve(
+        sql.includes('DISTINCT ON')
+          ? [
+              {
+                ...base,
+                id: '12',
+                order_id: '72',
+                action: 'sell',
+                amount: '5000',
+                status: 'approved',
+                mode: 'replay',
+                immediate: true,
+                decided_at: createdAt,
+                operation_payload: {
+                  comment: "  Mijoz manzilni\n o'zgartirdi ",
+                  extraCost: 5000,
+                },
+              },
+              {
+                ...base,
+                id: '13',
+                order_id: '73',
+                action: 'cancel',
+                amount: '3000',
+                status: 'pending',
+                mode: 'deferred',
+                immediate: false,
+                decided_at: null,
+                operation_payload: { comment: 'Mijoz kutdirdi' },
+              },
+              {
+                ...base,
+                id: '14',
+                order_id: '71',
+                action: 'cancel',
+                amount: '2000',
+                status: 'approved',
+                mode: 'replay',
+                immediate: false,
+                decided_at: createdAt,
+                operation_payload: {},
+              },
+            ]
+          : [],
+      ),
+    );
+    const { service } = build(query);
+
+    const res = await service.findAllEnriched({});
+    const byId = new Map(
+      (res.data as unknown as Row[]).map((row) => [
+        String(row.id),
+        row.extra_cost_request as Row | null,
+      ]),
+    );
+
+    expect(byId.get('72')).toMatchObject({
+      id: '12',
+      status: 'approved',
+      immediate: true,
+      requester_comment: "Mijoz manzilni o'zgartirdi",
+    });
+    expect(byId.get('73')).toMatchObject({
+      id: '13',
+      status: 'pending',
+      requester_comment: 'Mijoz kutdirdi',
+    });
+    expect(byId.get('71')).toMatchObject({ id: '14', requester_comment: null });
+    expect(byId.get('74')).toBeNull();
+  });
+});
