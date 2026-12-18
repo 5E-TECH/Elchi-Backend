@@ -94,6 +94,7 @@ import {
   normalizePersonName,
   normalizeUzPhone,
   parseUzPhoneSearch,
+  parseUzPhoneSearchPartial,
   passwordPolicyError,
   rmqSend,
   uzPhoneDigitsLikeSql,
@@ -1813,7 +1814,11 @@ export class UserServiceService implements OnModuleInit {
     );
 
     const salaryTerms = this.salaryTermsOrThrow(() =>
-      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.REGISTRATOR),
+      resolveCreateSalaryTerms(
+        dto as SalaryTermsInput,
+        requester,
+        Roles.REGISTRATOR,
+      ),
     );
     const registrator = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
@@ -1893,7 +1898,11 @@ export class UserServiceService implements OnModuleInit {
     );
 
     const salaryTerms = this.salaryTermsOrThrow(() =>
-      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.LOGIST),
+      resolveCreateSalaryTerms(
+        dto as SalaryTermsInput,
+        requester,
+        Roles.LOGIST,
+      ),
     );
     const logist = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
@@ -4161,7 +4170,11 @@ export class UserServiceService implements OnModuleInit {
     );
 
     const salaryTerms = this.salaryTermsOrThrow(() =>
-      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.COURIER),
+      resolveCreateSalaryTerms(
+        dto as SalaryTermsInput,
+        requester,
+        Roles.COURIER,
+      ),
     );
     const courier = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
@@ -4307,7 +4320,11 @@ export class UserServiceService implements OnModuleInit {
     );
 
     const salaryTerms = this.salaryTermsOrThrow(() =>
-      resolveCreateSalaryTerms(dto as SalaryTermsInput, requester, Roles.MANAGER),
+      resolveCreateSalaryTerms(
+        dto as SalaryTermsInput,
+        requester,
+        Roles.MANAGER,
+      ),
     );
     const manager = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
@@ -6102,8 +6119,13 @@ export class UserServiceService implements OnModuleInit {
      * taklifi (GET /customers/suggest) va buyurtmalar ro'yxati qidiruvi
      * (order-service, FoCaUF10 — ega qarori 2026-10-25) yoqadi; almashtirish
      * qidiruvi o'zgarmagan.
+     *
+     * `partialDigits` (ega 2026-12-19): telefonga o'xshash 4..6 raqam ham
+     * raqamlar bo'yicha qidiriladi (`parseUzPhoneSearchPartial`) — asosiy
+     * telefon ham, qo'shimcha raqam ham. Faqat buyurtmalar ro'yxati qidiruvi
+     * yoqadi; boshqa chaqiruvlar o'zgarmaydi (7+ raqam).
      */
-    options: { matchExtraNumber?: boolean } = {},
+    options: { matchExtraNumber?: boolean; partialDigits?: boolean } = {},
   ) {
     if (!search?.trim()) {
       return { success: true, data: [] };
@@ -6116,7 +6138,10 @@ export class UserServiceService implements OnModuleInit {
     // qidiruviga ta'sir qilmaydi (harfli matn telefon emas).
     // Buyurtmalar ro'yxati qidiruvi (order-service `search`) ham shu RPC'dan
     // o'tadi.
-    const phoneSearch = parseUzPhoneSearch(search);
+    const phoneSearch =
+      options.partialDigits === true
+        ? parseUzPhoneSearchPartial(search)
+        : parseUzPhoneSearch(search);
     const matchExtraNumber = options.matchExtraNumber === true;
     const qb = this.users
       .createQueryBuilder('u')
@@ -6130,7 +6155,8 @@ export class UserServiceService implements OnModuleInit {
           );
           this.orWherePhoneDigits(q, 'u', phoneSearch);
           // 9444UAa8: qo'shimcha raqam — faqat telefon ko'rinishidagi
-          // qidiruvda (7+ raqam) va o'sha normallashtirilgan raqamlar bilan.
+          // qidiruvda (7+ raqam; `partialDigits` bilan 4+) va o'sha
+          // normallashtirilgan raqamlar bilan.
           if (matchExtraNumber && phoneSearch) {
             q.orWhere(uzPhoneDigitsLikeSql('u.extra_number', 'extraDigits'), {
               extraDigits: `%${phoneSearch.digits}%`,

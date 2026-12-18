@@ -92,3 +92,33 @@ export function parseUzPhoneSearch(input: unknown): UzPhoneSearch | null {
  */
 export const uzPhoneDigitsLikeSql = (column: string, param = 'phoneDigits') =>
   `regexp_replace(${column}, '[^0-9]', '', 'g') LIKE :${param}`;
+
+/**
+ * Qisman telefon qidiruvining eng kam raqami (ega 2026-12-19: «terilgan
+ * raqamni ham telefon ham ID bo'yicha qidirsin»). Asosiy telefon ILIKE bilan
+ * har qanday uzunlikda topilardi, qo'shimcha raqam esa faqat 7+ raqamda —
+ * «71104» (qo'shimcha raqam oxiri) hech narsa topmasdi. 4 — raqam oxirini
+ * yozib qidirish odati; 3 va undan kam juda ko'p mijozga mos keladi.
+ */
+export const UZ_PHONE_PARTIAL_SEARCH_MIN_DIGITS = 4;
+
+/**
+ * `parseUzPhoneSearch` ning qisman varianti: telefonga o'xshash matn
+ * (raqam, `+`, bo'sh joy, qavs, tire) 4..6 raqam bo'lsa ham kalit qaytaradi
+ * (`canonical` = null, `digits` = kiritilgan raqamlar). 7+ raqamda natija
+ * `parseUzPhoneSearch` bilan AYNAN bir xil. Harfli matn — null.
+ */
+export function parseUzPhoneSearchPartial(
+  input: unknown,
+  minDigits = UZ_PHONE_PARTIAL_SEARCH_MIN_DIGITS,
+): UzPhoneSearch | null {
+  const full = parseUzPhoneSearch(input);
+  if (full) return full;
+  if (typeof input !== 'string') return null;
+  const text = input.trim();
+  if (!PHONE_SEARCH_TEXT.test(text)) return null;
+  const digits = text.replace(/\D/g, '');
+  return digits.length >= minDigits && digits.length < 7
+    ? { canonical: null, digits }
+    : null;
+}

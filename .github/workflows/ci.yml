@@ -327,6 +327,7 @@ jobs:
           apps/catalog-service/src/warehouse/warehouse.pg.spec.ts
           apps/order-service/src/warehouse/order-warehouse.pg.spec.ts
           apps/order-service/src/order-service.list-warehouse-filter.VkKDSNNn.pg.spec.ts
+          apps/order-service/src/order-service.list-search.pg.spec.ts
           apps/order-service/src/order-service.cancelled-handover-batches.pg.spec.ts
           apps/order-service/src/cancel-return/market-handover-admin-override.migration.pg.spec.ts
           apps/order-service/src/order-service.external-batches.Sm3LZ6EN.pg.spec.ts

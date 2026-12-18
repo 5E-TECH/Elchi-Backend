@@ -1089,14 +1089,21 @@ export class IdentityController {
   @MessagePattern({ cmd: 'identity.customer.search' })
   searchCustomers(
     @Payload()
-    payload: { search: string; limit?: number; match_extra_number?: boolean },
+    payload: {
+      search: string;
+      limit?: number;
+      match_extra_number?: boolean;
+      partial_phone_digits?: boolean;
+    },
     @Ctx() context: RmqContext,
   ) {
     // 9444UAa8: `match_extra_number` faqat qat'iy `true` bilan — mijoz taklifi
     // va (FoCaUF10, 2026-10-25) buyurtmalar ro'yxati qidiruvi yuboradi.
+    // `partial_phone_digits` (2026-12-19) — faqat buyurtmalar ro'yxati: 4+ raqam.
     return this.executeAndAck(context, () =>
       this.userService.searchCustomers(payload.search, payload.limit, {
         matchExtraNumber: payload.match_extra_number === true,
+        partialDigits: payload.partial_phone_digits === true,
       }),
     );
   }
