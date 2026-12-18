@@ -541,6 +541,29 @@ describe('kontragent nomi ro‘yxatda (ega 2026-12-17)', () => {
     expect(counterpartyNote(next, parsed.counterparty_match)).toBeNull();
   });
 
+  it('⭐ (ega 2026-12-18) topilmadi, lekin o‘xshash market bor — nomini aytish kifoya', () => {
+    const p = base({ counterparty_query: 'Baraka MChJ' });
+    const match = {
+      kind: 'not_found' as const,
+      operation: 'expense' as const,
+      types: [],
+    };
+    expect(
+      counterpartyNote(p, match, [
+        {
+          type: 'market',
+          id: '77',
+          name: 'Barakashop',
+          balance: 0,
+          weak: true,
+        },
+        { type: 'branch', id: '3', name: 'Baraka filial', balance: null },
+      ]),
+    ).toBe(
+      "«Baraka MChJ» nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. O'xshash: «Barakashop» (market). Shu bo'lsa — nomini yozing yoki ayting («Barakashopga berdim»), karta tuzatiladi.",
+    );
+  });
+
   it('topilmadi / boshqa ro‘yxatda / bir nechta — tushunarli izoh', () => {
     const p = base({ counterparty_query: '8810' });
     expect(

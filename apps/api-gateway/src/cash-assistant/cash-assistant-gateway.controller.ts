@@ -342,8 +342,22 @@ export function isStrongNameMatch(
   candidateName: string,
 ): boolean {
   const wanted = nameWords(String(query ?? ''));
-  const have = new Set(nameWords(candidateName));
+  const haveWords = nameWords(candidateName);
+  const have = new Set(haveWords);
   if (!wanted.length || !have.size) return false;
+  // (ega 2026-12-18) Bo'sh joy farqi — bitta nom: «Baraka shop» = «Barakashop»
+  // (ovozdan ham shunday yoziladi), «Barakashopga» = «Baraka Shop».
+  const joined = wanted.join('');
+  const joinedHave = haveWords.join('');
+  if (
+    (wanted.length > 1 || haveWords.length > 1) &&
+    joined.length >= 4 &&
+    [joined, uzStem(joined)].some(
+      (form) => !!form && (form === joinedHave || have.has(form)),
+    )
+  ) {
+    return true;
+  }
   return wanted.every((word) => {
     if (have.has(word)) return true;
     const stem = uzStem(word);

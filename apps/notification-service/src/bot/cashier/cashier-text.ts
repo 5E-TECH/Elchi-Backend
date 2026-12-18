@@ -895,6 +895,8 @@ export function renderPreview(input: {
   now?: Date;
   /** (ega 2026-12-18) Ovozli buyruqdan eshitilgan matn — admin tekshirsin. */
   voice?: string | null;
+  /** (ega 2026-12-18) Davom xabari — oldingi xabar matni (karta shu ikkisidan). */
+  followUp?: string | null;
 }): string {
   const { proposal: p, parse } = input;
   const lines: string[] = [];
@@ -903,6 +905,12 @@ export function renderPreview(input: {
   // (ega 2026-12-17) Birinchi qator — rangli sarlavha: chatlar ro'yxati va
   // bildirishnomada ham amal turi va summa darhol ko'rinadi.
   lines.push(...bannerLines(p, effectiveAmount(p)), '');
+  if (input.followUp) {
+    lines.push(
+      `↪️ <i>Oldingi xabar bilan birga:</i> «${esc(clip(input.followUp, 200))}»`,
+    );
+    if (!input.voice) lines.push('');
+  }
   if (input.voice) {
     lines.push(`🎙 <i>Eshitildi:</i> «${esc(clip(input.voice, 300))}»`, '');
   }
@@ -945,7 +953,7 @@ export function renderPreview(input: {
         : '—';
     lines.push(`${COUNTERPARTY_LABELS[type]}: ${who}`);
   }
-  const note = counterpartyNote(p, parse.counterparty_match);
+  const note = counterpartyNote(p, parse.counterparty_match, parse.candidates);
   if (note) lines.push(`ℹ️ <i>${esc(note)}</i>`);
   if (p.method === 'card_to_market') {
     const market = p.market
@@ -1246,6 +1254,8 @@ const FIX_OPERATION_HINT = '✏️ Tuzatish → 🔀 Amal turi';
 export function counterpartyNote(
   p: CashierProposal,
   match: CashierCounterpartyMatch | null | undefined,
+  /** Gateway nomzodlari — xarajatda «o'xshash» nomlar (faqat o'xshash, `weak`). */
+  similar: readonly CashierCandidate[] = [],
 ): string | null {
   if (!match || match.operation !== p.operation || !p.counterparty_query) {
     return null;
@@ -1281,8 +1291,20 @@ export function counterpartyNote(
         : null;
     case 'ambiguous':
       return `${name} bir nechta ro'yxatda bor (${match.types.map((t) => TYPE_WORD[t]).join(', ')}) — amal turini tekshiring: ${FIX_OPERATION_HINT}.`;
-    case 'not_found':
-      return `${name} nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. Market yoki kuryer bo'lsa — ${FIX_OPERATION_HINT}.`;
+    case 'not_found': {
+      // (ega 2026-12-18) «Baraka MChJ» — market «Barakashop» o'xshash: admin
+      // nomni bitta xabar bilan tuzatadi (davom xabari kartani yangilaydi).
+      const like = similar
+        .filter((c) => c.type !== 'branch' && c.name.trim())
+        .slice(0, 2);
+      if (!like.length) {
+        return `${name} nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. Market yoki kuryer bo'lsa — ${FIX_OPERATION_HINT}.`;
+      }
+      const names = like
+        .map((c) => `«${clip(c.name, 40)}» (${TYPE_WORD[c.type]})`)
+        .join(', ');
+      return `${name} nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. O'xshash: ${names}. Shu bo'lsa — nomini yozing yoki ayting («${clip(like[0].name, 40)}ga berdim»), karta tuzatiladi.`;
+    }
     default:
       return null;
   }

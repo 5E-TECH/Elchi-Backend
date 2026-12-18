@@ -13,6 +13,8 @@ import {
   CASHIER_EDIT_CLOSED_TEXT,
   CASHIER_EDIT_DONE_TEXT,
   CASHIER_EDIT_OPEN_TEXT,
+  CASHIER_FOLLOW_UP_WINDOW_MIN,
+  CASHIER_MERGED_TEXT,
   CASHIER_UNKNOWN_TEXT,
   CASHIER_VOICE_DISABLED_TEXT,
   CASHIER_VOICE_EMPTY_TEXT,
@@ -1230,5 +1232,171 @@ describe('Bot kassir — ovozli buyruq (ega 2026-12-18)', () => {
     await t.ctx.cashierService!.idle();
     expect(sentTexts(t.ctx)).toEqual([]);
     expect(t.calls('/finance/cash-assistant/transcribe')).toHaveLength(0);
+  });
+});
+
+describe('Bot kassir — davom xabari ochiq kartani tuzatadi (ega 2026-12-18)', () => {
+  /** Birlashgan matnda «Tuzatish: … Barakashop» — market to'lovi. */
+  const followUpRoute: Route = (_m, path, body) => {
+    if (path !== '/finance/cash-assistant/parse') return undefined;
+    const text = String((body as FormData).get('text') ?? '');
+    if (!/Barakashop|Baraka shop/i.test(text)) return undefined;
+    const merged = text.includes('Tuzatish:');
+    return {
+      status: 200,
+      body: {
+        data: parseData({
+          proposal: {
+            operation: 'market_payment',
+            amount: merged ? 2_230_000 : null,
+            method: merged ? 'cash' : null,
+            category_id: null,
+            counterparty_name: 'Barakashop',
+          },
+          candidates: [
+            { type: 'market', id: '77', name: 'Barakashop', balance: 0 },
+          ],
+        }),
+      },
+    };
+  };
+  const FIRST = 'Baraka MChJga 2 230 000 naqd berdim';
+  const parseTexts = (t: ReturnType<typeof setup>) =>
+    t
+      .calls('/finance/cash-assistant/parse')
+      .map(([, , , form]) => String((form as FormData).get('text')));
+  const rows = (t: ReturnType<typeof setup>) => [
+    ...t.ctx.cashierDrafts.rows.values(),
+  ];
+
+  it('⭐ summasiz «Barakashopga berdim» — oldingi karta yopiladi, yangi karta summasi bilan', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send(FIRST, 1);
+    expect(rows(t)[0].status).toBe('preview');
+    await t.send('Barakashopga berdim', 2);
+    expect(parseTexts(t)).toEqual([
+      FIRST,
+      `${FIRST}\nTuzatish: Barakashopga berdim`,
+    ]);
+    const [first, second] = rows(t);
+    expect(first.status).toBe('cancelled');
+    expect(first.result).toMatchObject({ merged_into: second.id });
+    expect(second.status).toBe('preview');
+    expect(second.input.follow_up).toMatchObject({ of: first.id, text: FIRST });
+    const edits = t.ctx.transport.editMessage.mock.calls.map(
+      (call) => ((call as unknown[])[2] as { text: string }).text,
+    );
+    expect(edits.some((text) => text.includes(CASHIER_MERGED_TEXT))).toBe(true);
+    expect(t.card().text).toContain(
+      `↪️ <i>Oldingi xabar bilan birga:</i> «${FIRST}»`,
+    );
+    expect(t.card().text).toContain('2 230 000');
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/cashbox/payment/market')).toHaveLength(1);
+  });
+
+  it('summali yangi xabar — alohida amal (birlashtirilmaydi)', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send(FIRST, 1);
+    await t.send('Barakashopga 500 ming berdim', 2);
+    expect(parseTexts(t)[1]).toBe('Barakashopga 500 ming berdim');
+    expect(rows(t).map((r) => r.status)).toEqual(['preview', 'preview']);
+  });
+
+  it('ikkita ochiq karta — qaysi biri noma’lum: birlashtirilmaydi', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send(FIRST, 1);
+    await t.send('Kommunal 95 ming naqd', 2);
+    await t.send('Barakashopga berdim', 3);
+    expect(parseTexts(t)[2]).toBe('Barakashopga berdim');
+    expect(rows(t).map((r) => r.status)).toEqual([
+      'preview',
+      'preview',
+      'preview',
+    ]);
+  });
+
+  it(`${CASHIER_FOLLOW_UP_WINDOW_MIN} daqiqadan eski karta — birlashtirilmaydi`, async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send(FIRST, 1);
+    rows(t)[0].created_at = new Date(
+      Date.now() - (CASHIER_FOLLOW_UP_WINDOW_MIN + 1) * 60_000,
+    );
+    await t.send('Barakashopga berdim', 2);
+    expect(parseTexts(t)[1]).toBe('Barakashopga berdim');
+    expect(rows(t)[0].status).toBe('preview');
+  });
+
+  it('oldingi karta tasdiqlangan — birlashtirilmaydi (ikki marta yozilmaydi)', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send(FIRST, 1);
+    await t.press('✅ Tasdiqlash');
+    expect(rows(t)[0].status).toBe('done');
+    await t.send('Barakashopga berdim', 2);
+    expect(parseTexts(t)[1]).toBe('Barakashopga berdim');
+    expect(rows(t)[0].status).toBe('done');
+  });
+
+  it('yozilgani noma’lum karta (javob kelmagan) — birlashtirilmaydi', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send(FIRST, 1);
+    rows(t)[0].result = { attempt: 1, unknown: true };
+    await t.send('Barakashopga berdim', 2);
+    expect(parseTexts(t)[1]).toBe('Barakashopga berdim');
+    expect(rows(t)[0].status).toBe('preview');
+  });
+
+  it('⭐ ovozli davom xabari ham — matnga aylangach birlashadi', async () => {
+    const t = setup({
+      route: (m, path, body, opts) =>
+        path === '/finance/cash-assistant/transcribe'
+          ? { status: 200, body: { data: { text: 'Baraka shopga berdim' } } }
+          : followUpRoute(m, path, body, opts),
+    });
+    await t.send(FIRST, 1);
+    await t.ctx.router.dispatch('elchi', {
+      update_id: 2,
+      message: {
+        message_id: 62,
+        chat: { id: CHAT, type: 'private' },
+        from: { id: CHAT },
+        voice: { file_id: 'v2', duration: 2, mime_type: 'audio/ogg' },
+      },
+    });
+    await t.ctx.cashierService!.idle();
+    expect(parseTexts(t)[1]).toBe(`${FIRST}\nTuzatish: Baraka shopga berdim`);
+    expect(t.card().text).toContain('↪️ <i>Oldingi xabar bilan birga:</i>');
+    expect(t.card().text).toContain(
+      '🎙 <i>Eshitildi:</i> «Baraka shopga berdim»',
+    );
+    expect(rows(t)[0].status).toBe('cancelled');
+  });
+
+  it('oldingi kartaning cheki yangi kartaga o‘tadi (qayta o‘qiladi va biriktiriladi)', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.ctx.router.dispatch('elchi', {
+      update_id: 1,
+      message: {
+        message_id: 3,
+        chat: { id: CHAT, type: 'private' },
+        from: { id: CHAT },
+        caption: FIRST,
+        photo: [
+          {
+            file_id: 'ph1',
+            file_unique_id: 'u1',
+            width: 800,
+            height: 600,
+            file_size: 90_000,
+          },
+        ],
+      },
+    });
+    await t.ctx.cashierService!.idle();
+    await t.send('Barakashopga berdim', 2);
+    const second = rows(t)[1];
+    expect(second.input.file).toMatchObject({ file_id: 'ph1' });
+    const form = t.calls('/finance/cash-assistant/parse')[1][3] as FormData;
+    expect(form.get('photo')).toBeTruthy();
   });
 });

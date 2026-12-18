@@ -676,6 +676,34 @@ export function makeCashierDraftsStore(now: () => number = Date.now) {
             .map((r) => ({ status: r.status })),
         );
       }
+      // (ega 2026-12-18) Davom xabari: shu chatdagi ochiq kartalar (yangisi
+      // avval, ≤ 2). «created_at < $5» — kiritilish tartibi bo'yicha.
+      if (/make_interval\(mins/.test(sql)) {
+        const [chatId, actorId, id, mins] = params as [
+          string,
+          string,
+          string,
+          number,
+        ];
+        const order = [...rows.keys()];
+        const before = order.indexOf(id);
+        return Promise.resolve(
+          [...rows.values()]
+            .filter(
+              (r) =>
+                live(r) &&
+                r.id !== id &&
+                order.indexOf(r.id) < before &&
+                String(r.chat_id) === String(chatId) &&
+                String(r.actor_user_id) === String(actorId) &&
+                r.status === 'preview' &&
+                new Date(r.created_at).getTime() > now() - mins * 60_000,
+            )
+            .reverse()
+            .slice(0, 2)
+            .map(copy),
+        );
+      }
       // Qotganlarni tiklash (`WITH stale`).
       if (/WITH stale/.test(sql)) {
         const [staleMs] = params as [number];
