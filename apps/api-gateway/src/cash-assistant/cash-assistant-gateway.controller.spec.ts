@@ -1656,7 +1656,8 @@ describe('PDF chek (ega 2026-12-18)', () => {
       ),
     ).rejects.toThrow("PDF chekni o'qib bo'lmadi");
 
-    // PDF deb e'lon qilingan, mazmuni boshqa — rasm sifatida rad etiladi.
+    // (2026-12-18 staging sinovi) PDF deb e'lon qilingan, mazmuni boshqa —
+    // «faqat rasm» emas, PDF o'qilmadi deb aytiladi.
     await expect(
       controller.parse(
         { user },
@@ -1667,6 +1668,143 @@ describe('PDF chek (ega 2026-12-18)', () => {
           size: 5,
         },
       ),
-    ).rejects.toThrow('Faqat jpeg, png yoki webp');
+    ).rejects.toThrow("PDF chekni o'qib bo'lmadi");
+
+    // Boshqa tur (masalan, .docx) — xabarda PDF ham bor.
+    await expect(
+      controller.parse(
+        { user },
+        { text: 'ofis ijarasi' },
+        {
+          buffer: Buffer.from('PK\x03\x04docx'),
+          mimetype:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          size: 9,
+        },
+      ),
+    ).rejects.toThrow('Faqat JPG, PNG, WebP rasm yoki PDF qabul qilinadi');
+  });
+});
+
+describe('ovozli buyruq — transcribe (ega 2026-12-18)', () => {
+  const ogg = () => Buffer.concat([Buffer.from('OggS'), Buffer.alloc(3_000)]);
+  const transcribeHandler = Object.getOwnPropertyDescriptor(
+    CashAssistantGatewayController.prototype,
+    'transcribe',
+  )?.value as () => unknown;
+
+  it('`required` belgisi — faqat yoqilgan bot tokeni (parse bilan bir xil)', () => {
+    expect(new Reflector().get(BOT_CASHIER_ROUTE_KEY, transcribeHandler)).toBe(
+      'required',
+    );
+  });
+
+  it('⭐ ovoz ai-service’ga base64 bilan, matn qaytadi; hech narsa yozilmaydi', async () => {
+    const t = make({
+      ai: () => ({
+        ok: true,
+        text: 'Baraka MChJ ga ijara ikki million naqd',
+        language: 'uzb',
+        language_probability: 0.9,
+        duration_seconds: 4,
+        model: 'scribe_v2',
+      }),
+    });
+    const audio = ogg();
+    const res = await t.controller.transcribe(
+      { user },
+      {
+        buffer: audio,
+        mimetype: 'audio/ogg',
+        size: audio.length,
+      },
+    );
+    expect(res.data).toEqual({
+      text: 'Baraka MChJ ga ijara ikki million naqd',
+      language: 'uzb',
+      duration_seconds: 4,
+    });
+    const [[pattern, payload]] = t.ai!.send.mock.calls as Array<[Pattern, any]>;
+    expect(pattern).toEqual({ cmd: 'ai.speech.transcribe' });
+    expect(payload).toMatchObject({
+      audio_base64: audio.toString('base64'),
+      mime: 'audio/ogg',
+      requester: { id: '7', roles: ['admin'] },
+    });
+    expect(typeof payload.deadline_at).toBe('number');
+    // Kassa / finance'ga hech narsa ketmaydi.
+    expect(t.finance.send).not.toHaveBeenCalled();
+  });
+
+  it('`audio/ogg; codecs=opus` ham qabul qilinadi', async () => {
+    const t = make({ ai: () => ({ ok: true, text: 'x', language: null }) });
+    const audio = ogg();
+    await t.controller.transcribe(
+      { user },
+      {
+        buffer: audio,
+        mimetype: 'audio/ogg; codecs=opus',
+        size: audio.length,
+      },
+    );
+    const payload = (t.ai!.send.mock.calls[0] as [Pattern, any])[1];
+    expect(payload.mime).toBe('audio/ogg');
+  });
+
+  it.each([
+    ['disabled', { ok: false, reason: 'disabled' }],
+    ['invalid_audio', { ok: false, reason: 'invalid_audio' }],
+  ])('AI %s — 200, `text: null` va `error`', async (reason, answer) => {
+    const t = make({ ai: () => answer });
+    const audio = ogg();
+    const res = await t.controller.transcribe(
+      { user },
+      {
+        buffer: audio,
+        mimetype: 'audio/ogg',
+        size: audio.length,
+      },
+    );
+    expect(res.data).toEqual({ text: null, error: reason });
+  });
+
+  it('AI ulanmagan — disabled; RMQ xatosi — network', async () => {
+    const audio = ogg();
+    const file = { buffer: audio, mimetype: 'audio/ogg', size: audio.length };
+    const none = make({ ai: null });
+    expect((await none.controller.transcribe({ user }, file)).data).toEqual({
+      text: null,
+      error: 'disabled',
+    });
+    const broken = make({
+      ai: () => {
+        throw new Error('rmq');
+      },
+    });
+    broken.ai!.send.mockImplementation(() =>
+      throwError(() => new Error('rmq')),
+    );
+    expect((await broken.controller.transcribe({ user }, file)).data).toEqual({
+      text: null,
+      error: 'network',
+    });
+  });
+
+  it('fayl yo‘q / ovoz emas — 400, AI chaqirilmaydi', async () => {
+    const t = make({});
+    await expect(t.controller.transcribe({ user }, undefined)).rejects.toThrow(
+      'Ovozli xabar (audio) kerak',
+    );
+    await expect(
+      t.controller.transcribe(
+        { user },
+        {
+          buffer: jpeg(),
+          mimetype: 'image/jpeg',
+          size: 10,
+        },
+      ),
+    ).rejects.toThrow('Faqat ovozli xabar qabul qilinadi');
+    expect(t.ai!.send).not.toHaveBeenCalled();
   });
 });

@@ -36,6 +36,17 @@ export class CashAssistantParseSwaggerDto extends CashAssistantParseRequestDto {
   photo?: unknown;
 }
 
+/** `POST /finance/cash-assistant/transcribe` — ovozli xabar (multipart). */
+export class CashAssistantTranscribeSwaggerDto {
+  @ApiProperty({
+    type: 'string',
+    format: 'binary',
+    description:
+      'Ovozli xabar: Telegram voice (`audio/ogg`, Opus) yoki ogg / mp3 / m4a / aac / webm / wav, ≤ 2 MB. SAQLANMAYDI — faqat matnga aylantiriladi.',
+  })
+  audio!: unknown;
+}
+
 /** `GET /finance/cash-assistant/candidates` — kontragentni nomi bilan qidirish. */
 export class CashAssistantCandidatesQueryDto {
   @ApiProperty({ enum: ['market', 'courier', 'branch'] })

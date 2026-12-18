@@ -6,6 +6,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
   IDEMPOTENCY_ERROR_CODES,
+  SPEECH_AUDIO_MAX_BYTES,
+  SPEECH_TEXT_MAX_CHARS,
   deterministicUuid,
   escapeTelegramHtml as esc,
 } from '@app/common';
@@ -85,6 +87,24 @@ export const CASHIER_ACTIONS = {
 
 export const CASHIER_WORKING_TEXT =
   '⏳ AI kassa amalini o‘qiyapti… (1 daqiqagacha)';
+/** (ega 2026-12-18) Ovozli buyruq matnlari. */
+export const CASHIER_VOICE_WORKING_TEXT =
+  '🎙 Ovozli xabarni tinglayapman… (1 daqiqagacha)';
+export const CASHIER_VOICE_DISABLED_TEXT =
+  '🎙 Ovozli buyruq hali yoqilmagan — amalni matn qilib yozing.';
+export const CASHIER_VOICE_DOWNLOAD_TEXT =
+  "❌ Ovozli xabarni yuklab bo'lmadi — «🔁 Qayta urinish» ni bosing.";
+export const CASHIER_VOICE_NETWORK_TEXT =
+  "⚠️ Ovozni matnga aylantirib bo'lmadi (aloqa xatosi) — «🔁 Qayta urinish» ni bosing yoki matn yozing.";
+export const CASHIER_VOICE_UNREADABLE_TEXT =
+  "🎙 Ovozni o'qib bo'lmadi — qayta yozib yuboring yoki matn yozing.";
+export const CASHIER_VOICE_EMPTY_TEXT =
+  '🎙 Ovozda gap eshitilmadi — mikrofonga yaqinroq qayta ayting yoki matn yozing.';
+/** Eshitilgan matn (karta / javob boshida) — admin bot nima eshitganini ko'radi. */
+export const heardLine = (text: string): string =>
+  `🎙 Eshitildi: «${text.length > 300 ? `${text.slice(0, 299)}…` : text}»`;
+export const CASHIER_VOICE_NOT_CASH_TEXT =
+  "Bu kassa amaliga o'xshamadi — summa bilan qayta ayting (masalan «Baraka MChJ ga ijara ikki million naqd») yoki matn yozing.";
 export const CASHIER_EXPIRED_TEXT =
   '⌛ Bu qoralama eskirgan — xabarni qayta yuboring.';
 export const CASHIER_NETWORK_TEXT =
@@ -135,6 +155,8 @@ export const CASHIER_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const TICK_MIN_AGE_MS = 5_000;
 const WORKER_PARALLEL = 3;
 const PARSE_TIMEOUT_MS = 75_000;
+/** Gateway ovoz → matn kutishi 35 s + yuklash. */
+const TRANSCRIBE_TIMEOUT_MS = 45_000;
 const RECEIPT_TIMEOUT_MS = 30_000;
 const OPERATION_TIMEOUT_MS = 30_000;
 const SEARCH_TIMEOUT_MS = 10_000;
@@ -316,11 +338,14 @@ export class CashierService implements OnModuleDestroy {
     }
     // Yangi xabar — oldingi qoralamaning kutilgan kiritishi bekor.
     await this.clearInput(ctx);
-    const working = await ctx.reply(CASHIER_WORKING_TEXT, {
-      ...(source ? { reply_to_message_id: source } : {}),
-      // Kechikib yuborilsa — outbox bog'laydi yoki (karta chiqqan) o'chiradi.
-      cashier_draft_id: id,
-    });
+    const working = await ctx.reply(
+      input.voice ? CASHIER_VOICE_WORKING_TEXT : CASHIER_WORKING_TEXT,
+      {
+        ...(source ? { reply_to_message_id: source } : {}),
+        // Kechikib yuborilsa — outbox bog'laydi yoki (karta chiqqan) o'chiradi.
+        cashier_draft_id: id,
+      },
+    );
     const messageId = working.result?.message_id;
     if (messageId) {
       await this.drafts.update({ id }, { message_id: String(messageId) });
@@ -497,7 +522,127 @@ export class CashierService implements OnModuleDestroy {
 
   // ───────────────────────── tahlil ─────────────────────────
 
+  /**
+   * (ega 2026-12-18) Ovozli buyruq → matn. Matn qoralamaga BIR MARTA
+   * saqlanadi (qayta urinishda STT qayta chaqirilmaydi); `false` — qoralama
+   * yopildi / xato ko'rsatildi, tahlil davom etmaydi.
+   */
+  private async transcribeVoice(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+  ): Promise<boolean> {
+    const voice = draft.input?.voice;
+    if (!voice?.file_id || typeof draft.input?.transcript === 'string') {
+      return true;
+    }
+    const telegramId = ctx.fromId ?? ctx.chatId;
+    let audio: Buffer;
+    try {
+      audio = (
+        await this.transport.downloadFile(voice.file_id, SPEECH_AUDIO_MAX_BYTES)
+      ).buffer;
+    } catch (error) {
+      this.logger.warn(
+        `cashier draft ${draft.id}: ovoz yuklanmadi — ${this.transport.describe(error)}`,
+      );
+      await this.fail(ctx, draft, CASHIER_VOICE_DOWNLOAD_TEXT, true);
+      return false;
+    }
+    const form = new FormData();
+    form.append(
+      'audio',
+      new Blob([new Uint8Array(audio)], { type: voice.mime }),
+      'voice.ogg',
+    );
+    let res: { status: number; body: unknown };
+    try {
+      res = await this.gateway.request(
+        telegramId,
+        'POST',
+        '/finance/cash-assistant/transcribe',
+        form,
+        { timeoutMs: TRANSCRIBE_TIMEOUT_MS },
+      );
+    } catch (error) {
+      if (error instanceof BotPasswordChangeRequiredError) {
+        await this.fail(ctx, draft, BOT_PASSWORD_CHANGE_TEXT, true);
+        return false;
+      }
+      this.logger.warn(
+        `cashier draft ${draft.id}: transcribe — ${error instanceof Error ? error.message : 'error'}`,
+      );
+      await this.fail(ctx, draft, CASHIER_VOICE_NETWORK_TEXT, true);
+      return false;
+    }
+    const body = res.body as {
+      data?: { text?: unknown; error?: unknown };
+      message?: unknown;
+    } | null;
+    if (res.status === 403) {
+      await this.fail(ctx, draft, CASHIER_NOT_ENABLED_TEXT, false);
+      return false;
+    }
+    if (res.status >= 400) {
+      await this.fail(
+        ctx,
+        draft,
+        res.status === 429
+          ? '⏳ Juda ko‘p so‘rov — birozdan so‘ng «🔁 Qayta urinish» ni bosing.'
+          : `❌ ${serverMessage(body) || 'So‘rov qabul qilinmadi'}`,
+        res.status === 429 || res.status >= 500,
+      );
+      return false;
+    }
+    const raw = body?.data?.text;
+    if (typeof raw !== 'string') {
+      const reason = str(body?.data?.error);
+      if (reason === 'disabled') {
+        await this.fail(ctx, draft, CASHIER_VOICE_DISABLED_TEXT, false);
+      } else if (reason === 'invalid_audio') {
+        await this.fail(ctx, draft, CASHIER_VOICE_UNREADABLE_TEXT, false);
+      } else {
+        await this.fail(ctx, draft, CASHIER_VOICE_NETWORK_TEXT, true);
+      }
+      return false;
+    }
+    const transcript = raw
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, SPEECH_TEXT_MAX_CHARS);
+    if (!transcript) {
+      if (await this.finish(draft, { status: 'cancelled' })) {
+        await this.show(ctx, draft, CASHIER_VOICE_EMPTY_TEXT, []);
+      }
+      return false;
+    }
+    const input = { ...draft.input, text: transcript, transcript };
+    const saved = await this.drafts.update(
+      {
+        id: draft.id,
+        status: 'parsing',
+        ...(draft.worker_token ? { worker_token: draft.worker_token } : {}),
+      },
+      { input, updated_at: new Date() },
+    );
+    if (!saved?.affected) return false;
+    draft.input = input;
+    // Salom / savol — Claude chaqirilmaydi (matn yo'li bilan bir xil qoida).
+    if (!looksLikeCash(transcript)) {
+      if (await this.finish(draft, { status: 'cancelled' })) {
+        await this.show(
+          ctx,
+          draft,
+          `${heardLine(transcript)}\n\n${CASHIER_VOICE_NOT_CASH_TEXT}`,
+          [],
+        );
+      }
+      return false;
+    }
+    return true;
+  }
+
   async runParse(ctx: BotContext, draft: TelegramCashierDraft): Promise<void> {
+    if (!(await this.transcribeVoice(ctx, draft))) return;
     const telegramId = ctx.fromId ?? ctx.chatId;
     const form = new FormData();
     const text = str(draft.input?.text).trim();
@@ -587,7 +732,15 @@ export class CashierService implements OnModuleDestroy {
       !parse.receipt
     ) {
       if (!(await this.finish(draft, { status: 'cancelled' }))) return;
-      await this.show(ctx, draft, CASHIER_EMPTY_TEXT, []);
+      const heard = draft.input?.transcript;
+      await this.show(
+        ctx,
+        draft,
+        heard
+          ? `${heardLine(heard)}\n\n${CASHIER_EMPTY_TEXT}`
+          : CASHIER_EMPTY_TEXT,
+        [],
+      );
       return;
     }
     const patch = {
@@ -662,6 +815,7 @@ export class CashierService implements OnModuleDestroy {
       sourceText: str(draft.input?.text),
       album: draft.input?.album === true,
       pdf: draft.input?.file?.mime === 'application/pdf',
+      voice: draft.input?.transcript ?? null,
     });
     const rows = await this.previewRows(ctx, draft, proposal, parse, hasPhoto);
     await this.show(ctx, draft, text, rows, 'HTML');
@@ -1002,7 +1156,17 @@ export class CashierService implements OnModuleDestroy {
     await this.show(
       ctx,
       draft,
-      `${renderPreview({ proposal: p, parse, hasPhoto: Boolean(draft.input?.file?.file_id) })}\n\n✏️ <b>Nimani tuzatamiz?</b>`,
+      // (2026-12-18) Asosiy karta bilan bir xil matn — PDF / albom / boshqa kun
+      // eslatmasi tuzatish menyusida yo'qolmasin.
+      `${renderPreview({
+        proposal: p,
+        parse,
+        hasPhoto: Boolean(draft.input?.file?.file_id),
+        sourceText: str(draft.input?.text),
+        album: draft.input?.album === true,
+        pdf: draft.input?.file?.mime === 'application/pdf',
+        voice: draft.input?.transcript ?? null,
+      })}\n\n✏️ <b>Nimani tuzatamiz?</b>`,
       [...pairs(items), back],
       'HTML',
     );

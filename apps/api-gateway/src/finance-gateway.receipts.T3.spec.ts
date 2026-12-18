@@ -273,6 +273,31 @@ describe('T3-1 — gateway: kassa cheki sozlamalari va yuklash', () => {
     expect(cmd(finance.send, 'finance.receipt.create_draft')).toHaveLength(0);
   });
 
+  it('⭐ (2026-12-18 staging sinovi) xato matni: buzilgan PDF — «PDF o`qilmadi», boshqa tur — PDF ham tilga olinadi', async () => {
+    happyFinance();
+    const broken = await upload(
+      'superadmin',
+      'manual_expense',
+      Buffer.from('Bu PDF emas'),
+      'chek.pdf',
+      'application/pdf',
+    );
+    expect(broken.status).toBe(400);
+    expect(JSON.stringify(broken.body)).toContain("PDF chekni o'qib bo'lmadi");
+    const gif = await upload(
+      'superadmin',
+      'manual_expense',
+      Buffer.from('GIF89a......'),
+      'a.gif',
+      'image/gif',
+    );
+    expect(gif.status).toBe(400);
+    expect(JSON.stringify(gif.body)).toContain(
+      'Faqat JPG, PNG, WebP rasm yoki PDF qabul qilinadi',
+    );
+    expect(file.send).not.toHaveBeenCalled();
+  });
+
   it('noto`g`ri kind → 400 (DTO)', async () => {
     const res = await upload('superadmin', 'salary', jpegWithExif());
     expect(res.status).toBe(400);

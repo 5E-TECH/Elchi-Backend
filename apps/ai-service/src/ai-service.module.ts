@@ -16,6 +16,7 @@ import { DistrictPickService } from './district-pick/district-pick.service';
 import { BalanceScreenshotService } from './balance-screenshot/balance-screenshot.service';
 import { ReceiptExtractService } from './receipt-extract/receipt-extract.service';
 import { CashIntentService } from './cash-intent/cash-intent.service';
+import { SpeechToTextService } from './speech/speech-to-text.service';
 import {
   AiOrderDraft,
   AiOrderDraftItem,
@@ -112,6 +113,8 @@ import { AiWalletService } from './wallet/ai-wallet.service';
     ReceiptExtractService,
     // Bot kassir yordamchisi — admin matni/cheki → kassa amali taklifi.
     CashIntentService,
+    // Bot kassir ovozli buyrug'i — Telegram ovozi → matn (ElevenLabs Scribe).
+    SpeechToTextService,
     // F7PWp6cK — AI moliyaviy yordamchi.
     AssistantReader,
     AssistantStore,

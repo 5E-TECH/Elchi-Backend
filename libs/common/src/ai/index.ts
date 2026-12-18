@@ -12,6 +12,7 @@ export * from './district-pick.contract';
 export * from './balance-screenshot.contract';
 export * from './receipt-extract.contract';
 export * from './cash-intent.contract';
+export * from './speech-to-text.contract';
 export * from './assistant.contract';
 export * from './advisor.contract';
 export * from './ai-key-format';

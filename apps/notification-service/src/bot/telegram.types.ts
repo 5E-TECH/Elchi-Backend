@@ -31,6 +31,18 @@ export interface TelegramFile {
   file_size?: number;
 }
 
+/** (2026-12-18) Ovozli xabar (`voice`, Opus/OGG) yoki audio fayl (`audio`). */
+export interface TelegramVoice {
+  file_id: string;
+  file_unique_id?: string;
+  /** Soniya. */
+  duration?: number;
+  mime_type?: string;
+  file_size?: number;
+  /** Faqat `audio` da. */
+  file_name?: string;
+}
+
 export interface TelegramMessage {
   message_id?: number;
   chat?: TelegramChat;
@@ -42,6 +54,9 @@ export interface TelegramMessage {
   photo?: TelegramPhotoSize[];
   document?: TelegramFile;
   video?: TelegramFile;
+  /** (2026-12-18) Ovozli xabar — kassir yordamchisi matnga aylantiradi. */
+  voice?: TelegramVoice;
+  audio?: TelegramVoice;
   /** (ysBqD9Nx) guruhga qo'shilgan a'zolar (servis xabari, matnsiz). */
   new_chat_members?: TelegramUser[];
   /** (BOT-3 #6) guruh supergroup'ga aylandi — yangi chat id (eski guruhda). */

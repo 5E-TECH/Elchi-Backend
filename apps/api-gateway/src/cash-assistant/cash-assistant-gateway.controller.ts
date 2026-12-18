@@ -28,7 +28,10 @@ import { createHash } from 'node:crypto';
 import { firstValueFrom, timeout } from 'rxjs';
 import {
   AI_CASH_INTENT_PATTERN,
+  AI_SPEECH_TRANSCRIBE_PATTERN,
   CASHBOX_RECEIPT_MAX_BYTES,
+  SPEECH_AUDIO_MAX_BYTES,
+  normalizeSpeechMime,
   CASH_INTENT_MAX_CARDS,
   CASH_INTENT_MAX_CATEGORIES,
   Cashbox_type,
@@ -38,6 +41,7 @@ import {
   stripImageMetadata,
   type AiCashIntentReceipt,
   type AiCashIntentResponse,
+  type AiSpeechTranscribeResponse,
   type CashAssistantPrecheckResult,
   type CashIntentCardRef,
   type CashIntentCategoryRef,
@@ -49,7 +53,9 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { prepareReceiptAiImage } from '../finance-gateway.controller';
 import {
+  PDF_MIME,
   PDF_RECEIPT_UNREADABLE_MESSAGE,
+  RECEIPT_FILE_TYPE_MESSAGE,
   isPdfUpload,
   pdfFirstPageToPng,
 } from './pdf-receipt';
@@ -57,10 +63,15 @@ import {
   CashAssistantCandidatesQueryDto,
   CashAssistantParseRequestDto,
   CashAssistantParseSwaggerDto,
+  CashAssistantTranscribeSwaggerDto,
 } from './cash-assistant.dto';
 
 /** AI javobini kutish (bot 70 s kutadi). */
 export const CASH_ASSISTANT_AI_TIMEOUT_MS = 60_000;
+/** Ovoz → matn kutish (ai-service provayderga 25 s gacha beradi). */
+export const CASH_ASSISTANT_STT_TIMEOUT_MS = 35_000;
+export const SPEECH_AUDIO_TYPE_MESSAGE =
+  'Faqat ovozli xabar qabul qilinadi (ogg, mp3, m4a, aac, webm, wav)';
 const RPC_TIMEOUT_MS = 8_000;
 const CANDIDATE_LIMIT = 5;
 /** Chek summasi va yozilgan summa farqi shundan katta bo'lsa — «farq». */
@@ -949,11 +960,12 @@ export class CashAssistantGatewayController {
       if (!png) throw new BadRequestException(PDF_RECEIPT_UNREADABLE_MESSAGE);
       buffer = png;
       mime = 'image/png';
+    } else if (mime === PDF_MIME) {
+      // PDF deb e'lon qilingan, mazmuni PDF emas (buzilgan / boshqa fayl).
+      throw new BadRequestException(PDF_RECEIPT_UNREADABLE_MESSAGE);
     }
     if (!MIME_TYPES.has(mime)) {
-      throw new BadRequestException(
-        'Faqat jpeg, png yoki webp rasm qabul qilinadi',
-      );
+      throw new BadRequestException(RECEIPT_FILE_TYPE_MESSAGE);
     }
     if (buffer.length > CASHBOX_RECEIPT_MAX_BYTES) {
       throw new BadRequestException('Rasm hajmi 5 MB dan oshmasligi kerak');
@@ -1073,6 +1085,93 @@ export class CashAssistantGatewayController {
         bank_name: typeof row.bank_name === 'string' ? row.bank_name : null,
         is_default: row.is_default === true,
       }));
+  }
+
+  /**
+   * (ega 2026-12-18) Ovozli buyruq: Telegram ovozi → MATN (ElevenLabs
+   * Scribe, ai-service). Hech narsa yozmaydi; matnni bot `parse` ga beradi.
+   * Himoya `parse` bilan bir xil (faqat yoqilgan bot tokeni, SA/admin).
+   */
+  @Post('transcribe')
+  @HttpCode(200)
+  @BotCashierRequired()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiBearerAuth()
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ type: CashAssistantTranscribeSwaggerDto })
+  @ApiOperation({
+    summary: '(Bot kassir yordamchisi) Ovozli xabar → matn',
+    description:
+      "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI, ovoz saqlanmaydi. Multipart `audio` (ogg/opus, mp3, m4a, aac, webm, wav; ≤ 2 MB). Javob `data`: `{ text, language, duration_seconds }`; matnga aylantirib bo'lmasa `{ text: null, error }` — `error`: `disabled` (ovozli buyruq yoqilmagan — server kaliti yo'q), `invalid_audio` (ovozni o'qib bo'lmadi), `rate_limited`, `network`. `text` bo'sh satr — ovozda gap eshitilmadi.",
+  })
+  @UseInterceptors(
+    FileInterceptor('audio', {
+      storage: memoryStorage(),
+      limits: { fileSize: SPEECH_AUDIO_MAX_BYTES, files: 1 },
+    }),
+  )
+  async transcribe(
+    @Req() req: { user: JwtUser },
+    @UploadedFile()
+    audio: { buffer?: Buffer; mimetype?: string; size?: number } | undefined,
+  ) {
+    if (!audio?.buffer?.length) {
+      throw new BadRequestException('Ovozli xabar (audio) kerak');
+    }
+    const mime = normalizeSpeechMime(audio.mimetype);
+    if (!mime) throw new BadRequestException(SPEECH_AUDIO_TYPE_MESSAGE);
+    if (audio.buffer.length > SPEECH_AUDIO_MAX_BYTES) {
+      throw new BadRequestException("Ovozli xabar 2 MB gacha bo'lishi kerak");
+    }
+    const result = await this.callSpeech(audio.buffer, mime, req.user);
+    if (!result.ok) {
+      return {
+        statusCode: 200,
+        message: 'Cash assistant transcript',
+        data: { text: null, error: result.reason },
+      };
+    }
+    return {
+      statusCode: 200,
+      message: 'Cash assistant transcript',
+      data: {
+        text: result.text,
+        language: result.language,
+        duration_seconds: result.duration_seconds,
+      },
+    };
+  }
+
+  private async callSpeech(
+    audio: Buffer,
+    mime: string,
+    user: JwtUser,
+  ): Promise<AiSpeechTranscribeResponse> {
+    if (!this.aiClient) return { ok: false, reason: 'disabled' };
+    try {
+      return await firstValueFrom(
+        this.aiClient
+          .send<AiSpeechTranscribeResponse>(
+            { cmd: AI_SPEECH_TRANSCRIBE_PATTERN },
+            {
+              audio_base64: audio.toString('base64'),
+              mime,
+              requester: {
+                id: String(user?.sub ?? ''),
+                roles: this.roles(user),
+              },
+              trace_id: `u${String(user?.sub ?? '')}`,
+              deadline_at: Date.now() + CASH_ASSISTANT_STT_TIMEOUT_MS - 3000,
+            },
+          )
+          .pipe(timeout(CASH_ASSISTANT_STT_TIMEOUT_MS)),
+      );
+    } catch {
+      // Logga faqat foydalanuvchi ID (ovoz / matn YO'Q).
+      this.logger.warn(`speech xatosi user=${String(user?.sub)}`);
+      return { ok: false, reason: 'network' };
+    }
   }
 
   /**

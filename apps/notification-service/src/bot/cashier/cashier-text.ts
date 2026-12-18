@@ -822,6 +822,7 @@ const timeOf = (iso: string) => {
 export function warningLines(
   p: CashierProposal,
   parse: CashierParse,
+  now: Date = new Date(),
 ): string[] {
   const lines: string[] = [];
   if (amountsDiffer(p)) {
@@ -842,7 +843,40 @@ export function warningLines(
       `So'nggi 24 soatda shunday amal bor: ${timeOf(row.created_at)}, ${formatSum(row.amount)}${row.comment ? ` — ${clip(row.comment, 60)}` : ''}`,
     );
   }
+  // (2026-12-18 staging sinovi) Eski chek superadminga xabar sababi edi,
+  // lekin kartada ko'rinmasdi — admin tasdiqlashdan OLDIN ko'rsin.
+  const date = parseReceiptDate(parse.receipt?.date ?? null);
+  if (
+    date &&
+    now.getTime() - date.getTime() > (RECEIPT_OLD_DAYS + 1) * 86_400_000
+  ) {
+    lines.push(
+      `Chek sanasi (${clip(String(parse.receipt?.date ?? ''), 20)}) ${RECEIPT_OLD_DAYS} kundan eski — shu chek avval kiritilmaganini tekshiring`,
+    );
+  }
+  const balance = overBalanceLine(p);
+  if (balance) lines.push(balance);
   return lines;
+}
+
+/**
+ * (2026-12-18 staging sinovi) Summa kontragent kassasidan ko'p — server
+ * tasdiqdan KEYIN rad etardi («qoldig'idan oshib ketdi»). Kartada oldindan:
+ * kuryer — har doim rad etiladi; market / filial — faqat qarzga ishlasa o'tadi.
+ */
+export function overBalanceLine(p: CashierProposal): string | null {
+  const type = COUNTERPARTY_TYPE[p.operation];
+  const amount = effectiveAmount(p);
+  const balance = p.counterparty?.balance;
+  if (!type || !isNum(amount) || !isNum(balance) || amount <= balance) {
+    return null;
+  }
+  const title = clip(p.counterparty?.title ?? '', 60);
+  if (type === 'courier') {
+    return `Kuryer «${title}» kassasida ${formatSum(balance)} — ${formatSum(amount)} qabul qilib bo'lmaydi (kassadagidan ko'p). Summani yoki kuryerni tekshiring`;
+  }
+  const label = type === 'market' ? 'Market' : 'Filial';
+  return `${label} «${title}» kassasida ${formatSum(balance)} — summa undan ko'p, kassasi ${formatSum(balance - amount)} bo'ladi. ${label} qarzga ishlamasa, server rad etadi`;
 }
 
 /** Qoralama kartasi (HTML). `notice` — tepada (xato / natija). */
@@ -857,6 +891,10 @@ export function renderPreview(input: {
   album?: boolean;
   /** (2026-12-18) Chek PDF bo'lib kelgan — 1-sahifasi rasm qilib biriktiriladi. */
   pdf?: boolean;
+  /** Eski chek ogohlantirishi uchun «hozir» (testlarda qat'iy sana). */
+  now?: Date;
+  /** (ega 2026-12-18) Ovozli buyruqdan eshitilgan matn — admin tekshirsin. */
+  voice?: string | null;
 }): string {
   const { proposal: p, parse } = input;
   const lines: string[] = [];
@@ -865,6 +903,9 @@ export function renderPreview(input: {
   // (ega 2026-12-17) Birinchi qator — rangli sarlavha: chatlar ro'yxati va
   // bildirishnomada ham amal turi va summa darhol ko'rinadi.
   lines.push(...bannerLines(p, effectiveAmount(p)), '');
+  if (input.voice) {
+    lines.push(`🎙 <i>Eshitildi:</i> «${esc(clip(input.voice, 300))}»`, '');
+  }
   if (p.operation === 'card_transfer') {
     lines.push(
       `Kartadan: ${esc(cardTitle(parse.cards, p.from_card_id) ?? '—')}`,
@@ -956,8 +997,8 @@ export function renderPreview(input: {
           : "📎 <i>Chek faqat o'qildi — bu amal turida kassa tarixiga biriktirilmaydi.</i>",
     );
   }
-  const warnings = warningLines(p, parse);
-  const otherDay = otherDayMention(input.sourceText);
+  const warnings = warningLines(p, parse, input.now ?? new Date());
+  const otherDay = otherDayMention(input.sourceText ?? input.voice);
   if (otherDay) {
     warnings.push(
       `Matnda «${otherDay}» — amal BUGUNGI sana bilan yoziladi (kunlik hisobotda bugungi kunga tushadi)`,

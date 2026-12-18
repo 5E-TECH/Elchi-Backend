@@ -320,6 +320,12 @@ export class BotRouterService implements OnModuleDestroy {
       if (!media.ok && media.reply) await ctx.reply(media.reply);
       return;
     }
+    // (2026-12-18) Ovozli xabar — faqat yoqilgan kassir (matnga aylantiriladi);
+    // boshqalarga avvalgidek jim.
+    if (message.voice || message.audio) {
+      if (this.cashier) await this.cashier.handleVoice(ctx);
+      return;
+    }
     // (BOT-3 #6) guruh supergroup'ga aylandi — ulanish yangi id'ga ko'chadi.
     if (!ctx.isPrivate && message.migrate_to_chat_id) {
       await this.membership.migrate(

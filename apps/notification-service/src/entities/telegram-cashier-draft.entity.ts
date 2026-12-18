@@ -27,6 +27,13 @@ export interface TelegramCashierDraftInput {
    * rasmga qo'yadi; kartada «kim / summani tekshiring» eslatmasi.
    */
   album?: boolean;
+  /** (2026-12-18) Ovozli buyruq — fonda matnga aylantiriladi. */
+  voice?: { file_id: string; mime: string; duration: number } | null;
+  /**
+   * Ovozdan olingan matn (bir marta; qayta urinishda STT qayta chaqirilmaydi).
+   * Saqlangach `text` ham shu — tahlil oddiy matn yo'li bilan ketadi.
+   */
+  transcript?: string;
 }
 
 @Entity({ name: 'telegram_cashier_drafts' })
