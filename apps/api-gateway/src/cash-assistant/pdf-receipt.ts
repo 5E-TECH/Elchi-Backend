@@ -97,3 +97,11 @@ export async function pdfFirstPageToPng(pdf: Buffer): Promise<Buffer | null> {
 
 export const PDF_RECEIPT_UNREADABLE_MESSAGE =
   "PDF chekni o'qib bo'lmadi — chekni SURAT (skrinshot) qilib yuboring";
+
+/**
+ * (2026-12-18 staging sinovi) Chek yuklash va bot tahlilida qabul qilinadigan
+ * turlar — PDF ham. Avvalgi «Faqat jpeg, png yoki webp» matni PDF yuborgan
+ * adminni chalg'itardi. Smena karta rasmi (faqat rasm) o'z matnida qoladi.
+ */
+export const RECEIPT_FILE_TYPE_MESSAGE =
+  'Faqat JPG, PNG, WebP rasm yoki PDF qabul qilinadi';

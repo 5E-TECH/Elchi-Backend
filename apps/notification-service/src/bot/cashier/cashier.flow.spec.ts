@@ -17,6 +17,7 @@ import {
   CASHIER_WORKING_TEXT,
   looksLikeCash,
 } from './cashier.service';
+import { cashierFileTooBigText } from './cashier.handler';
 
 /**
  * Bot kassir yordamchisi (ega 2026-12-07) — router orqali to'liq oqim:
@@ -1023,5 +1024,53 @@ describe('Bot kassir — PDF chek (ega 2026-12-18)', () => {
     );
     expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(before);
     expect(sentTexts(t.ctx).at(-1)).toContain('SURAT yoki PDF');
+  });
+
+  it('⭐ (2026-12-18 staging sinovi) 6,1 MB PDF — hajmi aytiladi, AI chaqirilmaydi', async () => {
+    const t = setup();
+    await t.ctx.router.dispatch(
+      'elchi',
+      docUpdate(
+        44,
+        {
+          mime_type: 'application/pdf',
+          file_name: 'katta.pdf',
+          file_size: 6_422_497,
+        },
+        'Ofis ijarasi',
+      ),
+    );
+    await t.ctx.cashierService!.idle();
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
+    expect(sentTexts(t.ctx).at(-1)).toBe(cashierFileTooBigText(6_422_497));
+    expect(sentTexts(t.ctx).at(-1)).toContain('Fayl hajmi 6,1 MB');
+    expect(sentTexts(t.ctx).at(-1)).toContain('5 MB gacha');
+  });
+
+  it('⭐ (2026-12-18 staging sinovi) «Tuzatish» menyusida ham «PDF chek» yozuvi qoladi', async () => {
+    const t = setup({
+      parse: {
+        proposal: { method: 'card', card_id: '11' },
+        receipt_settings: {
+          manual_expense: { photo_required: true },
+          hq_transfer: { photo_required: false },
+        },
+      },
+    });
+    await t.ctx.router.dispatch(
+      'elchi',
+      docUpdate(
+        45,
+        { mime_type: 'application/pdf', file_name: 'chek.pdf' },
+        'Baraka MChJ ijara kartadan',
+      ),
+    );
+    await t.ctx.cashierService!.idle();
+    await t.press('✏️ Tuzatish');
+    expect(t.card().text).toContain('Nimani tuzatamiz?');
+    expect(t.card().text).toContain(
+      'PDF chek (1-sahifasi rasm qilib) kassa amaliga biriktiriladi',
+    );
+    expect(t.card().text).not.toContain('Chek rasmi kassa amaliga');
   });
 });

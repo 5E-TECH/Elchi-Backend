@@ -6462,7 +6462,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
     // bo'yicha tekshiriladi.
     if (Number(data.amount) > Number(courierCashbox.balance)) {
       throw new BadRequestException(
-        `To'lov miqdori courier qoldig'idan oshib ketdi (qoldiq: ${Number(
+        `To'lov miqdori kuryer qoldig'idan oshib ketdi (qoldiq: ${Number(
           courierCashbox.balance,
         )})`,
       );

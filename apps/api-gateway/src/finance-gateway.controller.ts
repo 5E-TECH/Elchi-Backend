@@ -147,7 +147,9 @@ import {
   downscaleAiImage,
 } from './ai-order/ai-image-resize';
 import {
+  PDF_MIME,
   PDF_RECEIPT_UNREADABLE_MESSAGE,
+  RECEIPT_FILE_TYPE_MESSAGE,
   isPdfUpload,
   pdfFirstPageToPng,
 } from './cash-assistant/pdf-receipt';
@@ -5710,11 +5712,12 @@ export class FinanceGatewayController {
       if (!png) throw new BadRequestException(PDF_RECEIPT_UNREADABLE_MESSAGE);
       buffer = png;
       mime = 'image/png';
+    } else if (mime === PDF_MIME) {
+      // PDF deb e'lon qilingan, mazmuni PDF emas (buzilgan / boshqa fayl).
+      throw new BadRequestException(PDF_RECEIPT_UNREADABLE_MESSAGE);
     }
     if (!SHIFT_PHOTO_MIME_TYPES.has(mime)) {
-      throw new BadRequestException(
-        'Faqat jpeg, png yoki webp rasm qabul qilinadi',
-      );
+      throw new BadRequestException(RECEIPT_FILE_TYPE_MESSAGE);
     }
     if (buffer.length > CASHBOX_RECEIPT_MAX_BYTES) {
       throw new BadRequestException('Rasm hajmi 5 MB dan oshmasligi kerak');

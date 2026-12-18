@@ -49,7 +49,9 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { prepareReceiptAiImage } from '../finance-gateway.controller';
 import {
+  PDF_MIME,
   PDF_RECEIPT_UNREADABLE_MESSAGE,
+  RECEIPT_FILE_TYPE_MESSAGE,
   isPdfUpload,
   pdfFirstPageToPng,
 } from './pdf-receipt';
@@ -949,11 +951,12 @@ export class CashAssistantGatewayController {
       if (!png) throw new BadRequestException(PDF_RECEIPT_UNREADABLE_MESSAGE);
       buffer = png;
       mime = 'image/png';
+    } else if (mime === PDF_MIME) {
+      // PDF deb e'lon qilingan, mazmuni PDF emas (buzilgan / boshqa fayl).
+      throw new BadRequestException(PDF_RECEIPT_UNREADABLE_MESSAGE);
     }
     if (!MIME_TYPES.has(mime)) {
-      throw new BadRequestException(
-        'Faqat jpeg, png yoki webp rasm qabul qilinadi',
-      );
+      throw new BadRequestException(RECEIPT_FILE_TYPE_MESSAGE);
     }
     if (buffer.length > CASHBOX_RECEIPT_MAX_BYTES) {
       throw new BadRequestException('Rasm hajmi 5 MB dan oshmasligi kerak');

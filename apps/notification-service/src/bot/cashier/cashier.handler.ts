@@ -29,6 +29,12 @@ const CASHIER_FILE_MIME = [
 
 export const CASHIER_MEDIA_TEXT =
   '📷 Chekni SURAT yoki PDF qilib yuboring — JPG/PNG/WebP/PDF, 5 MB gacha.';
+/**
+ * (2026-12-18 staging sinovi) Turi to'g'ri, lekin 5 MB dan katta — umumiy
+ * «JPG/PNG/WebP/PDF, 5 MB gacha» matni sababni aytmasdi.
+ */
+export const cashierFileTooBigText = (bytes: number): string =>
+  `📎 Fayl hajmi ${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB — chek ${Math.round(CASHIER_IMAGE_MAX_BYTES / 1024 / 1024)} MB gacha bo'lishi kerak. Chekni SURAT (skrinshot) qilib yoki kichikroq PDF yuboring.`;
 export const CASHIER_TEXT_TOO_LONG_TEXT = `✂️ Matn juda uzun (${CASH_INTENT_TEXT_MAX_CHARS} belgigacha) — qisqartirib yuboring.`;
 
 /** Yoqilgan kassir: shaxsiy chat, admin/superadmin, `bot_cashier_enabled`. */
@@ -79,7 +85,8 @@ export class CashierHandler implements BotMessageHandler {
 
   /**
    * Chek rasmi (izohi — «kimdan kimga»): eng katta ≤ 5 MB o'lcham; hujjat —
-   * faqat JPG/PNG/WebP ≤ 5 MB. Boshqasi — yo'naltiruvchi matn, AI chaqirilmaydi.
+   * faqat JPG/PNG/WebP/PDF ≤ 5 MB. Katta fayl — hajmi aytiladi; boshqa tur —
+   * yo'naltiruvchi matn. Ikkalasida ham AI chaqirilmaydi.
    */
   async handleMedia(ctx: BotContext): Promise<boolean> {
     const message = ctx.update.message;
@@ -90,6 +97,7 @@ export class CashierHandler implements BotMessageHandler {
       .trim()
       .slice(0, CASH_INTENT_TEXT_MAX_CHARS);
     let file: { file_id: string; mime: string } | null = null;
+    let tooBig: number | null = null;
     if (message.photo?.length) {
       const size = pickPhotoSize(message.photo, CASHIER_IMAGE_MAX_BYTES);
       if (size) file = { file_id: size.file_id, mime: 'image/jpeg' };
@@ -102,15 +110,19 @@ export class CashierHandler implements BotMessageHandler {
         /\.pdf$/i.test(String(document.file_name ?? ''))
           ? 'application/pdf'
           : declared;
-      if (
-        CASHIER_FILE_MIME.includes(mime) &&
-        (document.file_size ?? 0) <= CASHIER_IMAGE_MAX_BYTES
-      ) {
-        file = { file_id: document.file_id, mime };
+      const bytes = Number(document.file_size ?? 0);
+      if (CASHIER_FILE_MIME.includes(mime)) {
+        if (bytes <= CASHIER_IMAGE_MAX_BYTES) {
+          file = { file_id: document.file_id, mime };
+        } else {
+          tooBig = bytes;
+        }
       }
     }
     if (!file) {
-      await ctx.reply(CASHIER_MEDIA_TEXT);
+      await ctx.reply(
+        tooBig !== null ? cashierFileTooBigText(tooBig) : CASHIER_MEDIA_TEXT,
+      );
       return true;
     }
     await this.cashier.start(ctx, actor.user_id, {
