@@ -795,6 +795,9 @@ export class WarehouseService {
       limit,
       counts,
       summary,
+      // Ega 2026-12-18 (HQ tier e2e, 1-band): FE «keyingi bosqichda ulanadi»
+      // eslatmasini kalitga qarab ko'rsatsin. Kalit global — har qatorda emas.
+      hq_tier_enabled: this.hqTierEnabled(),
     };
   }
 
@@ -837,6 +840,7 @@ export class WarehouseService {
         hqBranchId: hqId,
       }),
       movements_count: counts[0]?.movements ?? 0,
+      hq_tier_enabled: this.hqTierEnabled(),
     };
   }
 
@@ -1448,6 +1452,7 @@ export class WarehouseService {
         low_positions: lowPositions,
         out_positions: outPositions,
       },
+      hq_tier_enabled: this.hqTierEnabled(),
     };
   }
 
@@ -1515,7 +1520,8 @@ export class WarehouseService {
    * ConfigService Joi'dan o'tgan boolean qaytaradi; ehtiyot uchun satr
    * ko'rinishi ham tushuniladi ('true' / '1' / 'yes', katta-kichik harf
    * farqsiz). Config yo'q (spec) yoki boshqa qiymat — o'chiq (order-gateway
-   * `isAiOrderEnabled` naqshi).
+   * `isAiOrderEnabled` naqshi). Ega 2026-12-18: qiymati `hq_tier_enabled`
+   * sifatida ro'yxat, bitta ombor va market «Ombordagi qoldiq» javoblarida.
    */
   private hqTierEnabled(): boolean {
     const raw: unknown = this.config?.get<unknown>(WAREHOUSE_HQ_TIER_FLAG);
