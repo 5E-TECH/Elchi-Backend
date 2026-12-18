@@ -13680,6 +13680,41 @@
         ]
       }
     },
+    "/finance/cash-assistant/transcribe": {
+      "post": {
+        "description": "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI, ovoz saqlanmaydi. Multipart `audio` (ogg/opus, mp3, m4a, aac, webm, wav; ≤ 2 MB). Javob `data`: `{ text, language, duration_seconds }`; matnga aylantirib bo'lmasa `{ text: null, error }` — `error`: `disabled` (ovozli buyruq yoqilmagan — server kaliti yo'q), `invalid_audio` (ovozni o'qib bo'lmadi), `rate_limited`, `network`. `text` bo'sh satr — ovozda gap eshitilmadi.",
+        "operationId": "CashAssistantGatewayController_transcribe",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CashAssistantTranscribeSwaggerDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "(Bot kassir yordamchisi) Ovozli xabar → matn",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
     "/finance/cash-assistant/candidates": {
       "get": {
         "description": "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar). `search` (2–60 belgi) — nom bo'yicha; topilmasa — eng yaqin nomlar (xato yozilgan, tutuq belgisisiz, kirillda). Javob `data.items` (≤ 5): `{ type, id, name, balance, weak? }` (balance — kassa qoldig'i yoki null; `weak: true` — nom faqat o'xshash, bot o'zi tanlamaydi). `search` siz — ro'yxat: nom bo'yicha tartib, `page` (1 dan), sahifada 8 ta; javob `{ items, page, has_more }`. Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
@@ -38828,6 +38863,19 @@
             "description": "Ixtiyoriy chek / o'tkazma skrinshoti: jpeg / png / webp yoki PDF (1-sahifasi o'qiladi), ≤ 5 MB. SAQLANMAYDI — faqat o'qiladi (biriktirish — tasdiqdan keyin `POST /finance/receipts`)."
           }
         }
+      },
+      "CashAssistantTranscribeSwaggerDto": {
+        "type": "object",
+        "properties": {
+          "audio": {
+            "type": "string",
+            "format": "binary",
+            "description": "Ovozli xabar: Telegram voice (`audio/ogg`, Opus) yoki ogg / mp3 / m4a / aac / webm / wav, ≤ 2 MB. SAQLANMAYDI — faqat matnga aylantiriladi."
+          }
+        },
+        "required": [
+          "audio"
+        ]
       },
       "AudienceSegmentDto": {
         "type": "object",

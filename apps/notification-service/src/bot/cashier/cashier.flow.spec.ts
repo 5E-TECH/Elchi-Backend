@@ -14,10 +14,17 @@ import {
   CASHIER_EDIT_DONE_TEXT,
   CASHIER_EDIT_OPEN_TEXT,
   CASHIER_UNKNOWN_TEXT,
+  CASHIER_VOICE_DISABLED_TEXT,
+  CASHIER_VOICE_EMPTY_TEXT,
+  CASHIER_VOICE_NOT_CASH_TEXT,
+  CASHIER_VOICE_WORKING_TEXT,
   CASHIER_WORKING_TEXT,
   looksLikeCash,
 } from './cashier.service';
-import { cashierFileTooBigText } from './cashier.handler';
+import {
+  CASHIER_VOICE_TOO_LONG_TEXT,
+  cashierFileTooBigText,
+} from './cashier.handler';
 
 /**
  * Bot kassir yordamchisi (ega 2026-12-07) — router orqali to'liq oqim:
@@ -1072,5 +1079,151 @@ describe('Bot kassir — PDF chek (ega 2026-12-18)', () => {
       'PDF chek (1-sahifasi rasm qilib) kassa amaliga biriktiriladi',
     );
     expect(t.card().text).not.toContain('Chek rasmi kassa amaliga');
+  });
+});
+
+describe('Bot kassir — ovozli buyruq (ega 2026-12-18)', () => {
+  const HEARD = 'Baraka MChJ ga ijara ikki million naqd';
+  const voiceUpdate = (
+    updateId: number,
+    voice: Record<string, unknown> = {},
+    kind: 'voice' | 'audio' = 'voice',
+  ) => ({
+    update_id: updateId,
+    message: {
+      message_id: 60 + updateId,
+      chat: { id: CHAT, type: 'private' },
+      from: { id: CHAT },
+      [kind]: {
+        file_id: `voice${updateId}`,
+        duration: 4,
+        mime_type: 'audio/ogg',
+        file_size: 20_000,
+        ...voice,
+      },
+    },
+  });
+  const heard = (data: Record<string, unknown>): Route => {
+    return (_m, path) =>
+      path === '/finance/cash-assistant/transcribe'
+        ? { status: 200, body: { data } }
+        : undefined;
+  };
+
+  it('⭐ ovoz → «🎙 tinglayapman» → matn → oddiy tahlil → karta «Eshitildi» → ✅ kassaga', async () => {
+    const t = setup({
+      route: heard({ text: HEARD, language: 'uzb', duration_seconds: 4 }),
+    });
+    await t.ctx.router.dispatch('elchi', voiceUpdate(81));
+    await t.ctx.cashierService!.idle();
+    expect(sentTexts(t.ctx)[0]).toBe(CASHIER_VOICE_WORKING_TEXT);
+    // Ovoz gateway'ga multipart `audio` bo'lib ketadi.
+    const [[, , , form]] = t.calls('/finance/cash-assistant/transcribe') as [
+      [string, string, string, FormData],
+    ];
+    const audio = form.get('audio') as File;
+    expect(audio.type).toBe('audio/ogg');
+    expect(audio.size).toBeGreaterThan(0);
+    // Tahlilga eshitilgan MATN beriladi (rasm yo'q).
+    const parse = t.calls('/finance/cash-assistant/parse')[0][3] as FormData;
+    expect(parse.get('text')).toBe(HEARD);
+    expect(parse.get('photo')).toBeNull();
+    expect(t.draft().input).toMatchObject({ text: HEARD, transcript: HEARD });
+    expect(t.card().text).toContain(`🎙 <i>Eshitildi:</i> «${HEARD}»`);
+    expect(t.card().text).toContain('2 000 000');
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/cashbox/spend')).toHaveLength(1);
+  });
+
+  it('«Tuzatish» menyusida ham eshitilgan matn ko‘rinadi', async () => {
+    const t = setup({ route: heard({ text: HEARD }) });
+    await t.ctx.router.dispatch('elchi', voiceUpdate(82));
+    await t.ctx.cashierService!.idle();
+    await t.press('✏️ Tuzatish');
+    expect(t.card().text).toContain('Nimani tuzatamiz?');
+    expect(t.card().text).toContain('🎙 <i>Eshitildi:</i>');
+  });
+
+  it('⭐ tahlil yiqilsa — «🔁 Qayta urinish» ovozni QAYTA matnga aylantirmaydi', async () => {
+    let parses = 0;
+    const t = setup({
+      route: (_m, path) => {
+        if (path === '/finance/cash-assistant/transcribe') {
+          return { status: 200, body: { data: { text: HEARD } } };
+        }
+        if (path === '/finance/cash-assistant/parse' && parses++ === 0) {
+          return { status: 503, body: { message: 'band' } };
+        }
+        return undefined;
+      },
+    });
+    await t.ctx.router.dispatch('elchi', voiceUpdate(83));
+    await t.ctx.cashierService!.idle();
+    expect(t.draft().status).toBe('failed');
+    await t.press('🔁 Qayta urinish');
+    await t.ctx.cashierService!.idle();
+    expect(t.calls('/finance/cash-assistant/transcribe')).toHaveLength(1);
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(2);
+    expect(t.card().text).toContain('🎙 <i>Eshitildi:</i>');
+  });
+
+  it('kalit yo‘q (disabled) — «ovozli buyruq yoqilmagan», tahlil yo‘q', async () => {
+    const t = setup({ route: heard({ text: null, error: 'disabled' }) });
+    await t.ctx.router.dispatch('elchi', voiceUpdate(84));
+    await t.ctx.cashierService!.idle();
+    expect(t.card().text).toBe(CASHIER_VOICE_DISABLED_TEXT);
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
+    expect(t.draft().status).toBe('cancelled');
+  });
+
+  it('gap eshitilmadi — aniq javob, tahlil yo‘q', async () => {
+    const t = setup({ route: heard({ text: '' }) });
+    await t.ctx.router.dispatch('elchi', voiceUpdate(85));
+    await t.ctx.cashierService!.idle();
+    expect(t.card().text).toBe(CASHIER_VOICE_EMPTY_TEXT);
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
+  });
+
+  it('kassaga aloqasiz gap — eshitilgani ko‘rsatiladi, Claude chaqirilmaydi', async () => {
+    const t = setup({ route: heard({ text: 'Salom, qalaysiz?' }) });
+    await t.ctx.router.dispatch('elchi', voiceUpdate(86));
+    await t.ctx.cashierService!.idle();
+    expect(t.card().text).toBe(
+      `🎙 Eshitildi: «Salom, qalaysiz?»\n\n${CASHIER_VOICE_NOT_CASH_TEXT}`,
+    );
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
+  });
+
+  it('60 soniyadan uzun — qisqa aytish so‘raladi, hech narsa chaqirilmaydi', async () => {
+    const t = setup();
+    await t.ctx.router.dispatch('elchi', voiceUpdate(87, { duration: 75 }));
+    await t.ctx.cashierService!.idle();
+    expect(sentTexts(t.ctx).at(-1)).toBe(CASHIER_VOICE_TOO_LONG_TEXT);
+    expect(t.calls('/finance/cash-assistant/transcribe')).toHaveLength(0);
+  });
+
+  it('audio fayl (m4a) ham qabul qilinadi', async () => {
+    const t = setup({ route: heard({ text: HEARD }) });
+    await t.ctx.router.dispatch(
+      'elchi',
+      voiceUpdate(
+        88,
+        { mime_type: 'audio/x-m4a', file_name: 'a.m4a' },
+        'audio',
+      ),
+    );
+    await t.ctx.cashierService!.idle();
+    const form = t.calls(
+      '/finance/cash-assistant/transcribe',
+    )[0][3] as FormData;
+    expect((form.get('audio') as File).type).toBe('audio/x-m4a');
+  });
+
+  it('kassir yoqilmagan admin — ovozga jim (avvalgidek)', async () => {
+    const t = setup({ actor: adminActor(String(CHAT), { enabled: false }) });
+    await t.ctx.router.dispatch('elchi', voiceUpdate(89));
+    await t.ctx.cashierService!.idle();
+    expect(sentTexts(t.ctx)).toEqual([]);
+    expect(t.calls('/finance/cash-assistant/transcribe')).toHaveLength(0);
   });
 });

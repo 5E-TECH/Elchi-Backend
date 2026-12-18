@@ -27,6 +27,9 @@ import {
   type AiReceiptExtractResponse,
   type AiCashIntentRequest,
   type AiCashIntentResponse,
+  AI_SPEECH_TRANSCRIBE_PATTERN,
+  type AiSpeechTranscribeRequest,
+  type AiSpeechTranscribeResponse,
   type AiDistrictPickRequest,
   type AiDistrictPickResponse,
   type AiDraftAttachPreviewRequest,
@@ -50,6 +53,7 @@ import { DistrictPickService } from './district-pick/district-pick.service';
 import { BalanceScreenshotService } from './balance-screenshot/balance-screenshot.service';
 import { ReceiptExtractService } from './receipt-extract/receipt-extract.service';
 import { CashIntentService } from './cash-intent/cash-intent.service';
+import { SpeechToTextService } from './speech/speech-to-text.service';
 import { AssistantService } from './assistant/assistant.service';
 import {
   evaluateModelPolicy,
@@ -104,6 +108,8 @@ export class AiServiceController implements OnApplicationBootstrap {
     @Optional() private readonly runtime?: AiRuntimeProvider,
     // Bot kassir yordamchisi (ega 2026-12-07) — ixtiyoriy: eski spec'lar usiz quradi.
     @Optional() private readonly cashIntent?: CashIntentService,
+    // Bot kassir ovozli buyrug'i (ega 2026-12-18) — ixtiyoriy: eski spec'lar usiz quradi.
+    @Optional() private readonly speech?: SpeechToTextService,
   ) {}
 
   /**
@@ -249,6 +255,29 @@ export class AiServiceController implements OnApplicationBootstrap {
             : Promise.resolve({ ok: false, reason: 'disabled' }),
         this.logger,
         'ai.finance.cash_intent',
+      ),
+    );
+  }
+
+  /**
+   * Bot kassir ovozli buyrug'i (ega 2026-12-18): Telegram ovozli xabari →
+   * matn (ElevenLabs Scribe). Matn keyin `ai.finance.cash_intent` ga boradi.
+   * Xato throw bo'lmaydi, eskirgan xabar provayderga bormaydi (`runAiHandler`).
+   */
+  @MessagePattern({ cmd: AI_SPEECH_TRANSCRIBE_PATTERN })
+  transcribeSpeech(
+    @Payload() data: AiSpeechTranscribeRequest,
+    @Ctx() ctx: RmqContext,
+  ): Promise<AiSpeechTranscribeResponse> {
+    return executeAndAck(this.rmqService, ctx, () =>
+      runAiHandler(
+        data,
+        (dl): Promise<AiSpeechTranscribeResponse> =>
+          this.speech
+            ? this.speech.transcribe(data, dl)
+            : Promise.resolve({ ok: false, reason: 'disabled' }),
+        this.logger,
+        AI_SPEECH_TRANSCRIBE_PATTERN,
       ),
     );
   }
