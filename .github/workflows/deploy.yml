@@ -660,6 +660,25 @@ jobs:
               done
               echo "!!! Readiness failed after ~3 minutes: ${out:-no api-gateway container}" >&2
               $DC ps >&2 || true
+              # Logs of the service(s) the gateway named (e.g. "NOTIFICATION:reported"
+              # -> notification-service), printed BEFORE the rollback recreates the
+              # containers and their logs are gone. A name that is not in
+              # APP_SERVICES is skipped silently; nothing named -> the gateway's own.
+              local tok svc shown=""
+              for tok in $(printf '%s\n' "$out" | grep -oE '[A-Z][A-Z0-9_]*:[a-z_]+' | cut -d: -f1 | sort -u || true); do
+                svc="$(printf '%s' "$tok" | tr 'A-Z_' 'a-z-')-service"
+                case " ${APP_SERVICES:-} " in
+                  *" $svc "*)
+                    echo "--- $svc: last 60 log lines ---" >&2
+                    $DC logs --no-color --tail 60 "$svc" >&2 || true
+                    shown=1
+                    ;;
+                esac
+              done
+              if [ -z "$shown" ] && [ -n "$gw" ]; then
+                echo "--- api-gateway: last 60 log lines ---" >&2
+                docker logs --tail 60 "$gw" >&2 || true
+              fi
               return 1
             }
             readiness_gate
@@ -1337,6 +1356,25 @@ jobs:
               done
               echo "!!! Readiness failed after ~3 minutes: ${out:-no api-gateway container}" >&2
               $DC ps >&2 || true
+              # Logs of the service(s) the gateway named (e.g. "NOTIFICATION:reported"
+              # -> notification-service), printed BEFORE the rollback recreates the
+              # containers and their logs are gone. A name that is not in
+              # APP_SERVICES is skipped silently; nothing named -> the gateway's own.
+              local tok svc shown=""
+              for tok in $(printf '%s\n' "$out" | grep -oE '[A-Z][A-Z0-9_]*:[a-z_]+' | cut -d: -f1 | sort -u || true); do
+                svc="$(printf '%s' "$tok" | tr 'A-Z_' 'a-z-')-service"
+                case " ${APP_SERVICES:-} " in
+                  *" $svc "*)
+                    echo "--- $svc: last 60 log lines ---" >&2
+                    $DC logs --no-color --tail 60 "$svc" >&2 || true
+                    shown=1
+                    ;;
+                esac
+              done
+              if [ -z "$shown" ] && [ -n "$gw" ]; then
+                echo "--- api-gateway: last 60 log lines ---" >&2
+                docker logs --tail 60 "$gw" >&2 || true
+              fi
               return 1
             }
             readiness_gate

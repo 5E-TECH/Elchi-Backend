@@ -238,6 +238,10 @@ describe.each(JOBS)('%s: env preflight', (job, envFile) => {
   });
 });
 
+/** Deploy skriptidagi APP_SERVICES (servis nomi xaritasi shu ro'yxatdan). */
+const APP =
+  'api-gateway identity-service order-service notification-service c2c-service ai-service';
+
 const FAKE_DOCKER = `#!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_LOG"
 case "$1" in
@@ -247,7 +251,7 @@ case "$1" in
     st=$(echo "$FAKE_PROBES" | cut -d' ' -f"$n")
     [ -n "$st" ] || st=$(echo "$FAKE_PROBES" | awk '{print $NF}')
     [ "$st" = ok ] && exit 0
-    echo "503 IDENTITY:timeout"; exit 1 ;;
+    echo "\${FAKE_FAIL:-503 IDENTITY:timeout}"; exit 1 ;;
 esac
 `;
 
@@ -270,10 +274,10 @@ describe.each(JOBS)('%s: readiness darvozasi', (job) => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   // Serverdagi kabi: ERR trap rollback'ni ishga tushiradi.
-  const run = (probes: string, gw = 'cid1') => {
+  const run = (probes: string, gw = 'cid1', fail?: string) => {
     writeFileSync(
       join(dir, 'run.sh'),
-      `set -ex\nrollback() { set +e; echo ROLLBACK; exit 1; }\ntrap 'rollback' ERR\n${gate}\necho AFTER\n`,
+      `set -ex\nAPP_SERVICES="${APP}"\nrollback() { set +e; echo ROLLBACK; exit 1; }\ntrap 'rollback' ERR\n${gate}\necho AFTER\n`,
     );
     return spawnSync('bash', ['run.sh'], {
       cwd: dir,
@@ -284,9 +288,11 @@ describe.each(JOBS)('%s: readiness darvozasi', (job) => {
         FAKE_COUNT: join(dir, 'count'),
         FAKE_PROBES: probes,
         FAKE_GW: gw,
+        ...(fail ? { FAKE_FAIL: fail } : {}),
       },
     });
   };
+  const dockerLog = () => readFileSync(join(dir, 'docker.log'), 'utf8');
   const probes = () =>
     readFileSync(join(dir, 'docker.log'), 'utf8')
       .split('\n')
@@ -314,6 +320,50 @@ describe.each(JOBS)('%s: readiness darvozasi', (job) => {
     expect(r.stdout).not.toContain('AFTER');
     expect(r.stderr).toContain('IDENTITY:timeout');
     expect(probes()).toBeGreaterThan(20);
+  });
+
+  it('⭐ yiqilganda — xabar bergan servis logi (rollback`dan OLDIN): NOTIFICATION → notification-service', () => {
+    const r = run('bad', 'cid1', '503 NOTIFICATION:reported');
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('ROLLBACK');
+    expect(r.stderr).toContain(
+      '--- notification-service: last 60 log lines ---',
+    );
+    const calls = dockerLog().split('\n');
+    const logs = calls.findIndex((l) =>
+      / logs --no-color --tail 60 notification-service$/.test(l),
+    );
+    expect(logs).toBeGreaterThan(0);
+    expect(calls[logs]).toMatch(
+      /^docker compose -f docker-compose\.prod\.yml /,
+    );
+    if (job === 'deploy-staging') {
+      expect(calls[logs]).toContain('-f docker-compose.staging.yml');
+    }
+    // Servis nomlandi — gateway'ning o'z logi kerak emas.
+    expect(dockerLog()).not.toMatch(/^docker logs --tail 60 cid1$/m);
+  });
+
+  it('bir nechta servis (AI, C2C) — har birining logi; APP_SERVICES da yo`q nom jim o`tkaziladi', () => {
+    const r = run(
+      'bad',
+      'cid1',
+      '503 AI:down C2C:reported NOTIFICATION_BOT:down',
+    );
+    expect(r.status).toBe(1);
+    const log = dockerLog();
+    expect(log).toMatch(/ logs --no-color --tail 60 ai-service$/m);
+    expect(log).toMatch(/ logs --no-color --tail 60 c2c-service$/m);
+    expect(log).not.toContain('notification-bot-service');
+    expect(r.stderr).not.toContain('--- notification-bot-service');
+  });
+
+  it('servis nomlanmagan (gateway javob bermadi) — gateway konteyneri logi', () => {
+    const r = run('bad', 'cid1', 'ECONNREFUSED');
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('ROLLBACK');
+    expect(dockerLog()).toMatch(/^docker logs --tail 60 cid1$/m);
+    expect(dockerLog()).not.toMatch(/ logs --no-color/);
   });
 
   it('gateway konteyneri yo`q: deploy yiqiladi', () => {
