@@ -1105,6 +1105,18 @@ describe('kontragent nomi → amal turi (ega 2026-12-17)', () => {
     expect(isStrongNameMatch('market', 'Alion market')).toBe(false);
   });
 
+  it('⭐ (ega 2026-12-18) bo`sh joy farqi — bitta nom: «Baraka shop» = «Barakashop»', () => {
+    expect(isStrongNameMatch('Baraka shop', 'Barakashop')).toBe(true);
+    expect(isStrongNameMatch('Baraka shopga', 'Barakashop')).toBe(true);
+    expect(isStrongNameMatch('Barakashopga', 'Baraka Shop')).toBe(true);
+    expect(isStrongNameMatch('Барака шоп', 'Barakashop')).toBe(true);
+    // Faqat boshi mos — boshqa nom bo'lishi mumkin (o'zi tanlamaydi).
+    expect(isStrongNameMatch('Baraka MChJ', 'Barakashop')).toBe(false);
+    expect(isStrongNameMatch('Baraka', 'Barakashop')).toBe(false);
+    expect(isStrongNameMatch('Ali on', 'Alion market')).toBe(true);
+    expect(isStrongNameMatch('A li', 'Ali')).toBe(false);
+  });
+
   it('⭐ resolveCounterpartyOperation: yo`nalish saqlanadi', () => {
     const r = (
       operation: any,

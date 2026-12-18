@@ -34,6 +34,16 @@ export interface TelegramCashierDraftInput {
    * Saqlangach `text` ham shu — tahlil oddiy matn yo'li bilan ketadi.
    */
   transcript?: string;
+  /**
+   * (ega 2026-12-18) Summasiz davom xabari («Barakashopga berdim») — ochiq
+   * kartaga tuzatish: oldingi xabar matni (va cheki) bilan birga tahlil
+   * qilinadi, oldingi karta yopiladi. Qayta urinishda qayta qidirilmaydi.
+   */
+  follow_up?: {
+    of: string;
+    text: string;
+    file: { file_id: string; mime: string } | null;
+  } | null;
 }
 
 @Entity({ name: 'telegram_cashier_drafts' })
