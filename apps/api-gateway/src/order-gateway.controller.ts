@@ -7296,6 +7296,14 @@ export class OrderGatewayController {
     description:
       "«Tezkor amal»: menejer/filial uchun faqat filialda yoki filial kuryerlarida JISMONAN turgan buyurtmalar (yaratilgan filial — home_branch_id — bo'yicha emas). Kuryerga ta'sir qilmaydi.",
   })
+  @ApiQuery({
+    name: 'cash_handover',
+    required: false,
+    enum: CASH_HANDOVER_FILTERS,
+    description:
+      `${CASH_HANDOVER_QUERY_DOC} Bu ro'yxatda: kuryer — o'z bo'g'ini, menejer / filial — filial bo'g'ini; ` +
+      "registrator — 403. «Bekor qilingan» tabida e'tiborsiz (bekor buyurtmada topshiriladigan pul yo'q).",
+  })
   async findCourierOrdersLegacy(
     @Query('status') status?: string | string[],
     @Query('search') search?: string,
@@ -7306,11 +7314,14 @@ export class OrderGatewayController {
     @Req() req?: { user: JwtUser },
     @Query('where_deliver') whereDeliver?: string,
     @Query('scope') scope?: string,
+    @Query('cash_handover') cashHandoverQuery?: string,
   ) {
     const pagination = this.parsePaginationQuery(page, limit);
     const statuses = this.parseStatusQuery(status, req?.user?.roles);
     // yKtzKXeM: «Yetkazish: barchasi» — bo'sh qiymat filtrsiz.
     const deliverFilter = this.parseCourierWhereDeliver(whereDeliver);
+    // Ega 2026-12-18: «Pul holati» — noto'g'ri qiymat 400 (rol pastda, doira bilan).
+    const cashHandoverStage = this.parseCashHandoverStage(cashHandoverQuery);
     const normalizedRoles = this.normalizeRoles(req?.user?.roles);
     const isBranchScopedRequester =
       normalizedRoles.includes(RoleEnum.BRANCH) ||
@@ -7363,6 +7374,14 @@ export class OrderGatewayController {
     }
 
     if (isBranchScopedRequester && req?.user) {
+      // Registrator «Pul holati» ni ko'rmaydi (GET /orders bilan bir xil).
+      if (
+        cashHandoverStage &&
+        !normalizedRoles.includes(RoleEnum.MANAGER) &&
+        !normalizedRoles.includes(RoleEnum.BRANCH)
+      ) {
+        throw new ForbiddenException(CASH_HANDOVER_FORBIDDEN_MESSAGE);
+      }
       const assignment = await this.resolveBranchAssignment(req.user);
       if (!this.isBranchStaffAssignment(assignment) || !assignment?.branch_id) {
         throw new BadRequestException('Branch user branchga biriktirilmagan');
@@ -7371,6 +7390,17 @@ export class OrderGatewayController {
       const payload = {
         query: {
           branch_id: String(assignment.branch_id),
+          ...(cashHandoverStage
+            ? {
+                cash_handover: {
+                  stage: cashHandoverStage,
+                  viewer: {
+                    role: 'manager',
+                    branch_id: String(assignment.branch_id),
+                  },
+                },
+              }
+            : {}),
           // «Tezkor amal»: faqat filialda / filial kuryerlarida JISMONAN
           // turganlar — menejer sota/bekor qila oladiganlari (home_branch_id
           // bo'yicha boshqa filialdagi buyurtma chiqmaydi).
@@ -7433,6 +7463,14 @@ export class OrderGatewayController {
       );
     }
 
+    // «Pul holati» — bu yo'lda faqat kuryerning o'z bo'g'ini.
+    const requesterId = String(req?.user?.sub ?? '').trim();
+    if (
+      cashHandoverStage &&
+      (!normalizedRoles.includes(RoleEnum.COURIER) || !requesterId)
+    ) {
+      throw new ForbiddenException(CASH_HANDOVER_FORBIDDEN_MESSAGE);
+    }
     const courierPostIds = await this.findAllCourierPostIds(req?.user);
     if (!courierPostIds.length) {
       return successRes(
@@ -7457,6 +7495,14 @@ export class OrderGatewayController {
     const payload = {
       query: {
         ...courierPostOrdersQuery(courierPostIds, statuses, req?.user?.sub),
+        ...(cashHandoverStage
+          ? {
+              cash_handover: {
+                stage: cashHandoverStage,
+                viewer: { role: 'courier', id: requesterId },
+              },
+            }
+          : {}),
         search,
         start_day: startDate,
         end_day: endDate,
@@ -7505,6 +7551,23 @@ export class OrderGatewayController {
       ),
       req?.user,
     );
+  }
+
+  /** «Pul holati» qiymati: bo'sh — `''`, noto'g'ri — 400. */
+  private parseCashHandoverStage(raw: unknown): string {
+    const value =
+      typeof raw === 'string' || typeof raw === 'number'
+        ? String(raw).trim().toLowerCase()
+        : '';
+    if (
+      value &&
+      !(CASH_HANDOVER_FILTERS as readonly string[]).includes(value)
+    ) {
+      throw new BadRequestException(
+        `cash_handover noto'g'ri: ${String(raw as string)} (ruxsat: ${CASH_HANDOVER_FILTERS.join(', ')})`,
+      );
+    }
+    return value;
   }
 
   /**
