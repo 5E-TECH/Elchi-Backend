@@ -201,6 +201,13 @@ const rowsOf = <T>(result: unknown): T[] => {
   return (Array.isArray(result[0]) ? result[0] : result) as T[];
 };
 
+/** Karta uchun adminning asl matni (davom xabarida — oldingisi bilan). */
+const sourceTextOf = (draft: TelegramCashierDraft): string =>
+  [draft.input?.follow_up?.text, draft.input?.text]
+    .map((part) => str(part).trim())
+    .filter(Boolean)
+    .join('\n');
+
 const clipLabel = (text: string) =>
   text.length > BUTTON_MAX ? `${text.slice(0, BUTTON_MAX - 1)}…` : text;
 
@@ -219,15 +226,30 @@ const endsInput = (text: string) =>
  * Summa so'zi. (2026-12-17) «ming\b» — «mingni», «minga» o'tmasdi; kirillcha
  * «минг», «ярим», «млрд» yo'q edi — «Эбазарга ўн беш минг бердим» ga bot
  * umuman javob bermasdi.
+ * (2026-12-18, ovozli buyruq sinovi) Ovoz matni «milyon», «so'm» deb
+ * yoziladi — «ikki milyon so'm» kassa amali deb tanilmasdi.
  */
 const CASH_AMOUNT_WORD_RE =
-  /(mln|million|mlrd|ming|yarim|миллион|млн|млрд|минг|ярим|тыс)/i;
+  /(mln|mil+[iy]on|mlrd|ming|yarim|so['ʻ’‘`]m|мил+ион|млн|млрд|минг|ярим|тыс|сўм|сум)/i;
 /**
  * (2026-12-17) Summasiz pul fe'li («eBaazarga pul berdim») — AI chaqiriladi,
  * karta «Summani yozish» ni so'raydi (avval bot jim edi).
  */
 const CASH_VERB_RE =
   /(?:^|[^\p{L}])(?:berdim|oldim|to['ʻ’‘`]?ladim|o['ʻ’‘`]?tkazdim|tashladim|qabul\s*qildim|xarajat|chiqim|kirim|бердим|олдим|тўладим|ўтказдим|ташладим|харажат|заплатил|получил|перевел|перевёл|отдал|взял)/iu;
+
+/** Xabarda summa bor: raqam yoki summa so'zi («ming», «mln», «yarim»…). */
+export const hasAmountHint = (text: string): boolean =>
+  /\d/.test(text) || CASH_AMOUNT_WORD_RE.test(text);
+
+/**
+ * (ega 2026-12-18) Summasiz xabar shu daqiqalar ichidagi YAGONA ochiq
+ * kartaning davomi (tuzatish) hisoblanadi: «Baraka MChJga 2 230 000 naqd
+ * berdim» → «Barakashopga berdim».
+ */
+export const CASHIER_FOLLOW_UP_WINDOW_MIN = 15;
+export const CASHIER_MERGED_TEXT =
+  '↪️ Keyingi xabaringiz bilan birlashtirildi — yangi karta pastda.';
 
 /** Kassa amaliga o'xshaydi: raqam, summa so'zi yoki pul fe'li (salom-xabarga AI chaqirilmaydi). */
 export const looksLikeCash = (text: string): boolean =>
@@ -641,11 +663,93 @@ export class CashierService implements OnModuleDestroy {
     return true;
   }
 
+  /**
+   * (ega 2026-12-18) Davom xabari: summasiz matn / ovoz va shu chatda
+   * {@link CASHIER_FOLLOW_UP_WINDOW_MIN} daqiqa ichida bitta ochiq karta —
+   * oldingi karta yopiladi («birlashtirildi»), uning matni (va cheki) shu
+   * qoralamaga o'tadi. Oldingi karta tasdiqlanayotgan / yopilgan bo'lsa —
+   * birlashtirilmaydi (ikki marta yozilish xavfi yo'q).
+   */
+  private async followUpContext(
+    ctx: BotContext,
+    draft: TelegramCashierDraft,
+  ): Promise<TelegramCashierDraftInput['follow_up']> {
+    const input = draft.input ?? {};
+    if (input.follow_up) return input.follow_up;
+    const own = str(input.text).trim();
+    if (!own || input.file || input.album || hasAmountHint(own)) return null;
+    const rows = rowsOf<TelegramCashierDraft>(
+      await this.drafts.query(
+        `SELECT * FROM "notification_schema"."telegram_cashier_drafts"
+          WHERE "chat_id" = $1 AND "actor_user_id" = $2 AND "id" <> $3
+            AND "status" = 'preview' AND "expires_at" > now()
+            AND "created_at" > now() - make_interval(mins => $4)
+            AND "created_at" < $5
+          ORDER BY "created_at" DESC
+          LIMIT 2`,
+        [
+          draft.chat_id,
+          draft.actor_user_id,
+          draft.id,
+          CASHIER_FOLLOW_UP_WINDOW_MIN,
+          draft.created_at,
+        ],
+      ),
+    );
+    // Bir nechta ochiq karta — qaysi biriga tegishli noma'lum: alohida karta.
+    // Yozilgani noma'lum (tasdiq javobi kelmagan) yoki cheki yuklangan karta
+    // — tegilmaydi (ikki marta yozilish / takroriy chek xavfi).
+    if (rows.length !== 1 || this.locked(rows[0]) || rows[0].receipt_id) {
+      return null;
+    }
+    const prevText = str(rows[0].input?.text).trim();
+    const prevFile = rows[0].input?.file?.file_id ? rows[0].input.file : null;
+    if (!prevText && !prevFile) return null;
+    const closed = await this.claim(rows[0].id, ['preview'], 'cancelled');
+    if (!closed) return null;
+    const followUp = { of: closed.id, text: prevText, file: prevFile };
+    const next: TelegramCashierDraftInput = {
+      ...input,
+      follow_up: followUp,
+      ...(prevFile ? { file: prevFile } : {}),
+    };
+    await this.drafts.update(
+      {
+        id: draft.id,
+        status: 'parsing',
+        ...(draft.worker_token ? { worker_token: draft.worker_token } : {}),
+      },
+      { input: next, updated_at: new Date() },
+    );
+    draft.input = next;
+    await this.drafts.update(
+      { id: closed.id },
+      { result: { ...(closed.result ?? {}), merged_into: draft.id } },
+    );
+    const banner = cancelledBanner(
+      closed.proposal ? this.proposalOf(closed) : null,
+    );
+    await this.show(
+      ctx,
+      closed,
+      banner ? `${banner}\n${esc(CASHIER_MERGED_TEXT)}` : CASHIER_MERGED_TEXT,
+      [],
+      banner ? 'HTML' : undefined,
+    );
+    return followUp;
+  }
+
   async runParse(ctx: BotContext, draft: TelegramCashierDraft): Promise<void> {
     if (!(await this.transcribeVoice(ctx, draft))) return;
     const telegramId = ctx.fromId ?? ctx.chatId;
     const form = new FormData();
-    const text = str(draft.input?.text).trim();
+    const own = str(draft.input?.text).trim();
+    const followUp = await this.followUpContext(ctx, draft);
+    // Oldingi xabar + «Tuzatish: …» — AI keyingisini ustun deb oladi.
+    const text =
+      followUp?.text && own
+        ? `${followUp.text.slice(0, Math.max(0, 1000 - own.length - 12))}\nTuzatish: ${own}`
+        : own;
     if (text) form.append('text', text);
     const file = draft.input?.file;
     if (file?.file_id) {
@@ -812,10 +916,11 @@ export class CashierService implements OnModuleDestroy {
       parse,
       hasPhoto,
       notice: notice ?? (locked ? CASHIER_UNKNOWN_TEXT : null),
-      sourceText: str(draft.input?.text),
+      sourceText: sourceTextOf(draft),
       album: draft.input?.album === true,
       pdf: draft.input?.file?.mime === 'application/pdf',
       voice: draft.input?.transcript ?? null,
+      followUp: draft.input?.follow_up?.text ?? null,
     });
     const rows = await this.previewRows(ctx, draft, proposal, parse, hasPhoto);
     await this.show(ctx, draft, text, rows, 'HTML');
@@ -1162,10 +1267,11 @@ export class CashierService implements OnModuleDestroy {
         proposal: p,
         parse,
         hasPhoto: Boolean(draft.input?.file?.file_id),
-        sourceText: str(draft.input?.text),
+        sourceText: sourceTextOf(draft),
         album: draft.input?.album === true,
         pdf: draft.input?.file?.mime === 'application/pdf',
         voice: draft.input?.transcript ?? null,
+        followUp: draft.input?.follow_up?.text ?? null,
       })}\n\n✏️ <b>Nimani tuzatamiz?</b>`,
       [...pairs(items), back],
       'HTML',
