@@ -33,6 +33,8 @@ export interface CashierCandidate {
   id: string;
   name: string;
   balance: number | null;
+  /** Gateway: nom faqat o'xshash (aniq ham, yaqin ham emas) — avtomatik tanlanmaydi. */
+  weak?: boolean;
 }
 
 export interface CashierChecks {
@@ -1141,6 +1143,7 @@ export function candidatesOf(value: unknown): CashierCandidate[] {
       id,
       name: name.slice(0, 80),
       balance: numOf(row?.balance),
+      ...(row?.weak === true ? { weak: true } : {}),
     });
   }
   // Gateway har turdan ≤ 5 beradi (amal o'zgarsa — boshqa turdan tanlanadi).
@@ -1280,13 +1283,15 @@ const normName = (v: string) =>
 /**
  * Nomzodlardan avtomatik tanlov: bitta nomzod yoki nomi AYNAN mos yagona
  * nomzod. Aks holda admin tugma bilan tanlaydi (pul noto'g'ri odamga
- * yozilmasin — tasdiq kartasida nom baribir ko'rinadi).
+ * yozilmasin — tasdiq kartasida nom baribir ko'rinadi). (staging 2026-12-18)
+ * Yagona nomzod faqat o'xshash bo'lsa (`weak`: «Kamol aka» → «… Shodiyor
+ * aka») — tanlanmaydi, admin tugma bilan tasdiqlaydi.
  */
 export function autoPick(
   candidates: CashierCandidate[],
   query: string | null,
 ): CashierCandidate | null {
-  if (candidates.length === 1) return candidates[0];
+  if (candidates.length === 1 && !candidates[0].weak) return candidates[0];
   const q = query ? normName(query) : '';
   if (!q) return null;
   const exact = candidates.filter((c) => normName(c.name) === q);
