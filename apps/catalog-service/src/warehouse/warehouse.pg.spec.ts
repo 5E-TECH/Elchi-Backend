@@ -2714,6 +2714,39 @@ const pgCode = async (promise: Promise<unknown>) => {
       });
 
       describe('o`qish', () => {
+        it('⭐ ega 2026-12-18 (HQ tier, 1-band): `hq_tier_enabled` — ro`yxat, bitta ombor, market «Ombordagi qoldiq»; kalit o`chiq yoki config yo`q — false', async () => {
+          const w = await openWarehouse();
+          const a = await addProduct('Zaryadka', MARKET_A);
+          await stockIn(w.id, [{ product_id: a.id, qty: 2 }]);
+          const withFlag = (value: unknown) =>
+            new WarehouseService(
+              db.getRepository(Warehouse),
+              db,
+              directory as unknown as WarehouseDirectoryService,
+              activityLog as never,
+              { get: () => value } as never,
+            );
+          const flagsOf = async (service: WarehouseService) => [
+            (await service.findAll({})).hq_tier_enabled,
+            (await service.findOne(w.id, null)).hq_tier_enabled,
+            (await service.marketStock(MARKET_A, {})).hq_tier_enabled,
+          ];
+
+          // Config yo'q (mavjud servis) va kalit o'chiq — false.
+          expect(await flagsOf(warehouses)).toEqual([false, false, false]);
+          expect(await flagsOf(withFlag(false))).toEqual([false, false, false]);
+          // Yoqiq — true; javobning qolgan qismi o'zgarmaydi.
+          const on = withFlag(true);
+          expect(await flagsOf(on)).toEqual([true, true, true]);
+          const plain = await warehouses.findOne(w.id, null);
+          const flagged = await on.findOne(w.id, null);
+          expect({ ...flagged, hq_tier_enabled: false }).toEqual(plain);
+          // Kalit global — ro'yxat qatorlarida yo'q.
+          expect((await on.findAll({})).data[0]).not.toHaveProperty(
+            'hq_tier_enabled',
+          );
+        });
+
         it('⭐ ro`yxat va tafsilot: jami/band/kam qolgan/tugagan, faol buyurtmalar soni, oxirgi harakat; filial doirasi', async () => {
           const w = await openWarehouse();
           await openWarehouse(BRANCH_FAR);

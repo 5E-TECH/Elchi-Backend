@@ -565,6 +565,13 @@ export class WarehouseDto {
 export class WarehouseDetailDto extends WarehouseDto {
   @ApiProperty({ example: 86, description: '«Harakatlar» tab soni' })
   movements_count!: number;
+
+  @ApiProperty({
+    example: false,
+    description:
+      "Markaziy ombor pog'onasi kaliti (`WAREHOUSE_HQ_TIER_ENABLED`) yoqiqmi — global, omborga bog'liq emas. `false` bo'lsa Markaziy ombor qoldig'i buyurtmalarga ulanmagan (FE eslatmasi shunga qarab). Eski backend javobida maydon yo'q.",
+  })
+  hq_tier_enabled!: boolean;
 }
 
 export class WarehouseCountsDto {
@@ -634,6 +641,13 @@ export class WarehouseListResponseDto {
     description: 'Ko‘rinadigan HAMMA omborlar (filtrsiz)',
   })
   summary!: WarehouseListSummaryDto;
+
+  @ApiProperty({
+    example: false,
+    description:
+      "Markaziy ombor pog'onasi kaliti (`WAREHOUSE_HQ_TIER_ENABLED`) yoqiqmi — global, omborga bog'liq emas. `false` bo'lsa Markaziy ombor qoldig'i buyurtmalarga ulanmagan (FE eslatmasi shunga qarab). Eski backend javobida maydon yo'q.",
+  })
+  hq_tier_enabled!: boolean;
 }
 
 export class WarehouseCodeDto {
@@ -1396,4 +1410,10 @@ export class MarketWarehouseStockResponseDto {
   @ApiProperty() page!: number;
   @ApiProperty() limit!: number;
   @ApiProperty({ type: MarketStockSummaryDto }) summary!: MarketStockSummaryDto;
+  @ApiProperty({
+    example: false,
+    description:
+      "Markaziy ombor pog'onasi kaliti (`WAREHOUSE_HQ_TIER_ENABLED`) yoqiqmi — global, omborga bog'liq emas. `false` bo'lsa Markaziy ombor qoldig'i buyurtmalarga ulanmagan (FE eslatmasi shunga qarab). Eski backend javobida maydon yo'q.",
+  })
+  hq_tier_enabled!: boolean;
 }

@@ -23,6 +23,17 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-18 — Omborlar: `hq_tier_enabled` (Markaziy ombor pog'onasi yoqiqmi)
+
+Deploy: **catalog-service** (gateway faqat Swagger). Migratsiya, env yo'q.
+
+- 🆕 `hq_tier_enabled: boolean` — catalog `WAREHOUSE_HQ_TIER_ENABLED` kaliti. Javobning YUQORI darajasida:
+  - `GET /warehouses/:id` (va undan qaytadigan `POST /warehouses`, `PATCH /warehouses/:id`, pause/resume);
+  - `GET /warehouses` — `{ data, total, page, limit, counts, summary, hq_tier_enabled }`; qatorlarda yo'q (kalit global);
+  - `GET /market/warehouse-stock`.
+- Kalit o'chiq — `false`. Eski backend javobida maydon yo'q — FE avvalgidek ishlasin.
+- Maqsad (ega, HQ tier e2e 1-band): W-HQ sahifasidagi «Markaziy ombor qoldig'i buyurtmalarga keyingi bosqichda ulanadi…» eslatmasi faqat `hq_tier_enabled === false` bo'lsa chiqsin.
+
 ### 2026-12-18 — Qaytarishda kredit kassa tarixidagi «Tuzatish» izohida
 
 🟢 info · order-service
