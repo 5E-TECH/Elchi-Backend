@@ -21,6 +21,7 @@ import {
   inferMethodFromText,
   isNearNameMatch,
   isStrongNameMatch,
+  NAME_SIMILARITY_MIN,
   nameSimilarity,
   ourReceiptSides,
   receiptChecks,
@@ -355,10 +356,11 @@ describe('CashAssistantGatewayController — parse', () => {
       operation: 'market_payment',
       types: ['market'],
     });
-    // Yakuniy tur avval; boshqa turdagi (telefon bo'yicha) — keyin.
+    // Yakuniy tur avval; boshqa turdagi (telefon bo'yicha) — keyin, `weak`
+    // (nomi mos emas — bot o'zi tanlamaydi).
     expect(res.data.candidates).toEqual([
       { type: 'market', id: '88', name: '8810', balance: -1_200_000 },
-      { type: 'courier', id: '5', name: 'Jasur', balance: null },
+      { type: 'courier', id: '5', name: 'Jasur', balance: null, weak: true },
     ]);
     // Takroriy amal tekshiruvi yakuniy amal bilan.
     expect(precheckOps).toEqual(['market_payment']);
@@ -1394,6 +1396,202 @@ describe('yaqin nom — kirill / harf xatosi (staging 2026-12-18)', () => {
     });
     expect(res.data.candidates).toEqual([
       { type: 'market', id: '77', name: 'eBaazar', balance: null },
+    ]);
+  });
+});
+
+describe('egasining cheklari — hurmat so`zlari va o`xshash nomzod (staging 2026-12-18)', () => {
+  it('⭐ «aka», «opa» — nom emas: «Ramzi aka» = «Ramzi Karimov»; «Kamol aka» ≠ «… Shodiyor aka»', () => {
+    expect(isStrongNameMatch('Ramzi aka', 'Ramzi Karimov')).toBe(true);
+    expect(isStrongNameMatch('Рамзи ака', 'Ramzi Karimov')).toBe(true);
+    expect(isStrongNameMatch('Dilnoza opa', 'Dilnoza')).toBe(true);
+    expect(
+      isStrongNameMatch('Shodiyor aka', 'Toshkent shahar Shodiyor aka'),
+    ).toBe(true);
+    expect(isStrongNameMatch('Kamol aka', 'Toshkent shahar Shodiyor aka')).toBe(
+      false,
+    );
+    expect(
+      nameSimilarity('Kamol aka', 'Toshkent shahar Shodiyor aka'),
+    ).toBeLessThan(NAME_SIMILARITY_MIN);
+    expect(
+      nameSimilarity('камол ака', 'Toshkent shahar Shodiyor aka'),
+    ).toBeLessThan(NAME_SIMILARITY_MIN);
+    expect(isNearNameMatch('Kamol aka', 'Toshkent shahar Shodiyor aka')).toBe(
+      false,
+    );
+    // «aka» bilan boshlanadigan nom — o'chirilmaydi
+    expect(isStrongNameMatch('Akademiya', 'Akademiya market')).toBe(true);
+    expect(isStrongNameMatch('Akademiya', 'Shodiyor aka')).toBe(false);
+    // faqat hurmat so'zi — hech kimga mos emas
+    expect(isStrongNameMatch('aka', 'Toshkent shahar Shodiyor aka')).toBe(
+      false,
+    );
+    // egasining izoh uslubi: «kim - qaysi market», defis bo'shliqsiz
+    expect(dashPair('ramzi aka-5555')).toEqual({
+      from: 'ramzi aka',
+      to: '5555',
+    });
+    expect(dashPair('firdavs aka-mobimax')).toEqual({
+      from: 'firdavs aka',
+      to: 'mobimax',
+    });
+  });
+
+  it('⭐ parse «25 млн камол ака»: filial «… Shodiyor aka» faqat «aka» bilan — nomzod EMAS', async () => {
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'branch_receive',
+          amount: 25_000_000,
+          method: 'cash',
+          category_id: null,
+          counterparty_name: 'Kamol aka',
+          comment: null,
+        }),
+      identity: {
+        'identity.market.find_all': () => ({ data: { items: [] } }),
+        'identity.courier.find_all': () => ({ data: { items: [] } }),
+      },
+      branch: {
+        'branch.find_all': (p: any) => ({
+          data: {
+            items: p.query.search
+              ? []
+              : [
+                  { id: '10', name: 'Toshkent shahar Shodiyor aka' },
+                  { id: '11', name: 'Shahriyor Xorazm' },
+                ],
+          },
+        }),
+      },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: '25 млн камол ака' },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'branch_receive',
+      amount: 25_000_000,
+    });
+    expect(res.data.candidates).toEqual([]);
+  });
+
+  it('⭐ o`xshash, lekin mos emas («Firdavs» ~ «Firdavsiy savdo», qidiruvda qisman «Ramziddin») — `weak: true`', async () => {
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'expense',
+          amount: 1_696_000,
+          method: 'card',
+          category_id: null,
+          counterparty_name: 'Firdavs',
+          comment: null,
+        }),
+      identity: {
+        'identity.market.find_all': (p: any) => ({
+          data: {
+            items: p?.query?.search
+              ? []
+              : [
+                  { id: '9', name: 'Firdavsiy savdo' },
+                  { id: '8', name: 'Barakashop' },
+                ],
+          },
+        }),
+        'identity.courier.find_all': (p: any) => ({
+          data: {
+            items:
+              p?.query?.search === 'Ramzi'
+                ? [{ id: '5', name: 'Ramziddin' }]
+                : [],
+          },
+        }),
+      },
+      branch: { 'branch.find_all': () => ({ data: { items: [] } }) },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: 'Firdavsga kartadan' },
+      undefined,
+    );
+    expect(res.data.proposal.operation).toBe('expense');
+    expect(res.data.candidates).toEqual([
+      {
+        type: 'market',
+        id: '9',
+        name: 'Firdavsiy savdo',
+        balance: null,
+        weak: true,
+      },
+    ]);
+    // bot tahririda qidiruv: qisman mos — weak
+    const partial: any = await controller.candidates({ user }, {
+      type: 'courier',
+      search: 'Ramzi',
+    } as any);
+    expect(partial.data.items).toEqual([
+      {
+        type: 'courier',
+        id: '5',
+        name: 'Ramziddin',
+        balance: null,
+        weak: true,
+      },
+    ]);
+  });
+
+  it('⭐ parse «ramzi aka-5555» (chek, summa chekda): kuryer «Ramzi Karimov» → market «5555» o`tkazma', async () => {
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'expense',
+          amount: null,
+          method: 'card',
+          category_id: null,
+          counterparty_name: 'ramzi aka',
+          market_name: null,
+          comment: null,
+        }),
+      identity: {
+        'identity.market.find_all': (p: any) => ({
+          data: {
+            items:
+              p?.query?.search === '5555' ? [{ id: '55', name: '5555' }] : [],
+          },
+        }),
+        'identity.courier.find_all': (p: any) => ({
+          data: {
+            items:
+              p?.query?.search === 'ramzi'
+                ? [{ id: '21', name: 'Ramzi Karimov' }]
+                : [],
+          },
+        }),
+      },
+      branch: { 'branch.find_all': () => ({ data: { items: [] } }) },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: 'ramzi aka-5555' },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'courier_receive',
+      method: 'card_to_market',
+      counterparty_name: 'ramzi aka',
+      market_name: '5555',
+      category_id: null,
+    });
+    expect(res.data.candidates[0]).toEqual({
+      type: 'courier',
+      id: '21',
+      name: 'Ramzi Karimov',
+      balance: null,
+    });
+    expect(res.data.market_candidates).toEqual([
+      { type: 'market', id: '55', name: '5555', balance: null },
     ]);
   });
 });

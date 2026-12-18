@@ -48,6 +48,9 @@ export const MAX_CHAT_BUCKETS = 10_000;
 export const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_RETRY_AFTER_SEC = 60;
+/** Fayl baytlarini yuklash: urinishlar soni va kutish (1 s, 2 s). */
+export const DOWNLOAD_ATTEMPTS = 3;
+const DOWNLOAD_RETRY_MS = 1_000;
 const SEND_METHODS = new Set([
   'sendMessage',
   'sendPhoto',
@@ -770,18 +773,33 @@ export class BotTransportService {
     }
     const token = this.defaultToken;
     let response: Response;
-    try {
-      response = await this.fetchImpl(
-        `${TELEGRAM_API_BASE}/file/bot${token}/${filePath}`,
-        { method: 'GET', signal: AbortSignal.timeout(30_000) },
-      );
-    } catch (error) {
-      throw new TelegramApiError(
-        'downloadFile',
-        0,
-        redactToken(error instanceof Error ? error.message : 'network', token),
-        null,
-      );
+    // (staging 2026-12-18) Bir lahzalik tarmoq uzilishi («fetch failed»,
+    // 5xx / 429) — admin chek qoralamasi darhol «yuklab bo'lmadi» bo'lmasin:
+    // qisqa kutib yana urinadi.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        response = await this.fetchImpl(
+          `${TELEGRAM_API_BASE}/file/bot${token}/${filePath}`,
+          { method: 'GET', signal: AbortSignal.timeout(30_000) },
+        );
+      } catch (error) {
+        if (attempt < DOWNLOAD_ATTEMPTS) {
+          await this.sleep(DOWNLOAD_RETRY_MS * attempt);
+          continue;
+        }
+        throw new TelegramApiError(
+          'downloadFile',
+          0,
+          redactToken(
+            error instanceof Error ? error.message : 'network',
+            token,
+          ),
+          null,
+        );
+      }
+      const transient = response.status >= 500 || response.status === 429;
+      if (!transient || attempt >= DOWNLOAD_ATTEMPTS) break;
+      await this.sleep(DOWNLOAD_RETRY_MS * attempt);
     }
     if (!response.ok) {
       throw new TelegramApiError(

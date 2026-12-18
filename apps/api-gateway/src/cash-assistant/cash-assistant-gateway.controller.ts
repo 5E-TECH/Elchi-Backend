@@ -81,6 +81,11 @@ export interface CashAssistantCandidate {
   name: string;
   /** Kontragent kassasi qoldig'i (market — HQ qarzi, kuryer — topshirishi kerak). */
   balance: number | null;
+  /**
+   * Faqat o'xshash (ro'yxatdan taxminiy, aniq ham yaqin ham emas) — ehtimol
+   * boshqa odam: bot uni yagona bo'lsa ham avtomatik tanlamaydi.
+   */
+  weak?: true;
 }
 
 /** Qaysi amalda kimni qidiramiz (xarajat — firma izohga, qidiruv yo'q). */
@@ -175,17 +180,30 @@ const CYRILLIC_TO_LATIN: Record<string, string> = {
 };
 
 /**
+ * (staging 2026-12-18) Hurmat so'zlari — nom emas: «Kamol aka» «Toshkent
+ * shahar Shodiyor aka» filialiga faqat «aka» bilan o'xshab qolardi (bot uni
+ * o'zi tanlab qo'ygan), «Ramzi aka» esa «Ramzi Karimov» bilan aniq mos
+ * kelmasdi. Kirill lotinga o'tkazilgach tekshiriladi («ака» → «aka»).
+ */
+const HONORIFIC_WORD_RE =
+  /^(aka|opa|uka|xola|amaki|domla|brat|bratan|hoji)(jon)?(ga|dan|ni|ning|lar|larga)?$/u;
+
+/**
  * Nomni so'zlarga: kichik harf, kirill → lotin, tutuq belgisi variantlarisiz
- * («Farg'ona» = «Fargʻona» = «Fargona»), umumiy so'zlarsiz («market», «kuryer»…).
+ * («Farg'ona» = «Fargʻona» = «Fargona»), umumiy so'zlarsiz («market», «kuryer»…)
+ * va hurmat so'zlarisiz («aka», «opa»…).
  */
 function nameWords(value: string, keepGeneric = false): string[] {
   const latin = value
     .toLowerCase()
     .replace(/[\u0400-\u04ff]/g, (ch) => CYRILLIC_TO_LATIN[ch] ?? ch)
     .replace(/[«»"'`ʻʼ‘’]/g, '');
-  return (keepGeneric ? latin : latin.replace(GENERIC_WORDS_RE, ' '))
+  const words = (keepGeneric ? latin : latin.replace(GENERIC_WORDS_RE, ' '))
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
+  return keepGeneric
+    ? words
+    : words.filter((word) => !HONORIFIC_WORD_RE.test(word));
 }
 
 function levenshtein(a: string, b: string): number {
@@ -705,7 +723,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi',
     description:
-      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp ≤ 5 MB, saqlanmaydi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda yoki harf xatosi bilan); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp ≤ 5 MB, saqlanmaydi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance, weak? }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda yoki harf xatosi bilan); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
   })
   @UseInterceptors(
     FileInterceptor('photo', {
@@ -1053,7 +1071,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Kontragentni nomi bilan qidirish',
     description:
-      "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar). `search` (2–60 belgi) — nom bo'yicha; topilmasa — eng yaqin nomlar (xato yozilgan, tutuq belgisisiz, kirillda). Javob `data.items` (≤ 5): `{ type, id, name, balance }` (balance — kassa qoldig'i yoki null). `search` siz — ro'yxat: nom bo'yicha tartib, `page` (1 dan), sahifada 8 ta; javob `{ items, page, has_more }`. Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
+      "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar). `search` (2–60 belgi) — nom bo'yicha; topilmasa — eng yaqin nomlar (xato yozilgan, tutuq belgisisiz, kirillda). Javob `data.items` (≤ 5): `{ type, id, name, balance, weak? }` (balance — kassa qoldig'i yoki null; `weak: true` — nom faqat o'xshash, bot o'zi tanlamaydi). `search` siz — ro'yxat: nom bo'yicha tartib, `page` (1 dan), sahifada 8 ta; javob `{ items, page, has_more }`. Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
   })
   async candidates(
     @Req() req: { user: JwtUser },
@@ -1175,7 +1193,7 @@ export class CashAssistantGatewayController {
     user: JwtUser,
   ): Promise<CashAssistantCandidate[] | null> {
     try {
-      let rows: Array<{ id: string; name: string }> = [];
+      let rows: Array<{ id: string; name: string; weak?: true }> = [];
       for (const term of counterpartySearchTerms(name)) {
         rows = await this.searchCounterparty(type, term, user);
         if (rows.length) break;
@@ -1192,7 +1210,17 @@ export class CashAssistantGatewayController {
           .slice(0, CANDIDATE_LIMIT)
           .map((x) => x.row);
       }
-      return await this.withBalances(type, rows);
+      // (staging 2026-12-18) Nom so'z bo'yicha ham, yaqin yozilish bo'yicha
+      // ham mos emas (faqat o'xshash, qisman yoki telefon bo'yicha topilgan) —
+      // bot yagona bo'lsa ham o'zi tanlamaydi.
+      return await this.withBalances(
+        type,
+        rows.map((row) =>
+          isStrongNameMatch(name, row.name) || isNearNameMatch(name, row.name)
+            ? row
+            : { ...row, weak: true as const },
+        ),
+      );
     } catch {
       return null;
     }
@@ -1200,7 +1228,7 @@ export class CashAssistantGatewayController {
 
   private async withBalances(
     type: CashAssistantCandidateType,
-    rows: Array<{ id: string; name: string }>,
+    rows: Array<{ id: string; name: string; weak?: true }>,
   ): Promise<CashAssistantCandidate[]> {
     if (!rows.length) return [];
     const balances = await this.balancesOf(
@@ -1212,6 +1240,7 @@ export class CashAssistantGatewayController {
       id: row.id,
       name: row.name,
       balance: balances.get(row.id) ?? null,
+      ...(row.weak ? { weak: true as const } : {}),
     }));
   }
 

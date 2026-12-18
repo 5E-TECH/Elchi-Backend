@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import {
+  DOWNLOAD_ATTEMPTS,
   MAX_CHAT_BUCKETS,
   TELEGRAM_LIMITS,
   splitHtmlMessage,
@@ -219,5 +220,56 @@ describe('BOT-3d — outbox bo`laklarni eslaydi', () => {
     );
     expect(texts.map((t) => t[0])).toEqual(['a', 'b', 'b']);
     expect(row.status).toBe('sent');
+  });
+});
+
+describe('downloadFile — bir lahzalik tarmoq uzilishi (staging 2026-12-18)', () => {
+  const fileResponse = (status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer),
+  });
+  const setup = (fileResults: Array<'fail' | number>) => {
+    const fetchMock = makeFetch();
+    const queue = [...fileResults];
+    fetchMock.mockImplementation(((url: string) => {
+      if (String(url).endsWith('/getFile')) {
+        return Promise.resolve(
+          okResponse({ file_path: 'photos/a.jpg', file_size: 3 }),
+        );
+      }
+      const next = queue.shift() ?? 200;
+      return next === 'fail'
+        ? Promise.reject(new TypeError('fetch failed'))
+        : Promise.resolve(fileResponse(next));
+    }) as never);
+    const transport = makeTransport(fetchMock);
+    const fileCalls = () =>
+      fetchMock.mock.calls.filter(([url]) => String(url).includes('/file/bot'))
+        .length;
+    return { transport, fileCalls };
+  };
+
+  it('⭐ «fetch failed» / 5xx — qisqa kutib qayta uriniladi, rasm yuklanadi', async () => {
+    const { transport, fileCalls } = setup(['fail', 502]);
+    const res = await transport.downloadFile('f1');
+    expect(res.file_path).toBe('photos/a.jpg');
+    expect([...res.buffer]).toEqual([1, 2, 3]);
+    expect(fileCalls()).toBe(3);
+    expect(transport.sleep).toHaveBeenCalledTimes(2);
+  });
+
+  it('har urinish uzilsa — xato (status 0, token matnda yo`q); 404 — qayta urinilmaydi', async () => {
+    const failing = setup(Array(DOWNLOAD_ATTEMPTS).fill('fail'));
+    await expect(failing.transport.downloadFile('f1')).rejects.toMatchObject({
+      status: 0,
+    });
+    expect(failing.fileCalls()).toBe(DOWNLOAD_ATTEMPTS);
+
+    const missing = setup([404]);
+    await expect(missing.transport.downloadFile('f1')).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(missing.fileCalls()).toBe(1);
   });
 });

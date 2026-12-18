@@ -1,6 +1,7 @@
 import { SALARY_VIA_PAYOUT_MESSAGE } from '@app/common';
 import {
   CASHIER_SALARY_TEXT,
+  autoPick,
   bannerLines,
   buildComment,
   buildOperationRequest,
@@ -1031,5 +1032,61 @@ describe('rangli karta va aniq tasdiq tugmasi (ega 2026-12-17)', () => {
       "<b>− 2 000 000 so'm</b> — bosh kassadan chiqadi",
       '✅ <b>Kassaga yozildi</b>',
     ]);
+  });
+});
+
+describe('egasining cheklari (staging 2026-12-18) — o`xshash nomzod o`zi tanlanmaydi', () => {
+  it('⭐ «25 млн камол ака»: yagona nomzod faqat o`xshash (`weak`) — filial tanlanmaydi, tasdiq yo`q', () => {
+    const data = {
+      proposal: {
+        operation: 'branch_receive',
+        amount: 25_000_000,
+        method: 'cash',
+        counterparty_name: 'Kamol aka',
+      },
+      candidates: [
+        {
+          type: 'branch',
+          id: '10',
+          name: 'Toshkent shahar Shodiyor aka',
+          balance: 300_000,
+          weak: true,
+        },
+      ],
+    };
+    const parsed = parseFromResponse(data);
+    expect(parsed.candidates[0]).toMatchObject({ id: '10', weak: true });
+    const p = proposalFromParse(data, parsed);
+    expect(p.counterparty).toBeNull();
+    expect(missingFields(p, { hasPhoto: false, settings: null })).toContain(
+      'counterparty',
+    );
+    // bayroqsiz yagona nomzod — avvalgidek tanlanadi
+    const strong = parseFromResponse({
+      ...data,
+      candidates: [{ ...data.candidates[0], weak: undefined }],
+    });
+    expect(proposalFromParse(data, strong).counterparty?.id).toBe('10');
+  });
+
+  it('autoPick: `weak` faqat `true` bo`lsa; nomi aynan mos — tanlanadi', () => {
+    const c = (over: Record<string, unknown> = {}) => ({
+      type: 'courier' as const,
+      id: '5',
+      name: 'Ramziddin',
+      balance: null,
+      ...over,
+    });
+    expect(autoPick([c({ weak: true })], 'Ramzi')).toBeNull();
+    expect(autoPick([c()], 'Ramzi')?.id).toBe('5');
+    expect(
+      parseFromResponse({ candidates: [c({ weak: 'yes' })] }).candidates[0],
+    ).not.toHaveProperty('weak');
+    expect(
+      autoPick(
+        [c({ weak: true }), c({ id: '6', name: 'Ramzi', weak: true })],
+        'ramzi',
+      )?.id,
+    ).toBe('6');
   });
 });
