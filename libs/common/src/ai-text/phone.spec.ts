@@ -1,4 +1,10 @@
-import { normalizeUzPhone, parseUzPhoneSearch, uzPhoneDigitsLikeSql } from './';
+import {
+  normalizeUzPhone,
+  parseUzPhoneSearch,
+  parseUzPhoneSearchPartial,
+  UZ_PHONE_PARTIAL_SEARCH_MIN_DIGITS,
+  uzPhoneDigitsLikeSql,
+} from './';
 
 /**
  * I73soTpf, 32fNx0Ci. Telefon normalizatsiyasi — HECH QACHON "tuzatmaydi":
@@ -131,5 +137,45 @@ describe('parseUzPhoneSearch (zfPNDCCr)', () => {
     expect(uzPhoneDigitsLikeSql("doc.metadata->>'phone_number'", 'p')).toBe(
       "regexp_replace(doc.metadata->>'phone_number', '[^0-9]', '', 'g') LIKE :p",
     );
+  });
+});
+
+describe('parseUzPhoneSearchPartial (2026-12-19, qisman raqam 4+)', () => {
+  it.each([
+    ['1104', '1104'],
+    ['71104', '71104'],
+    ['11 04', '1104'],
+    ['77-11-04', '771104'],
+    ['(71) 104', '71104'],
+  ])('⭐ %p → raqamlar %p (canonical null)', (input, digits) => {
+    expect(parseUzPhoneSearchPartial(input)).toEqual({
+      canonical: null,
+      digits,
+    });
+  });
+
+  it.each([
+    '+998 33 099 10 09',
+    '0330991009',
+    '099-10-09',
+    '+1 202 555 0100',
+    '1234567890123456',
+  ])('7+ raqam — parseUzPhoneSearch bilan aynan bir xil (%p)', (input) => {
+    expect(parseUzPhoneSearchPartial(input)).toEqual(parseUzPhoneSearch(input));
+  });
+
+  it.each(['104', '12', 'Ali', 'EL-1104', 'Ali 1104', '11.04', '', null, 1104])(
+    '%p → null (3 raqam yoki telefon ko`rinishida emas)',
+    (input) => {
+      expect(parseUzPhoneSearchPartial(input)).toBeNull();
+    },
+  );
+
+  it('eng kam raqam — 4, parametr bilan o`zgartirsa bo`ladi', () => {
+    expect(UZ_PHONE_PARTIAL_SEARCH_MIN_DIGITS).toBe(4);
+    expect(parseUzPhoneSearchPartial('104', 3)).toEqual({
+      canonical: null,
+      digits: '104',
+    });
   });
 });

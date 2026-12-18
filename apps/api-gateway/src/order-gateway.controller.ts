@@ -5620,6 +5620,9 @@ export class OrderGatewayController {
       'case-insensitive) → ONLY order id = N − 100000, no customer search. Any other text → customer name, ' +
       'main phone AND extra phone (extra_number), plus order id when the text is a number (internal id; a ' +
       '6–8 digit number also as visible number N − 100000). ' +
+      "Phone-like text with 4+ digits (spaces, '+', '-', '()' ignored) also matches PART of the customer's main " +
+      "and extra phone and the order's own extra_number (owner 2026-12-19). With no sort_by, orders whose id " +
+      'matches exactly come first. ' +
       'Response has search_truncated=true when more than 1000 customers match.',
   })
   @ApiQuery({

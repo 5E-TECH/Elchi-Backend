@@ -6,8 +6,8 @@ import { UserServiceService } from './user-service.service';
 /**
  * 9444UAa8 — `identity.customer.search` qo'shimcha raqam (`extra_number`)
  * bo'yicha ham (asosiy telefondagi kabi normallashtirilgan raqamlar), faqat
- * `match_extra_number: true` bilan (mijoz taklifi). Buyurtmalar ro'yxati
- * qidiruvi flag yubormaydi — natijasi o'zgarmagan. Har qatorda `matched_by`:
+ * `match_extra_number: true` bilan (mijoz taklifi va FoCaUF10 dan buyon
+ * buyurtmalar ro'yxati qidiruvi ham). Har qatorda `matched_by`:
  * `phone` | `extra_number` | `name`.
  *
  * QueryBuilder soxtasi SQL bandlarini qatorlarga JS'da qo'llaydi (qaysi
@@ -198,7 +198,101 @@ describe('9444UAa8 — identity.customer.search RPC flagi', () => {
 
       expect(searchCustomers).toHaveBeenCalledWith('903456744', 10, {
         matchExtraNumber: expected,
+        partialDigits: false,
       });
     },
   );
+
+  it.each([
+    [true, true],
+    ['true', false],
+    [undefined, false],
+  ])(
+    'partial_phone_digits=%p → partialDigits=%p (faqat qat`iy true)',
+    async (flag, expected) => {
+      const searchCustomers = jest.fn().mockResolvedValue({ data: [] });
+      const controller = Object.create(IdentityController.prototype);
+      controller.userService = { searchCustomers };
+      controller.executeAndAck = (_ctx: unknown, fn: () => unknown) => fn();
+
+      await controller.searchCustomers(
+        {
+          search: '71104',
+          limit: 10,
+          match_extra_number: true,
+          partial_phone_digits: flag,
+        },
+        {},
+      );
+
+      expect(searchCustomers).toHaveBeenCalledWith('71104', 10, {
+        matchExtraNumber: true,
+        partialDigits: expected,
+      });
+    },
+  );
+});
+
+/**
+ * Ega 2026-12-19: «71104» (qo'shimcha raqamning oxiri) buyurtmalar
+ * qidiruvida «Natija topilmadi» berardi — asosiy telefon ILIKE bilan har
+ * uzunlikda topilardi, qo'shimcha raqam esa faqat 7+ raqamda. Endi
+ * buyurtmalar ro'yxati (`partialDigits`) 4+ raqamni ikkala raqamning
+ * raqamlari ichidan izlaydi; boshqa chaqiruvlar (mijoz taklifi) o'zgarmagan.
+ */
+describe('2026-12-19 — qisman raqam (4+), partialDigits', () => {
+  const opts = { matchExtraNumber: true, partialDigits: true };
+
+  it.each([
+    ['6744', { '70': 'extra_number', '71': 'extra_number', '72': 'phone' }],
+    ['56744', { '70': 'extra_number', '71': 'extra_number', '72': 'phone' }],
+    ['67 44', { '70': 'extra_number', '71': 'extra_number', '72': 'phone' }],
+    ['0152', { '70': 'phone' }],
+  ])(
+    '⭐ %p — qo`shimcha raqam qismi ham topiladi',
+    async (search, expected) => {
+      const { svc } = makeService(CUSTOMERS);
+      const res = await svc.searchCustomers(search, 50, opts);
+      expect(byId(res)).toEqual(expected);
+    },
+  );
+
+  it('band — kiritilgan raqamlar (normallashtirilmaydi), asosiy va qo`shimcha', async () => {
+    const { svc, searchClauses } = makeService(CUSTOMERS);
+    await svc.searchCustomers('67-44', 50, opts);
+    expect(searchClauses).toEqual([
+      ['u.name ILIKE :s', { s: '%67-44%' }],
+      ['u.phone_number ILIKE :s', { s: '%67-44%' }],
+      [
+        "regexp_replace(u.phone_number, '[^0-9]', '', 'g') LIKE :phoneDigits",
+        { phoneDigits: '%6744%' },
+      ],
+      [
+        "regexp_replace(u.extra_number, '[^0-9]', '', 'g') LIKE :extraDigits",
+        { extraDigits: '%6744%' },
+      ],
+    ]);
+  });
+
+  it.each(['744', 'Ali 6744', 'EL-100653'])(
+    '%p — raqam bandlari yo`q (3 raqam yoki harfli matn)',
+    async (search) => {
+      const { svc, searchClauses } = makeService(CUSTOMERS);
+      await svc.searchCustomers(search, 50, opts);
+      expect(searchClauses.map(([sql]) => sql)).toEqual([
+        'u.name ILIKE :s',
+        'u.phone_number ILIKE :s',
+      ]);
+    },
+  );
+
+  it('to`liq raqamda (9) natija partialDigits siz bilan bir xil', async () => {
+    const a = makeService(CUSTOMERS);
+    const b = makeService(CUSTOMERS);
+    await a.svc.searchCustomers('+998 90 345 67 44', 50, opts);
+    await b.svc.searchCustomers('+998 90 345 67 44', 50, {
+      matchExtraNumber: true,
+    });
+    expect(a.searchClauses).toEqual(b.searchClauses);
+  });
 });

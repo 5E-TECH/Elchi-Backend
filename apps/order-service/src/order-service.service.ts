@@ -66,6 +66,8 @@ import {
   printRegionName,
   type PrintDistrictRow,
   startOfBusinessDay,
+  parseUzPhoneSearchPartial,
+  uzPhoneDigitsLikeSql,
 } from '@app/common';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
 import {
@@ -252,6 +254,8 @@ const ORDER_STATUS_SORT_SQL = `CASE order.status ${ORDER_STATUS_SORT_ORDER.map(
   (status, rank) => `WHEN '${status}' THEN ${rank}`,
 ).join(' ')} ELSE ${ORDER_STATUS_SORT_ORDER.length} END`;
 const ORDER_STATUS_SORT_ALIAS = 'order_status_rank';
+/** Qidiruvda raqami aynan mos buyurtma birinchi (ega 2026-12-19) — `applyOrderListSort`. */
+const ORDER_SEARCH_RANK_ALIAS = 'order_search_rank';
 
 /**
  * `sort_by`/`sort_dir` ni tekshiradi. Parametr berilmasa — `null` (avvalgidek
@@ -446,6 +450,11 @@ export type OrderListQuery = {
   search_order_id?: string;
   /** Bir nechta id nomzodi (FoCaUF10: ichki id va ko'rinadigan raqamdan hosil qilingan id) — OR. */
   search_order_ids?: string[];
+  /**
+   * Telefonga o'xshash qidiruv raqamlari (4+ raqam, `parseUzPhoneSearchPartial`) — buyurtmaning O'Z
+   * qo'shimcha raqami (`orders.extra_number`, chekda shu chiqadi) bo'yicha ham OR (ega 2026-12-19).
+   */
+  search_extra_digits?: string;
   post_id?: string;
   post_ids?: string[];
   exclude_statuses?: Order_status[];
@@ -790,7 +799,8 @@ export class OrderServiceService {
       `SELECT o.id::text AS id
          FROM order_schema.orders o
         WHERE o.customer_id = ANY($1::bigint[])
-           OR regexp_replace(COALESCE(o.extra_number, ''), '\\D', '', 'g') LIKE $2
+           -- Ifoda migratsiya 1716000000296 indeksi bilan AYNAN bir xil (trigram).
+           OR regexp_replace(o.extra_number, '[^0-9]', '', 'g') LIKE $2
         ORDER BY o.id DESC
         LIMIT ${LIMIT + 1}`,
       [customer_ids, `%${tail}`],
@@ -1098,6 +1108,23 @@ export class OrderServiceService {
   }
 
   /**
+   * Qidiruvda raqami aynan mos buyurtmalar (birinchi chiqadi) — faqat qidiruv
+   * boshqa yo'l bilan ham (mijoz / qo'shimcha raqam) natija bera olsa; faqat
+   * id bo'yicha qidiruvda tartib o'zgarishi shart emas.
+   */
+  private searchRankOrderIds(query: OrderListQuery): string[] {
+    const ids = [
+      ...new Set([
+        ...(query.search_order_id ? [query.search_order_id] : []),
+        ...(query.search_order_ids ?? []),
+      ]),
+    ].filter((id) => /^\d{1,18}$/.test(String(id)));
+    const hasOtherArms =
+      !!query.customer_ids?.length || !!query.search_extra_digits;
+    return ids.length && hasOtherArms ? ids : [];
+  }
+
+  /**
    * Ro'yxat tartibi. Saralashda ikkinchi kalit `order.id` — barqaror tartib.
    *
    * ⚠️ Holat CASE ifodasi `addSelect` + alias orqali saralanadi: skip/take
@@ -1108,6 +1135,7 @@ export class OrderServiceService {
     qb: SelectQueryBuilder<Order>,
     sort: OrderListSort | null,
     courierHold?: CourierHoldFilter,
+    searchRankIds: string[] = [],
   ) {
     if (!sort && isCourierHeldFilter(courierHold)) {
       // onXzDc5n: kuryerdagi buyurtmalar — eng uzoq turgani birinchi.
@@ -1117,6 +1145,21 @@ export class OrderServiceService {
       return;
     }
     if (!sort) {
+      if (searchRankIds.length) {
+        // Ega 2026-12-19: «100653» — ham telefon, ham buyurtma raqami. Raqami
+        // AYNAN mos buyurtma telefon mosliklaridan oldin (aks holda eski
+        // buyurtma o'nlab yangi telefon mosliklari ostida qolib ketardi).
+        // Alias orqali (status saralashidagi kabi — skip/take DISTINCT ichki
+        // so'rovi xom ifodani ko'chira olmaydi).
+        qb.addSelect(
+          `CASE WHEN order.id IN (:...search_rank_ids) THEN 0 ELSE 1 END`,
+          ORDER_SEARCH_RANK_ALIAS,
+        ).setParameter('search_rank_ids', searchRankIds);
+        qb.orderBy(ORDER_SEARCH_RANK_ALIAS, 'ASC');
+        qb.addOrderBy('order.createdAt', 'DESC');
+        qb.addOrderBy('order.id', 'DESC');
+        return;
+      }
       qb.orderBy('order.createdAt', 'DESC');
       qb.addOrderBy('order.id', 'DESC');
       return;
@@ -1335,7 +1378,12 @@ export class OrderServiceService {
         'branch',
       );
     }
-    this.applyOrderListSort(qb, sort, query.courier_hold);
+    this.applyOrderListSort(
+      qb,
+      sort,
+      query.courier_hold,
+      this.searchRankOrderIds(query),
+    );
     if (disable_pagination) {
       qb.take(MAX_FETCH_ALL);
     } else {
@@ -1488,6 +1536,7 @@ export class OrderServiceService {
       customer_ids,
       search_order_id,
       search_order_ids,
+      search_extra_digits,
       post_id,
       post_ids,
       exclude_statuses,
@@ -1588,25 +1637,47 @@ export class OrderServiceService {
         ...(search_order_ids ?? []),
       ]),
     ];
-    if (searchOrderIds.length) {
-      // Qidiruv: buyurtma raqami YOKI mos mijozlarning buyurtmalari. Boshqa
-      // filtrlar (market, filial, status...) baribir AND bilan qo'llanadi.
+    const searchExtraDigits =
+      typeof search_extra_digits === 'string' &&
+      /^\d{4,15}$/.test(search_extra_digits)
+        ? search_extra_digits
+        : null;
+    if (searchOrderIds.length || searchExtraDigits) {
+      // Qidiruv: buyurtma raqami YOKI mos mijozlarning buyurtmalari YOKI
+      // buyurtmaning o'z qo'shimcha raqami (2026-12-19). Boshqa filtrlar
+      // (market, filial, status...) baribir AND bilan qo'llanadi.
+      // `orders.extra_number` sharti — migratsiya 1716000000296 dagi
+      // `IDX_ORDERS_EXTRA_NUMBER_DIGITS_TRGM` ifodasi bilan AYNAN bir xil
+      // (aks holda indeks ishlatilmaydi, BitmapOr o'rniga to'liq skan).
       qb.andWhere(
         new Brackets((w) => {
+          const conds: Array<[string, Record<string, unknown>]> = [];
           if (searchOrderIds.length === 1) {
-            w.where('order.id = :search_order_id', {
-              search_order_id: searchOrderIds[0],
-            });
-          } else {
-            w.where('order.id IN (:...search_order_ids)', {
-              search_order_ids: searchOrderIds,
-            });
+            conds.push([
+              'order.id = :search_order_id',
+              { search_order_id: searchOrderIds[0] },
+            ]);
+          } else if (searchOrderIds.length) {
+            conds.push([
+              'order.id IN (:...search_order_ids)',
+              { search_order_ids: searchOrderIds },
+            ]);
           }
           if (customer_ids?.length) {
-            w.orWhere('order.customer_id IN (:...customer_ids)', {
-              customer_ids,
-            });
+            conds.push([
+              'order.customer_id IN (:...customer_ids)',
+              { customer_ids },
+            ]);
           }
+          if (searchExtraDigits) {
+            conds.push([
+              uzPhoneDigitsLikeSql('order.extra_number', 'search_extra_digits'),
+              { search_extra_digits: `%${searchExtraDigits}%` },
+            ]);
+          }
+          conds.forEach(([sql, params], index) =>
+            index === 0 ? w.where(sql, params) : w.orWhere(sql, params),
+          );
         }),
       );
     } else if (customer_ids?.length) {
@@ -2482,6 +2553,7 @@ export class OrderServiceService {
           ...rest,
           customer_ids: resolved.customer_ids,
           search_order_ids: resolved.search_order_ids,
+          search_extra_digits: resolved.search_extra_digits,
           ...warehouseScope,
         }),
         search_truncated: resolved.search_truncated,
@@ -4266,12 +4338,16 @@ export class OrderServiceService {
    *  - «EL-…» (ko'rinadigan raqam) — FAQAT buyurtma id = N − 100000, mijoz qidiruvi yo'q;
    *  - boshqa matn — mijoz ismi, asosiy VA qo'shimcha telefoni (identity-service, `match_extra_number`) va sof
    *    raqam bo'lsa buyurtma id'si (ichki id yoki «EL-» siz yozilgan ko'rinadigan raqam) — OR.
+   *  - ega 2026-12-19 («EL-» shart emas, terilgan raqam ham telefon, ham ID bo'yicha): telefonga o'xshash
+   *    4+ raqam (`parseUzPhoneSearchPartial`) — asosiy va qo'shimcha telefonning QISMI ham (ilgari qo'shimcha
+   *    raqam faqat 7+ raqamda) hamda buyurtmaning o'z `extra_number` i (`search_extra_digits`).
    * `empty: true` — hech narsa mos kelmaydi (so'rov bazaga yetmaydi).
    */
   private async resolveListSearch(search?: string): Promise<{
     empty: boolean;
     customer_ids?: string[];
     search_order_ids?: string[];
+    search_extra_digits?: string;
     search_truncated: boolean;
   }> {
     const trimmedSearch = search?.trim() ?? '';
@@ -4285,6 +4361,10 @@ export class OrderServiceService {
         : [elOrderId];
     let customer_ids: string[] | undefined;
     let search_truncated = false;
+    const search_extra_digits =
+      elOrderId === undefined
+        ? parseUzPhoneSearchPartial(trimmedSearch)?.digits
+        : undefined;
     if (trimmedSearch && elOrderId === undefined) {
       // Bittasini ortiqcha so'raymiz: chegaradan oshgani shundan bilinadi.
       // Ilgari 1000 tadan keyingi mijozlar JIMGINA tushib qolardi.
@@ -4295,13 +4375,18 @@ export class OrderServiceService {
           search: trimmedSearch,
           limit: CUSTOMER_SEARCH_LIMIT + 1,
           match_extra_number: true,
+          partial_phone_digits: true,
         },
       ).catch(() => ({ data: [] }));
 
       const ids = (searchRes?.data ?? []).map((c) => String(c.id));
       search_truncated = ids.length > CUSTOMER_SEARCH_LIMIT;
       customer_ids = ids.slice(0, CUSTOMER_SEARCH_LIMIT);
-      if (!customer_ids.length && !search_order_ids.length) {
+      if (
+        !customer_ids.length &&
+        !search_order_ids.length &&
+        !search_extra_digits
+      ) {
         return { empty: true, search_truncated };
       }
     }
@@ -4309,6 +4394,7 @@ export class OrderServiceService {
       empty: false,
       customer_ids,
       search_order_ids: search_order_ids.length ? search_order_ids : undefined,
+      ...(search_extra_digits ? { search_extra_digits } : {}),
       search_truncated,
     };
   }
@@ -4382,6 +4468,7 @@ export class OrderServiceService {
       ...orderQuery,
       customer_ids: resolved.customer_ids,
       search_order_ids: resolved.search_order_ids,
+      search_extra_digits: resolved.search_extra_digits,
     });
     const enriched = await this.enrichOrders(result.data);
 
