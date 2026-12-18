@@ -577,14 +577,14 @@ jobs:
               old="$($DC ps -q api-gateway 2>/dev/null || true)"
               if [ -z "$old" ] || [ "$(printf '%s\n' "$old" | wc -l)" -ne 1 ]; then
                 echo "api-gateway: not exactly one running container — plain (re)create"
-                if [ "$CI_IMAGES" = true ]; then
+                if [ "$IMAGES_READY" = true ]; then
                   $DC up -d --no-deps --no-build api-gateway || return 1
                 else
                   $DC up -d --no-deps --build api-gateway || return 1
                 fi
                 return 0
               fi
-              if [ "$CI_IMAGES" != true ]; then
+              if [ "$IMAGES_READY" != true ]; then
                 $DC build api-gateway || return 1
               fi
               $DC up -d --no-deps --no-recreate --scale api-gateway=2 api-gateway || return 1
@@ -620,11 +620,34 @@ jobs:
                 DEPLOY_SERVICES="$(echo " $DEPLOY_SERVICES " | sed 's/ api-gateway / /; s/^ *//; s/ *$//')"
                 ;;
             esac
+            # --- Build before recreate (2026-12-18) -----------------------------
+            # Every image of this deploy (the services AND api-gateway) is built
+            # HERE, while the old containers still serve; only then is any app
+            # container recreated (`up --no-build`, gateway_swap without its own
+            # build). Before, the gateway image (`nest build`, ~70 s, every CPU)
+            # was built right AFTER the services were recreated: their boot ran
+            # on a starved CPU, the notification-service's boot getMe failed,
+            # readiness stayed red and the deploy rolled back (staging releases
+            # #982, #986). A failed build stops here, before any app container
+            # is touched (rollback as usual). CI_IMAGES=true: already pulled,
+            # nothing to build. migration-runner (above) and the rollback
+            # (always --build from OLD_SHA) are unchanged.
+            IMAGES_READY="$CI_IMAGES"
+            if [ "$CI_IMAGES" != true ]; then
+              BUILD_SERVICES="$DEPLOY_SERVICES"
+              [ "$GATEWAY_SWAP" != true ] || BUILD_SERVICES="$BUILD_SERVICES api-gateway"
+              BUILD_SERVICES="$(echo $BUILD_SERVICES)"
+              if [ -n "$BUILD_SERVICES" ]; then
+                docker compose -f docker-compose.prod.yml build $BUILD_SERVICES
+              fi
+              IMAGES_READY=true
+            fi
+
             if [ -z "$DEPLOY_SERVICES" ]; then
               echo "No (non-gateway) application service changes detected; keeping running containers as-is."
             else
               echo "Deploying services: $DEPLOY_SERVICES"
-              if [ "$CI_IMAGES" = true ]; then
+              if [ "$IMAGES_READY" = true ]; then
                 docker compose -f docker-compose.prod.yml up -d --no-deps --no-build --remove-orphans $DEPLOY_SERVICES
               else
                 docker compose -f docker-compose.prod.yml up -d --no-deps --build --remove-orphans $DEPLOY_SERVICES
@@ -660,6 +683,25 @@ jobs:
               done
               echo "!!! Readiness failed after ~3 minutes: ${out:-no api-gateway container}" >&2
               $DC ps >&2 || true
+              # Logs of the service(s) the gateway named (e.g. "NOTIFICATION:reported"
+              # -> notification-service), printed BEFORE the rollback recreates the
+              # containers and their logs are gone. A name that is not in
+              # APP_SERVICES is skipped silently; nothing named -> the gateway's own.
+              local tok svc shown=""
+              for tok in $(printf '%s\n' "$out" | grep -oE '[A-Z][A-Z0-9_]*:[a-z_]+' | cut -d: -f1 | sort -u || true); do
+                svc="$(printf '%s' "$tok" | tr 'A-Z_' 'a-z-')-service"
+                case " ${APP_SERVICES:-} " in
+                  *" $svc "*)
+                    echo "--- $svc: last 60 log lines ---" >&2
+                    $DC logs --no-color --tail 60 "$svc" >&2 || true
+                    shown=1
+                    ;;
+                esac
+              done
+              if [ -z "$shown" ] && [ -n "$gw" ]; then
+                echo "--- api-gateway: last 60 log lines ---" >&2
+                docker logs --tail 60 "$gw" >&2 || true
+              fi
               return 1
             }
             readiness_gate
@@ -1254,14 +1296,14 @@ jobs:
               old="$($DC ps -q api-gateway 2>/dev/null || true)"
               if [ -z "$old" ] || [ "$(printf '%s\n' "$old" | wc -l)" -ne 1 ]; then
                 echo "api-gateway: not exactly one running container — plain (re)create"
-                if [ "$CI_IMAGES" = true ]; then
+                if [ "$IMAGES_READY" = true ]; then
                   $DC up -d --no-deps --no-build api-gateway || return 1
                 else
                   $DC up -d --no-deps --build api-gateway || return 1
                 fi
                 return 0
               fi
-              if [ "$CI_IMAGES" != true ]; then
+              if [ "$IMAGES_READY" != true ]; then
                 $DC build api-gateway || return 1
               fi
               $DC up -d --no-deps --no-recreate --scale api-gateway=2 api-gateway || return 1
@@ -1297,11 +1339,34 @@ jobs:
                 DEPLOY_SERVICES="$(echo " $DEPLOY_SERVICES " | sed 's/ api-gateway / /; s/^ *//; s/ *$//')"
                 ;;
             esac
+            # --- Build before recreate (2026-12-18) -----------------------------
+            # Every image of this deploy (the services AND api-gateway) is built
+            # HERE, while the old containers still serve; only then is any app
+            # container recreated (`up --no-build`, gateway_swap without its own
+            # build). Before, the gateway image (`nest build`, ~70 s, every CPU)
+            # was built right AFTER the services were recreated: their boot ran
+            # on a starved CPU, the notification-service's boot getMe failed,
+            # readiness stayed red and the deploy rolled back (staging releases
+            # #982, #986). A failed build stops here, before any app container
+            # is touched (rollback as usual). CI_IMAGES=true: already pulled,
+            # nothing to build. migration-runner (above) and the rollback
+            # (always --build from OLD_SHA) are unchanged.
+            IMAGES_READY="$CI_IMAGES"
+            if [ "$CI_IMAGES" != true ]; then
+              BUILD_SERVICES="$DEPLOY_SERVICES"
+              [ "$GATEWAY_SWAP" != true ] || BUILD_SERVICES="$BUILD_SERVICES api-gateway"
+              BUILD_SERVICES="$(echo $BUILD_SERVICES)"
+              if [ -n "$BUILD_SERVICES" ]; then
+                docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml build $BUILD_SERVICES
+              fi
+              IMAGES_READY=true
+            fi
+
             if [ -z "$DEPLOY_SERVICES" ]; then
               echo "No (non-gateway) application service changes detected; keeping running containers as-is."
             else
               echo "Deploying services: $DEPLOY_SERVICES"
-              if [ "$CI_IMAGES" = true ]; then
+              if [ "$IMAGES_READY" = true ]; then
                 docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d --no-deps --no-build --remove-orphans $DEPLOY_SERVICES
               else
                 docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d --no-deps --build --remove-orphans $DEPLOY_SERVICES
@@ -1337,6 +1402,25 @@ jobs:
               done
               echo "!!! Readiness failed after ~3 minutes: ${out:-no api-gateway container}" >&2
               $DC ps >&2 || true
+              # Logs of the service(s) the gateway named (e.g. "NOTIFICATION:reported"
+              # -> notification-service), printed BEFORE the rollback recreates the
+              # containers and their logs are gone. A name that is not in
+              # APP_SERVICES is skipped silently; nothing named -> the gateway's own.
+              local tok svc shown=""
+              for tok in $(printf '%s\n' "$out" | grep -oE '[A-Z][A-Z0-9_]*:[a-z_]+' | cut -d: -f1 | sort -u || true); do
+                svc="$(printf '%s' "$tok" | tr 'A-Z_' 'a-z-')-service"
+                case " ${APP_SERVICES:-} " in
+                  *" $svc "*)
+                    echo "--- $svc: last 60 log lines ---" >&2
+                    $DC logs --no-color --tail 60 "$svc" >&2 || true
+                    shown=1
+                    ;;
+                esac
+              done
+              if [ -z "$shown" ] && [ -n "$gw" ]; then
+                echo "--- api-gateway: last 60 log lines ---" >&2
+                docker logs --tail 60 "$gw" >&2 || true
+              fi
               return 1
             }
             readiness_gate
