@@ -19,6 +19,7 @@ import {
   dashPair,
   fullNameFromText,
   inferMethodFromText,
+  isNearNameMatch,
   isStrongNameMatch,
   nameSimilarity,
   ourReceiptSides,
@@ -1280,5 +1281,119 @@ describe('cash-assistant yordamchi funksiyalar', () => {
         cards: refs.map((c) => ({ ...c, last4: null })),
       }),
     ).toMatchObject({ card_mismatch: false });
+  });
+});
+
+describe('yaqin nom — kirill / harf xatosi (staging 2026-12-18)', () => {
+  it('isNearNameMatch: kirill va bitta harf xatosi — ha; faqat boshi mos yoki qisqa — yo`q', () => {
+    expect(isNearNameMatch('Эбазар', 'eBaazar')).toBe(true);
+    expect(isNearNameMatch('Эбазарга', 'eBaazar')).toBe(true);
+    expect(isNearNameMatch('ebazar', 'eBaazar Shop')).toBe(true);
+    expect(isNearNameMatch('Andjon', 'Andijon filiali')).toBe(true);
+    expect(isNearNameMatch('Jasr', 'Jasur Aliyev')).toBe(true);
+    expect(isNearNameMatch('Ali', 'Alion')).toBe(false);
+    expect(isNearNameMatch('Jas', 'Jasur')).toBe(false);
+    expect(isNearNameMatch('qorovul', 'eBaazar')).toBe(false);
+    expect(isNearNameMatch('Toshkent', "Farg'ona")).toBe(false);
+    expect(isNearNameMatch('', 'eBaazar')).toBe(false);
+  });
+
+  it('⭐ resolveCounterpartyOperation: aniq mos yo`q — yaqin nom xuddi aniqdek, `near: true` bilan', () => {
+    const r = (
+      operation: any,
+      strong: any[],
+      near: any[],
+      category_id: string | null = null,
+    ) =>
+      resolveCounterpartyOperation({
+        operation,
+        category_id,
+        strong,
+        near,
+        searched: true,
+      });
+    expect(r('expense', [], ['market'])).toEqual({
+      operation: 'market_payment',
+      match: {
+        kind: 'switched',
+        operation: 'market_payment',
+        types: ['market'],
+        near: true,
+      },
+    });
+    // kategoriya tanlangan xarajat — o'zgarmaydi, «topilmadi» emas
+    expect(r('expense', [], ['market'], '11')).toEqual({
+      operation: 'expense',
+      match: {
+        kind: 'other_type',
+        operation: 'expense',
+        types: ['market'],
+        near: true,
+      },
+    });
+    // chiqim kirimga aylanmaydi
+    expect(r('expense', [], ['courier']).operation).toBe('expense');
+    expect(r('expense', [], ['market', 'courier']).match).toMatchObject({
+      kind: 'ambiguous',
+      near: true,
+    });
+    // aniq mos bo'lsa — yaqin nom e'tiborga olinmaydi (bayroqsiz)
+    expect(r('expense', ['courier'], ['market'])).toEqual({
+      operation: 'expense',
+      match: { kind: 'other_type', operation: 'expense', types: ['courier'] },
+    });
+    // o'z turida yaqin — izohsiz
+    expect(r('market_payment', [], ['market']).match).toBeNull();
+    // hech narsa — avvalgidek not_found
+    expect(r('expense', [], []).match).toEqual({
+      kind: 'not_found',
+      operation: 'expense',
+      types: [],
+    });
+  });
+
+  it('⭐ parse «Эбазарга ўн беш минг бердим»: market «eBaazar» — marketga to`lov, nomzod eBaazar', async () => {
+    const markets = [
+      { id: '77', name: 'eBaazar' },
+      { id: '78', name: 'Barakashop' },
+    ];
+    const { controller } = make({
+      ai: () =>
+        okProposal({
+          operation: 'expense',
+          amount: 15_000,
+          method: null,
+          category_id: null,
+          counterparty_name: 'Эбазар',
+          comment: null,
+        }),
+      identity: {
+        // Bazadagi ILIKE kirillni topmaydi — ro'yxatdan yaqin nom.
+        'identity.market.find_all': (p: any) => ({
+          data: { items: p?.query?.search ? [] : markets },
+        }),
+        'identity.courier.find_all': () => ({ data: { items: [] } }),
+      },
+      branch: { 'branch.find_all': () => ({ data: { items: [] } }) },
+    });
+    const res: any = await controller.parse(
+      { user },
+      { text: 'Эбазарга ўн беш минг бердим' },
+      undefined,
+    );
+    expect(res.data.proposal).toMatchObject({
+      operation: 'market_payment',
+      category_id: null,
+      amount: 15_000,
+    });
+    expect(res.data.counterparty_match).toEqual({
+      kind: 'switched',
+      operation: 'market_payment',
+      types: ['market'],
+      near: true,
+    });
+    expect(res.data.candidates).toEqual([
+      { type: 'market', id: '77', name: 'eBaazar', balance: null },
+    ]);
   });
 });
