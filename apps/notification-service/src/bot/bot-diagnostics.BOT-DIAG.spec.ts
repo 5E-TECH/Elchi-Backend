@@ -76,6 +76,8 @@ function makeRuntime(
     {} as never,
     {} as never,
   );
+  // getMe tez qayta urinishi (bot-token-retry.spec.ts) — haqiqiy taymer yo'q.
+  runtime.schedule = () => 0 as unknown as NodeJS.Timeout;
   return { runtime, transport };
 }
 

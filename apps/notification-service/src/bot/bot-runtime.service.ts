@@ -46,6 +46,21 @@ export function pollBackoffMs(failures: number): number {
  */
 export const BOT_RECHECK_GETME_TIMEOUT_MS = 3_500;
 
+/** Davriy getMe tekshiruvi oralig'i. */
+export const TOKEN_CHECK_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * (2026-12-18, release #982 staging rollback) getMe VAQTINCHALIK xatosidan
+ * (tarmoq, timeout, 5xx, 429) keyin tez qayta urinish: 5 → 10 → 20 → 30 s
+ * (jami 65 s). Deploy readiness darvozasi (~3 daq) 5 daqiqalik davriy
+ * tekshiruvni kutmaydi — Telegram bilan qisqa uzilish deploy'ni orqaga
+ * qaytarmaydi. Muvaffaqiyatda to'xtaydi; 401/404 — urinish yo'q; 429 —
+ * `retry_after` dan oldin emas. Readiness siyosati o'zgarmagan.
+ */
+export const TOKEN_RETRY_DELAYS_MS: readonly number[] = [
+  5_000, 10_000, 20_000, 30_000,
+];
+
 const TIMEOUT_RE =
   /aborted due to timeout|timed? ?out|ETIMEDOUT|UND_ERR_(CONNECT|HEADERS|BODY)_TIMEOUT/i;
 const NETWORK_RE =
@@ -157,6 +172,15 @@ export class BotRuntimeService
   private appliedSeq = 0;
   /** Birinchi getMe — webhook hodisalari shu tugashini kutadi. */
   private bootCheck: Promise<boolean> | null = null;
+  /** Tez qayta urinish taymeri (getMe vaqtinchalik xatosidan keyin). */
+  private tokenRetryTimer: NodeJS.Timeout | null = null;
+  /** Shu uzilishda nechta tez urinish rejalashtirildi (muvaffaqiyatda 0). */
+  private tokenRetryAttempt = 0;
+  /** `onApplicationBootstrap` boot getMe'dan o'tdi. */
+  private bootstrapped = false;
+  /** Polling bir marta boshlanadi (boot yoki token tiklanganda). */
+  private pollingStarted = false;
+  private destroyed = false;
   private offset = 0;
   /** Sinovlarda almashtiriladi. */
   schedule: (fn: () => void, ms: number) => NodeJS.Timeout = (fn, ms) =>
@@ -247,25 +271,80 @@ export class BotRuntimeService
       return;
     }
     await this.ready();
+    this.bootstrapped = true;
     if (this.healthy && this.config.mode === 'polling') {
       await this.startPolling();
     }
   }
 
   onModuleDestroy(): void {
+    this.destroyed = true;
+    this.stop();
+  }
+
+  /** Polling va tez qayta urinish taymerlarini to'xtatadi. */
+  private stop(): void {
     this.running = false;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    this.cancelTokenRetry();
+  }
+
+  private cancelTokenRetry(): void {
+    if (this.tokenRetryTimer !== null) {
+      clearTimeout(this.tokenRetryTimer);
+      this.tokenRetryTimer = null;
+    }
+  }
+
+  /**
+   * getMe vaqtinchalik xatosidan keyin keyingi tez urinishni rejalashtiradi
+   * (bittadan ortiq taymer yo'q). Urinishlar tugasa — davriy tekshiruv.
+   */
+  private scheduleTokenRetry(error: unknown): void {
+    if (this.destroyed || this.tokenRejected) return;
+    if (this.tokenRetryTimer !== null) return;
+    if (this.tokenRetryAttempt >= TOKEN_RETRY_DELAYS_MS.length) {
+      if (this.tokenRetryAttempt === TOKEN_RETRY_DELAYS_MS.length) {
+        this.tokenRetryAttempt += 1;
+        this.logger.warn(
+          `getMe tez qayta urinishlari tugadi — keyingi tekshiruv ${TOKEN_CHECK_INTERVAL_MS / 60_000} daqiqada`,
+        );
+      }
+      return;
+    }
+    const retryAfterMs =
+      error instanceof TelegramApiError && error.retryAfterSec
+        ? error.retryAfterSec * 1_000
+        : 0;
+    // 429 juda uzoq kutishni so'rasa — davriy tekshiruv yetarli.
+    if (retryAfterMs >= TOKEN_CHECK_INTERVAL_MS) return;
+    const delay = Math.max(
+      TOKEN_RETRY_DELAYS_MS[this.tokenRetryAttempt],
+      retryAfterMs,
+    );
+    this.tokenRetryAttempt += 1;
+    this.logger.warn(
+      `getMe qayta urinish ${this.tokenRetryAttempt}/${TOKEN_RETRY_DELAYS_MS.length} — ${delay / 1_000} s dan keyin`,
+    );
+    const timer = this.schedule(() => {
+      this.tokenRetryTimer = null;
+      void this.checkToken().catch(() => false);
+    }, delay);
+    // Jarayonni ushlab turmaydi (yopilishda kutilmaydi).
+    (timer as { unref?: () => unknown } | null)?.unref?.();
+    this.tokenRetryTimer = timer;
   }
 
   /**
    * getMe. Holat o'zgarganda BIR marta log. 401/404 — token buzuq: polling
-   * to'xtaydi, webhook update'lari rad. Tarmoq xatosi — `healthy=false`,
-   * 5 daqiqada qayta tekshiriladi.
+   * to'xtaydi, webhook update'lari rad. Vaqtinchalik xato — `healthy=false`,
+   * 5 → 10 → 20 → 30 s da tez qayta urinish (`TOKEN_RETRY_DELAYS_MS`), keyin
+   * davriy (5 daqiqa) tekshiruv.
    */
-  @Interval('telegram-bot-token-check', 5 * 60_000)
+  @Interval('telegram-bot-token-check', TOKEN_CHECK_INTERVAL_MS)
   async checkToken(options: { timeoutMs?: number } = {}): Promise<boolean> {
     // Token rad etilgan (401/404) — qayta urinilmaydi, faqat restart (yangi token).
     if (!this.config.token || this.tokenRejected) return false;
@@ -282,8 +361,18 @@ export class BotRuntimeService
       this.healthy = true;
       this.username = me?.username ?? null;
       this.recordCheck(null);
+      this.cancelTokenRetry();
+      this.tokenRetryAttempt = 0;
       if (before !== true) {
         this.logger.log(`Telegram bot tokeni sog' (@${this.username ?? '?'})`);
+        // Boot getMe o'tmagan edi — polling (zaxira) token tiklangach boshlanadi.
+        if (
+          this.bootstrapped &&
+          this.config.mode === 'polling' &&
+          !this.destroyed
+        ) {
+          void this.startPolling();
+        }
       }
     } catch (error) {
       const permanent =
@@ -298,13 +387,14 @@ export class BotRuntimeService
       if (permanent) {
         this.tokenRejected = true;
         this.stopReason = `getMe ${error.status}: token buzuq — bot ishga tushmadi`;
-        this.onModuleDestroy();
+        this.stop();
       }
       if (before !== false) {
         this.logger.error(
           `Telegram bot tokeni tekshiruvdan o'tmadi: ${this.transport.describe(error)}${permanent ? " — bot ishga tushmaydi (polling/webhook o'chiq), readiness qizil" : ''}`,
         );
       }
+      if (!permanent) this.scheduleTokenRetry(error);
     }
     botTokenHealthy.set({ bot: this.config.slug }, this.healthy ? 1 : 0);
     return this.healthy === true;
@@ -358,6 +448,8 @@ export class BotRuntimeService
   }
 
   private async startPolling(): Promise<void> {
+    if (this.pollingStarted) return;
+    this.pollingStarted = true;
     try {
       const info = await this.transport.getWebhookInfo();
       if (info?.url) {
@@ -412,6 +504,7 @@ export class BotRuntimeService
         botTokenHealthy.set({ bot: this.config.slug }, 0);
         this.stopReason = `getUpdates ${error.status}: token buzuq — polling to'xtadi`;
         this.running = false;
+        this.cancelTokenRetry();
         this.logger.error(this.stopReason);
         return;
       }
