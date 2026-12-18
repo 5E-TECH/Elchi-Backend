@@ -8,10 +8,12 @@ import { TelegramApiError } from './bot-transport.service';
 import { ENV_BOT_TOKEN } from './testing/bot-kit-spec';
 
 /**
- * (2026-12-18, release #982 staging rollback) Boot'dagi getMe vaqtinchalik
- * xatosida (tarmoq / timeout / 5xx / 429) bot 5 daqiqalik davriy tekshiruvni
- * kutmaydi: 5 → 10 → 20 → 30 s da qayta uriniladi — deploy readiness
- * darvozasi (~3 daq) ichida tiklanadi. 401/404 — qayta urinish yo'q.
+ * (2026-12-18, release #982/#986 staging rollback) Boot'dagi getMe
+ * vaqtinchalik xatosida (tarmoq / timeout / 5xx / 429) bot 5 daqiqalik
+ * davriy tekshiruvni kutmaydi: 5 → 10 → 20 → 30 → 30 → 30 → 30 s da (jami
+ * 155 s) qayta uriniladi — gateway obrazi qurilishi (~70 s) tugagach ham
+ * urinadi va deploy readiness darvozasi ichida tiklanadi. 401/404 — qayta
+ * urinish yo'q.
  * Readiness siyosati o'zgarmagan: token bor-u getMe o'tmagan — qizil.
  */
 const networkError = () =>
@@ -104,18 +106,22 @@ describe('getMe boot — vaqtinchalik xatoda tez qayta urinish', () => {
     expect(pending()).toHaveLength(0);
   });
 
-  it('⭐ urinishlar 5 → 10 → 20 → 30 s (jami ≤ 90 s), keyin faqat davriy; davriy ok — hisob qaytadan', async () => {
-    expect([...TOKEN_RETRY_DELAYS_MS]).toEqual([5_000, 10_000, 20_000, 30_000]);
-    expect(TOKEN_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0)).toBeLessThan(
-      90_000,
-    );
+  it('⭐ urinishlar 5 → 10 → 20 → 30 → 30 → 30 → 30 s (jami 155 s), keyin faqat davriy; davriy ok — hisob qaytadan', async () => {
+    const SERIES = [5_000, 10_000, 20_000, 30_000, 30_000, 30_000, 30_000];
+    expect([...TOKEN_RETRY_DELAYS_MS]).toEqual(SERIES);
+    const total = TOKEN_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0);
+    expect(total).toBe(155_000);
+    // Gateway qurilishidan (~70 s) uzun, davriy tekshiruvdan (5 daq) qisqa.
+    expect(total).toBeGreaterThan(120_000);
+    expect(total).toBeLessThan(TOKEN_CHECK_INTERVAL_MS);
     const getMe = jest.fn().mockRejectedValue(networkError());
     const { runtime, timers, pending, fireRetry } = makeRuntime(getMe);
 
     await runtime.onApplicationBootstrap();
-    for (let i = 0; i < 4; i += 1) await fireRetry();
-    expect(getMe).toHaveBeenCalledTimes(5);
-    expect(timers.map((t) => t.ms)).toEqual([5_000, 10_000, 20_000, 30_000]);
+    for (let i = 0; i < SERIES.length; i += 1) await fireRetry();
+    expect(getMe).toHaveBeenCalledTimes(1 + SERIES.length);
+    expect(timers.map((t) => t.ms)).toEqual(SERIES);
+    // Hammasi yiqildi — tez urinish tugadi, faqat davriy (5 daq) qoladi.
     expect(pending()).toHaveLength(0);
     // Davriy tekshiruv (5 daq) xatosi yangi tez urinish boshlamaydi.
     await runtime.checkToken();
