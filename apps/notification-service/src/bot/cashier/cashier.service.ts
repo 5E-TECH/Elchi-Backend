@@ -219,9 +219,11 @@ const endsInput = (text: string) =>
  * Summa so'zi. (2026-12-17) «ming\b» — «mingni», «minga» o'tmasdi; kirillcha
  * «минг», «ярим», «млрд» yo'q edi — «Эбазарга ўн беш минг бердим» ga bot
  * umuman javob bermasdi.
+ * (2026-12-18, ovozli buyruq sinovi) Ovoz matni «milyon», «so'm» deb
+ * yoziladi — «ikki milyon so'm» kassa amali deb tanilmasdi.
  */
 const CASH_AMOUNT_WORD_RE =
-  /(mln|million|mlrd|ming|yarim|миллион|млн|млрд|минг|ярим|тыс)/i;
+  /(mln|mil+[iy]on|mlrd|ming|yarim|so['ʻ’‘`]m|мил+ион|млн|млрд|минг|ярим|тыс|сўм|сум)/i;
 /**
  * (2026-12-17) Summasiz pul fe'li («eBaazarga pul berdim») — AI chaqiriladi,
  * karta «Summani yozish» ni so'raydi (avval bot jim edi).
