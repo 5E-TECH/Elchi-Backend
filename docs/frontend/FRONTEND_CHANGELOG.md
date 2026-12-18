@@ -23,6 +23,27 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-18 — Qaytarishda kredit kassa tarixidagi «Tuzatish» izohida
+
+🟢 info · order-service
+
+- Har bir qaytarish «Tuzatish» qatori izohi endi buyurtma raqami bilan
+  boshlanadi (ega «Izohga yozilsin»): `[ROLLBACK] EL-100641 · Sabab: Adashib bosildi`.
+  «Tuzatish» qatori FE'da buyurtmaga bog'lanmaydi (`correction` — buyurtma
+  manbasi emas), shuning uchun raqam izohda; kim bosgani — `created_by_user`
+  (qator ostida, avvalgidek).
+- Pul allaqachon yuqoriga o'tgan buyurtma qaytarilsa, daftarga yoziladigan
+  kredit/debet endi o'sha tomonning `[ROLLBACK]` CORRECTION qatori izohida
+  (`comment`) aniq summa bilan:
+  - kuryer: `… · Kredit 220 000 so'm: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi`;
+  - market (superadmin D2): `… · 205 000 so'm bu buyurtma uchun oldin olingan — keyingi to'lovdan ushlab qolinadi`;
+  - filial: filial kassasi oyog'i bo'lsa `… · Kredit …: filial bu buyurtma bo'yicha to'lagan — …`
+    (kuryer sotuvida filial oyog'i yo'q — kredit faqat daftarda).
+- Yangi pul qatori yo'q, balans o'zgarmaydi; `[ROLLBACK]` boshi o'zgarmaydi
+  (`PaymentHistoryList` «Tuzatish» belgisi va finance bog'lash avvalgidek).
+
+→ Frontendda majburiy ish yo'q (izoh `whitespace-pre-line` bilan to'liq chiqadi).
+
 ### 2026-12-18 — Kuryer ro'yxatida ham «Pul holati» filtri (`GET /orders/courier/orders?cash_handover=`)
 
 ✏️ api-gateway · Migratsiya / env yo'q. Parametr ixtiyoriy — eski FE o'zgarishsiz.

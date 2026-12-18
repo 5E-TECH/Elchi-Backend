@@ -81,6 +81,11 @@ const PRICE = 250000;
 /** Har sotuv: market 205 000, kuryer 220 000 (filial sotuvida — filial). */
 const MARKET_SHARE = PRICE - MARKET_TARIFF;
 const COURIER_SHARE = PRICE - COURIER_TARIFF;
+/** Ega 2026-12-18: kassa izohidagi summa yozuvi («220 000 so'm»). */
+const soumText = (value: number) =>
+  `${String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so'm`;
+const COURIER_SHARE_TEXT = soumText(COURIER_SHARE);
+const MARKET_SHARE_TEXT = soumText(MARKET_SHARE);
 
 describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
   const suffix = randomUUID().replace(/-/g, '').slice(0, 10);
@@ -433,6 +438,24 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       ).balance,
     );
 
+  /** Ega 2026-12-18: kassaning shu buyurtma bo'yicha «Tuzatish» izohlari. */
+  const correctionComments = async (
+    orderId: string,
+    user_id: string,
+    cashbox_type: Cashbox_type,
+  ): Promise<string[]> => {
+    const cashbox = await financeDb
+      .getRepository(Cashbox)
+      .findOneByOrFail({ user_id, cashbox_type });
+    const rows: Row[] = await financeDb.query(
+      `SELECT comment FROM "${financeSchema}".cashbox_history
+        WHERE source_type = 'correction' AND source_id = $1
+          AND cashbox_id = $2 ORDER BY id`,
+      [orderId, String(cashbox.id)],
+    );
+    return rows.map((row) => String(row.comment));
+  };
+
   const carry = async (level: string, party: string) =>
     Number(
       (
@@ -656,10 +679,11 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
     key: string,
     target?: 'waiting' | 'cancelled',
   ) => {
+    // Ega 2026-12-18: sabab majburiy (gateway) — sayt yo'li kabi.
     const res = await lifecycle.rollbackOrderToWaiting(
       actor as never,
       id,
-      target ? { target_status: target } : undefined,
+      { reason: 'mistake', ...(target ? { target_status: target } : {}) },
       key,
     );
     await relay();
@@ -785,7 +809,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       expect(comments.length).toBeGreaterThan(0);
       for (const row of comments) {
         expect(row.comment).toBe(
-          '[ROLLBACK] Sabab: Boshqa: Mijoz ertaga oladi',
+          '[ROLLBACK] EL-107001 · Sabab: Boshqa: Mijoz ertaga oladi',
         );
       }
       const rollbackLog = log.mock.calls
@@ -826,6 +850,27 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
           carries: { courier: COURIER_SHARE, branch: 0, market: 0 },
         });
         expect(await equity()).toBe(0);
+        // Ega 2026-12-18: kredit kuryer «Tuzatish» qatori izohida aniq.
+        expect(
+          await correctionComments(
+            '7001',
+            COURIER_ID,
+            Cashbox_type.FOR_COURIER,
+          ),
+        ).toEqual([
+          `[ROLLBACK] EL-107001 · Sabab: Adashib bosildi · Kredit ${COURIER_SHARE_TEXT}: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi`,
+        ]);
+        // Filial va market — kredit yo'q, izoh avvalgidek.
+        for (const comment of [
+          ...(await correctionComments('7001', BRANCH, Cashbox_type.BRANCH)),
+          ...(await correctionComments(
+            '7001',
+            MARKET_ID,
+            Cashbox_type.FOR_MARKET,
+          )),
+        ]) {
+          expect(comment).toBe('[ROLLBACK] EL-107001 · Sabab: Adashib bosildi');
+        }
 
         // Qayta sotuv: kuryer yangi topshirig'ida kreditni ishlatadi.
         await sell(COURIER, '7001', {}, 'resell-s2');
@@ -1191,6 +1236,22 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       const s = await snapshot();
       expect(s.main - s.carries.branch + s.carries.market).toBe(0);
       expect(await equity()).toBe(0);
+      // Ega 2026-12-18: har tomonning «Tuzatish» qatorida o'z krediti/debeti.
+      expect(
+        await correctionComments('7001', COURIER_ID, Cashbox_type.FOR_COURIER),
+      ).toEqual([
+        `[ROLLBACK] EL-107001 · Sabab: Adashib bosildi · Kredit ${COURIER_SHARE_TEXT}: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi`,
+      ]);
+      expect(
+        await correctionComments('7001', MARKET_ID, Cashbox_type.FOR_MARKET),
+      ).toEqual([
+        `[ROLLBACK] EL-107001 · Sabab: Adashib bosildi · ${MARKET_SHARE_TEXT} bu buyurtma uchun oldin olingan — keyingi to'lovdan ushlab qolinadi`,
+      ]);
+      // Kuryer sotuvida filial kassasi oyog'i yo'q — filial krediti
+      // (`branch_to_hq`) hozircha faqat daftarda (kassa tarixida qator yo'q).
+      expect(
+        await correctionComments('7001', BRANCH, Cashbox_type.BRANCH),
+      ).toEqual([]);
 
       // S3 (orkestr): market qarzdor — menejer to'lovi chegarasi 0.
       await addOrder('7002');
