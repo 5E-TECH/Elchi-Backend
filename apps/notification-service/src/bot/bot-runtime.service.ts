@@ -50,15 +50,17 @@ export const BOT_RECHECK_GETME_TIMEOUT_MS = 3_500;
 export const TOKEN_CHECK_INTERVAL_MS = 5 * 60_000;
 
 /**
- * (2026-12-18, release #982 staging rollback) getMe VAQTINCHALIK xatosidan
- * (tarmoq, timeout, 5xx, 429) keyin tez qayta urinish: 5 → 10 → 20 → 30 s
- * (jami 65 s). Deploy readiness darvozasi (~3 daq) 5 daqiqalik davriy
- * tekshiruvni kutmaydi — Telegram bilan qisqa uzilish deploy'ni orqaga
- * qaytarmaydi. Muvaffaqiyatda to'xtaydi; 401/404 — urinish yo'q; 429 —
+ * (2026-12-18, release #982/#986 staging rollback) getMe VAQTINCHALIK
+ * xatosidan (tarmoq, timeout, 5xx, 429) keyin tez qayta urinish:
+ * 5 → 10 → 20 → 30 → 30 → 30 → 30 s (jami 155 s). Deploy'da servis
+ * boot'i gateway obrazi qurilishi (~70 s, CPU to'la) bilan ustma-ust
+ * tushadi — urinishlar qurilishdan keyin ham davom etadi va readiness
+ * darvozasi (~3 daq) ichida tiklanadi; 5 daqiqalik davriy tekshiruvni
+ * kutmaydi. Muvaffaqiyatda to'xtaydi; 401/404 — urinish yo'q; 429 —
  * `retry_after` dan oldin emas. Readiness siyosati o'zgarmagan.
  */
 export const TOKEN_RETRY_DELAYS_MS: readonly number[] = [
-  5_000, 10_000, 20_000, 30_000,
+  5_000, 10_000, 20_000, 30_000, 30_000, 30_000, 30_000,
 ];
 
 const TIMEOUT_RE =
@@ -341,8 +343,8 @@ export class BotRuntimeService
   /**
    * getMe. Holat o'zgarganda BIR marta log. 401/404 — token buzuq: polling
    * to'xtaydi, webhook update'lari rad. Vaqtinchalik xato — `healthy=false`,
-   * 5 → 10 → 20 → 30 s da tez qayta urinish (`TOKEN_RETRY_DELAYS_MS`), keyin
-   * davriy (5 daqiqa) tekshiruv.
+   * 5 → 10 → 20 → 30 → 30 → 30 → 30 s da tez qayta urinish
+   * (`TOKEN_RETRY_DELAYS_MS`, jami 155 s), keyin davriy (5 daqiqa) tekshiruv.
    */
   @Interval('telegram-bot-token-check', TOKEN_CHECK_INTERVAL_MS)
   async checkToken(options: { timeoutMs?: number } = {}): Promise<boolean> {
