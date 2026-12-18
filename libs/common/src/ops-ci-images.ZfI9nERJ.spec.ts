@@ -52,6 +52,7 @@ if [ "$1" = compose ]; then
   [ "$1" = version ] && { echo 2.30.0; exit 0; }
   while [ "$1" = -f ]; do shift 2; done
   case "$1" in
+    build) [ -z "\${FAKE_BUILD_FAIL:-}" ] || exit 1 ;;
     ps)
       case "$*" in
         *"api-gateway"*) cat "$FAKE_DIR/gw" ;;
@@ -174,13 +175,19 @@ const mutating = (run: Run) =>
         .replace(/ docker-compose\.\S+/g, ''),
     );
 
+/**
+ * (2026-12-18) Avval HAMMA image (servislar + api-gateway) build, keyin
+ * konteynerlar `--no-build` bilan: gateway `nest build` (~70 s, CPU to'la)
+ * endi yangi servislar boot'i bilan ustma-ust tushmaydi (staging #982/#986
+ * rollback: notification boot getMe). migration-runner tartibi o'zgarmagan.
+ */
 const SERVER_BUILD = [
   'dc pull rabbitmq postgres minio',
   'dc up -d --no-recreate --remove-orphans rabbitmq',
   'dc up -d --remove-orphans postgres minio',
   'dc up --build --force-recreate --abort-on-container-exit migration-runner',
-  'dc up -d --no-deps --build --remove-orphans order-service',
-  'dc build api-gateway',
+  'dc build order-service api-gateway',
+  'dc up -d --no-deps --no-build --remove-orphans order-service',
   'dc up -d --no-deps --no-recreate --scale api-gateway=2 api-gateway',
   'dc up -d --no-deps --no-recreate --scale api-gateway=1 api-gateway',
   'dc up -d --no-deps db-backup',
@@ -190,11 +197,55 @@ const SERVER_BUILD = [
 describe.each(['deploy', 'deploy-staging'] as const)(
   '%s: image yo`li',
   (name) => {
-    it('o`chiq (sukut): serverdagi buyruqlar eskisi bilan aynan bir xil', () => {
+    it('o`chiq (sukut): avval hamma image build, keyin konteynerlar --no-build', () => {
       const r = deployRun(name);
       expect(r.status).toBe(0);
       expect(mutating(r)).toEqual(SERVER_BUILD);
       expect(r.out).not.toContain('ghcr.io');
+    });
+
+    it('⭐ build yiqilsa — birorta app konteyneri almashmaydi, rollback', () => {
+      const r = deployRun(name, { FAKE_BUILD_FAIL: '1' });
+      expect(r.status).toBe(1);
+      expect(r.out).toContain('DEPLOY FAILED');
+      const calls = mutating(r);
+      const build = calls.indexOf('dc build order-service api-gateway');
+      expect(build).toBeGreaterThan(0);
+      // migration-runner build'dan OLDIN (tartib o'zgarmagan).
+      expect(
+        calls.indexOf(
+          'dc up --build --force-recreate --abort-on-container-exit migration-runner',
+        ),
+      ).toBeLessThan(build);
+      const after = calls.slice(build + 1);
+      expect(
+        after.some((c) => c.includes('--remove-orphans order-service')),
+      ).toBe(false);
+      expect(after.some((c) => c.includes('--scale api-gateway=2'))).toBe(
+        false,
+      );
+      // Rollback avvalgidek OLD_SHA dan --build.
+      expect(after).toContain(
+        'dc up -d --no-deps --build api-gateway identity-service',
+      );
+    });
+
+    it('faqat gateway o`zgargan: faqat api-gateway build, swap --no-build bilan', () => {
+      const r = deployRun(name, {
+        FAKE_CHANGED: 'apps/api-gateway/src/b.ts',
+      });
+      expect(r.status).toBe(0);
+      const calls = mutating(r);
+      expect(calls).toContain('dc build api-gateway');
+      expect(calls.filter((c) => /^dc build /.test(c))).toEqual([
+        'dc build api-gateway',
+      ]);
+      expect(calls.filter((c) => c.includes('--build'))).toEqual([]);
+      expect(calls.indexOf('dc build api-gateway')).toBeLessThan(
+        calls.indexOf(
+          'dc up -d --no-deps --no-recreate --scale api-gateway=2 api-gateway',
+        ),
+      );
     });
 
     it('CI_IMAGES bo`sh yoki boshqa qiymat ham o`chiq', () => {
