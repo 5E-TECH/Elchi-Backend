@@ -949,6 +949,11 @@ describe('Bot kassir — rangli karta va bo‘shliqlar (ega 2026-12-17)', () => 
     ['eBaazarga pul berdim', true],
     ['Rizodan pul oldim', true],
     ['ярим миллион бердим', true],
+    // (2026-12-18) ovoz matni variantlari
+    ['Baraka meh jegai jaraujun iki milyon soma nak verdim', true],
+    ['ijara uchun ikki milyon', true],
+    ['besh yuz so‘m', true],
+    ['икки миллион сўм', true],
     ['Salom', false],
     ['Qandaysiz?', false],
     ['uyda qoldim', false],
