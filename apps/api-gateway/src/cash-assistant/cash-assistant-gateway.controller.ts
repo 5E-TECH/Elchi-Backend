@@ -230,6 +230,36 @@ export function nameSimilarity(query: string | null, name: string): number {
   return best.reduce((sum, v) => sum + v, 0) / best.length;
 }
 
+/** Amal turini almashtirishga yetadigan yaqinlik (faqat harf xatosi). */
+export const NEAR_NAME_MIN = 0.8;
+
+/**
+ * (staging 2026-12-18) Aniq mos yo'q, lekin nom ro'yxatdagisiga juda yaqin:
+ * kirillda yoki bitta harf xato («Эбазар» ~ «eBaazar», «Andjon» ~
+ * «Andijon»). Har so'z ≥ 4 harf va Levenshtein bo'yicha ≥ 0.8 — faqat boshi
+ * mos («Ali» ~ «Alion», «Jas» ~ «Jasur») yaqin hisoblanmaydi.
+ */
+export function isNearNameMatch(
+  query: string | null,
+  candidateName: string,
+): boolean {
+  const wanted = nameWords(String(query ?? ''));
+  const have = nameWords(candidateName);
+  if (!wanted.length || !have.length) return false;
+  return wanted.every((word) =>
+    [word, uzStem(word)]
+      .filter((form): form is string => !!form && form.length >= 4)
+      .some((form) =>
+        have.some(
+          (other) =>
+            1 -
+              levenshtein(form, other) / Math.max(form.length, other.length) >=
+            NEAR_NAME_MIN,
+        ),
+      ),
+  );
+}
+
 /** Ro'yxat (yaqin nom va «📋 Ro'yxatdan tanlash») uchun ko'pi bilan shuncha qator. */
 const LIST_FETCH_LIMIT = 500;
 export const CANDIDATE_PAGE_SIZE = 8;
@@ -316,11 +346,14 @@ const INFLOW_TYPES: ReadonlySet<CashAssistantCandidateType> = new Set([
  *     kategoriya boshqa) — admin «Tuzatish» bilan o'zgartiradi;
  *   - `ambiguous` — bir nechta turda bor;
  *   - `not_found` — xarajatda: market / kuryer / filial orasida yo'q.
+ * `near: true` — aniq mos yo'q, faqat yaqin nom (kirill / harf xatosi) —
+ * bot «nomni tekshiring» deydi.
  */
 export interface CounterpartyMatch {
   kind: 'switched' | 'other_type' | 'ambiguous' | 'not_found';
   operation: CashIntentOperation;
   types: CashAssistantCandidateType[];
+  near?: true;
 }
 
 /**
@@ -337,9 +370,18 @@ export function resolveCounterpartyOperation(input: {
   strong: readonly CashAssistantCandidateType[];
   /** Hamma qidiruv xatosiz tugadi. */
   searched: boolean;
+  /**
+   * Nom faqat YAQIN mos kelgan turlar (kirill / harf xatosi) — aniq mos
+   * hech qaysi turda bo'lmasa, xuddi aniqdek ishlatiladi (`near: true`).
+   */
+  near?: readonly CashAssistantCandidateType[];
 }): { operation: CashIntentOperation; match: CounterpartyMatch | null } {
   const { operation } = input;
-  const strong = CANDIDATE_TYPES.filter((t) => input.strong.includes(t));
+  const exact = CANDIDATE_TYPES.filter((t) => input.strong.includes(t));
+  const strong = exact.length
+    ? exact
+    : CANDIDATE_TYPES.filter((t) => input.near?.includes(t));
+  const flag = exact.length || !strong.length ? {} : { near: true as const };
   const loose = operation === 'expense' || operation === 'unknown';
   if (!strong.length) {
     return {
@@ -355,7 +397,9 @@ export function resolveCounterpartyOperation(input: {
   if (strong.length > 1) {
     return {
       operation,
-      match: loose ? { kind: 'ambiguous', operation, types: strong } : null,
+      match: loose
+        ? { kind: 'ambiguous', operation, types: strong, ...flag }
+        : null,
     };
   }
   const type = strong[0];
@@ -367,10 +411,13 @@ export function resolveCounterpartyOperation(input: {
     const target = OPERATION_BY_CANDIDATE[type];
     return {
       operation: target,
-      match: { kind: 'switched', operation: target, types: [type] },
+      match: { kind: 'switched', operation: target, types: [type], ...flag },
     };
   }
-  return { operation, match: { kind: 'other_type', operation, types: [type] } };
+  return {
+    operation,
+    match: { kind: 'other_type', operation, types: [type], ...flag },
+  };
 }
 
 /**
@@ -658,7 +705,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi',
     description:
-      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp ≤ 5 MB, saqlanmaydi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp ≤ 5 MB, saqlanmaydi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda yoki harf xatosi bilan); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
   })
   @UseInterceptors(
     FileInterceptor('photo', {
@@ -763,6 +810,7 @@ export class CashAssistantGatewayController {
           operation: proposal.operation,
           category_id: proposal.category_id,
           strong: lookup.strong,
+          near: lookup.near,
           searched: lookup.searched,
         });
     if (proposal.market_name) proposal.method = 'card_to_market';
@@ -1068,6 +1116,8 @@ export class CashAssistantGatewayController {
   ): Promise<{
     byType: Map<CashAssistantCandidateType, CashAssistantCandidate[]>;
     strong: CashAssistantCandidateType[];
+    /** Aniq mos yo'q, faqat yaqin nom bor turlar (kirill / harf xatosi). */
+    near: CashAssistantCandidateType[];
     searched: boolean;
   }> {
     const byType = new Map<
@@ -1075,12 +1125,13 @@ export class CashAssistantGatewayController {
       CashAssistantCandidate[]
     >();
     const strong: CashAssistantCandidateType[] = [];
+    const near: CashAssistantCandidateType[] = [];
     if (
       !counterpartySearchTerms(name).length ||
       operation === 'card_transfer' ||
       operation === 'card_convert'
     ) {
-      return { byType, strong, searched: false };
+      return { byType, strong, near, searched: false };
     }
     let searched = true;
     const take = async (types: readonly CashAssistantCandidateType[]) => {
@@ -1096,6 +1147,8 @@ export class CashAssistantGatewayController {
         byType.set(type, rows);
         if (rows.some((row) => isStrongNameMatch(name, row.name))) {
           strong.push(type);
+        } else if (rows.some((row) => isNearNameMatch(name, row.name))) {
+          near.push(type);
         }
       });
     };
@@ -1104,7 +1157,7 @@ export class CashAssistantGatewayController {
     if (!own || !strong.includes(own)) {
       await take(CANDIDATE_TYPES.filter((type) => type !== own));
     }
-    return { byType, strong, searched };
+    return { byType, strong, near, searched };
   }
 
   private async candidatesFor(

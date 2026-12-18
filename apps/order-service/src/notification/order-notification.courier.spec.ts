@@ -312,6 +312,67 @@ const receivedOrder = () => ({
   return_reason: null,
 });
 
+describe('OrderNotificationService.onSoldForCourier — ega 2026-12-18 (menejer kuryer nomidan sotdi)', () => {
+  const input = {
+    courier_id: '55',
+    manager_id: '40',
+    manager_name: 'Aziz',
+    orders: [{ id: '81', amount: 120000 }],
+    dedupe_key: 'sell:81:req:r1',
+  };
+
+  it('commit — outbox: notification.dispatch, type=order.sold_for_courier, faqat kuryerga, Telegram kanali bilan', async () => {
+    const tx = makeTransaction();
+    const notifier = new OrderNotificationService(
+      new OutboxService({} as never),
+      {} as never,
+    );
+    await expect(notifier.onSoldForCourier(input, tx.manager)).resolves.toBe(
+      true,
+    );
+    tx.commit();
+    expect(tx.committed).toEqual([
+      expect.objectContaining({
+        target: NOTIFICATION_OUTBOX_TARGET,
+        pattern: NOTIFICATION_DISPATCH_PATTERN,
+        payload: expect.objectContaining({
+          type: 'order.sold_for_courier',
+          recipient_ids: ['55'],
+          channels: expect.arrayContaining(['telegram']),
+        }),
+      }),
+    ]);
+  });
+
+  it('rollback — xabar HAM yo‘q', async () => {
+    const tx = makeTransaction();
+    await new OrderNotificationService(
+      new OutboxService({} as never),
+      {} as never,
+    ).onSoldForCourier(input, tx.manager);
+    tx.rollback();
+    expect(tx.committed).toHaveLength(0);
+  });
+
+  it('tranzaksiya ichida DB xatosi — chaqiruvchiga; tranzaksiyasiz («Tezkor amal» yakuni) — yutiladi, `false`', async () => {
+    const outbox = { enqueue: jest.fn().mockRejectedValue(new Error('db')) };
+    const service = new OrderNotificationService(outbox as never, {} as never);
+    await expect(
+      service.onSoldForCourier(input, makeTransaction().manager),
+    ).rejects.toThrow('db');
+    await expect(service.onSoldForCourier(input)).resolves.toBe(false);
+  });
+
+  it('kuryer yo‘q — outbox’ga yozilmaydi', async () => {
+    const outbox = { enqueue: jest.fn() };
+    const service = new OrderNotificationService(outbox as never, {} as never);
+    await expect(
+      service.onSoldForCourier({ ...input, courier_id: '' }),
+    ).resolves.toBe(false);
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+  });
+});
+
 describe('updateFull — logistics scan-assign / assign-to-courier yo‘li (`order.update` dto.courier_id)', () => {
   it('kuryer + ON_THE_ROAD bitta tranzaksiyada: order.on_way (status guruhi) + order.assigned_to_courier (kuryer guruhi)', async () => {
     const { lifecycle, queryRunner, notifications } =

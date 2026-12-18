@@ -596,6 +596,61 @@ describe('kontragent nomi ro‘yxatda (ega 2026-12-17)', () => {
     });
     expect(counterpartyNote(base(), undefined)).toBeNull();
   });
+
+  it('⭐ yaqin nom (staging 2026-12-18): «Эбазар» → eBaazar — «nomni tekshiring», «topildi» emas', () => {
+    const data = {
+      proposal: {
+        operation: 'market_payment',
+        amount: 15_000,
+        method: null,
+        counterparty_name: 'Эбазар',
+      },
+      candidates: [
+        { type: 'market', id: '77', name: 'eBaazar', balance: -7_645_000 },
+      ],
+      counterparty_match: {
+        kind: 'switched',
+        operation: 'market_payment',
+        types: ['market'],
+        near: true,
+      },
+    };
+    const parsed = parseFromResponse(data);
+    expect(parsed.counterparty_match).toEqual({
+      kind: 'switched',
+      operation: 'market_payment',
+      types: ['market'],
+      near: true,
+    });
+    const p = proposalFromParse(data, parsed);
+    expect(p.counterparty?.id).toBe('77');
+    const html = renderPreview({ proposal: p, parse: parsed, hasPhoto: false });
+    expect(html).toContain("🟧🟧🟧 <b>Marketga to'lov</b>");
+    expect(html).toContain('Market: eBaazar');
+    expect(html).toContain(
+      "«Эбазар» — marketlar ro'yxatida yaqin nom bor (kirillda yoki xato yozilgan bo'lishi mumkin), shuning uchun «Marketga to'lov». Nomni tekshiring.",
+    );
+    expect(html).not.toContain('topilmadi');
+    expect(
+      counterpartyNote(base({ counterparty_query: 'Эбазар' }), {
+        kind: 'other_type',
+        operation: 'expense',
+        types: ['market'],
+        near: true,
+      }),
+    ).toBe(
+      "«Эбазар» — marketlar ro'yxatida yaqin nom bor. Market bilan amal bo'lsa — ✏️ Tuzatish → 🔀 Amal turi.",
+    );
+    // `near` faqat `true` bo'lsa
+    expect(
+      counterpartyMatchOf({
+        kind: 'switched',
+        operation: 'market_payment',
+        types: ['market'],
+        near: 'yes',
+      }),
+    ).not.toHaveProperty('near');
+  });
 });
 
 describe('bir nechta amal va tasdiqlangan karta (ega 2026-12-17)', () => {
