@@ -79,7 +79,8 @@ interface AuthedRequest {
  *  - `GET   /ai/assistant/conversations/:id` — suhbat xabarlari (o'ziniki);
  *  - `GET   /ai/assistant/access/me`         — o'z holati (menyu/limit);
  *  - `GET   /ai/assistant/access`            — adminlar ruxsatlari (SA);
- *  - `PATCH /ai/assistant/access`            — ruxsat/limit berish (SA).
+ *  - `PATCH /ai/assistant/access`            — ruxsat/limit berish (SA);
+ *    shu kalit Telegram botdagi kassir yordamchisini ham yoqadi / o'chiradi.
  *
  * ⚠️ ai.* RPC'lar qayta yuborilmaydi (retry yo'q), har biri timeout bilan.
  */
@@ -278,20 +279,31 @@ export class AiAssistantGatewayController {
       'AI yordamchi ruxsatini berish/olish va kunlik limit (faqat superadmin)',
     description:
       'Faqat ADMIN rolli foydalanuvchiga (boshqa rol — 400, topilmasa — 404). Superadmin ruxsatsiz ham doim foydalanadi. ' +
-      '`daily_limit: null` — sukut (100).',
+      '`daily_limit: null` — sukut (100). (2026-12-19) `enabled` Telegram botdagi kassir yordamchisini ham boshqaradi: ' +
+      '`bot_cashier_enabled` shu qiymatga tenglashadi (javobda ham bor). Biri yozilib, ikkinchisi yiqilsa — xato; ' +
+      'qayta yuborish xavfsiz (ikkalasi tenglashadi).',
   })
   @ApiBody({ type: AiAssistantAccessUpdateDto })
   async updateAccess(
     @Body() dto: AiAssistantAccessUpdateDto,
     @Req() req: AuthedRequest,
   ) {
-    await this.assertAdminTarget(dto.user_id);
+    const target = await this.assertAdminTarget(dto.user_id);
+    const requester = this.requester(req);
+    const syncBot = async () => {
+      if (target.bot_cashier_enabled === dto.enabled) return;
+      await this.setBotCashier(dto.user_id, dto.enabled, requester);
+    };
+    // (ega 2026-12-19) Bitta kalit — ikkala ruxsat. Bot kassaga pul yozadi:
+    // o'chirishda u BIRINCHI o'chadi, yoqishda OXIRGI yoqiladi — yarmida xato
+    // bo'lsa ham ortiqcha huquq qolmaydi.
+    if (!dto.enabled) await syncBot();
     const data = await this.call(
       this.aiClient
-        .send<unknown>(
+        .send<Record<string, unknown>>(
           { cmd: 'ai.assistant.access.update' },
           {
-            requester: this.requester(req),
+            requester,
             user_id: dto.user_id,
             enabled: dto.enabled,
             daily_limit: dto.daily_limit ?? null,
@@ -299,7 +311,8 @@ export class AiAssistantGatewayController {
         )
         .pipe(timeout(RMQ_GATEWAY_TIMEOUT)),
     );
-    return successRes(data);
+    if (dto.enabled) await syncBot();
+    return successRes({ ...data, bot_cashier_enabled: dto.enabled });
   }
 
   // ─── Yordamchilar ───────────────────────────────────────────────────────
@@ -379,17 +392,59 @@ export class AiAssistantGatewayController {
     }
   }
 
+  /**
+   * Telegram botdagi kassir yordamchisi (`admins.bot_cashier_enabled`) —
+   * `PATCH /users/:id` bilan bir xil identity yo'li: superadmin tekshiruvi va
+   * audit yozuvi o'sha yerda.
+   */
+  private async setBotCashier(
+    userId: string,
+    enabled: boolean,
+    requester: AiAssistantRequester,
+  ): Promise<void> {
+    try {
+      await firstValueFrom(
+        this.identityClient!.send<unknown>(
+          { cmd: 'identity.user.update' },
+          {
+            id: userId,
+            dto: { bot_cashier_enabled: enabled },
+            requester,
+            current_session_id: null,
+          },
+        ).pipe(timeout(RMQ_GATEWAY_TIMEOUT)),
+      );
+    } catch (err) {
+      if (err instanceof TimeoutError) {
+        throw new GatewayTimeoutException(
+          'Telegram bot ruxsati saqlanmadi — qayta urining',
+        );
+      }
+      throw err;
+    }
+  }
+
   /** PATCH /access: maqsad foydalanuvchi ADMIN bo'lishi shart. */
-  private async assertAdminTarget(userId: string): Promise<void> {
+  private async assertAdminTarget(
+    userId: string,
+  ): Promise<{ bot_cashier_enabled?: unknown }> {
     if (!this.identityClient) {
       throw new ServiceUnavailableException('Identity xizmati ulanmagan');
     }
-    let user: { roles?: unknown; role?: unknown } | null = null;
+    let user: {
+      roles?: unknown;
+      role?: unknown;
+      bot_cashier_enabled?: unknown;
+    } | null = null;
     try {
       const res = await firstValueFrom(
         this.identityClient
           .send<{
-            data?: { roles?: unknown; role?: unknown } | null;
+            data?: {
+              roles?: unknown;
+              role?: unknown;
+              bot_cashier_enabled?: unknown;
+            } | null;
           }>({ cmd: 'identity.user.find_by_id' }, { id: userId })
           .pipe(timeout(RMQ_GATEWAY_TIMEOUT)),
       );
@@ -420,6 +475,7 @@ export class AiAssistantGatewayController {
         'Ruxsat faqat ADMIN rolli foydalanuvchiga beriladi',
       );
     }
+    return user;
   }
 
   private async call<T>(source: Observable<T>): Promise<T> {

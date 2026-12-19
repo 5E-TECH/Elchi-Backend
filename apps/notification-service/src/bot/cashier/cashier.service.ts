@@ -132,7 +132,7 @@ export const CASHIER_CLOSED_TEXT = 'ℹ️ Bu qoralama yopilgan.';
 export const CASHIER_UNKNOWN_TEXT =
   '⚠️ Server javobi kelmadi — amal yozilgan bo‘lishi mumkin. Kassa tarixini tekshiring yoki «🔁 Qayta yuborish» ni bosing (ikki marta yozilmaydi).';
 export const CASHIER_NOT_ENABLED_TEXT =
-  '🔒 Bot kassir yordamchisi siz uchun yoqilmagan, shuning uchun pul amallari yozilmaydi.\n\nSuperadmin saytda yoqadi: «Foydalanuvchilar» → sizning sahifangiz → «Ruxsatlar» → «Telegram kassir yordamchisi» («AI yordamchi» sahifasidagi ruxsat — boshqa narsa). Yoqilgach, xabarni qayta yuboring.';
+  '🔒 Bot kassir yordamchisi siz uchun yoqilmagan, shuning uchun pul amallari yozilmaydi.\n\nSuperadmin saytda yoqadi: «AI yordamchi» → «Kirish huquqi» → ismingiz yonidagi kalit. Yoqilgach, xabarni qayta yuboring.';
 /**
  * (2026-12-19, prod shikoyati) Yoqilgan kassirning pulga aloqasiz matni —
  * «Tushunarsiz buyruq» o'rniga nima yozish kerakligi aytiladi.

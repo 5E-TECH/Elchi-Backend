@@ -28128,7 +28128,7 @@
         ]
       },
       "patch": {
-        "description": "Faqat ADMIN rolli foydalanuvchiga (boshqa rol — 400, topilmasa — 404). Superadmin ruxsatsiz ham doim foydalanadi. `daily_limit: null` — sukut (100).",
+        "description": "Faqat ADMIN rolli foydalanuvchiga (boshqa rol — 400, topilmasa — 404). Superadmin ruxsatsiz ham doim foydalanadi. `daily_limit: null` — sukut (100). (2026-12-19) `enabled` Telegram botdagi kassir yordamchisini ham boshqaradi: `bot_cashier_enabled` shu qiymatga tenglashadi (javobda ham bor). Biri yozilib, ikkinchisi yiqilsa — xato; qayta yuborish xavfsiz (ikkalasi tenglashadi).",
         "operationId": "AiAssistantGatewayController_updateAccess",
         "parameters": [],
         "requestBody": {
@@ -46432,7 +46432,7 @@
           },
           "enabled": {
             "type": "boolean",
-            "description": "Yordamchidan foydalanish ruxsati"
+            "description": "Ruxsat: saytdagi AI yordamchi va Telegram botdagi kassir yordamchisi (ikkalasi birga yoqiladi / o‘chadi)"
           },
           "daily_limit": {
             "type": "object",

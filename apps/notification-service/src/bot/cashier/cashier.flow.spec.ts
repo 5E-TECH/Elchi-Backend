@@ -262,7 +262,7 @@ describe('Bot kassir — oqim', () => {
       await t.send(text);
       expect(sentTexts(t.ctx).at(-1)).toBe(CASHIER_NOT_ENABLED_TEXT);
     }
-    expect(CASHIER_NOT_ENABLED_TEXT).toContain('Telegram kassir yordamchisi');
+    expect(CASHIER_NOT_ENABLED_TEXT).toContain('«Kirish huquqi»');
     expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
     expect(t.ctx.cashierDrafts.rows.size).toBe(0);
   });
