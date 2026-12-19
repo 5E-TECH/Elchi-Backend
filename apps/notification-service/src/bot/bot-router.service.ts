@@ -38,7 +38,16 @@ import {
   STAFF_AI_ORDER_TEXT,
   looksLikeOrder,
 } from './ai-order/ai-order.handler';
-import { CashierHandler } from './cashier/cashier.handler';
+import { hasPhoneNumber } from './ai-order/ai-order.service';
+import {
+  CashierHandler,
+  isCashierActor,
+  isCashierOffActor,
+} from './cashier/cashier.handler';
+import {
+  CASHIER_NOT_CASH_TEXT,
+  CASHIER_NOT_ENABLED_TEXT,
+} from './cashier/cashier.service';
 import { CourierHandler } from './courier/courier.handler';
 import { GroupHandler } from './handlers/group.handler';
 import {
@@ -74,10 +83,22 @@ export const CHAT_QUEUE_FULL_TEXT =
  * matni AI'ga ketadi, bu yerga faqat noma'lum `/buyruq` tushadi). Xodim
  * buyurtmaga o'xshash matn yozsa — kim yarata olishi (ega 2026-11-27: admin
  * sinab «Tushunarsiz buyruq» olgan); kuryer va qolgani — umumiy menyu.
+ *
+ * `cashier` (admin / superadmin): `off` — kassir yordamchisi yoqilmagan,
+ * sababi aytiladi (2026-12-19 prod: admin nima yozsa ham «Tushunarsiz
+ * buyruq» olgan); `on` — yoqilgan, lekin matn pulga aloqasiz. Telefonli matn
+ * — buyurtma; faqat katta summa («2 000 000 berdim») buyurtma EMAS.
  */
-export function unknownTextReply(role: string, text: string): string {
+export function unknownTextReply(
+  role: string,
+  text: string,
+  cashier?: 'on' | 'off',
+): string {
   if (role === Roles.MARKET || role === Roles.MARKET_OPERATOR) {
     return UNKNOWN_COMMAND_TEXT;
+  }
+  if (cashier && !text.startsWith('/') && !hasPhoneNumber(text)) {
+    return cashier === 'on' ? CASHIER_NOT_CASH_TEXT : CASHIER_NOT_ENABLED_TEXT;
   }
   if (role !== Roles.COURIER && !text.startsWith('/') && looksLikeOrder(text)) {
     return STAFF_AI_ORDER_TEXT;
@@ -321,7 +342,7 @@ export class BotRouterService implements OnModuleDestroy {
       return;
     }
     // (2026-12-18) Ovozli xabar — faqat yoqilgan kassir (matnga aylantiriladi);
-    // boshqalarga avvalgidek jim.
+    // yoqilmagan adminga sababi aytiladi, boshqalarga avvalgidek jim.
     if (message.voice || message.audio) {
       if (this.cashier) await this.cashier.handleVoice(ctx);
       return;
@@ -348,7 +369,14 @@ export class BotRouterService implements OnModuleDestroy {
     // ko'rsatmasi) javob beradi — tushunarsiz matnga jim.
     const actor = ctx.isPrivate ? await ctx.actor() : null;
     if (actor) {
-      await ctx.reply(unknownTextReply(actor.role, ctx.text), {
+      const cashier = !this.cashier
+        ? undefined
+        : isCashierActor(actor)
+          ? 'on'
+          : isCashierOffActor(actor)
+            ? 'off'
+            : undefined;
+      await ctx.reply(unknownTextReply(actor.role, ctx.text, cashier), {
         parse_mode: 'HTML',
       });
     }

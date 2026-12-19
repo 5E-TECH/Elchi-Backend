@@ -17,6 +17,8 @@ import {
   CASHIER_CORRECT_MANY_TEXT,
   CASHIER_FOLLOW_UP_WINDOW_MIN,
   CASHIER_MERGED_TEXT,
+  CASHIER_NOT_CASH_TEXT,
+  CASHIER_NOT_ENABLED_TEXT,
   CASHIER_UNKNOWN_TEXT,
   CASHIER_VOICE_DISABLED_TEXT,
   CASHIER_VOICE_EMPTY_TEXT,
@@ -30,6 +32,8 @@ import {
   cashierFileTooBigText,
 } from './cashier.handler';
 import { METHOD_LABELS, OPERATION_LABELS } from './cashier-text';
+import { STAFF_AI_ORDER_TEXT } from '../ai-order/ai-order.handler';
+import { STAFF_UNKNOWN_COMMAND_TEXT } from '../handlers/market.handler';
 
 /**
  * Bot kassir yordamchisi (ega 2026-12-07) — router orqali to'liq oqim:
@@ -247,11 +251,62 @@ describe('Bot kassir — oqim', () => {
     expect(t.inbox.dispatch).not.toHaveBeenCalled();
   });
 
-  it('⭐ yoqilmagan admin — kassir ishlamaydi (AI chaqirilmaydi, oldingidek javob)', async () => {
+  it('⭐ yoqilmagan admin — AI chaqirilmaydi, sababi va qayerda yoqilishi aytiladi («Tushunarsiz buyruq» emas)', async () => {
     const t = setup({ actor: adminActor(String(CHAT), { enabled: false }) });
-    await t.send('Baraka MChJ ga ijara 2 mln naqd');
+    // 7+ raqamli summa ham buyurtma emas — telefon yo'q.
+    for (const text of [
+      'Baraka MChJ ga ijara 2 mln naqd',
+      'Baraka MChJ ga 2 000 000 berdim',
+      'kassada qancha pul bor',
+    ]) {
+      await t.send(text);
+      expect(sentTexts(t.ctx).at(-1)).toBe(CASHIER_NOT_ENABLED_TEXT);
+    }
+    expect(CASHIER_NOT_ENABLED_TEXT).toContain('«Kirish huquqi»');
     expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
     expect(t.ctx.cashierDrafts.rows.size).toBe(0);
+  });
+
+  it('yoqilmagan admin — telefonli buyurtma matni va noma‘lum /buyruq avvalgidek', async () => {
+    const t = setup({ actor: adminActor(String(CHAT), { enabled: false }) });
+    await t.send('Ali +998 90 123 45 67 Buxoro, krossovka 350 000');
+    expect(sentTexts(t.ctx).at(-1)).toBe(STAFF_AI_ORDER_TEXT);
+    await t.send('/nimadir');
+    expect(sentTexts(t.ctx).at(-1)).toBe(STAFF_UNKNOWN_COMMAND_TEXT);
+  });
+
+  it('yoqilmagan admin rasmi — kassir yoqilmagani ham, buyurtma ko‘rsatmasi ham aytiladi', async () => {
+    const t = setup({ actor: adminActor(String(CHAT), { enabled: false }) });
+    await t.ctx.router.dispatch('elchi', {
+      update_id: 70,
+      message: {
+        message_id: 71,
+        chat: { id: CHAT, type: 'private' },
+        from: { id: CHAT },
+        caption: 'ijara 2 mln',
+        photo: [
+          {
+            file_id: 'p70',
+            file_unique_id: 'u70',
+            width: 800,
+            height: 600,
+            file_size: 90_000,
+          },
+        ],
+      },
+    });
+    expect(sentTexts(t.ctx)).toEqual([
+      `${CASHIER_NOT_ENABLED_TEXT}\n\n${STAFF_AI_ORDER_TEXT}`,
+    ]);
+    expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
+  });
+
+  it('menejer (admin emas) — avvalgi javob, kassir haqida aytilmaydi', async () => {
+    const t = setup({
+      actor: adminActor(String(CHAT), { role: 'manager', enabled: false }),
+    });
+    await t.send('kassada qancha pul bor');
+    expect(sentTexts(t.ctx)).toEqual([STAFF_UNKNOWN_COMMAND_TEXT]);
   });
 
   it('⭐ market roli bayroq bilan ham kassir emas (faqat admin / superadmin)', async () => {
@@ -271,9 +326,10 @@ describe('Bot kassir — oqim', () => {
     expect(sentTexts(off.ctx).at(-1)).not.toContain('Kassir yordamchisi');
   });
 
-  it('raqamsiz matn (salom, savol) — AI chaqirilmaydi', async () => {
+  it('raqamsiz matn (salom, savol) — AI chaqirilmaydi, nima yozish kerakligi aytiladi', async () => {
     const t = setup();
     await t.send('qalaysiz, bugun ish qanday');
+    expect(sentTexts(t.ctx)).toEqual([CASHIER_NOT_CASH_TEXT]);
     expect(t.calls('/finance/cash-assistant/parse')).toHaveLength(0);
   });
 
@@ -1229,12 +1285,18 @@ describe('Bot kassir — ovozli buyruq (ega 2026-12-18)', () => {
     expect((form.get('audio') as File).type).toBe('audio/x-m4a');
   });
 
-  it('kassir yoqilmagan admin — ovozga jim (avvalgidek)', async () => {
+  it('kassir yoqilmagan admin ovozi — sababi aytiladi; boshqa rol — jim', async () => {
     const t = setup({ actor: adminActor(String(CHAT), { enabled: false }) });
     await t.ctx.router.dispatch('elchi', voiceUpdate(89));
     await t.ctx.cashierService!.idle();
-    expect(sentTexts(t.ctx)).toEqual([]);
+    expect(sentTexts(t.ctx)).toEqual([CASHIER_NOT_ENABLED_TEXT]);
     expect(t.calls('/finance/cash-assistant/transcribe')).toHaveLength(0);
+
+    const manager = setup({
+      actor: adminActor(String(CHAT), { role: 'manager', enabled: false }),
+    });
+    await manager.ctx.router.dispatch('elchi', voiceUpdate(90));
+    expect(sentTexts(manager.ctx)).toEqual([]);
   });
 });
 
