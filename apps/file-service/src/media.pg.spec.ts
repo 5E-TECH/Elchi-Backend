@@ -402,16 +402,18 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
     it('ffmpeg yo‘q bo‘lsa navbat saqlanadi, asl fayl qoladi', async () => {
       const data = video(3 * MB);
       const key = await uploadAll(data);
-      const path = process.env.PATH;
-      process.env.PATH = dir; // bo'sh PATH'da Linux standart joydan topadi
-      try {
-        expect(await transcode(key)).toMatchObject({
-          status: 'pending',
-          attempts: 0,
-        });
-      } finally {
-        process.env.PATH = path;
-      }
+      jest.restoreAllMocks();
+      const service = transcodes as unknown as {
+        exec(command: string, args: string[]): Promise<string>;
+      };
+      const exec = service.exec.bind(transcodes);
+      jest
+        .spyOn(service, 'exec')
+        .mockImplementation((command, args) => exec(`${command}-yoq`, args));
+      await transcodes.run();
+      expect(
+        await ds.getRepository(VideoTranscode).findOneByOrFail({ key }),
+      ).toMatchObject({ status: 'pending', attempts: 0 });
       expect(sha((await stored(key)).body)).toBe(sha(data));
     });
   });
