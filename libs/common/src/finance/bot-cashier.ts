@@ -16,7 +16,7 @@ import { Roles } from '../enums';
 export const BOT_CASHIER_CLAIM = 'bot_cashier';
 
 export const BOT_CASHIER_DISABLED_MESSAGE =
-  "Telegram kassir yordamchisi sizga yoqilmagan — superadmin «Xodimlar» bo'limida yoqadi";
+  "Telegram kassir yordamchisi sizga yoqilmagan — superadmin «Foydalanuvchilar» bo'limida yoqadi";
 
 /**
  * Amalda yoqiqmi: bayroq TRUE va rol HOZIR admin/superadmin (rol keyin
