@@ -18,7 +18,7 @@ import {
   SmsQuotaStream,
   smsQuotaStream,
 } from './sms-gate.service';
-import { countSmsSegments } from './sms-segments.util';
+import { countSmsSegments, normalizeSmsPunctuation } from './sms-segments.util';
 import { maskPhone, normalizeSmsPhone } from './sms-phone.util';
 import {
   SMS_DLR_FINAL_FAILURES,
@@ -246,7 +246,8 @@ export class SmsOutboxService {
     this.gate.assertEnabledAndFanout(valid.length);
 
     const rows = valid.map((input) => {
-      let text = input.text;
+      // (2026-12-19 audit BE-12) «oʻ», ‘ ’, « » → GSM-7: narx 2–3 baravar oshmasin.
+      let text = normalizeSmsPunctuation(input.text);
       if (input.messageClass === 'promo') {
         const withOptOut = this.consent.appendOptOut(text, input.to);
         if (withOptOut === null) {
@@ -318,10 +319,26 @@ export class SmsOutboxService {
       }
       return ids;
     };
+    // (2026-12-19 audit BE-15) Chaqiruvchi tranzaksiyasida (dispatch) yozish
+    // SAVEPOINT ichida: takroriy `client_message_id` (23505) Postgres'da BUTUN
+    // tranzaksiyani buzardi — chaqiruvchi `SmsDuplicateError` ni ushlab davom
+    // etsa ham keyingi so'rovlar «current transaction is aborted» bilan
+    // yiqilardi yoki COMMIT inbox/push yozuvlarini jimgina bekor qilardi.
+    const writeIsolated = async (manager: EntityManager): Promise<string[]> => {
+      await manager.query('SAVEPOINT sms_outbox_enqueue');
+      try {
+        const written = await write(manager);
+        await manager.query('RELEASE SAVEPOINT sms_outbox_enqueue');
+        return written;
+      } catch (error) {
+        await manager.query('ROLLBACK TO SAVEPOINT sms_outbox_enqueue');
+        throw error;
+      }
+    };
     let ids: string[];
     try {
       ids = options.manager
-        ? await write(options.manager)
+        ? await writeIsolated(options.manager)
         : await this.dataSource.transaction(write);
     } catch (error) {
       if ((error as { code?: string })?.code === '23505') {
