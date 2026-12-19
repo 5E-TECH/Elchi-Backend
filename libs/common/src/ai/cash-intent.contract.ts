@@ -22,6 +22,7 @@ export const CASH_INTENT_OPERATIONS = [
   'market_payment',
   'courier_receive',
   'branch_receive',
+  'salary_payment',
   'card_transfer',
   'card_convert',
   'unknown',
@@ -51,7 +52,7 @@ export interface CashIntentCategoryRef {
   /**
    * (2026-12-08) Daftar kategoriyasi (`ExpenseCategory`). Gateway botga
    * beradi: `salary` («Xodimlar oyligi») bot orqali chiqim qilinmaydi —
-   * faqat ilovadagi «Maosh to'lash». AI xizmati bu maydonni o'qimaydi.
+   * `salary_payment` amali bilan (xodim tanlanadi). AI xizmati o'qimaydi.
    */
   ledger_category?: string | null;
 }
@@ -66,12 +67,18 @@ export interface CashIntentCardRef {
 
 /** AI'ga beriladigan o'xshash nomlar soni (matndagi nomga eng yaqinlari). */
 export const CASH_INTENT_MAX_NAMES = 30;
-export const CASH_INTENT_NAME_TYPES = ['market', 'courier', 'branch'] as const;
+export const CASH_INTENT_NAME_TYPES = [
+  'market',
+  'courier',
+  'branch',
+  'staff',
+] as const;
 export type CashIntentNameType = (typeof CASH_INTENT_NAME_TYPES)[number];
 
 /**
- * (ega 2026-12-19) Matndagi nomga TALAFFUZI o'xshash market / kuryer / filial
- * (ovozdan «YOUME» → «yumii»). Faqat nom — telefon va boshqa ma'lumot yo'q.
+ * (ega 2026-12-19) Matndagi nomga TALAFFUZI o'xshash market / kuryer / filial /
+ * xodim (`staff` — maoshini bosh ofis to'laydiganlar) (ovozdan «YOUME» →
+ * «yumii»). Faqat nom — telefon, maosh va boshqa ma'lumot yo'q.
  */
 export interface CashIntentNameRef {
   type: CashIntentNameType;
@@ -123,7 +130,7 @@ export type AiCashIntentResponse =
       card_id: string | null;
       from_card_id: string | null;
       to_card_id: string | null;
-      /** Firma / market / kuryer / filial nomi — matnda yozilganidek. */
+      /** Firma / market / kuryer / filial / xodim nomi — matnda yozilganidek. */
       counterparty_name: string | null;
       /**
        * (2026-12-17) «Marketga o'tkazma»: kuryer / filial pulni to'g'ridan-

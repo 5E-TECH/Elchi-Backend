@@ -27,6 +27,7 @@ const HISTORY_SOURCES: Partial<Record<CashAssistantOperation, Source_type[]>> =
     market_payment: [Source_type.MARKET_PAYMENT],
     courier_receive: [Source_type.COURIER_PAYMENT],
     branch_receive: [Source_type.BRANCH_TO_MAIN],
+    salary_payment: [Source_type.SALARY],
   };
 
 /** Kartalar orasidagi amallar — `cashbox_card_movements`. */
@@ -39,6 +40,7 @@ const MOVEMENT_TYPES: Partial<
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const MAX_AMOUNTS = 4;
+const MAX_SOURCE_USERS = 10;
 
 const tableOf = (manager: EntityManager, entity: typeof CashboxHistory) =>
   manager
@@ -59,6 +61,16 @@ export function normalizeAmounts(raw: unknown): number[] {
     if (out.size >= MAX_AMOUNTS) break;
   }
   return [...out];
+}
+
+/** Raqamli id'lar, takrorsiz, ≤ 10. */
+export function normalizeUserIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ids = (raw as unknown[])
+    .filter((id) => typeof id === 'string' || typeof id === 'number')
+    .map((id) => String(id).trim())
+    .filter((id) => /^\d{1,18}$/.test(id));
+  return [...new Set(ids)].slice(0, MAX_SOURCE_USERS);
 }
 
 /**
@@ -96,7 +108,14 @@ export class CashAssistantService {
           : false,
         amounts.length
           ? this.safe(
-              () => this.similarRecent(manager, input?.operation, amounts, now),
+              () =>
+                this.similarRecent(
+                  manager,
+                  input?.operation,
+                  amounts,
+                  now,
+                  normalizeUserIds(input?.source_user_ids),
+                ),
               [] as CashAssistantSimilarRow[],
             )
           : ([] as CashAssistantSimilarRow[]),
@@ -161,6 +180,7 @@ export class CashAssistantService {
     operation: CashAssistantOperation | undefined,
     amounts: number[],
     now: Date,
+    sourceUserIds: string[] = [],
   ): Promise<CashAssistantSimilarRow[]> {
     const sources = operation ? HISTORY_SOURCES[operation] : undefined;
     const movements = operation ? MOVEMENT_TYPES[operation] : undefined;
@@ -177,7 +197,7 @@ export class CashAssistantService {
       now.getTime() - CASH_ASSISTANT_SIMILAR_HOURS * 3_600_000,
     );
     if (sources) {
-      const rows = await manager
+      const query = manager
         .getRepository(CashboxHistory)
         .createQueryBuilder('h')
         .where('h.cashbox_id = :cashbox', { cashbox: String(main.id) })
@@ -185,7 +205,13 @@ export class CashAssistantService {
         .andWhere('h.source_type IN (:...sources)', { sources })
         .andWhere('ABS(h.amount) IN (:...amounts)', { amounts })
         .andWhere('h.createdAt >= :since', { since })
-        .andWhere(notReversedSql(tableOf(manager, CashboxHistory), 'h'))
+        .andWhere(notReversedSql(tableOf(manager, CashboxHistory), 'h'));
+      if (sourceUserIds.length) {
+        query.andWhere('h.source_user_id IN (:...sourceUserIds)', {
+          sourceUserIds,
+        });
+      }
+      const rows = await query
         .orderBy('h.createdAt', 'DESC')
         .addOrderBy('h.id', 'DESC')
         .limit(CASH_ASSISTANT_SIMILAR_LIMIT)

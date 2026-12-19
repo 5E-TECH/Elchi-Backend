@@ -265,7 +265,8 @@ til, davomiylik va model chiqadi.
   ruxsati kerak.
 
 - **Model** — `AI_STT_MODEL`. Sukut `scribe_v2`; `scribe_v3` aniqroq, lekin avval staging'da sinab ko'ring.
-- **Nomlar** — har ovozli xabar bilan market, filial, kuryer va karta nomlari (faqat nom, telefonsiz, ≤ 500 ta)
+- **Nomlar** — har ovozli xabar bilan market, filial, kuryer, karta va maoshini bosh ofis to'laydigan xodimlar
+  nomlari (faqat nom — telefon va maosh summasi yo'q, ≤ 500 ta)
   ElevenLabs'ga `keyterms` qilib beriladi: «yumii» emas, «YOUME» deb yozsin. Provayder narxi shu so'rovda 20–25% ga
   oshadi, 100 dan ko'p nomda kamida 20 soniya hisoblanadi (≈ $0,0015). Rad etilsa (422) ovoz ro'yxatsiz qayta
   yuboriladi — logda `stt_keyterms_rejected`; `stt_ok … terms=N` — nechta nom ketgani.
