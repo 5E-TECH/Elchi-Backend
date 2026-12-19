@@ -824,7 +824,7 @@ export class BotTransportService {
    */
   async sendMedia(
     chatId: string,
-    files: Array<{ blob: Blob; mime: string; name: string }>,
+    files: Array<{ buffer: Buffer; mime: string; name: string }>,
     options: {
       caption?: string;
       reply_markup?: InlineKeyboardMarkup;
@@ -861,7 +861,11 @@ export class BotTransportService {
             : 'sendDocument';
       const form = new FormData();
       form.append('chat_id', chatId);
-      form.append(kind, file.blob, file.name);
+      form.append(
+        kind,
+        new Blob([new Uint8Array(file.buffer)], { type: file.mime }),
+        file.name,
+      );
       if (caption) form.append('caption', caption);
       if (options.parse_mode) form.append('parse_mode', options.parse_mode);
       if (options.reply_markup) {
@@ -879,7 +883,11 @@ export class BotTransportService {
     form.append('chat_id', chatId);
     const media = list.map((file, index) => {
       const field = `file${index}`;
-      form.append(field, file.blob, file.name);
+      form.append(
+        field,
+        new Blob([new Uint8Array(file.buffer)], { type: file.mime }),
+        file.name,
+      );
       const kind = kindOf(file.mime);
       return {
         type: kind === 'document' ? 'document' : kind,

@@ -50,7 +50,7 @@ const LARGE_MEDIA_BYTES = 4 * MB;
 const FIRST_READ_BYTES = MB;
 const READ_BYTES = 4 * MB;
 
-type MediaFile = { blob: Blob; mime: string; name: string };
+type MediaFile = { buffer: Buffer; mime: string; name: string };
 /** Boshi o'qilgan, hajmi ma'lum fayl. */
 type OpenedFile = MediaFile & { key: string; total: number; etag?: string };
 
@@ -597,9 +597,9 @@ export class TelegramDmService {
 
   /**
    * Fayllarni o'qib, `send` ga beradi. Isbot videosi 80 MB gacha, bitta
-   * so'rovda 5 ta va har qabul qiluvchiga alohida yuklanadi: hammasini
-   * butunlay o'qish xotirani tugatib, butun xizmatni o'chirardi (o'lchangan:
-   * bitta 80 MB fayl +700 MB). Shuning uchun:
+   * so'rovda 5 ta, so'rovlar esa bir vaqtda keladi: hammasini butunlay o'qish
+   * xotirani tugatib, butun xizmatni o'chirardi (o'lchangan: bitta 80 MB fayl
+   * +700 MB). Shuning uchun:
    *  - avval hajmi bilinadi, sig'maydigani umuman o'qilmaydi;
    *  - katta xabarlar bittadan: oldingisi ketmaguncha keyingisi o'qilmaydi.
    */
@@ -622,8 +622,8 @@ export class TelegramDmService {
     const run = async () => {
       const files: MediaFile[] = [];
       for (const file of opened) {
-        const blob = await this.readRest(file);
-        if (blob) files.push({ blob, mime: file.mime, name: file.name });
+        const buffer = await this.readRest(file);
+        if (buffer) files.push({ buffer, mime: file.mime, name: file.name });
       }
       return send(files);
     };
@@ -636,13 +636,13 @@ export class TelegramDmService {
   private async openFile(key: string): Promise<OpenedFile | null> {
     try {
       const part = await this.readPart(key, 0, FIRST_READ_BYTES);
-      if (!part.blob.size) return null;
+      if (!part.buffer.length) return null;
       return {
         key,
-        blob: part.blob,
+        buffer: part.buffer,
         mime: part.mime || 'application/octet-stream',
         name: telegramFileName(key),
-        total: Math.max(part.total, part.blob.size),
+        total: Math.max(part.total, part.buffer.length),
         etag: part.etag,
       };
     } catch (error) {
@@ -651,22 +651,22 @@ export class TelegramDmService {
     }
   }
 
-  /** Bo'laklar darhol `Blob` ga o'tadi — faylning ikkinchi nusxasi bo'lmaydi. */
-  private async readRest(file: OpenedFile): Promise<Blob | null> {
-    const parts = [file.blob];
+  private async readRest(file: OpenedFile): Promise<Buffer | null> {
+    if (file.buffer.length >= file.total) return file.buffer;
     try {
-      for (let offset = file.blob.size; offset < file.total;) {
-        const { blob } = await this.readPart(
+      const whole = Buffer.allocUnsafe(file.total);
+      let offset = file.buffer.copy(whole);
+      while (offset < file.total) {
+        const { buffer } = await this.readPart(
           file.key,
           offset,
           READ_BYTES,
           file.etag,
         );
-        if (!blob.size) throw new Error("fayl oxirigacha o'qilmadi");
-        parts.push(blob);
-        offset += blob.size;
+        if (!buffer.length) throw new Error("fayl oxirigacha o'qilmadi");
+        offset += buffer.copy(whole, offset);
       }
-      return new Blob(parts, { type: file.mime });
+      return whole;
     } catch (error) {
       this.logger.warn(`isbot fayli o'qilmadi: ${short(error)}`);
       return null;
@@ -693,7 +693,7 @@ export class TelegramDmService {
       { timeoutMs: 20_000 },
     );
     return {
-      blob: new Blob([Buffer.from(res?.data?.body_base64 ?? '', 'base64')]),
+      buffer: Buffer.from(res?.data?.body_base64 ?? '', 'base64'),
       mime: str(res?.data?.mime_type),
       total: Number(res?.data?.total_size) || 0,
       etag: res?.data?.etag,
