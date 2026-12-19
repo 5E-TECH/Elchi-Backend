@@ -23,6 +23,14 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — «Barchasini o'qilgan» faqat joriy kategoriya (FE-19)
+
+Deploy: **notification-service** + **api-gateway**. Migratsiya/env yo'q. Orqaga mos.
+
+- 🔄 `PATCH /notifications/inbox/read-all?category=order|finance|branch|logistics|account|system|marketing` — faqat
+  shu kategoriya o'qilgan bo'ladi. `category` berilmasa — avvalgidek hammasi. Noma'lum kategoriya — 400.
+  → Frontend: inbox'da kategoriya tabi tanlangan bo'lsa, «Barchasini o'qilgan» shu `category` bilan.
+
 ### 2026-12-19 — Yetkazilmagan SMS'lar ro'yxati va qayta yuborish (BE-10)
 
 Deploy: **notification-service** + **api-gateway** (birga). Migratsiya/env yo'q. Rollar: SUPERADMIN, ADMIN.

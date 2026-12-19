@@ -14823,7 +14823,26 @@
     "/notifications/inbox/read-all": {
       "patch": {
         "operationId": "NotificationGatewayController_markAllRead",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "description": "Faqat shu kategoriyani o‘qilgan qilish (berilmasa — hammasi)",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "order",
+                "finance",
+                "branch",
+                "logistics",
+                "account",
+                "system",
+                "marketing"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -14834,7 +14853,7 @@
             "bearer": []
           }
         ],
-        "summary": "Mark all my notifications read",
+        "summary": "Mark all my notifications read (?category= — faqat shu kategoriya, FE-19)",
         "tags": [
           "Notification"
         ],

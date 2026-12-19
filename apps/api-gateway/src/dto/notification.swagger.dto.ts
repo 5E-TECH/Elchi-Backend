@@ -390,6 +390,20 @@ export class DispatchNotificationRequestDto {
   client_request_id?: string;
 }
 
+/**
+ * (2026-12-19 tekshiruv FE-19) `PATCH /notifications/inbox/read-all?category=` — faqat shu kategoriya.
+ * Berilmasa — avvalgidek hammasi.
+ */
+export class MarkAllReadQueryDto {
+  @ApiPropertyOptional({
+    enum: NotificationCategory,
+    description: 'Faqat shu kategoriyani o‘qilgan qilish (berilmasa — hammasi)',
+  })
+  @IsOptional()
+  @IsEnum(NotificationCategory)
+  category?: NotificationCategory;
+}
+
 export class InboxQueryDto {
   @ApiPropertyOptional({ example: false, description: 'Filter by read state' })
   @IsOptional()

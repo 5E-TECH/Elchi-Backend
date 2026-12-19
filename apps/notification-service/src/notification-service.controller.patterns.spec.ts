@@ -17,8 +17,7 @@ describe('NotificationServiceController — RMQ patternlari', () => {
       const handler = proto[name];
       if (typeof handler !== 'function') continue;
       const meta = Reflect.getMetadata(PATTERN_METADATA, handler) as
-        | Array<{ cmd?: string }>
-        | undefined;
+        Array<{ cmd?: string }> | undefined;
       for (const pattern of meta ?? []) {
         if (pattern?.cmd) map.set(pattern.cmd, name);
       }
@@ -81,6 +80,9 @@ describe('NotificationServiceController — RMQ patternlari', () => {
     await expect(
       controller.markAllRead({ recipient_id: '1' }, ctx),
     ).resolves.toBe('all');
+    // (FE-19) kategoriya xizmatga o'tadi.
+    await controller.markAllRead({ recipient_id: '1', category: 'order' }, ctx);
+    expect(inbox.markAllRead).toHaveBeenLastCalledWith('1', 'order');
     await expect(
       controller.deleteInbox({ recipient_id: '1', id: '2' }, ctx),
     ).resolves.toBe('removed');
@@ -89,6 +91,6 @@ describe('NotificationServiceController — RMQ patternlari', () => {
     expect(inbox.findOne).toHaveBeenCalledWith('1', '2');
     expect(inbox.markRead).toHaveBeenCalledWith('1', '2', true);
     expect(inbox.remove).toHaveBeenCalledWith('1', '2');
-    expect(rmq.ack).toHaveBeenCalledTimes(8);
+    expect(rmq.ack).toHaveBeenCalledTimes(9);
   });
 });

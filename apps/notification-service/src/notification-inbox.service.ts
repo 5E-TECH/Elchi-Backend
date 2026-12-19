@@ -2026,11 +2026,30 @@ export class NotificationInboxService {
     }
   }
 
-  async markAllRead(recipientId: string) {
+  /**
+   * Hammasini o'qilgan qilish. (2026-12-19 tekshiruv FE-19) `category` berilsa —
+   * faqat shu kategoriya: «Buyurtmalar» tabida bosilganda moliya va boshqa
+   * kategoriyalar o'qilmagan bo'lib qoladi (avval hammasi o'qilardi).
+   */
+  async markAllRead(recipientId: string, category?: string | null) {
     try {
       this.assertId(recipientId, 'recipient_id');
+      if (
+        category != null &&
+        category !== '' &&
+        !Object.values(NotificationCategory).includes(
+          category as NotificationCategory,
+        )
+      ) {
+        throw new BadRequestException("category noto'g'ri");
+      }
       const result = await this.repo.update(
-        { recipient_id: recipientId, isDeleted: false, is_read: false },
+        {
+          recipient_id: recipientId,
+          isDeleted: false,
+          is_read: false,
+          ...(category ? { category: category as NotificationCategory } : {}),
+        },
         { is_read: true, read_at: new Date() },
       );
       return successRes(
