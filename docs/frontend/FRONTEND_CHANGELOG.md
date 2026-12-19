@@ -23,6 +23,18 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — Karta «Ko'chirma»: «Maosh» qatorida xodim, Excel «Davr boshida» 00:00
+
+Deploy: **finance-service**, **api-gateway**. Migratsiya/env yo'q. Orqaga mos.
+
+- ✏️ [finance] `GET /finance/cashbox/cards/:id/ledger` — `source_type: 'salary'` qatorlarida (to'lov va uning
+  qaytarilishi) endi `source_party: 'user'`: `source_user_id` — maosh olgan xodimning identity id si.
+- ✏️ [gateway] Shu qatorlarda `source_user: { id, name }` — xodim ismi (PII yo'q, identity ishlamasa `null`).
+  Excel «Manba»: «Maosh · <xodim>».
+- 🟢 [gateway] `…/ledger/export` «Davr boshida» qatori sanasi ish kuni chegarasida aynan 00:00 (avval yashirin 05:00;
+  ko'rinishi o'zgarmagan — `dd.mm.yyyy`).
+  → **Frontendda:** o'zgarish shart emas — `cardLedgerView` `source_user.name` ni sarlavha, «Maosh» ni tur qiladi.
+
 ### 2026-12-19 — Karta «Ko'chirma»: har qatorda kimga / nima uchun / kim (ega, maket v3)
 
 Deploy: **finance-service**, **api-gateway**. Migratsiya/env yo'q. Hammasi QO'SHIMCHA kalitlar — eski frontend

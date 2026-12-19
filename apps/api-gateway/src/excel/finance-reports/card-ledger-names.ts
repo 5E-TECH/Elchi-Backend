@@ -4,7 +4,8 @@ import { fetchBranchNames, fetchUserNames } from './report-names';
 
 /**
  * Karta ko'chirmasi qatorlariga NOMLAR (2026-12-19, maket v3): kim kiritgan
- * (`created_by_user`), kimga/kimdan (`source_user` — market yoki kuryer) va
+ * (`created_by_user`), kimga/kimdan (`source_user` — market, kuryer yoki maosh
+ * olgan xodim) va
  * filial (`source_branch` — filial → HQ o'tkazmasi va uni qaytargan qator).
  *
  * - Faqat `{ id, name }` qaytadi — telefon/login/holat (PII) uzatilmaydi.
