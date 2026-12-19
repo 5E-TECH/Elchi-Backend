@@ -317,7 +317,10 @@ jobs:
             ffprobe -version > /dev/null
             ffmpeg -hide_banner -encoders > /tmp/encoders
             grep -q libx264 /tmp/encoders && grep -qw aac /tmp/encoders'
-          docker run -d -p 9000:9000 minio/minio:latest server /data
+          # `minio/minio` Docker Hub'da ham, dl.min.io'da ham yo'q — Chainguard yig'masi.
+          docker run -d -p 9000:9000 \
+            cgr.dev/chainguard/minio@sha256:e4d7e793dd1057d6b5c1157100022f00b3f78ca562aded06e88a6c32f75cb9a6 \
+            server /tmp/data
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
           ffmpeg -version | head -1
           curl -sf --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:9000/minio/health/ready
