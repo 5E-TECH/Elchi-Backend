@@ -1820,3 +1820,131 @@ describe('ovozli buyruq — transcribe (ega 2026-12-18)', () => {
     expect(t.ai!.send).not.toHaveBeenCalled();
   });
 });
+
+describe('qaysi karta (ega 2026-12-19) — parse', () => {
+  const people = [
+    ...cards,
+    {
+      id: '23',
+      name: 'Kamola',
+      last4: '7788',
+      bank_name: null,
+      is_default: false,
+      is_active: true,
+    },
+  ];
+  const listOf =
+    (rows: Array<{ id: string; name: string }>) =>
+    ({ query }: { query: { search?: string } }) => ({
+      data: {
+        items: rows.filter(
+          (r) =>
+            !query.search ||
+            r.name.toLowerCase().includes(query.search.toLowerCase()),
+        ),
+      },
+    });
+  const run = async (
+    text: string,
+    ai: Record<string, unknown>,
+    couriers: Array<{ id: string; name: string }> = [],
+  ) => {
+    const t = make({
+      finance: {
+        'finance.cashbox.cards.list': () => ({ data: { cards: people } }),
+      },
+      identity: {
+        'identity.market.find_all': listOf([]),
+        'identity.courier.find_all': listOf(couriers),
+      },
+      branch: { 'branch.find_all': listOf([]) },
+      ai: () => okProposal(ai),
+    });
+    const res = await t.controller.parse({ user }, { text }, undefined);
+    return { ...t, data: res.data };
+  };
+
+  it('⭐ AI o`zi tanlagan karta matnda yo`q — bo`shatiladi, sababi qaytadi', async () => {
+    const { data } = await run('ijara 2 mln kartadan', {
+      method: 'card',
+      card_id: '21',
+      counterparty_name: null,
+    });
+    expect(data.proposal?.card_id).toBeNull();
+    expect(data.card_match).toEqual({
+      card: { reason: 'unnamed', card_ids: ['21'] },
+    });
+    expect(data.name_conflict).toBeNull();
+  });
+
+  it('⭐ «Kamola kartasidan» — karta tanlanadi, «Kamola» firma deb yozilmaydi', async () => {
+    const { data, identity } = await run('Kamola kartasidan 500 ming ijara', {
+      method: null,
+      card_id: '23',
+      counterparty_name: 'Kamola',
+    });
+    expect(data.proposal).toMatchObject({
+      operation: 'expense',
+      method: 'card',
+      card_id: '23',
+      counterparty_name: null,
+    });
+    expect(data.card_match).toBeNull();
+    expect(data.counterparty_match).toBeNull();
+    expect(identity.send).not.toHaveBeenCalled();
+  });
+
+  it('⭐ «Kamoladan 500 ming oldim» — kuryer ham, karta ham bor → name_conflict', async () => {
+    const ai = {
+      operation: 'courier_receive',
+      method: null,
+      category_id: null,
+      counterparty_name: 'Kamola',
+      comment: null,
+    };
+    const couriers = [{ id: '31', name: 'Kamola Karimova' }];
+    const { data } = await run('Kamoladan 500 ming oldim', ai, couriers);
+    expect(data.name_conflict).toEqual({
+      name: 'Kamola',
+      direction: 'from',
+      card_ids: ['23'],
+      types: ['courier'],
+    });
+    // Odam ekani aytilgan — savol yo'q.
+    const clear = await run('kuryer Kamoladan 500 ming oldim', ai, couriers);
+    expect(clear.data.name_conflict).toBeNull();
+  });
+
+  it('⭐ «Kamoladan Humoga 500 ming» — AI o`tkazma dedi, shu nomli kuryer bor → so`raladi (nomzodi bilan)', async () => {
+    const ai = {
+      operation: 'card_transfer',
+      method: null,
+      category_id: null,
+      counterparty_name: null,
+      from_card_id: '23',
+      to_card_id: '22',
+    };
+    const { data } = await run('Kamoladan Humoga 500 ming', ai, [
+      { id: '31', name: 'Kamola Karimova' },
+    ]);
+    expect(data.proposal).toMatchObject({
+      operation: 'card_transfer',
+      from_card_id: '23',
+      to_card_id: '22',
+    });
+    expect(data.name_conflict).toEqual({
+      name: 'Kamola',
+      direction: 'from',
+      card_ids: ['23'],
+      types: ['courier'],
+    });
+    expect(data.candidates).toEqual([
+      { type: 'courier', id: '31', name: 'Kamola Karimova', balance: null },
+    ]);
+    // Shu nomli kuryer / filial yo'q — savolsiz.
+    expect((await run('Kamoladan Humoga 500 ming', ai)).data).toMatchObject({
+      name_conflict: null,
+      card_match: null,
+    });
+  });
+});

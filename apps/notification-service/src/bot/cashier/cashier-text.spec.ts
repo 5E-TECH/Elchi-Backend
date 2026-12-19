@@ -28,6 +28,7 @@ import {
   receiptKindFor,
   renderDone,
   renderPreview,
+  resolveNameConflict,
   splitOperations,
   suspicionReasons,
   warningLines,
@@ -175,6 +176,69 @@ describe('missingFields', () => {
       missingFields(base({ method: 'card' }), { hasPhoto: false, settings }),
     ).toEqual(['receipt']);
     expect(missingFields(base(), { hasPhoto: false, settings })).toEqual([]);
+  });
+
+  it('⭐ usul karta, qaysi biri noma`lum — «card»; bitta karta / ro`yxat yo`q / naqd — so`ralmaydi', () => {
+    const { cards } = parse();
+    const ctx = { hasPhoto: false, settings: null };
+    for (const p of [
+      base({ method: 'card' }),
+      base({
+        operation: 'market_payment',
+        method: 'card',
+        counterparty: { id: '1', title: 'M' },
+      }),
+    ]) {
+      expect(missingFields(p, { ...ctx, cards })).toEqual(['card']);
+      expect(missingFields({ ...p, card_id: '12' }, { ...ctx, cards })).toEqual(
+        [],
+      );
+      expect(missingFields(p, { ...ctx, cards: cards.slice(0, 1) })).toEqual(
+        [],
+      );
+      expect(missingFields(p, ctx)).toEqual([]);
+    }
+    expect(missingFields(base(), { ...ctx, cards })).toEqual([]);
+  });
+
+  it('karta yoki kuryer — o`tkazma kuryerdan qabulga aylanadi (ikkinchi karta qoladi)', () => {
+    const conflict = {
+      name: 'Kamola',
+      direction: 'from' as const,
+      card_ids: ['12'],
+      types: ['courier' as const],
+    };
+    const p = base({
+      operation: 'card_transfer',
+      method: null,
+      category_id: null,
+      counterparty_query: null,
+      from_card_id: '12',
+      to_card_id: '11',
+    });
+    expect(
+      missingFields(p, { hasPhoto: false, settings: null, conflict }),
+    ).toEqual(['name_kind']);
+    const who = resolveNameConflict(p, conflict, 'courier', [
+      { type: 'courier', id: '31', name: 'Kamola', balance: 0 },
+    ]);
+    expect(who).toMatchObject({
+      operation: 'courier_receive',
+      method: 'card',
+      card_id: '11',
+      from_card_id: null,
+      to_card_id: null,
+      counterparty: { id: '31' },
+    });
+    expect(
+      missingFields(who, { hasPhoto: false, settings: null, conflict }),
+    ).toEqual([]);
+    expect(resolveNameConflict(p, conflict, 'card', [])).toMatchObject({
+      operation: 'card_transfer',
+      from_card_id: '12',
+      to_card_id: '11',
+      name_checked: true,
+    });
   });
 
   it('amal noma’lum — faqat «operation»', () => {

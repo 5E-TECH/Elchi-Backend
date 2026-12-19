@@ -9,9 +9,11 @@ import { RpcException } from '@nestjs/microservices';
 import { DataSource, EntityManager, In } from 'typeorm';
 import {
   ActivityLogService,
+  businessDayKey,
   Cashbox_type,
   Operation_type,
   PaymentMethod,
+  Source_type,
 } from '@app/common';
 import { Cashbox } from '../entities/cashbox.entity';
 import { CashboxHistory } from '../entities/cashbox-history.entity';
@@ -538,6 +540,33 @@ type LedgerRow = {
   counterparty_card_id: string | null;
   source_type?: string | null;
   payment_method?: string | null;
+  /**
+   * 2026-12-19 (ko'chirma tafsiloti) — tarix qatorining xom manbasi: gateway
+   * `source_user_id` dan kontragent nomini (market/kuryer yoki filial),
+   * FE `source_id` dan buyurtma raqamini, `reverses_history_id` dan
+   * «#id qaytarildi» ni chiqaradi. Harakat qatorlarida yo'q.
+   */
+  source_id?: string | null;
+  source_user_id?: string | null;
+  /**
+   * `source_user_id` kimniki: `user` — kuryer/market (identity), `branch` —
+   * FILIAL id si (`branch_to_main` va uni qaytargan teskari qator). Filial
+   * id sini identity'dan so'rash raqami mos kelgan BEGONA odam ismini
+   * chiqarardi (`enrichHistoryWithUsers` bilan bir xil qoida).
+   */
+  source_party?: 'user' | 'branch' | null;
+  expense_category_name?: string | null;
+  reverses_history_id?: string | null;
+  /** Qator tushgan ish kuni (`YYYY-MM-DD`, «Kun almashish vaqti» bo'yicha). */
+  day_key: string;
+};
+
+/** Ko'chirmadagi bitta ish kunining jami (oraliq ichida, sahifadan qat'i nazar). */
+type LedgerDayTotal = {
+  total_in: number;
+  total_out: number;
+  net: number;
+  count: number;
 };
 
 @Injectable()
@@ -1224,6 +1253,22 @@ export class CashboxCardService {
         );
       }
 
+      const branchReversals = await this.branchReversalIds(manager, histories);
+      const sourcePartyOf = (h: CashboxHistory): LedgerRow['source_party'] => {
+        if (!h.source_user_id) return null;
+        if (h.source_type === Source_type.BRANCH_TO_MAIN) return 'branch';
+        if (h.source_type === Source_type.PAYMENT_REVERSAL) {
+          // Asl qator o'qilmadi — kimniki noma'lum: na foydalanuvchi, na
+          // filial sifatida nomlanmaydi (begona ism chiqmasin).
+          if (!branchReversals) return null;
+          return branchReversals.has(String(h.id)) ? 'branch' : 'user';
+        }
+        return h.source_type === Source_type.COURIER_PAYMENT ||
+          h.source_type === Source_type.MARKET_PAYMENT
+          ? 'user'
+          : null;
+      };
+
       const rows: Omit<LedgerRow, 'balance_after'>[] = [];
       for (const h of histories) {
         const amount = Number(h.amount);
@@ -1240,6 +1285,12 @@ export class CashboxCardService {
           counterparty_card_id: null,
           source_type: h.source_type,
           payment_method: h.payment_method,
+          source_id: h.source_id ?? null,
+          source_user_id: h.source_user_id ?? null,
+          source_party: sourcePartyOf(h),
+          expense_category_name: h.expense_category_name ?? null,
+          reverses_history_id: h.reverses_history_id ?? null,
+          day_key: businessDayKey(h.createdAt),
         });
       }
       for (const m of movements) {
@@ -1265,6 +1316,7 @@ export class CashboxCardService {
           counterparty_card_id: outgoing
             ? (m.to_card_id ?? null)
             : (m.from_card_id ?? null),
+          day_key: businessDayKey(m.createdAt),
         });
       }
       rows.sort((a, b) => {
@@ -1297,13 +1349,36 @@ export class CashboxCardService {
           )
         : closing;
 
+      const items = input?.all
+        ? inRange
+        : inRange.slice((page - 1) * limit, page * limit);
+      /**
+       * 2026-12-19 — kun sarlavhasidagi jami (maket v3): sahifadagi kunlar
+       * uchun, lekin BUTUN oraliq bo'yicha. Kun ikki sahifaga bo'linsa ham
+       * sarlavha bir xil summani ko'rsatadi.
+       */
+      const pageDays = new Set(items.map((r) => r.day_key));
+      const day_totals: Record<string, LedgerDayTotal> = {};
+      for (const r of inRange) {
+        if (!pageDays.has(r.day_key)) continue;
+        const t = (day_totals[r.day_key] ??= {
+          total_in: 0,
+          total_out: 0,
+          net: 0,
+          count: 0,
+        });
+        if (r.delta > 0) t.total_in = round2(t.total_in + r.delta);
+        else t.total_out = round2(t.total_out - r.delta);
+        t.net = round2(t.net + r.delta);
+        t.count += 1;
+      }
+
       return successRes(
         {
           ...cashboxScopeView(cashbox),
           card: this.view(card, currentBalance),
-          items: input?.all
-            ? inRange
-            : inRange.slice((page - 1) * limit, page * limit),
+          items,
+          day_totals,
           summary: {
             opening_balance: opening,
             closing_balance: closing,
@@ -1323,6 +1398,50 @@ export class CashboxCardService {
       );
     } catch (error) {
       toRpcError(error);
+    }
+  }
+
+  /**
+   * Filial → HQ o'tkazmasini (`branch_to_main`) qaytargan teskari qatorlar:
+   * ularning `source_user_id` si — FILIAL id si. Xato bo'lsa `null` — teskari
+   * qatorlar `source_party: null` bo'ladi (gateway na identity'dan, na filial
+   * ro'yxatidan nom qidiradi): ism chiqmagani begona ism chiqqanidan yaxshi.
+   * (`enrichHistoryWithUsers` dagi «hammasi filial» zaxirasi bu yerda yaramaydi:
+   * ko'chirma `branch` qatoriga filial NOMINI qo'yadi.)
+   */
+  private async branchReversalIds(
+    manager: EntityManager,
+    histories: CashboxHistory[],
+  ): Promise<Set<string> | null> {
+    const reversals = histories.filter(
+      (h) =>
+        h.source_type === Source_type.PAYMENT_REVERSAL && h.reverses_history_id,
+    );
+    if (!reversals.length) return new Set();
+    try {
+      const originals = await manager.find(CashboxHistory, {
+        where: {
+          id: In([
+            ...new Set(reversals.map((h) => String(h.reverses_history_id))),
+          ]),
+        },
+        select: ['id', 'source_type'],
+      });
+      const branchIds = new Set(
+        originals
+          .filter((h) => h.source_type === Source_type.BRANCH_TO_MAIN)
+          .map((h) => String(h.id)),
+      );
+      return new Set(
+        reversals
+          .filter((h) => branchIds.has(String(h.reverses_history_id)))
+          .map((h) => String(h.id)),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `ko'chirma: teskari qatorlar manbasi o'qilmadi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
     }
   }
 

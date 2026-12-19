@@ -10,6 +10,7 @@ import {
   reportToBuffer,
   toExcelDate,
 } from '@app/report-kit';
+import { businessDayEnd, businessDayKey, businessDayStart } from '@app/common';
 import {
   MAIN_CASHBOX_NAME,
   asText,
@@ -77,6 +78,28 @@ interface LedgerRow {
   who: string | null;
 }
 
+/**
+ * Davr chegarasi ish kuni chegarasiga to'g'ri kelsa — o'sha ish kuni sanasi
+ * (`YYYY-MM-DD`), aks holda o'zi. FE ko'chirma davrini «Kun almashish vaqti»
+ * bo'yicha yuboradi (masalan 03:00 da `…T22:00:00.000Z`): sarlavha soat emas,
+ * tanlangan kunlarni ko'rsatsin («01.12 — 19.12.2026»).
+ */
+const businessBound = (
+  value: string | undefined,
+  isEnd: boolean,
+): string | undefined => {
+  if (!value) return value;
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return value;
+  const key = businessDayKey(at);
+  const edge = isEnd ? businessDayEnd(key) : businessDayStart(key);
+  return edge.getTime() === at.getTime() ? key : value;
+};
+
+/** Gateway qo'shgan `{ id, name }` nomi (`attachCardLedgerNames`). */
+const refName = (value: unknown): string | null =>
+  textOrNull((value as { name?: unknown } | null | undefined)?.name);
+
 /** Karta haqida bitta qator: nomi · tizim •••• raqam · turi · bank · egasi. */
 const cardLine = (card: Record<string, unknown>): string => {
   const kind = asText(card.kind);
@@ -111,6 +134,8 @@ export function buildCardLedgerReport(
     ? (data.items as Array<Record<string, unknown>>)
     : [];
   const isBranch = data.cashbox_type === 'branch';
+  const fromBound = businessBound(input.from_date, false);
+  const toBound = businessBound(input.to_date, true);
 
   // Finance eng yangisini tepada beradi — ko'chirma eskidan yangiga.
   const rows = [...rawItems].reverse().map((raw, i): LedgerRow => {
@@ -127,9 +152,17 @@ export function buildCardLedgerReport(
       income: delta >= 0,
       amount: Math.abs(delta),
       balance: toAmount(raw.balance_after),
-      source: source
-        ? cashboxSourceLabel(source, method, isBranch ? 'branch' : 'main')
-        : null,
+      // 2026-12-19: «Market to'lovi · Elchi_Netline», «Qo'lda chiqim · Qaytarilgan pullar».
+      source:
+        [
+          source
+            ? cashboxSourceLabel(source, method, isBranch ? 'branch' : 'main')
+            : null,
+          refName(raw.source_user) ?? refName(raw.source_branch),
+          textOrNull(raw.expense_category_name),
+        ]
+          .filter(Boolean)
+          .join(' · ') || null,
       method: method ? paymentMethodLabel(method) : null,
       card: cardId ? (input.cardNames.get(cardId) ?? `#${cardId}`) : null,
       comment: textOrNull(raw.comment),
@@ -165,7 +198,7 @@ export function buildCardLedgerReport(
   let r = addBanner(ws, {
     title: "Karta ko'chirmasi",
     subtitle: cardLine(card),
-    right: periodText(input.from_date, input.to_date),
+    right: periodText(fromBound, toBound),
     rightSub: isBranch
       ? branchLabel(data.branch_id, input.branchNames)
       : MAIN_CASHBOX_NAME,
@@ -191,7 +224,7 @@ export function buildCardLedgerReport(
       to: 6,
       label: "Davr boshida, so'm",
       value: formula(`G${openRow}`, opening),
-      sub: dateText(input.from_date),
+      sub: dateText(fromBound),
     },
     {
       from: 7,
@@ -241,7 +274,7 @@ export function buildCardLedgerReport(
   const openingRow: LedgerRow = {
     opening: true,
     n: null,
-    date: toExcelDate(input.from_date),
+    date: toExcelDate(fromBound),
     kind: 'Davr boshida',
     income: true,
     amount: 0,
@@ -296,6 +329,7 @@ export function buildCardLedgerReport(
       { header: 'Kiritgan', value: (x) => x.who },
     ],
   });
+  wrapColumn(ws, table, 6);
   wrapColumn(ws, table, 9);
   // Boshlang'ich qoldiq qatori — faqat sana, yorliq qalin.
   ws.getCell(table.first, 3).numFmt = F.date;

@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { of } from 'rxjs';
-import { Cashbox_type, PaymentMethod } from '@app/common';
+import {
+  Cashbox_type,
+  Operation_type,
+  PaymentMethod,
+  Source_type,
+} from '@app/common';
 import { CreateCashboxCards1716000000105 } from '../../../migrations/1716000000105-CreateCashboxCards';
 import { CashboxCardDetails1716000000161 } from '../../../migrations/1716000000161-CashboxCardDetails';
 import { FinanceServiceService } from './finance-service.service';
@@ -557,6 +562,173 @@ describePg('3PE0B03q — asosiy kassa nomli kartalari, haqiqiy Postgres', () => 
       delta: -60_000,
       balance_after: 40_000,
     });
+  });
+
+  it("ko'chirma tafsiloti (2026-12-19): xom manba maydonlari, source_party (filial id si — branch), kun jami butun oraliq bo'yicha", async () => {
+    const humo = await createHumo();
+    const cashbox = await main();
+    const history = db.getRepository(CashboxHistory);
+    const row = (
+      fields: Partial<CashboxHistory> & { createdAt: Date },
+    ): Promise<CashboxHistory> =>
+      history.save(
+        history.create({
+          cashbox_id: String(cashbox.id),
+          card_id: humo,
+          payment_method: PaymentMethod.CLICK,
+          balance_after: 0,
+          created_by: '77',
+          ...fields,
+        } as Partial<CashboxHistory>),
+      );
+    const market = await row({
+      operation_type: Operation_type.EXPENSE,
+      source_type: Source_type.MARKET_PAYMENT,
+      source_user_id: '501',
+      amount: 10_000_000,
+      createdAt: new Date('2026-12-19T08:01:00Z'),
+    });
+    const fromBranch = await row({
+      operation_type: Operation_type.INCOME,
+      source_type: Source_type.BRANCH_TO_MAIN,
+      source_user_id: '13',
+      amount: 20_000_000,
+      createdAt: new Date('2026-12-17T05:57:00Z'),
+    });
+    const branchReversal = await row({
+      operation_type: Operation_type.EXPENSE,
+      source_type: Source_type.PAYMENT_REVERSAL,
+      source_user_id: '13',
+      reverses_history_id: String(fromBranch.id),
+      amount: 20_000_000,
+      createdAt: new Date('2026-12-17T06:30:00Z'),
+    });
+    const marketReversal = await row({
+      operation_type: Operation_type.EXPENSE,
+      source_type: Source_type.PAYMENT_REVERSAL,
+      source_user_id: '501',
+      reverses_history_id: String(market.id),
+      amount: 1_000,
+      createdAt: new Date('2026-12-19T09:00:00Z'),
+    });
+    // 19:30Z = Toshkent 00:30 — ish kuni 17-dekabr (UTC sanasi 16).
+    const manual = await row({
+      operation_type: Operation_type.EXPENSE,
+      source_type: Source_type.MANUAL_EXPENSE,
+      expense_category_name: 'Qaytarilgan pullar',
+      comment: 'viktorya sekrek',
+      amount: 1_600_000,
+      createdAt: new Date('2026-12-16T19:30:00Z'),
+    });
+    const courier = await row({
+      operation_type: Operation_type.INCOME,
+      source_type: Source_type.COURIER_PAYMENT,
+      source_user_id: '701',
+      amount: 5_000,
+      createdAt: new Date('2026-12-16T10:00:00Z'),
+    });
+
+    const page = async (n: number): Promise<any> =>
+      ((await cards.getLedger({ id: humo, page: n, limit: 2 })) as any).data;
+    const first = await page(1);
+    expect(first.items.map((r: any) => r.id)).toEqual([
+      String(marketReversal.id),
+      String(market.id),
+    ]);
+    expect(first.items[1]).toMatchObject({
+      source: 'history',
+      source_type: 'market_payment',
+      source_user_id: '501',
+      source_party: 'user',
+      source_id: null,
+      reverses_history_id: null,
+      expense_category_name: null,
+      created_by: '77',
+      day_key: '2026-12-19',
+    });
+    expect(first.items[0]).toMatchObject({
+      source_party: 'user',
+      reverses_history_id: String(market.id),
+    });
+    // Faqat sahifadagi kun, lekin butun oraliq bo'yicha.
+    expect(first.day_totals).toEqual({
+      '2026-12-19': {
+        total_in: 0,
+        total_out: 10_001_000,
+        net: -10_001_000,
+        count: 2,
+      },
+    });
+
+    const second = await page(2);
+    expect(
+      second.items.map((r: any) => [r.id, r.source_party, r.day_key]),
+    ).toEqual([
+      [String(branchReversal.id), 'branch', '2026-12-17'],
+      [String(fromBranch.id), 'branch', '2026-12-17'],
+    ]);
+    // 17-dekabrning uchinchi qatori (qo'lda chiqim) 3-sahifada — jami baribir to'liq.
+    expect(second.day_totals).toEqual({
+      '2026-12-17': {
+        total_in: 20_000_000,
+        total_out: 21_600_000,
+        net: -1_600_000,
+        count: 3,
+      },
+    });
+
+    const third = await page(3);
+    expect(
+      third.items.map((r: any) => [
+        r.id,
+        r.source_party,
+        r.day_key,
+        r.expense_category_name,
+      ]),
+    ).toEqual([
+      [String(manual.id), null, '2026-12-17', 'Qaytarilgan pullar'],
+      [String(courier.id), 'user', '2026-12-16', null],
+    ]);
+    expect(Object.keys(third.day_totals).sort()).toEqual([
+      '2026-12-16',
+      '2026-12-17',
+    ]);
+
+    // Asl qatorni o'qib bo'lmasa — teskari qator kimniki noma'lum: `source_party: null`
+    // (market id si filial deb o'qilib, begona filial nomi chiqmasin). Qolganlari o'zgarmaydi.
+    const realFind = db.manager.find.bind(db.manager);
+    const findSpy = jest
+      .spyOn(db.manager, 'find')
+      .mockImplementation(((entity: unknown, options: any) =>
+        entity === CashboxHistory && options?.select
+          ? Promise.reject(new Error('statement timeout'))
+          : realFind(entity as never, options)) as never);
+    try {
+      const failed = [...(await page(1)).items, ...(await page(2)).items];
+      expect(failed.map((r: any) => [r.id, r.source_party])).toEqual([
+        [String(marketReversal.id), null],
+        [String(market.id), 'user'],
+        [String(branchReversal.id), null],
+        [String(fromBranch.id), 'branch'],
+      ]);
+      expect(findSpy).toHaveBeenCalled();
+    } finally {
+      findSpy.mockRestore();
+    }
+
+    // Ichki harakat qatorida xom manba maydonlari yo'q.
+    const def = await defaultId();
+    await cards.transfer({
+      from_card_id: def,
+      to_card_id: humo,
+      amount: 1_000,
+      comment: 'x',
+    });
+    const latest = await page(1);
+    expect(latest.items[0]).toMatchObject({ source: 'movement' });
+    expect(latest.items[0].source_party).toBeUndefined();
+    expect(latest.items[0].source_user_id).toBeUndefined();
+    expect(typeof latest.items[0].day_key).toBe('string');
   });
 
   it('smena darvozasi yoqilgan: o`tkazma smenasiz 400; konvertatsiya smena kutilgan qoldig`iga qo`shiladi (soxta kamomad yo`q)', async () => {
