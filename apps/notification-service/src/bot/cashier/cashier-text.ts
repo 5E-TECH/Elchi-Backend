@@ -66,6 +66,25 @@ export interface CashierCounterpartyMatch {
   near?: boolean;
 }
 
+export type CashierCardSlot = 'card' | 'from_card' | 'to_card';
+
+/** Gateway: karta nega tanlanmagani va ehtimoliy kartalar (tugmalarda oldin). */
+export interface CashierCardMatch {
+  reason: 'unnamed' | 'ambiguous' | 'receipt_conflict';
+  card_ids: string[];
+}
+
+/**
+ * (ega 2026-12-19) Nom ham kartaga, ham kuryer / filial / marketga mos —
+ * bot avval qaysi biri ekanini so'raydi (`direction`: pul shu nomdan / nomga).
+ */
+export interface CashierNameConflict {
+  name: string;
+  direction: 'from' | 'to';
+  card_ids: string[];
+  types: CashierCounterpartyType[];
+}
+
 /** `POST /finance/cash-assistant/parse` javobining saqlanadigan qismi. */
 export interface CashierParse {
   ai_error: string | null;
@@ -79,6 +98,9 @@ export interface CashierParse {
    * ro'yxatidan qidirgan natija — kartada izoh (eski qoralamada yo'q).
    */
   counterparty_match?: CashierCounterpartyMatch | null;
+  /** (2026-12-19) Aniq aytilmagan kartalar (eski qoralamada yo'q). */
+  card_match?: Partial<Record<CashierCardSlot, CashierCardMatch>> | null;
+  name_conflict?: CashierNameConflict | null;
   /** «📋 Ro'yxatdan tanlash» ning oxirgi sahifasi (tanlov shu yerdan ham). */
   list_candidates?: CashierCandidate[];
   categories: CashIntentCategoryRef[];
@@ -120,6 +142,8 @@ export interface CashierProposal {
    * aytadi (BE #863: kassa chiqimi `salary` bilan rad etiladi).
    */
   salary_hint?: boolean;
+  /** «Kamola» — karta yoki kuryer ekani hal bo'ldi (tugma yoki qo'lda tuzatish). */
+  name_checked?: boolean;
 }
 
 /**
@@ -377,6 +401,15 @@ export const COUNTERPARTY_TYPE: Partial<
   branch_receive: 'branch',
 };
 
+export const OPERATION_BY_TYPE: Record<
+  CashierCounterpartyType,
+  CashierOperation
+> = {
+  market: 'market_payment',
+  courier: 'courier_receive',
+  branch: 'branch_receive',
+};
+
 export const COUNTERPARTY_LABELS: Record<CashierCounterpartyType, string> = {
   market: 'Market',
   courier: 'Kuryer',
@@ -524,6 +557,7 @@ export function receiptRequired(
 }
 
 export type CashierField =
+  | 'name_kind'
   | 'operation'
   | 'amount'
   | 'amount_choice'
@@ -539,12 +573,13 @@ export type CashierField =
   | 'salary';
 
 export const FIELD_LABELS: Record<CashierField, string> = {
+  name_kind: 'nom kimniki — karta yoki kontragent',
   operation: 'amal turi',
   amount: 'summa',
   amount_choice: 'qaysi summa (chekdagi yoki yozilgan)',
   method: "to'lov usuli",
   category: 'xarajat kategoriyasi',
-  card: 'karta',
+  card: 'qaysi karta',
   from_card: 'qaysi kartadan',
   to_card: 'qaysi kartaga',
   convert_direction: "yo'nalish (kartadan naqdga yoki aksincha)",
@@ -554,6 +589,122 @@ export const FIELD_LABELS: Record<CashierField, string> = {
   salary: "boshqa kategoriya (maosh bot orqali to'lanmaydi)",
 };
 
+/**
+ * (ega 2026-12-19) Usul «Karta», lekin qaysi karta ekani noma'lum: ilgari
+ * jimgina Asosiy kartaga yozilardi. Kartalar ro'yxati olinmagan yoki bitta
+ * bo'lsa — so'ralmaydi.
+ */
+export function needsCard(
+  p: Pick<CashierProposal, 'method' | 'card_id'>,
+  cards: readonly CashIntentCardRef[] | undefined,
+): boolean {
+  return p.method === 'card' && !p.card_id && (cards?.length ?? 0) > 1;
+}
+
+/** Tugmalar tartibi: ehtimoliy kartalar, keyin Asosiy karta, keyin qolgani. */
+export function orderCards(
+  parse: Pick<CashierParse, 'cards' | 'card_match' | 'name_conflict'>,
+  slot: CashierCardSlot,
+): CashIntentCardRef[] {
+  const first = [
+    ...(parse.card_match?.[slot]?.card_ids ?? []),
+    ...(parse.name_conflict?.card_ids ?? []),
+  ];
+  const rank = (card: CashIntentCardRef) => {
+    const i = first.indexOf(card.id);
+    return i >= 0 ? i : first.length + (card.is_default ? 0 : 1);
+  };
+  return [...parse.cards].sort((a, b) => rank(a) - rank(b));
+}
+
+/** Karta nega so'ralayotgani (kartadagi izoh). */
+export function cardNote(
+  p: CashierProposal,
+  parse: Pick<CashierParse, 'cards' | 'card_match'>,
+  missing: readonly CashierField[],
+): string | null {
+  const slot = (['from_card', 'to_card', 'card'] as const).find(
+    (key) => missing.includes(key) && parse.card_match?.[key],
+  );
+  const match = slot ? parse.card_match?.[slot] : null;
+  if (!match) return null;
+  const names = match.card_ids
+    .map((id) => cardTitle(parse.cards, id))
+    .filter((name): name is string => !!name)
+    .slice(0, 4)
+    .map((name) => `«${name}»`)
+    .join(', ');
+  switch (match.reason) {
+    case 'ambiguous':
+      return `Aytilgan nomga bir nechta karta mos: ${names} — qaysi biri ekanini tanlang.`;
+    case 'receipt_conflict':
+      return `Chekdagi karta bilan yozilgan karta boshqa-boshqa: ${names} — to'g'risini tanlang.`;
+    default:
+      return names
+        ? `Karta aniq aytilmadi. Ehtimol: ${names} — tugmadan tanlang.`
+        : 'Karta aytilmadi yoki tanilmadi — tugmadan tanlang.';
+  }
+}
+
+/** «Kamola» — karta yoki kuryer? Savol matni. */
+export function nameConflictText(conflict: CashierNameConflict): string {
+  const where = conflict.types.map((t) => TYPE_PLURAL[t]).join(' va ');
+  return `«${clip(conflict.name, 60)}» nomi kartalaringizda ham, ${where} ro'yxatida ham bor. Qaysi birini nazarda tutdingiz?`;
+}
+
+/**
+ * «Kamola — karta yoki kuryer?» javobi. `card`: pul yo'nalishi bo'yicha karta
+ * qo'yiladi, amal turi tanlanadi (AI uni odam deb o'qigan bo'lsa). Kontragent:
+ * shu turdagi amal, karta tomoni — ikkinchi (aniq aytilgan) karta.
+ */
+export function resolveNameConflict(
+  p: CashierProposal,
+  conflict: CashierNameConflict,
+  choice: 'card' | CashierCounterpartyType,
+  candidates: CashierCandidate[],
+): CashierProposal {
+  const done = { ...p, name_checked: true };
+  const isWho = COUNTERPARTY_TYPE[p.operation] !== undefined;
+  if (choice === 'card') {
+    if (!isWho) return done;
+    const id = conflict.card_ids.length === 1 ? conflict.card_ids[0] : null;
+    return {
+      ...withOperation(done, 'unknown', candidates),
+      counterparty: null,
+      counterparty_query: null,
+      card_id: conflict.direction === 'from' ? id : null,
+      from_card_id: conflict.direction === 'from' ? id : p.card_id,
+      to_card_id: conflict.direction === 'to' ? id : p.card_id,
+    };
+  }
+  const operation = OPERATION_BY_TYPE[choice];
+  if (isWho) return withOperation(done, operation, candidates);
+  const notNamed = (id: string | null) =>
+    id && !conflict.card_ids.includes(id) ? id : null;
+  const other =
+    p.operation === 'card_transfer'
+      ? notNamed(conflict.direction === 'from' ? p.to_card_id : p.from_card_id)
+      : notNamed(p.card_id);
+  const next = withOperation(
+    { ...done, counterparty_query: conflict.name },
+    operation,
+    candidates,
+  );
+  return {
+    ...next,
+    method:
+      p.operation === 'card_transfer'
+        ? 'card'
+        : p.operation === 'card_convert'
+          ? 'cash'
+          : next.method,
+    card_id: other,
+    from_card_id: null,
+    to_card_id: null,
+    category_id: null,
+  };
+}
+
 /** Tasdiqdan oldin to'ldirilishi shart bo'lgan maydonlar. */
 export function missingFields(
   p: CashierProposal,
@@ -562,9 +713,13 @@ export function missingFields(
     settings: CashierReceiptSettings | null;
     /** Qoralama kategoriyalari — `salary` tanlangan bo'lsa tasdiq yo'q. */
     categories?: readonly CashIntentCategoryRef[];
+    /** Bosh ofis kartalari — bir nechta bo'lsa qaysi biri ekani shart. */
+    cards?: readonly CashIntentCardRef[];
+    conflict?: CashierNameConflict | null;
   },
 ): CashierField[] {
   const out: CashierField[] = [];
+  if (ctx.conflict && !p.name_checked) return ['name_kind'];
   if (p.operation === 'unknown') return ['operation'];
   if (needsAmountChoice(p)) out.push('amount_choice');
   else if (effectiveAmount(p) === null) out.push('amount');
@@ -577,6 +732,7 @@ export function missingFields(
       if (!p.method || !methodsFor('expense').includes(p.method)) {
         out.push('method');
       }
+      if (needsCard(p, ctx.cards)) out.push('card');
       break;
     case 'market_payment':
     case 'courier_receive':
@@ -586,6 +742,7 @@ export function missingFields(
         out.push('method');
       }
       if (p.method === 'card_to_market' && !p.market) out.push('market');
+      if (needsCard(p, ctx.cards)) out.push('card');
       break;
     case 'card_transfer':
       if (!p.from_card_id) out.push('from_card');
@@ -897,6 +1054,8 @@ export function renderPreview(input: {
   voice?: string | null;
   /** (ega 2026-12-18) Davom xabari — oldingi xabar matni (karta shu ikkisidan). */
   followUp?: string | null;
+  /** Natijasi noma'lum (qayta yuboriladi) — yangi savol berilmaydi. */
+  locked?: boolean;
 }): string {
   const { proposal: p, parse } = input;
   const lines: string[] = [];
@@ -916,19 +1075,22 @@ export function renderPreview(input: {
   }
   if (p.operation === 'card_transfer') {
     lines.push(
-      `Kartadan: ${esc(cardTitle(parse.cards, p.from_card_id) ?? '—')}`,
-      `Kartaga: ${esc(cardTitle(parse.cards, p.to_card_id) ?? '—')}`,
+      `Kartadan: ${esc(cardTitle(parse.cards, p.from_card_id) ?? '❓ tanlang')}`,
+      `Kartaga: ${esc(cardTitle(parse.cards, p.to_card_id) ?? '❓ tanlang')}`,
     );
   } else if (p.operation === 'card_convert') {
     lines.push(
       `Yo'nalish: ${p.convert_direction ? CONVERT_LABELS[p.convert_direction] : '—'}`,
-      `Karta: ${esc(cardTitle(parse.cards, p.card_id) ?? '—')}`,
+      `Karta: ${esc(cardTitle(parse.cards, p.card_id) ?? '❓ tanlang')}`,
     );
   } else if (p.operation !== 'unknown') {
     const method = p.method ? METHOD_LABELS[p.method] : '—';
+    const unknownCard = needsCard(p, input.locked ? [] : parse.cards)
+      ? '❓ qaysi karta? tanlang'
+      : 'Asosiy karta';
     const card =
       p.method === 'card'
-        ? ` — ${esc(cardTitle(parse.cards, p.card_id) ?? 'Asosiy karta')}`
+        ? ` — ${esc(cardTitle(parse.cards, p.card_id) ?? unknownCard)}`
         : '';
     lines.push(`Usul: ${method}${card}`);
   }
@@ -1019,7 +1181,16 @@ export function renderPreview(input: {
     hasPhoto: input.hasPhoto,
     settings: parse.receipt_settings,
     categories: parse.categories,
+    ...(input.locked
+      ? {}
+      : { cards: parse.cards, conflict: parse.name_conflict }),
   });
+  if (missing.includes('name_kind') && parse.name_conflict) {
+    lines.push('', `❓ <b>${esc(nameConflictText(parse.name_conflict))}</b>`);
+    return lines.join('\n');
+  }
+  const why = cardNote(p, parse, missing);
+  if (why) lines.push('', `💳 <i>${esc(why)}</i>`);
   if (missing.length) {
     lines.push(
       '',
@@ -1310,6 +1481,43 @@ export function counterpartyNote(
   }
 }
 
+const CARD_SLOTS: readonly CashierCardSlot[] = ['card', 'from_card', 'to_card'];
+const CARD_REASONS: readonly CashierCardMatch['reason'][] = [
+  'unnamed',
+  'ambiguous',
+  'receipt_conflict',
+];
+const idList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? (value as unknown[]).map(strOf).filter((id): id is string => id !== null)
+    : [];
+
+/** Gateway `card_match` — noto'g'ri qismi tashlanadi. */
+export function cardMatchOf(value: unknown): CashierParse['card_match'] {
+  const row = (value ?? null) as Record<string, unknown> | null;
+  const out: Partial<Record<CashierCardSlot, CashierCardMatch>> = {};
+  for (const slot of CARD_SLOTS) {
+    const item = (row?.[slot] ?? null) as Record<string, unknown> | null;
+    const reason = oneOf(item?.reason, CARD_REASONS);
+    if (reason) out[slot] = { reason, card_ids: idList(item?.card_ids) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Gateway `name_conflict` — to'liq bo'lmasa `null` (savol berilmaydi). */
+export function nameConflictOf(value: unknown): CashierNameConflict | null {
+  const row = (value ?? null) as Record<string, unknown> | null;
+  const name = strOf(row?.name)?.slice(0, 80);
+  const direction = oneOf(row?.direction, ['from', 'to'] as const);
+  const card_ids = idList(row?.card_ids);
+  const types = idList(row?.types)
+    .map((t) => oneOf(t, CANDIDATE_TYPES))
+    .filter((t): t is CashierCounterpartyType => t !== null);
+  return name && direction && card_ids.length && types.length
+    ? { name, direction, card_ids, types }
+    : null;
+}
+
 /** Gateway kategoriyalari (`{id,name,ledger_category}`) — noto'g'risi tashlanadi. */
 export function categoriesOf(value: unknown): CashIntentCategoryRef[] {
   if (!Array.isArray(value)) return [];
@@ -1336,6 +1544,8 @@ export function parseFromResponse(data: Record<string, unknown>): CashierParse {
       (c) => c.type === 'market',
     ),
     counterparty_match: counterpartyMatchOf(data.counterparty_match),
+    card_match: cardMatchOf(data.card_match),
+    name_conflict: nameConflictOf(data.name_conflict),
     categories: categoriesOf(data.categories),
     cards: Array.isArray(data.cards) ? (data.cards as CashIntentCardRef[]) : [],
     receipt_settings: data.receipt_settings ?? null,

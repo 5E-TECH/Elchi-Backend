@@ -10,6 +10,7 @@ import {
   SPEECH_TEXT_MAX_CHARS,
   deterministicUuid,
   escapeTelegramHtml as esc,
+  type CashIntentCardRef,
 } from '@app/common';
 import {
   TelegramCashierDraft,
@@ -35,6 +36,7 @@ import {
   COUNTERPARTY_LABELS,
   COUNTERPARTY_TYPE,
   METHOD_LABELS,
+  OPERATION_BY_TYPE,
   OPERATION_LABELS,
   type CashierCandidate,
   type CashierCounterpartyType,
@@ -52,6 +54,7 @@ import {
   methodsFor,
   missingFields,
   needsAmountChoice,
+  orderCards,
   parseFromResponse,
   parseUzAmount,
   pickableCategories,
@@ -64,6 +67,7 @@ import {
   confirmLabel,
   renderDone,
   renderPreview,
+  resolveNameConflict,
   serverMessage,
   suspicionReasons,
   withOperation,
@@ -75,7 +79,7 @@ export const CASHIER_ACTIONS = {
   cancel: 'cs.no',
   /** Tuzatish menyusi / ro'yxatlar: payload `f` (op | method | card | from | to | dir | cat), `v` (sahifa). */
   edit: 'cs.ed',
-  /** Ro'yxatdan qiymat: `f` (op | m | card | from | to | dir | cat | ac), `v`. */
+  /** Ro'yxatdan qiymat: `f` (op | nk | m | card | from | to | dir | cat | ac), `v`. */
   set: 'cs.set',
   /** Nomzod tanlash: `f` (who | mk), `v` — id. */
   pick: 'cs.pick',
@@ -162,6 +166,14 @@ const OPERATION_TIMEOUT_MS = 30_000;
 const SEARCH_TIMEOUT_MS = 10_000;
 const CATEGORY_PAGE = 8;
 const BUTTON_MAX = 40;
+/** Kartada darhol chiqadigan karta tugmalari (qolgani — «Boshqa karta»). */
+const CARD_BUTTONS = 6;
+const CARD_NAME_MAX = 22;
+const CARD_FIELDS = [
+  ['from_card', 'from', '📤'],
+  ['to_card', 'to', '📥'],
+  ['card', 'card', '💳'],
+] as const;
 
 type InputField = 'amount' | 'comment' | 'firm' | 'who' | 'mk';
 const INPUT_FIELDS: readonly InputField[] = [
@@ -921,6 +933,7 @@ export class CashierService implements OnModuleDestroy {
       pdf: draft.input?.file?.mime === 'application/pdf',
       voice: draft.input?.transcript ?? null,
       followUp: draft.input?.follow_up?.text ?? null,
+      locked,
     });
     const rows = await this.previewRows(ctx, draft, proposal, parse, hasPhoto);
     await this.show(ctx, draft, text, rows, 'HTML');
@@ -951,7 +964,34 @@ export class CashierService implements OnModuleDestroy {
       hasPhoto,
       settings: parse.receipt_settings,
       categories: parse.categories,
+      cards: parse.cards,
+      conflict: parse.name_conflict,
     });
+    // (ega 2026-12-19) «Kamola» — karta yoki kuryer? Avval shu savol.
+    if (missing.includes('name_kind') && parse.name_conflict) {
+      const { name, types } = parse.name_conflict;
+      rows.push([
+        await b(clipLabel(`💳 «${name}» kartasi`), 'set', {
+          f: 'nk',
+          v: 'card',
+        }),
+      ]);
+      for (const type of types) {
+        const mark = OPERATION_LABELS[OPERATION_BY_TYPE[type]].split(' ')[0];
+        rows.push([
+          await b(
+            clipLabel(`${mark} ${COUNTERPARTY_LABELS[type]} «${name}»`),
+            'set',
+            { f: 'nk', v: type },
+          ),
+        ]);
+      }
+      rows.push([
+        await b('✏️ Tuzatish', 'edit'),
+        await this.button(ctx, draft, '❌ Bekor', 'cancel', {}, 'danger'),
+      ]);
+      return rows;
+    }
     if (needsAmountChoice(p)) {
       rows.push([
         await b(`🧾 Chekdagi: ${formatSum(p.receipt_amount)}`, 'set', {
@@ -1030,13 +1070,22 @@ export class CashierService implements OnModuleDestroy {
         }),
       ]);
     }
-    const cardFields = [
-      ['from_card', 'from', '📤 Qaysi kartadan'],
-      ['to_card', 'to', '📥 Qaysi kartaga'],
-      ['card', 'card', '💳 Kartani tanlash'],
-    ] as const;
-    for (const [field, f, label] of cardFields) {
-      if (missing.includes(field)) rows.push([await b(label, 'edit', { f })]);
+    // (ega 2026-12-19) Karta noma'lum — kartalar darhol tugma bo'lib chiqadi
+    // (o'tkazmada avval «qaysi kartadan», keyin «qaysi kartaga»).
+    const slot = CARD_FIELDS.find(([field]) => missing.includes(field));
+    if (slot) {
+      const [field, f, mark] = slot;
+      const list = orderCards(parse, field).filter(
+        (card) => field !== 'to_card' || card.id !== p.from_card_id,
+      );
+      for (const card of list.slice(0, CARD_BUTTONS)) {
+        rows.push([
+          await b(this.cardLabel(card, mark), 'set', { f, v: card.id }),
+        ]);
+      }
+      if (list.length > CARD_BUTTONS || !list.length) {
+        rows.push([await b('💳 Boshqa karta', 'edit', { f })]);
+      }
     }
     // (ega 2026-12-17) Tasdiqlash — alohida qator, yashil, AYNAN amal bilan
     // («✅ To'lash: eBaazar — 15 000 naqd»); Bekor — qizil.
@@ -1057,6 +1106,20 @@ export class CashierService implements OnModuleDestroy {
       await this.button(ctx, draft, '❌ Bekor', 'cancel', {}, 'danger'),
     ]);
     return rows;
+  }
+
+  private cardLabel(card: CashIntentCardRef, mark?: string): string {
+    const tail = `${card.last4 ? ` *${card.last4}` : ''}${card.is_default ? ' ⭐' : ''}`;
+    // Nomi bir xil kartalar ajralsin — bank nomi ham.
+    const bank =
+      card.bank_name && !card.name.includes(card.bank_name)
+        ? ` · ${card.bank_name}`
+        : '';
+    const name =
+      card.name.length > CARD_NAME_MAX
+        ? `${card.name.slice(0, CARD_NAME_MAX - 1)}…`
+        : card.name;
+    return clipLabel(`${mark ? `${mark} ` : ''}${name}${tail}${bank}`);
   }
 
   private candidateLabel(c: CashierCandidate): string {
@@ -1173,9 +1236,9 @@ export class CashierService implements OnModuleDestroy {
         return;
       }
       const rows: InlineKeyboardButton[][] = [];
-      for (const card of parse.cards) {
-        const label = `${card.name}${card.last4 ? ` *${card.last4}` : ''}${card.is_default ? ' ⭐' : ''}`;
-        rows.push([await b(clipLabel(label), 'set', { f, v: card.id })]);
+      const slot = f === 'from' ? 'from_card' : f === 'to' ? 'to_card' : 'card';
+      for (const card of orderCards(parse, slot)) {
+        rows.push([await b(this.cardLabel(card), 'set', { f, v: card.id })]);
       }
       const title =
         f === 'from'
@@ -1295,7 +1358,33 @@ export class CashierService implements OnModuleDestroy {
     switch (str(field)) {
       case 'op':
         if (ALL_OPERATIONS.includes(v as CashierOperation)) {
-          next = withOperation(p, v as CashierOperation, parse.candidates);
+          next = {
+            ...withOperation(p, v as CashierOperation, parse.candidates),
+            name_checked: true,
+          };
+          // «Kamola — karta» deyilgan: usul ham karta, qayta so'ralmaydi.
+          if (
+            parse.name_conflict &&
+            p.card_id &&
+            !next.method &&
+            methodsFor(next.operation).includes('card')
+          ) {
+            next.method = 'card';
+          }
+        }
+        break;
+      case 'nk':
+        if (
+          parse.name_conflict &&
+          (v === 'card' ||
+            (parse.name_conflict.types as readonly string[]).includes(v))
+        ) {
+          next = resolveNameConflict(
+            p,
+            parse.name_conflict,
+            v as 'card' | CashierCounterpartyType,
+            parse.candidates,
+          );
         }
         break;
       case 'm':
@@ -1362,7 +1451,7 @@ export class CashierService implements OnModuleDestroy {
     await this.saveAndShow(
       ctx,
       draft,
-      c ? { ...p, counterparty: refOf(c) } : p,
+      c ? { ...p, counterparty: refOf(c), name_checked: true } : p,
     );
   }
 
@@ -1640,6 +1729,7 @@ export class CashierService implements OnModuleDestroy {
       ...p,
       counterparty: picked ? refOf(picked) : null,
       counterparty_query: search,
+      name_checked: true,
     };
   }
 
@@ -1675,6 +1765,10 @@ export class CashierService implements OnModuleDestroy {
       hasPhoto: Boolean(draft.input?.file?.file_id),
       settings: parse.receipt_settings,
       categories: parse.categories,
+      // Qayta yuborish — AYNAN o'sha so'rov (yangi savol berilmaydi).
+      ...(this.locked(draft)
+        ? {}
+        : { cards: parse.cards, conflict: parse.name_conflict }),
     });
     if (missing.length) {
       await this.showPreview(

@@ -27,6 +27,7 @@ import {
   CASHIER_VOICE_TOO_LONG_TEXT,
   cashierFileTooBigText,
 } from './cashier.handler';
+import { METHOD_LABELS, OPERATION_LABELS } from './cashier-text';
 
 /**
  * Bot kassir yordamchisi (ega 2026-12-07) — router orqali to'liq oqim:
@@ -287,7 +288,7 @@ describe('Bot kassir — oqim', () => {
   it('⭐ summa farqi (qaror 4): tanlanmaguncha ✅ yo‘q; «Chekdagi» → chek summasi yuboriladi va superadminga xabar', async () => {
     const t = setup({
       parse: {
-        proposal: { method: 'card' },
+        proposal: { method: 'card', card_id: '11' },
         receipt: {
           amount: 1_950_000,
           currency: 'UZS',
@@ -1398,5 +1399,166 @@ describe('Bot kassir — davom xabari ochiq kartani tuzatadi (ega 2026-12-18)', 
     expect(second.input.file).toMatchObject({ file_id: 'ph1' });
     const form = t.calls('/finance/cash-assistant/parse')[1][3] as FormData;
     expect(form.get('photo')).toBeTruthy();
+  });
+});
+
+describe('Bot kassir — qaysi karta (ega 2026-12-19)', () => {
+  const people = [
+    {
+      id: '11',
+      name: 'Asosiy karta',
+      last4: '1234',
+      bank_name: null,
+      is_default: true,
+    },
+    {
+      id: '12',
+      name: 'Kamola',
+      last4: '5678',
+      bank_name: 'Kapitalbank',
+      is_default: false,
+    },
+    {
+      id: '13',
+      name: 'Kamola',
+      last4: '9012',
+      bank_name: 'Ipoteka',
+      is_default: false,
+    },
+  ];
+
+  it('⭐ karta aytilmagan: ✅ yo`q, kartalar tugma bo`lib chiqadi; tanlangani yuboriladi', async () => {
+    const t = setup({
+      parse: {
+        proposal: { method: 'card' },
+        card_match: { card: { reason: 'unnamed', card_ids: [] } },
+      },
+    });
+    await t.send('ijara 2 mln kartadan');
+    const preview = t.card();
+    expect(preview.buttons['✅ Tasdiqlash']).toBeUndefined();
+    expect(preview.text).toContain('❓ qaysi karta? tanlang');
+    expect(preview.text).not.toContain('Asosiy karta');
+    expect(preview.text).toContain('Karta aytilmadi yoki tanilmadi');
+    expect(preview.buttons['💳 Humo HQ *1234 ⭐']).toBeTruthy();
+    await t.press('💳 Uzcard *5678');
+    expect(t.card().text).toContain('Uzcard (*5678)');
+    expect(t.card().text).not.toContain('Karta aytilmadi');
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/cashbox/spend')[0][3]).toMatchObject({
+      type: 'click',
+      card_id: '12',
+    });
+  });
+
+  it('⭐ bir nomda ikki karta: ehtimoliylari oldinda, bank nomi bilan ajraladi', async () => {
+    const t = setup({
+      parse: {
+        proposal: { method: 'card' },
+        cards: people,
+        card_match: { card: { reason: 'ambiguous', card_ids: ['12', '13'] } },
+      },
+    });
+    await t.send('Kamola kartasidan ijara 2 mln');
+    expect(t.card().text).toContain('bir nechta karta mos');
+    expect(t.card().rows.slice(0, 3)).toEqual([
+      ['💳 Kamola *5678 · Kapitalbank'],
+      ['💳 Kamola *9012 · Ipoteka'],
+      ['💳 Asosiy karta *1234 ⭐'],
+    ]);
+  });
+
+  it('kartadan kartaga: avval «qaysi kartadan», keyin «qaysi kartaga» (o`sha karta chiqmaydi)', async () => {
+    const t = setup({
+      parse: {
+        proposal: { operation: 'card_transfer', method: null },
+        cards: people,
+      },
+    });
+    await t.send('kartadan kartaga 500 ming');
+    await t.press('📤 Kamola *5678 · Kapitalbank');
+    expect(t.card().rows.slice(0, 2)).toEqual([
+      ['📥 Asosiy karta *1234 ⭐'],
+      ['📥 Kamola *9012 · Ipoteka'],
+    ]);
+    await t.press('📥 Asosiy karta *1234 ⭐');
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/cashbox/cards/transfer')[0][3]).toMatchObject({
+      from_card_id: '12',
+      to_card_id: '11',
+    });
+  });
+
+  const conflictParse = {
+    proposal: {
+      operation: 'courier_receive',
+      amount: 500_000,
+      method: null,
+      category_id: null,
+      counterparty_name: 'Kamola',
+      comment: null,
+    },
+    cards: people.slice(0, 2),
+    candidates: [
+      { type: 'courier', id: '31', name: 'Kamola Karimova', balance: 900_000 },
+    ],
+    name_conflict: {
+      name: 'Kamola',
+      direction: 'from',
+      card_ids: ['12'],
+      types: ['courier'],
+    },
+  };
+
+  it('⭐ «Kamola» ham karta, ham kuryer: avval shu so`raladi; kuryer → kuryerdan qabul', async () => {
+    const t = setup({ parse: conflictParse });
+    await t.send('Kamoladan 500 ming oldim');
+    const preview = t.card();
+    expect(preview.text).toContain(
+      '«Kamola» nomi kartalaringizda ham, kuryerlar ro',
+    );
+    expect(preview.rows).toEqual([
+      ['💳 «Kamola» kartasi'],
+      ['🛵 Kuryer «Kamola»'],
+      ['✏️ Tuzatish', '❌ Bekor'],
+    ]);
+    await t.press('🛵 Kuryer «Kamola»');
+    await t.press(METHOD_LABELS.cash);
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/cashbox/payment/courier')[0][3]).toMatchObject({
+      courier_id: '31',
+      amount: 500_000,
+      payment_method: 'cash',
+    });
+  });
+
+  it('⭐ «Kamola — karta»: amal turi so`raladi, karta va usul tayyor turadi', async () => {
+    const t = setup({ parse: conflictParse });
+    await t.send('Kamoladan 500 ming oldim');
+    await t.press('💳 «Kamola» kartasi');
+    await t.press(OPERATION_LABELS.expense);
+    expect(t.card().text).toContain('Kamola (*5678)');
+    expect(t.card().text).not.toContain('Kimga:');
+    expect(t.card().text).toContain('xarajat kategoriyasi');
+    expect(t.calls('/finance/cashbox/')).toHaveLength(0);
+  });
+
+  it('⭐ natijasi noma`lum (qayta yuborish) karta — yangi savol berilmaydi', async () => {
+    let fail = true;
+    const t = setup({
+      parse: { proposal: { method: 'card' }, cards: [] },
+      route: (_m, path) => {
+        if (path !== '/finance/cashbox/spend' || !fail) return undefined;
+        fail = false;
+        throw new Error('timeout');
+      },
+    });
+    await t.send('ijara 2 mln kartadan');
+    await t.press('✅ Tasdiqlash');
+    // Eski qoralama: kartalar bor, lekin karta tanlanmagan edi.
+    (t.draft().parse as Record<string, unknown>).cards = people;
+    await t.press('🔁 Qayta yuborish');
+    expect(t.calls('/finance/cashbox/spend')).toHaveLength(2);
+    expect(t.draft().status).toBe('done');
   });
 });
