@@ -11,6 +11,7 @@ import {
   normalizeCards,
   normalizeCategories,
   pickByChoice,
+  pickCategory,
 } from './cash-intent.service';
 
 /**
@@ -58,6 +59,7 @@ describe('CashIntentService', () => {
     amount: null,
     method: null,
     convert_direction: null,
+    category_name: '',
     category_choice: null,
     card_choice: null,
     from_card_choice: null,
@@ -148,6 +150,7 @@ describe('CashIntentService', () => {
         operation: 'expense',
         amount: 2000000,
         method: 'cash',
+        category_name: 'Ijara',
         category_choice: 1,
         card_choice: null,
         counterparty_name: 'Baraka MChJ',
@@ -336,6 +339,40 @@ describe('CashIntentService', () => {
     expect(
       await textOnly.service.extract({ ...base, text: 'kartadan 5 so`m' }),
     ).toMatchObject({ ok: true, receipt: null });
+  });
+
+  it('⭐ (staging 2026-12-20) mos kategoriya ro`yxatda yo`q — birinchi qator olinmaydi', async () => {
+    const list = [
+      { id: '2', name: "Yoqilg'i" },
+      { id: '3', name: 'Avtomobil xarajatlari' },
+    ];
+    // Model «ovqatlanish» deb o'ylab 1-raqamni bergan; ro'yxatda u yo'q.
+    for (const category_name of ['Ovqatlanish', '']) {
+      const { service } = make({
+        ok: true,
+        model: 'm',
+        data: {
+          ...empty,
+          operation: 'expense',
+          amount: 100000,
+          category_name,
+          category_choice: 1,
+          comment: 'ujin',
+        },
+      });
+      await expect(
+        service.extract({
+          ...base,
+          categories: list,
+          text: 'ujin uchun 100 ming sum magazinga berdim',
+        }),
+      ).resolves.toMatchObject({
+        ok: true,
+        operation: 'expense',
+        category_id: null,
+        comment: 'ujin',
+      });
+    }
   });
 
   it('⭐ model to`qigan qiymatlar: diapazondan tashqari tanlov, noma`lum enum, manfiy summa — null/unknown', async () => {
@@ -533,6 +570,29 @@ describe('kontekst ro`yxatlari', () => {
       name: `C${i}`,
     }));
     expect(normalizeCards(many)).toHaveLength(CASH_INTENT_MAX_CARDS);
+  });
+
+  it('pickCategory: nom hal qiladi, raqam faqat tasdiqlaydi', () => {
+    const list = [
+      { id: '2', name: "Yoqilg'i" },
+      { id: '5', name: "Kommunal to'lovlar" },
+      { id: '8', name: 'Boshqa' },
+      { id: '9', name: 'boshqa' },
+    ];
+    expect(pickCategory(list, 1, "Yoqilg'i")).toBe('2');
+    // Tutuq belgisi va harf kattaligi farq qilmaydi.
+    expect(pickCategory(list, 2, 'KOMMUNAL TO‘LOVLAR')).toBe('5');
+    // Raqam adashgan — nom bo'yicha to'g'risi.
+    expect(pickCategory(list, 1, "Kommunal to'lovlar")).toBe('5');
+    expect(pickCategory(list, null, "Yoqilg'i")).toBe('2');
+    // Bir xil nomli ikki qator — raqam ajratadi, raqamsiz — so'raladi.
+    expect(pickCategory(list, 4, 'Boshqa')).toBe('9');
+    expect(pickCategory(list, 1, 'Boshqa')).toBeNull();
+    // Nom yo'q yoki ro'yxatda yo'q — taxmin qilinmaydi.
+    expect(pickCategory(list, 1, '')).toBeNull();
+    expect(pickCategory(list, 1, 'Ovqatlanish')).toBeNull();
+    // Maydon umuman kelmagan — eski tartib (raqam).
+    expect(pickCategory(list, 1, undefined)).toBe('2');
   });
 
   it('pickByChoice: 1-asosli, butun son, diapazonda', () => {
