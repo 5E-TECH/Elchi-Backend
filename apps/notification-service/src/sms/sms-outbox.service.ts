@@ -316,6 +316,9 @@ export class SmsOutboxService {
       const stream = smsQuotaStream(input.messageClass);
       perStream.set(stream, (perStream.get(stream) ?? 0) + 1);
     }
+    const promoCount = valid.filter(
+      (input) => input.messageClass === 'promo',
+    ).length;
     const write = async (manager: EntityManager): Promise<string[]> => {
       for (const stream of QUOTA_STREAM_ORDER) {
         const count = perStream.get(stream);
@@ -323,7 +326,13 @@ export class SmsOutboxService {
         await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
           QUOTA_LOCKS[stream],
         ]);
-        await this.gate.assertCanEnqueue(count, now, manager, stream);
+        await this.gate.assertCanEnqueue(
+          count,
+          now,
+          manager,
+          stream,
+          stream === 'general' ? promoCount : 0,
+        );
       }
       const repo = manager.getRepository(SmsOutbox);
       const ids: string[] = [];

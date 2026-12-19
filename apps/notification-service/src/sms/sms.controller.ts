@@ -129,6 +129,13 @@ export class SmsController {
       // (rkz0yBxr) OTP — alohida oqim, alohida kvota.
       otp_used_today: await this.gate.usedToday(undefined, undefined, 'otp'),
       otp_daily_cap: this.config.otpDailyCap,
+      // (2026-12-19 BE-7) Reklama — umumiy kvota ichidagi chegara.
+      promo_used_today: await this.gate.usedToday(
+        undefined,
+        undefined,
+        'promo',
+      ),
+      promo_daily_cap: this.config.promoDailyCap,
       max_fanout: this.config.maxFanout,
       quiet_hours: this.config.quietHours,
       tariffs: {

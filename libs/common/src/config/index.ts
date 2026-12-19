@@ -665,6 +665,9 @@ export const notificationValidationSchema = Joi.object({
   // (rkz0yBxr) OTP (security) — ALOHIDA kunlik kvota: reklama/tranzaksion SMS
   // OTP kvotasini yemaydi va aksincha (login oqimi reklama bilan birga o'lmasin).
   SMS_OTP_DAILY_CAP: Joi.number().integer().min(0).default(500),
+  // (2026-12-19 BE-7) Reklama — umumiy kvota ICHIDAGI chegara (sukut: yarmi),
+  // reklama kampaniyasi buyurtma holati SMS'lariga joy qoldirsin.
+  SMS_PROMO_DAILY_CAP: Joi.number().integer().min(0).optional(),
   SMS_MAX_FANOUT: Joi.number().integer().min(1).default(200),
   SMS_CRON_ENABLED: Joi.boolean()
     .truthy('true', '1')

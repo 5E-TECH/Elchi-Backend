@@ -184,14 +184,14 @@ describe('SmsOutboxService', () => {
       );
       expect(SMS_OTP_QUOTA_LOCK_NAME).not.toBe(SMS_QUOTA_LOCK_NAME);
       const where = count.mock.calls[0][0].where;
-      expect(where.message_class.type).toBe('in');
-      expect(where.message_class.value).toEqual(['security']);
+      expect(where[0].message_class.type).toBe('in');
+      expect(where[0].message_class.value).toEqual(['security']);
     });
 
     it('rkz0yBxr: umumiy kvota to‘la — OTP baribir navbatga, tranzaksion rad', async () => {
       count.mockImplementation(({ where }) => {
         calls.push('count');
-        return Promise.resolve(where.message_class.type === 'not' ? 500 : 0);
+        return Promise.resolve(where[0].message_class.type === 'not' ? 500 : 0);
       });
       await expect(make().enqueue([one])).rejects.toMatchObject({
         reason: 'daily_cap_exceeded',
@@ -280,7 +280,7 @@ describe('SmsOutboxService', () => {
       count.mockImplementation(({ where }) => {
         calls.push('count');
         return Promise.resolve(
-          where.message_class.type === 'not' ? generalUsed : otpUsed,
+          where[0].message_class.type === 'not' ? generalUsed : otpUsed,
         );
       });
 

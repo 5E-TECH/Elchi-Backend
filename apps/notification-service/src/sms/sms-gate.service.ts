@@ -1,6 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, MoreThanOrEqual, Not, Repository } from 'typeorm';
+import {
+  EntityManager,
+  FindOptionsWhere,
+  In,
+  IsNull,
+  MoreThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import { startOfTashkentDay, TASHKENT_OFFSET_MINUTES } from '@app/common';
 import { SmsOutbox } from '../entities/sms-outbox.entity';
 import { SmsConfigService } from './sms-config.service';
@@ -70,6 +78,7 @@ export class SmsGateService {
     now = new Date(),
     manager?: EntityManager,
     stream: SmsQuotaStream = 'general',
+    promoCount = 0,
   ): Promise<void> {
     this.assertEnabledAndFanout(count);
     const usedToday = await this.usedToday(now, manager, stream);
@@ -81,6 +90,23 @@ export class SmsGateService {
         `Kunlik ${stream === 'otp' ? 'OTP ' : ''}SMS kvotasi tugadi: bugun ${usedToday} ta, so'ralgan ${count}, chegara ${cap} (${env}, Toshkent kuni)`,
         { used: usedToday, requested: count, cap, stream },
       );
+    }
+    // (BE-7) Reklama — umumiy kvota ichida o'z chegarasi bilan (o'sha qulf ostida).
+    if (stream === 'general' && promoCount > 0) {
+      const promoUsed = await this.usedToday(now, manager, 'promo');
+      const promoCap = this.config.promoDailyCap;
+      if (promoUsed + promoCount > promoCap) {
+        throw new SmsBlockedError(
+          'daily_cap_exceeded',
+          `Kunlik reklama SMS chegarasi tugadi: bugun ${promoUsed} ta, so'ralgan ${promoCount}, chegara ${promoCap} (SMS_PROMO_DAILY_CAP; buyurtma SMS'lari uchun joy qoladi)`,
+          {
+            used: promoUsed,
+            requested: promoCount,
+            cap: promoCap,
+            stream: 'promo',
+          },
+        );
+      }
     }
   }
 
@@ -115,15 +141,26 @@ export class SmsGateService {
   usedToday(
     now = new Date(),
     manager?: EntityManager,
-    stream: SmsQuotaStream = 'general',
+    stream: SmsQuotaStream | 'promo' = 'general',
   ): Promise<number> {
     const repo = manager ? manager.getRepository(SmsOutbox) : this.outbox;
+    const base: FindOptionsWhere<SmsOutbox> = {
+      created_at: MoreThanOrEqual(startOfTashkentDay(now)),
+      message_class:
+        stream === 'otp'
+          ? In(OTP_CLASSES)
+          : stream === 'promo'
+            ? 'promo'
+            : Not(In(OTP_CLASSES)),
+    };
+    // (2026-12-19 BE-7) Provayderga YETMAGAN yiqilgan qatorlar (bekor
+    // qilingan kampaniya, rozilik yo'q, staging'da to'silgan, noto'g'ri raqam)
+    // kvotani yemaydi — ular uchun pul ham to'lanmaydi.
     return repo.count({
-      where: {
-        created_at: MoreThanOrEqual(startOfTashkentDay(now)),
-        message_class:
-          stream === 'otp' ? In(OTP_CLASSES) : Not(In(OTP_CLASSES)),
-      },
+      where: [
+        { ...base, status: Not('failed') },
+        { ...base, sent_at: Not(IsNull()) },
+      ],
     });
   }
 
