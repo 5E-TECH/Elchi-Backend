@@ -4,6 +4,7 @@ import {
   Cashbox_type,
   Operation_type,
   PaymentMethod,
+  SalaryEntryKind,
   Source_type,
 } from '@app/common';
 import { Cashbox } from '../entities/cashbox.entity';
@@ -13,6 +14,7 @@ import {
 } from '../entities/cashbox-card-movement.entity';
 import { CashboxHistory } from '../entities/cashbox-history.entity';
 import { CashboxReceipt } from '../entities/cashbox-receipt.entity';
+import { SalaryEntry } from '../entities/salary-entry.entity';
 import {
   CashAssistantService,
   normalizeAmounts,
@@ -52,7 +54,13 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
       type: 'postgres',
       url: url.toString(),
       schema: 'finance_schema',
-      entities: [Cashbox, CashboxHistory, CashboxCardMovement, CashboxReceipt],
+      entities: [
+        Cashbox,
+        CashboxHistory,
+        CashboxCardMovement,
+        CashboxReceipt,
+        SalaryEntry,
+      ],
       synchronize: false,
     });
     await db.initialize();
@@ -85,6 +93,7 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
     await db.query('DELETE FROM finance_schema.cashbox_receipts');
     await db.query('DELETE FROM finance_schema.cashbox_history');
     await db.query('DELETE FROM finance_schema.cashbox_card_movements');
+    await db.query('DELETE FROM finance_schema.salary_entries');
   });
 
   const history = async (over: Partial<CashboxHistory> = {}) => {
@@ -283,6 +292,59 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
         NOW,
       );
       expect(res.similar_recent.map((r) => r.id)).toEqual([String(mine.id)]);
+    });
+
+    it('⭐ maosh: qaytarilgan to`lov va qaytarishning o`zi — takror emas', async () => {
+      const entries = db.getRepository(SalaryEntry);
+      const paid = async () => {
+        const row = await history({
+          source_type: Source_type.SALARY,
+          source_user_id: '71',
+        });
+        const entry = await entries.save(
+          entries.create({
+            user_id: '71',
+            kind: SalaryEntryKind.PAYMENT,
+            amount: -2_000_000,
+            balance_after: -2_000_000,
+            cashbox_history_id: String(row.id),
+            dedup_key: `payment:${randomUUID()}`,
+          }),
+        );
+        return { row, entry };
+      };
+      const mistaken = await paid();
+      const back = await history({
+        operation_type: Operation_type.INCOME,
+        source_type: Source_type.SALARY,
+        source_user_id: '71',
+      });
+      await entries.save(
+        entries.create({
+          user_id: '71',
+          kind: SalaryEntryKind.REVERSAL,
+          amount: 2_000_000,
+          balance_after: 0,
+          cashbox_history_id: String(back.id),
+          reverses_entry_id: String(mistaken.entry.id),
+          dedup_key: `reversal:${String(mistaken.entry.id)}`,
+        }),
+      );
+      const ids = async () =>
+        (
+          await service.precheck(
+            {
+              operation: 'salary_payment',
+              amounts: [2_000_000],
+              source_user_ids: ['71'],
+            },
+            NOW,
+          )
+        ).similar_recent.map((r) => r.id);
+      expect(await ids()).toEqual([]);
+
+      const real = await paid();
+      expect(await ids()).toEqual([String(real.row.id)]);
     });
 
     it('⭐ kartalar amallari — cashbox_card_movements dan', async () => {

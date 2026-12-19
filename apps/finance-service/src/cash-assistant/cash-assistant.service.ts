@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, type ObjectLiteral } from 'typeorm';
 import {
   CASH_ASSISTANT_SIMILAR_HOURS,
   CASH_ASSISTANT_SIMILAR_LIMIT,
   Cashbox_type,
+  Operation_type,
   Source_type,
   type CashAssistantOperation,
   type CashAssistantPrecheckRequest,
@@ -17,6 +18,7 @@ import {
 } from '../entities/cashbox-card-movement.entity';
 import { CashboxHistory } from '../entities/cashbox-history.entity';
 import { CashboxReceipt } from '../entities/cashbox-receipt.entity';
+import { SalaryEntry } from '../entities/salary-entry.entity';
 import { RECEIPT_DUPLICATE_REFERENCE_DAYS } from '../cashbox-receipt/receipt.rules';
 import { notReversedSql } from '../cashbox-receipt/cashbox-receipt.views';
 
@@ -42,7 +44,10 @@ const SHA256_RE = /^[a-f0-9]{64}$/;
 const MAX_AMOUNTS = 4;
 const MAX_SOURCE_USERS = 10;
 
-const tableOf = (manager: EntityManager, entity: typeof CashboxHistory) =>
+const tableOf = (
+  manager: EntityManager,
+  entity: new () => ObjectLiteral,
+): string =>
   manager
     .getRepository(entity)
     .metadata.tablePath.split('.')
@@ -206,6 +211,23 @@ export class CashAssistantService {
         .andWhere('ABS(h.amount) IN (:...amounts)', { amounts })
         .andWhere('h.createdAt >= :since', { since })
         .andWhere(notReversedSql(tableOf(manager, CashboxHistory), 'h'));
+      if (operation === 'salary_payment') {
+        // Maosh qaytarilganda kassaga SHU tur bilan kirim yoziladi va
+        // `reverses_history_id` qo'yilmaydi — juftlik maosh daftarida
+        // (`reverses_entry_id`). Qaytarilgan to'lov ham, qaytarishning o'zi
+        // ham takror emas (staging 2026-12-20: soxta ogohlantirish).
+        const entries = tableOf(manager, SalaryEntry);
+        query
+          .andWhere('h.operation_type = :expense', {
+            expense: Operation_type.EXPENSE,
+          })
+          .andWhere(
+            `NOT EXISTS (SELECT 1 FROM ${entries} paid
+              JOIN ${entries} back ON back."reverses_entry_id" = paid."id"
+                AND back."is_deleted" = false
+              WHERE paid."cashbox_history_id" = h."id")`,
+          );
+      }
       if (sourceUserIds.length) {
         query.andWhere('h.source_user_id IN (:...sourceUserIds)', {
           sourceUserIds,
