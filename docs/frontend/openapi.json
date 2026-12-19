@@ -7084,6 +7084,31 @@
         ]
       }
     },
+    "/post/cancel/unsent-count": {
+      "get": {
+        "description": "`data: { count, total_price }` — `POST /post/cancel { all: true }` hozir jo'natadigan buyurtmalar (xuddi shu qoida bilan sanaladi). «Hammasini jo'natish — N ta» tugmasi uchun.",
+        "operationId": "LogisticsGatewayController_getUnsentCanceledCount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Jo'natilmagan bekor buyurtmalar soni (kuryer / filial menejeri)",
+        "tags": [
+          "Logistics"
+        ],
+        "x-roles": [
+          "courier",
+          "manager"
+        ]
+      }
+    },
     "/post/on-the-road": {
       "get": {
         "operationId": "LogisticsGatewayController_getOnTheRoadPosts",

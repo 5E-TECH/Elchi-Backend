@@ -48,6 +48,7 @@ avval backend, keyin frontend. Migratsiya **298** (`posts.source_branch_id`,
 [`../pochta-2026-12-19/api-shartnoma.md`](../pochta-2026-12-19/api-shartnoma.md).
 
 - ✏️ `POST /post/cancel` — `{ all: true }`, qisman natija (`skipped`, `failed`), qayta bosish xato emas.
+- ➕ `GET /post/cancel/unsent-count` — `{ count, total_price }`: `{ all: true }` jo'natadiganlari soni.
 - ✏️ `PATCH /post/receive/:id` — `not_arrived_order_ids`; `POST /post/cancel/receive/:id` — `return_order_ids`.
 - ✏️ `GET /post/rejected?direction=outgoing`, `GET /post/courier/rejected?with_received=true`; qatorda `sender`, `destination_branch`, `returned_from_post_id`.
 - ✏️ `POST /orders/assign-to-courier`, `dispatch`, `dispatch-to-courier` — `failed`, avval berilganlari alohida.
