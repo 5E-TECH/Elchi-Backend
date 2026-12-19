@@ -23,6 +23,16 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — Tarmoq uzilishlari jurnali (sekin internet rejasi, 0-qadam)
+
+Deploy: **api-gateway**. Migratsiya/env yo'q. Orqaga mos.
+
+- 🆕 `POST /client-errors/network` (har qanday kirgan foydalanuvchi; 6 / daqiqa) →
+  `{ events: [{ kind: offline|network|timeout, method, route, result: failed|recovered|cancelled, attempts, ms, ago_s,
+  conn?, background? }] (1–30), dropped? }` → 204. Bazaga yozilmaydi: gateway jurnalida bitta `client_network` qatori.
+  `route` — yo'l shabloni (`orders/:id/tracking`); so'rov satri, id yoki telefon raqami bo'lsa — 400.
+  → Frontend: uzilishlarni telefonda yig'ib, aloqa qaytgach bitta so'rovda yuboradi (foydalanuvchiga ko'rinmaydi).
+
 ### 2026-12-19 — «Barchasini o'qilgan» faqat joriy kategoriya (FE-19)
 
 Deploy: **notification-service** + **api-gateway**. Migratsiya/env yo'q. Orqaga mos.

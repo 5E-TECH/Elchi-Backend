@@ -32777,6 +32777,37 @@
         ],
         "x-roles": null
       }
+    },
+    "/client-errors/network": {
+      "post": {
+        "operationId": "ClientErrorGatewayController_reportNetwork",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientNetworkReportDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Client network outages batch (timeouts / dropped connections) — logged as one structured `client_network` line, not stored",
+        "tags": [
+          "Client errors"
+        ],
+        "x-roles": null
+      }
     }
   },
   "info": {
@@ -51123,6 +51154,89 @@
           "code",
           "message",
           "path"
+        ]
+      },
+      "ClientNetworkEventDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "offline",
+              "network",
+              "timeout"
+            ],
+            "description": "offline — brauzer oflayn edi; network — javob kelmadi (ulanish uzildi); timeout — vaqt chegarasi tugadi."
+          },
+          "method": {
+            "type": "string",
+            "example": "get"
+          },
+          "route": {
+            "type": "string",
+            "example": "orders/:id/tracking",
+            "description": "So‘rov yo‘li shabloni — id va qidiruv matnisiz."
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "recovered",
+              "cancelled"
+            ],
+            "description": "failed — foydalanuvchi xato oldi; recovered — jim qayta urinishdan keyin javob keldi; cancelled — kutilayotganda bekor qilindi."
+          },
+          "attempts": {
+            "type": "number",
+            "example": 3,
+            "description": "Jami urinishlar soni."
+          },
+          "ms": {
+            "type": "number",
+            "example": 17400,
+            "description": "Birinchi urinishdan natijagacha, ms."
+          },
+          "ago_s": {
+            "type": "number",
+            "example": 42,
+            "description": "Yuborilishidan necha soniya oldin bo‘lgan."
+          },
+          "conn": {
+            "type": "string",
+            "example": "3g",
+            "description": "navigator.connection.effectiveType (bo‘lsa)."
+          },
+          "background": {
+            "type": "boolean",
+            "description": "Fon so‘rovi — foydalanuvchiga xabar chiqmaydi."
+          }
+        },
+        "required": [
+          "kind",
+          "method",
+          "route",
+          "result",
+          "attempts",
+          "ms",
+          "ago_s"
+        ]
+      },
+      "ClientNetworkReportDto": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientNetworkEventDto"
+            }
+          },
+          "dropped": {
+            "type": "number",
+            "description": "Navbatga sig‘may tashlab yuborilgan uzilishlar soni."
+          }
+        },
+        "required": [
+          "events"
         ]
       }
     }

@@ -5,6 +5,7 @@ import { validate } from 'class-validator';
 import {
   ClientErrorGatewayController,
   ClientErrorReportDto,
+  ClientNetworkReportDto,
 } from './client-error-gateway.controller';
 import { IS_PUBLIC_KEY } from './auth/public.decorator';
 
@@ -86,5 +87,85 @@ describe('ClientErrorGatewayController (QKCeGZ3N)', () => {
     expect(
       (await validate(plainToInstance(ClientErrorReportDto, body))).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+/** Sekin internet rejasi 0-qadam (2026-12-19) — telefondagi uzilishlar to'plami: bitta `client_network` qatori. */
+describe('ClientErrorGatewayController.reportNetwork', () => {
+  const event = {
+    kind: 'network',
+    method: 'get',
+    route: 'orders/:id/tracking',
+    result: 'recovered',
+    attempts: 3,
+    ms: 4200,
+    ago_s: 60,
+    conn: '3g',
+  };
+  const errorsOf = async (body: object) =>
+    validate(plainToInstance(ClientNetworkReportDto, body), {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('⭐ logs one structured client_network line for the whole batch', () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+
+    const result = new ClientErrorGatewayController().reportNetwork(
+      {
+        user: { sub: 7, roles: ['courier'] },
+        headers: { 'user-agent': 'Mozilla/5.0 (Android)' },
+      },
+      { events: [event, event], dropped: 4 } as ClientNetworkReportDto,
+    );
+
+    expect(result).toBeUndefined();
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0][0]))).toEqual({
+      type: 'client_network',
+      user_id: '7',
+      roles: ['courier'],
+      user_agent: 'Mozilla/5.0 (Android)',
+      dropped: 4,
+      events: [event, event],
+    });
+  });
+
+  it('requires authentication and has its own 6/min throttle', () => {
+    const handler = Object.getOwnPropertyDescriptor(
+      ClientErrorGatewayController.prototype,
+      'reportNetwork',
+    )?.value;
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, handler)).toBeUndefined();
+    expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(6);
+  });
+
+  it('valid batch passes validation', async () => {
+    expect(await errorsOf({ events: [event], dropped: 0 })).toEqual([]);
+    expect(
+      await errorsOf({ events: [{ ...event, route: 'orders/export.xlsx' }] }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ['no events', { events: [] }],
+    ['too many events', { events: Array.from({ length: 31 }, () => event) }],
+    [
+      'phone number in the route',
+      { events: [{ ...event, route: 'orders/998901234567' }] },
+    ],
+    [
+      'query string in the route',
+      { events: [{ ...event, route: 'orders?search=Ali' }] },
+    ],
+    ['raw id in the route', { events: [{ ...event, route: 'orders/10064' }] }],
+    ['unknown kind', { events: [{ ...event, kind: 'other' }] }],
+    ['extra field', { events: [{ ...event, token: 'abc' }] }],
+  ])('%s → rejected', async (_name, body) => {
+    expect((await errorsOf(body)).length).toBeGreaterThan(0);
   });
 });
