@@ -2160,6 +2160,22 @@ export class OrderServiceController {
     );
   }
 
+  // 2026-12-19 — logistics «Yangi» / «Rad etilgan» pochtalar: son va summa bitta so'rovda.
+  @MessagePattern({ cmd: 'order.post_totals' })
+  postOrderTotals(
+    @Payload()
+    data: Parameters<OrderServiceService['postOrderTotals']>[0] | undefined,
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, async () =>
+      successRes(
+        await this.orderService.postOrderTotals(data ?? {}),
+        200,
+        'Post order totals',
+      ),
+    );
+  }
+
   // onXzDc5n — GET /orders/courier-hold/summary (kuryer bo'yicha jamlama).
   // Doira (market / filial / kuryer) gateway'da tokendan hal qilinadi.
   @MessagePattern({ cmd: 'order.courier_hold.summary' })

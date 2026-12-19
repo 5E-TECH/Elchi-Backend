@@ -194,7 +194,6 @@ describe('LogisticsServiceService.openReturnPostsForCourier', () => {
     const { service, postRepo, identityClient, findAllQueries } = setup({
       posts: courierPosts,
     });
-    const groupSpy = jest.spyOn(service as any, 'findCanceledPostGroup');
 
     const result = await service.openReturnPostsForCourier('209');
 
@@ -213,7 +212,6 @@ describe('LogisticsServiceService.openReturnPostsForCourier', () => {
     ]);
     // Guruh mantiqi ishlatilmaydi: u har bir pochta uchun postRepo.find ni
     // qayta chaqirardi.
-    expect(groupSpy).not.toHaveBeenCalled();
     expect(postRepo.find).toHaveBeenCalledTimes(1);
     // Identity boyitish yo'q.
     expect(identityClient.send).not.toHaveBeenCalled();
@@ -405,30 +403,37 @@ describe('LogisticsServiceService.openReturnPostsForCourier', () => {
     expect(orderClient.send).not.toHaveBeenCalled();
   });
 
-  it('rejected_for_courier o‘zgarmagan: u hamon guruh sonini beradi (kuryer ekrani uchun)', async () => {
-    const { service, identityClient } = setup({ posts: courierPosts });
+  it('rejected_for_courier ham endi har pochtaning O‘Z sonini beradi; bo‘sh pochta ko‘rsatilmaydi', async () => {
+    const { service, orderClient } = setup({
+      posts: courierPosts,
+      orderSend: (pattern) =>
+        pattern.cmd === 'order.post_totals'
+          ? of({
+              data: [
+                { post_id: '31', count: 2, total: 200_000 },
+                { post_id: '33', count: 1, total: 50_000 },
+              ],
+            })
+          : of({ data: { data: [] } }),
+    });
 
-    const legacy = await service.rejectedPostsForCourier({
+    const list = await service.rejectedPostsForCourier({
       id: '209',
       roles: ['courier'],
     });
-    const lean = await service.openReturnPostsForCourier('209');
 
-    // Bitta guruh: har bir pochta 2 + 0 + 1 = 3 ni oladi (bo'sh 32 ham).
     expect(
-      (legacy.data as Row[]).map((post) => [post.id, post.order_quantity]),
+      (list.data as Row[]).map((post) => [post.id, post.order_quantity]),
     ).toEqual([
-      ['31', 3],
-      ['32', 3],
-      ['33', 3],
+      ['31', 2],
+      ['33', 1],
     ]);
-    expect(identityClient.send).toHaveBeenCalledWith(
-      { cmd: 'identity.courier.find_by_ids' },
-      { ids: ['209'] },
+    // Uchta pochta — bitta so'rov.
+    expect(orderClient.send).toHaveBeenCalledTimes(1);
+    expect(orderClient.send).toHaveBeenCalledWith(
+      { cmd: 'order.post_totals' },
+      { kind: 'canceled', post_ids: ['31', '32', '33'] },
     );
-    expect((lean.data as Row[]).map((post) => post.order_quantity)).toEqual([
-      2, 0, 1,
-    ]);
   });
 });
 

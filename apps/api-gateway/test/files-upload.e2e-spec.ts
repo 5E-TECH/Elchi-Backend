@@ -160,4 +160,80 @@ describe('POST /files/upload, /files/qr, /files/pdf — ruxsatlar (dgvwZasd)', (
       .attach('file', PNG, { filename: 'p.png', contentType: 'image/png' });
     expect(res.status).toBe(401);
   });
+
+  describe("bo'laklab yuklash — /files/uploads", () => {
+    const ID = '3f2b8c1e-6a3d-4a52-9d0c-2f6f0c9b7a11';
+    const owner = { id: '9001', role: 'courier', branch_id: null };
+    const server = () => request(app.getHttpServer());
+    const lastCall = () => file.send.mock.calls.at(-1);
+
+    it("⭐ kuryer: boshlash → bo'lak → holat → yig'ish", async () => {
+      const auth = { Authorization: bearer('courier') };
+      const body = { file_name: 'v.mp4', mime_type: 'video/mp4', size: 41e6 };
+      expect(
+        (
+          await server()
+            .post('/files/uploads')
+            .set(auth)
+            // Ommaviy papkaga yozib bo'lmaydi — doim `proof`.
+            .send({ ...body, folder: 'products' })
+        ).status,
+      ).toBe(201);
+      expect(lastCall()).toEqual([
+        { cmd: 'file.upload_start' },
+        { ...body, folder: 'proof', owner },
+      ]);
+
+      const chunk = Buffer.from('bo‘lak');
+      const sent = await server()
+        .post(`/files/uploads/${ID}/chunks/3`)
+        .set(auth)
+        .attach('chunk', chunk, { filename: 'c' });
+      expect(sent.status).toBe(201);
+      expect(lastCall()).toEqual([
+        { cmd: 'file.upload_chunk' },
+        {
+          upload_id: ID,
+          index: 3,
+          body_base64: chunk.toString('base64'),
+          owner,
+        },
+      ]);
+
+      await server().get(`/files/uploads/${ID}`).set(auth).expect(200);
+      expect(lastCall()).toEqual([
+        { cmd: 'file.upload_status' },
+        { upload_id: ID, owner },
+      ]);
+      await server()
+        .post(`/files/uploads/${ID}/complete`)
+        .set(auth)
+        .expect(201);
+      expect(lastCall()?.[0]).toEqual({ cmd: 'file.upload_complete' });
+    });
+
+    it("mijoz va market — 403; bo'laksiz, katta yoki noto'g'ri so'rov file-service'ga bormaydi", async () => {
+      const body = { file_name: 'v.mp4', mime_type: 'video/mp4', size: 10 };
+      for (const role of ['customer', 'market']) {
+        await server()
+          .post('/files/uploads')
+          .set('Authorization', bearer(role))
+          .send(body)
+          .expect(403);
+      }
+      const auth = { Authorization: bearer('courier') };
+      await server().post('/files/uploads').send(body).expect(401);
+      await server()
+        .post(`/files/uploads/${ID}/chunks/0`)
+        .set(auth)
+        .expect(400);
+      await server()
+        .post(`/files/uploads/${ID}/chunks/0`)
+        .set(auth)
+        .attach('chunk', Buffer.alloc(5 * 1024 * 1024 + 1), { filename: 'c' })
+        .expect(413);
+      await server().get('/files/uploads/1').set(auth).expect(400);
+      expect(file.send).not.toHaveBeenCalled();
+    });
+  });
 });

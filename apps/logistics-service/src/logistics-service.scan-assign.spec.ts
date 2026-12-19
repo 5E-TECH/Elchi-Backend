@@ -1040,8 +1040,8 @@ describe('LogisticsServiceService scanAssignOrder', () => {
 
       await expectRpcStatus(
         scanAsC1(ctx.service),
-        403,
-        "Bosh ofisni aniqlab bo'lmadi",
+        503,
+        "Bosh ofis ma'lumoti olinmadi — birozdan so'ng qayta urinib ko'ring",
       );
       expectUntouched(ctx);
     });

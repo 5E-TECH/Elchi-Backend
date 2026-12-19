@@ -178,7 +178,7 @@ describe('kiZgTybn — GET files/signed/:token va umumiy kalit yo‘li (file-gat
     );
     expect(fileClient.send).toHaveBeenCalledWith(
       { cmd: 'file.read' },
-      { key: KEY },
+      expect.objectContaining({ key: KEY }),
     );
     expect(res.send).toHaveBeenCalledWith(JPEG);
     expect(headers['content-type']).toBe('image/jpeg');
@@ -273,7 +273,7 @@ describe('kiZgTybn — GET files/signed/:token va umumiy kalit yo‘li (file-gat
       );
       expect(fileClient.send).toHaveBeenCalledWith(
         { cmd: 'file.read' },
-        { key: KEY },
+        expect.objectContaining({ key: KEY }),
       );
     }
   });
@@ -374,7 +374,10 @@ describe('kiZgTybn — HTTP: smena hisoboti havolasi → baytlar (doira bilan)',
     expect(photo.headers['content-type']).toBe('image/jpeg');
     expect(photo.headers['cache-control']).toBe('private, max-age=300');
     expect(Buffer.from(photo.body as Buffer)).toEqual(JPEG);
-    expect(file.send).toHaveBeenCalledWith({ cmd: 'file.read' }, { key: KEY });
+    expect(file.send).toHaveBeenCalledWith(
+      { cmd: 'file.read' },
+      expect.objectContaining({ key: KEY }),
+    );
   });
 
   it('registrator — faqat asosiy kassa (0); superadmin/admin — doirasiz', async () => {

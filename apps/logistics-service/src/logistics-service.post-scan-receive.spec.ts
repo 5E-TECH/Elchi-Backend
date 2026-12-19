@@ -121,9 +121,12 @@ function setup(options: {
           const statuses = payload.query?.status
             ? ([] as unknown[]).concat(payload.query.status).map(String)
             : null;
+          const ids = payload.query?.search_order_ids as string[] | undefined;
           const rows = [...orders.values()].filter(
             (row) =>
-              String(row.post_id ?? '') === postId &&
+              (ids
+                ? ids.includes(String(row.id))
+                : String(row.post_id ?? '') === postId) &&
               (!statuses || statuses.includes(String(row.status))),
           );
           // order-service `light: true` — faqat `LIGHT_ORDER_LIST_COLUMNS` (skan-qabul faqat shularni o'qiydi).
@@ -510,11 +513,39 @@ describe('skan-qabul — qulf kutish chegarasi', () => {
     const sqls = ctx.txManager.query.mock.calls.map(
       (call: unknown[]) => call[0],
     );
-    expect(sqls[0]).toBe("SET LOCAL lock_timeout = '7s'");
+    expect(sqls[0]).toBe("SET LOCAL lock_timeout = '2s'");
     expect(sqls[1]).toBe('SELECT pg_advisory_xact_lock(hashtext($1))');
   });
 
-  it('qulf 7 s da bo‘shamadi (55P03) — 409 `post_receive_busy`, order.update yo‘q', async () => {
+  it('⭐ shu pochtaning kutayotgan skanlari DB ulanish band qilmaydi (navbat jarayon ichida)', async () => {
+    const ctx = setup({ orders: [onTheRoad('101'), onTheRoad('102')] });
+    const run = ctx.txManager.query.getMockImplementation();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    ctx.txManager.query.mockImplementation(async (sql: string) => {
+      if (sql.startsWith('SELECT pg_advisory_xact_lock')) await held;
+      return run?.(sql);
+    });
+    const locks = () =>
+      ctx.txManager.query.mock.calls.filter((call: unknown[]) =>
+        String(call[0]).startsWith('SELECT pg_advisory_xact_lock'),
+      ).length;
+
+    const scans = [
+      scan(ctx, USERS.courier44, ['101']),
+      scan(ctx, USERS.courier44, ['102']),
+    ];
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(locks()).toBe(1);
+
+    release();
+    await Promise.all(scans);
+    expect(locks()).toBe(2);
+  });
+
+  it('qulf 2 s da bo‘shamadi (55P03) — 409 `post_receive_busy`, order.update yo‘q', async () => {
     const ctx = setup({ orders: [onTheRoad('101'), onTheRoad('102')] });
     ctx.txManager.query.mockImplementation((sql: string) =>
       sql.startsWith('SELECT pg_advisory_xact_lock')
@@ -997,9 +1028,12 @@ describe('bulk himoya (scan yo‘q yo‘l) — sotilgan buyurtma «kutilmoqda» 
       // Yo'lda emas — not_received ga tushmaydi (FE uni qayta skanlamaydi).
       expect(res.not_received_order_ids).toEqual([]);
       expect(ctx.postState.status).toBe(Post_status.RECEIVED);
-      // Bulk yo'l qulfsiz va eski `save` bilan (o'zgarmagan).
-      expect(ctx.transaction).toHaveBeenCalledTimes(1); // faqat bildirishnoma
-      expect(ctx.txManager.query).not.toHaveBeenCalled();
+      // 2026-12-19: bulk ham skan bilan AYNI pochta qulfi ostida.
+      expect(ctx.transaction).toHaveBeenCalledTimes(2); // qulf + bildirishnoma
+      expect(ctx.txManager.query).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        ['post_receive:40'],
+      );
     },
   );
 
@@ -1015,7 +1049,6 @@ describe('bulk himoya (scan yo‘q yo‘l) — sotilgan buyurtma «kutilmoqda» 
       status: Order_status.ON_THE_ROAD,
       return_requested: true,
     });
-    expect(ctx.txManager.query).not.toHaveBeenCalled();
   });
 });
 

@@ -571,6 +571,11 @@ describe('assignOrdersToCourier — tuman qamrovi to‘sig‘i', () => {
       save: jest.fn((entity: Row) =>
         Promise.resolve({ ...entity, id: entity.id ?? 'p-new' }),
       ),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       remove: jest.fn().mockResolvedValue(undefined),
     };
     const service = new LogisticsServiceService(
@@ -993,8 +998,8 @@ describe('createCanceledPost — begona CANCELLED_SENT kuryer pochtasiga tortilm
     );
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
-          return of(options.order);
+        if (pattern.cmd === 'order.find_all') {
+          return of({ data: { data: [options.order] } });
         }
         return of({ statusCode: 200 });
       }),
@@ -1014,6 +1019,20 @@ describe('createCanceledPost — begona CANCELLED_SENT kuryer pochtasiga tortilm
           return Promise.resolve(null);
         },
       ),
+      // Egalik pochtasi holat filtrisiz, id bo'yicha bitta so'rovda.
+      find: jest.fn(({ where }: { where: { id: { value: string[] } } }) =>
+        Promise.resolve(
+          where.id.value.flatMap((id) => {
+            const post = posts.get(String(id));
+            return post ? [{ ...post }] : [];
+          }),
+        ),
+      ),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       create: jest.fn((payload: Row) => payload),
       save: jest.fn((post: Row) =>
         Promise.resolve({ ...post, id: post.id ?? '55' }),
@@ -1073,7 +1092,7 @@ describe('createCanceledPost — begona CANCELLED_SENT kuryer pochtasiga tortilm
 
     expect(error.statusCode).toBe(403);
     expect(error.message).toBe(
-      "Jo'natilgan qaytish boshqa kuryer/filialga tegishli",
+      "EL-100101: Bu buyurtmani boshqa kuryer yoki filial jo'natgan",
     );
     expect(ctx.updates()).toHaveLength(0);
     expect(ctx.postRepo.save).not.toHaveBeenCalled();
@@ -1104,8 +1123,6 @@ describe('createCanceledPost — begona CANCELLED_SENT kuryer pochtasiga tortilm
     const res = await ok(send(ctx.service));
 
     expect(res.statusCode).toBe(200);
-    // Egalik pochtasi holat filtrisiz o'qildi.
-    expect(ctx.postRepo.findOne).toHaveBeenCalledWith({ where: { id: '90' } });
     expect(ctx.updates()).toHaveLength(1);
     expect(ctx.postRepo.save).toHaveBeenCalled();
   });

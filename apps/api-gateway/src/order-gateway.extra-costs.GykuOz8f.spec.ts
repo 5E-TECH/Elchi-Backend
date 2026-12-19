@@ -259,7 +259,7 @@ describe('GykuOz8f — GET /orders/extra-costs/:id/proofs/:index (gateway)', () 
     ]);
     expect(file!.send).toHaveBeenCalledWith(
       { cmd: 'file.read' },
-      { key: 'proofs/301/a.jpg' },
+      expect.objectContaining({ key: 'proofs/301/a.jpg' }),
     );
     expect(res.headers).toEqual({
       'Content-Type': 'image/jpeg',

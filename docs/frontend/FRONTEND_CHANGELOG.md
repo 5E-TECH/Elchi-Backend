@@ -23,6 +23,38 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-20 — Katta isbot fayllari: bo'laklab yuklash, video serverda siqiladi (ega: «BeePost'dagidek»)
+
+Deploy: **migration-runner** (299), **file-service** (image'ga ffmpeg), **api-gateway**, **notification-service**. Env yo'q.
+Orqaga mos: `POST /files/upload` o'zgarmagan (rasm 10 MB, video 20 MB).
+
+- 🆕 [gateway] `POST /files/uploads` `{file_name, mime_type, size}` → `{data: {upload_id, chunk_size, total_chunks}}`.
+  Video (mp4/mov/webm) 80 MB gacha, rasm 10 MB gacha; oshsa 413. Rollar: superadmin, admin, menejer, kuryer.
+- 🆕 [gateway] `POST /files/uploads/:id/chunks/:index` (multipart `chunk`) — hajmi aynan `chunk_size`, oxirgisi qolgani.
+  Takror yuborish xavfsiz. 600 so'rov/daqiqa.
+- 🆕 [gateway] `GET /files/uploads/:id` → `received: number[]` — uzilishdan keyin faqat qolganini yuborish uchun.
+- 🆕 [gateway] `POST /files/uploads/:id/complete` → `{data: {key, mime_type, size}}`; `key` — `proofFileKeys` uchun.
+  Bo'lak yetishmasa 409, takror chaqirish xavfsiz. Yuborilgan bo'lak 1 soat saqlanadi: eskirgani `received` da bo'lmaydi, qayta yuboriladi.
+- 404 — seans eskirgan (24 soat) yoki begona: yuklash boshidan boshlanadi.
+- 🟢 [file] Yuklangan har video fonda 720p mp4 ga siqiladi, kaliti o'zgarmaydi (`.mov` kalitida ham mp4 bo'lishi mumkin).
+- 🟢 [gateway] `GET /files/:key/content` 4 MB dan katta faylni oqim bilan beradi; javob shakli o'zgarmagan.
+  → **Frontendda:** 5 tagacha fayl, 1 MB dan kattasi bo'laklab, yuklanish foizi.
+
+### 2026-12-20 — Pochta: ommaviy jo'natish va qabul qilish (ega)
+
+Deploy: **logistics-service**, **order-service**, **branch-service**, **api-gateway**;
+avval backend, keyin frontend. Migratsiya **298** (`posts.source_branch_id`,
+`posts.returned_from_post_id`, backfill yo'q). To'liq shartnoma:
+[`../pochta-2026-12-19/api-shartnoma.md`](../pochta-2026-12-19/api-shartnoma.md).
+
+- ✏️ `POST /post/cancel` — `{ all: true }`, qisman natija (`skipped`, `failed`), qayta bosish xato emas.
+- ➕ `GET /post/cancel/unsent-count` — `{ count, total_price }`: `{ all: true }` jo'natadiganlari soni.
+- ✏️ `PATCH /post/receive/:id` — `not_arrived_order_ids`; `POST /post/cancel/receive/:id` — `return_order_ids`.
+- ✏️ `GET /post/rejected?direction=outgoing`, `GET /post/courier/rejected?with_received=true`; qatorda `sender`, `destination_branch`, `returned_from_post_id`.
+- ✏️ `POST /orders/assign-to-courier`, `dispatch`, `dispatch-to-courier` — `failed`, avval berilganlari alohida.
+- ✏️ `POST /post/return-requests/approve|reject` — hammasi ko'rib chiqilgan bo'lsa 404/409 o'rniga 200 `already_processed`.
+- 🔧 504 — `data.reason = upstream_timeout`, matnda nima qilish kerakligi aytiladi (hamma endpoint).
+
 ### 2026-12-19 — AI yordamchi va Telegram kassir yordamchisi: bitta kalit (ega)
 
 Deploy: **api-gateway**, **notification-service** (bot matnlari). Migratsiya/env yo'q.

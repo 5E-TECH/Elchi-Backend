@@ -277,6 +277,61 @@ jobs:
           NODE_ENV: test
           BOT_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_bot_test
 
+  # Katta isbot fayllari (media.pg.spec.ts): bo'laklab yuklash HAQIQIY MinIO va
+  # Postgres'da, video siqish HAQIQIY ffmpeg bilan. Server image'i alpine —
+  # uning ffmpeg paketida kerakli kodeklar borligi alohida tekshiriladi.
+  file-media-specs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: elchi_file_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: ffmpeg and MinIO
+        run: |
+          docker run --rm node:22-alpine sh -ec '
+            apk add --no-cache ffmpeg > /dev/null
+            ffprobe -version > /dev/null
+            ffmpeg -hide_banner -encoders > /tmp/encoders
+            grep -q libx264 /tmp/encoders && grep -qw aac /tmp/encoders'
+          # `minio/minio` Docker Hub'da ham, dl.min.io'da ham yo'q — Chainguard yig'masi.
+          docker run -d -p 9000:9000 \
+            cgr.dev/chainguard/minio@sha256:e4d7e793dd1057d6b5c1157100022f00b3f78ca562aded06e88a6c32f75cb9a6 \
+            server /tmp/data
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          ffmpeg -version | head -1
+          curl -sf --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:9000/minio/health/ready
+
+      - name: File media specs
+        run: npx jest --runInBand --ci apps/file-service
+        env:
+          NODE_ENV: test
+          FILE_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_file_test
+          FILE_MINIO_TEST_PORT: '9000'
+
   # (O9ATqZ27) Ombor real-Postgres spec'lari: parallel band (manfiy qoldiq /
   # ortiqcha band yo'q), idempotent kirim/qaytish, market IDOR, Markaziy ombor
   # zanjiri (VkKDSNNn), ro'yxat filtrlari; T8 maxsus belgilar (migratsiya 187,

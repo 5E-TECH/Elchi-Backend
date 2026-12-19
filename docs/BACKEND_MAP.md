@@ -64,7 +64,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts`, `carrier_request_logs`, `partners` (+`partner_*_refs`, `partner_webhook_outbox`), `inbound_deal_refs`, `crm_deal_events` | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier); CRM connectors (amoCRM / Bitrix24) |
 | **notification-service** | `notification_schema` | `telegram_market`, `notification` | Per-user in-app notification inbox (dispatch/list/read/unread) + realtime socket.io push + Telegram group notifications (configs, connect-by-token, send) |
 | **analytics-service** | — (no DB; aggregator) | — | Dashboards, KPI, revenue, reports — **reads other services** (order/finance/branch/identity) via RMQ; stores nothing |
-| **file-service** | `file_schema` (only the ownership registry; objects in MinIO) | `file_objects` | Upload/download (signed URLs), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
+| **file-service** | `file_schema` (bookkeeping only; objects in MinIO) | `file_objects`, `file_uploads`, `video_transcodes` | Upload/download (signed URLs), chunked upload of large proofs, background video compression (ffmpeg), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
 | **c2c-service** | `c2c_schema` | `listing`, `c2c_order`, `review`, `dispute` | Consumer-to-consumer marketplace (listings/orders/reviews/disputes). **Not yet exposed via gateway** — no c2c gateway controller |
 | **search-service** | `search_schema` | `search_document` | Global search index (upsert/remove/query); other services push index updates |
 
@@ -1776,6 +1776,24 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 ### file-service (MinIO + `file_schema`)
 - `file.{upload,get_url,delete,exists,read,find_owner,generate_pdf,generate_qr}`.
   Signed URLs; size/TTL from env.
+- **Chunked upload (migr 299):** `file.upload_{start,chunk,status,complete}` ←
+  gateway `files/uploads` (roles of the `proof` folder). 1 MB chunks
+  are temporary objects `ai-tmp/upload-<id>/<n>` (the only prefix the R2 backup
+  skips; swept after 1 h by ai-service); which ones arrived is read from
+  MinIO, not from the DB, so an upload resumes after a restart. `complete`
+  joins them (~6 MB in RAM at a time) under the key fixed at `start` and is safe
+  to repeat. Limits: video 80 MB, image 10 MB. Session belongs to the uploader
+  (others get 404); an unfinished session is removed after 24 h.
+- **Video compression (migr 299, `video_transcodes`):** every uploaded video
+  (chunked or `file.upload`) is queued; one at a time, `nice 19`, ffmpeg → 720p
+  H.264/AAC mp4 written over the SAME key. The original stays when the result is
+  not smaller (mp4 only — mov/webm are always replaced, not every phone plays
+  them), is shorter than the source, a frame is lost, ffmpeg fails, or the
+  object changed meanwhile. ffmpeg has its own memory ceiling (container limit −
+  220 MB, max 800 MB): 4K 60 fps HDR needs ~420 MB, so it compresses in 1 GB
+  (prod) and stays original in 512 MB (staging) without taking the service down. Row stuck in `processing` > 20 min is taken again, 3 attempts.
+- `file.read` with `length` returns one range plus `total_size`/`etag`
+  (gateway streams large files this way); without it — the whole file (≤ 50 MB).
 - **Ownership registry (dgvwZasd B, migr 193):** `file_schema.file_objects`
   (`key` PK, `folder`, `owner_id` varchar — user id or `system`, `owner_role`,
   `owner_branch_id`, `mime_type`, `size_bytes`, `created_at`). Written by
@@ -2669,7 +2687,7 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 
 - **c2c-service** is fully built internally but **not exposed via the gateway**.
 - **analytics-service** has **no database** (aggregator). **file-service** keeps
-  objects in MinIO; its only table is the ownership registry (`file_schema`).
+  objects in MinIO; `file_schema` holds only its bookkeeping tables.
 - Frontend has significant **coverage gaps** vs backend — see
   [`docs/frontend/COVERAGE_REPORT.md`](./frontend/COVERAGE_REPORT.md)
   (Investor, Integration-sync, Finance shift/salary/operator, Files, Excel,

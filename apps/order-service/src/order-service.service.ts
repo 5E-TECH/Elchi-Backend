@@ -575,6 +575,23 @@ export type OrderListQuery = {
 };
 
 /**
+ * `light: 'post'` — pochta amallari (qabul, jo'natish, «Yangi pochtalar») o'qiydigan ustunlar: yengil ro'yxat + summa,
+ * hudud va egalik. Prod 2026-12-19: «Yangi pochtalar» har ochilishda 1000 tagacha to'liq qatorni ikki marta o'qib,
+ * 6,5–7,9 s yoki 504 berardi.
+ */
+export const POST_ORDER_LIST_COLUMNS_EXTRA = [
+  'order.canceled_post_id',
+  'order.total_price',
+  'order.region_id',
+  'order.district_id',
+  'order.courier_id',
+  'order.holder_courier_id',
+  'order.home_branch_id',
+  'order.current_batch_id',
+  'order.source',
+] as const;
+
+/**
  * `light` ro'yxati ustunlari — pochta skan-qabuli (logistics `processScanReceive`) faqat shularni o'qiydi: ruxsat
  * doirasi (`holder_branch_id` / `branch_id`), tasnif (`status`, `return_requested`, `post_id`), LC-11. Prod
  * (2026-12-03): har skanda pochtaning 1000 tagacha to'liq qatori (`items` + `branch` bilan) ikki marta o'qilardi —
@@ -592,6 +609,9 @@ export const LIGHT_ORDER_LIST_COLUMNS = [
   'order.holder_type',
   'order.holder_branch_id',
 ] as const;
+
+/** `postOrderTotals`: bitta so'rovdagi pochtalar. */
+const POST_TOTALS_MAX_POSTS = 2000;
 
 const isTrueFlag = (value: unknown) =>
   value === true ||
@@ -1369,7 +1389,12 @@ export class OrderServiceService {
     // bo'lib qoladi (yuqoridagi izohga qarang).
     const countQb = qb.clone();
 
-    if (isTrueFlag(query.light)) {
+    if (query.light === 'post') {
+      qb.select([
+        ...LIGHT_ORDER_LIST_COLUMNS,
+        ...POST_ORDER_LIST_COLUMNS_EXTRA,
+      ]);
+    } else if (isTrueFlag(query.light)) {
       // Yengil qatorlar: faqat kerakli ustunlar, join'larsiz (mahsulotlar / filial kerak emas).
       qb.select([...LIGHT_ORDER_LIST_COLUMNS]);
     } else {
@@ -1983,11 +2008,6 @@ export class OrderServiceService {
                   courier_ids: normalizedCourierIds,
                   holder_courier_ids: normalizedHolderCourierIds,
                 },
-              )
-              .orWhere(
-                `order.holder_type IN ('BRANCH', 'HQ')
-                  AND order.parent_order_id IS NOT NULL
-                  AND order.canceled_post_id IS NULL`,
               );
           }),
         );
@@ -2502,6 +2522,62 @@ export class OrderServiceService {
       }),
     ]);
     return { waiting, all, cancelled };
+  }
+
+  /**
+   * Pochtalardagi buyurtmalar soni va summasi — hamma pochta uchun BITTA
+   * `GROUP BY` (2026-12-19). Ilgari «Rad etilgan» ro'yxati har pochta uchun
+   * buyurtmalarini to'liq o'qirdi: bittasi kechiksa butun ro'yxat ochilmasdi.
+   * `kind: 'canceled'` — bekor pochta (`canceled_post_id`, hali qabul
+   * qilinmaganlari), `'post'` — oddiy pochta (`post_id`). Doira `findAll`
+   * bilan bir xil (o'chirilgan va yashirin hamkor posilkasi sanalmaydi).
+   */
+  async postOrderTotals(payload: {
+    kind?: 'post' | 'canceled';
+    post_ids?: unknown;
+  }): Promise<Array<{ post_id: string; count: number; total: number }>> {
+    const postIds = [
+      ...new Set(
+        (Array.isArray(payload?.post_ids)
+          ? (payload.post_ids as unknown[])
+          : []
+        )
+          .map((id) =>
+            typeof id === 'string' || typeof id === 'number'
+              ? String(id).trim()
+              : '',
+          )
+          .filter((id) => /^\d{1,19}$/.test(id)),
+      ),
+    ].slice(0, POST_TOTALS_MAX_POSTS);
+    if (!postIds.length) return [];
+    const canceled = payload?.kind === 'canceled';
+    const column = canceled ? 'order.canceled_post_id' : 'order.post_id';
+    const qb = this.orderRepo
+      .createQueryBuilder('order')
+      .select(column, 'post_id')
+      .addSelect('COUNT(*)', 'count')
+      .addSelect('COALESCE(SUM(order.total_price), 0)', 'total')
+      .where('order.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(intakeVisibleSql('order'))
+      .andWhere(`${column} IN (:...postIds)`, { postIds });
+    if (canceled) {
+      qb.andWhere('order.status = :status', {
+        status: Order_status.CANCELLED_SENT,
+      });
+    }
+    try {
+      const rows = await qb
+        .groupBy(column)
+        .getRawMany<{ post_id: string; count: string; total: string }>();
+      return rows.map((row) => ({
+        post_id: String(row.post_id),
+        count: Number(row.count) || 0,
+        total: Number(row.total) || 0,
+      }));
+    } catch (error) {
+      this.handleDbError(error);
+    }
   }
 
   /**

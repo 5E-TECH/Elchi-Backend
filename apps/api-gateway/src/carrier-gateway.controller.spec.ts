@@ -839,6 +839,33 @@ describe('CarrierGatewayController.updateStatus', () => {
 });
 
 describe('CarrierGatewayController.returns', () => {
+  it('⭐ bir qismi pochtaga qo‘shilmasa — 503 va id’lari, «tayyor» deyilmaydi', async () => {
+    const { controller } = makeController({
+      order: {
+        'order.find_by_id': ({ id }) =>
+          raw({ id, status: 'cancelled', courier_id: null }),
+      },
+      logistics: {
+        'logistics.post.cancel.create': () => ({
+          data: {
+            post_id: '55',
+            skipped: [],
+            failed: [{ order_id: '901', reason: 'update_failed' }],
+          },
+        }),
+      },
+    });
+
+    await expect(
+      controller.returns({ order_ids: ['901'] }, req()),
+    ).rejects.toMatchObject({
+      status: 503,
+      response: {
+        message: expect.stringContaining('901') as unknown,
+      },
+    });
+  });
+
   it('sizdagi cancelled posilkalar -> logistics.post.cancel.create kurier nomidan', async () => {
     const { controller, logisticsClient } = makeController({
       order: {

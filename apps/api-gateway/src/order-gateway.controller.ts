@@ -803,6 +803,8 @@ const RECEIVE_DEADLINE_MS = 7_000;
 
 /** Skan-biriktirish javobiga qo'shiladigan ixtiyoriy xulosa uchun muddat (#59). */
 const SCAN_ORDER_SUMMARY_TIMEOUT_MS = 1_500;
+/** Ko'p buyurtmani kuryerga berish — 8 s yetmaydi (frontend 120 s kutadi). */
+const ASSIGN_TO_COURIER_TIMEOUT_MS = 60_000;
 
 @ApiTags('Orders')
 @Controller('orders')
@@ -1024,9 +1026,10 @@ export class OrderGatewayController {
   private async sendLogisticsWithTimeout(
     pattern: { cmd: string },
     payload: object,
+    timeoutMs = 8000,
   ) {
     return firstValueFrom(
-      this.logisticsClient.send(pattern, payload).pipe(timeout(8000)),
+      this.logisticsClient.send(pattern, payload).pipe(timeout(timeoutMs)),
     ).catch((error: unknown) => {
       if (error instanceof TimeoutError) {
         throw new GatewayTimeoutException(
@@ -9321,7 +9324,8 @@ export class OrderGatewayController {
       "COURIER a'zosi bo'lishi shart (aks holda 400). `branch_id` (ixtiyoriy) — UI'dagi filial tanlovi: berilsa " +
       "orderlar filialiga mos bo'lishi kerak (400). Menejer/registrator uchun o'zgarishsiz (o'z filiali, `branch_id` e'tiborsiz). " +
       "anKpzwxk — filial o'z viloyati buyurtmasini ISTAGAN kuryeriga beradi. 409 `data.reason = order_in_outgoing_batch` — buyurtma partiyada; 403 `district_not_served_by_branch` — boshqa viloyat (tranzit) buyurtmasi; HQ da: 403 `hq_courier_region_only` — buyurtma HQ viloyatidan emas va imtiyozi yo'q («eski filialda tugasin»), 400 `branch_region_missing` — HQ viloyatsiz (`details.branch_id`). Qolgan kodlarda buyurtma id'lari `details.order_ids` da; hech narsa yozilmaydi. " +
-      '`data.reason = orders_not_assignable` (400; faqat topilmaganlar bo`lsa 404, faqat begona filialniki bo`lsa 403/400) — biriktirib bo`lmaydigan buyurtmalar: `details.order_ids` va shu tartibda `details.statuses` (buyurtma holati, `deleted` — topilmadi, `other_branch` — filial xodimi uchun boshqa filialda), ko`pi bilan 50 tadan.',
+      '`data.reason = orders_not_assignable` (400; faqat topilmaganlar bo`lsa 404, faqat begona filialniki bo`lsa 403/400) — biriktirib bo`lmaydigan buyurtmalar: `details.order_ids` va shu tartibda `details.statuses` (buyurtma holati, `deleted` — topilmadi, `other_branch` — filial xodimi uchun boshqa filialda), ko`pi bilan 50 tadan. ' +
+      "Javob `data`: `assigned_order_ids`, `already_assigned_order_ids` (shu kuryerga avval berilgan — qayta bosish xato emas), `failed` [{order_id, reason, message}] — berilmaganlari. Shu kuryerga boshqa xodim ham berayotgan bo'lsa — 409 `courier_assign_busy`.",
   })
   @ApiBody({ type: AssignOrdersToCourierRequestDto })
   assignOrdersToCourier(
@@ -9337,6 +9341,7 @@ export class OrderGatewayController {
           roles: this.normalizeRoles(req.user.roles),
         },
       },
+      ASSIGN_TO_COURIER_TIMEOUT_MS,
     );
   }
 

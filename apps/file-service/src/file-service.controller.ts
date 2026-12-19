@@ -6,6 +6,7 @@ import {
   RmqContext,
 } from '@nestjs/microservices';
 import { RmqService, executeAndAck } from '@app/common';
+import { ChunkedUploadService } from './chunked-upload.service';
 import { FileServiceService } from './file-service.service';
 import { UploadFileDto } from './dto/upload-file.dto';
 import { GetFileUrlDto } from './dto/get-file-url.dto';
@@ -19,6 +20,7 @@ export class FileServiceController {
   constructor(
     private readonly rmqService: RmqService,
     private readonly fileService: FileServiceService,
+    private readonly uploads: ChunkedUploadService,
   ) {}
 
   private executeAndAck<T>(
@@ -40,6 +42,39 @@ export class FileServiceController {
   @MessagePattern({ cmd: 'file.upload' })
   upload(@Payload() data: UploadFileDto, @Ctx() context: RmqContext) {
     return this.executeAndAck(context, () => this.fileService.upload(data));
+  }
+
+  // Katta faylni bo'laklab yuklash — `chunked-upload.service.ts`.
+  @MessagePattern({ cmd: 'file.upload_start' })
+  uploadStart(
+    @Payload() data: Parameters<ChunkedUploadService['start']>[0],
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () => this.uploads.start(data));
+  }
+
+  @MessagePattern({ cmd: 'file.upload_chunk' })
+  uploadChunk(
+    @Payload() data: Parameters<ChunkedUploadService['putChunk']>[0],
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () => this.uploads.putChunk(data));
+  }
+
+  @MessagePattern({ cmd: 'file.upload_status' })
+  uploadStatus(
+    @Payload() data: Parameters<ChunkedUploadService['status']>[0],
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () => this.uploads.status(data));
+  }
+
+  @MessagePattern({ cmd: 'file.upload_complete' })
+  uploadComplete(
+    @Payload() data: Parameters<ChunkedUploadService['complete']>[0],
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () => this.uploads.complete(data));
   }
 
   @MessagePattern({ cmd: 'file.get_url' })
