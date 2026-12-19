@@ -22,6 +22,8 @@ export interface TelegramCashierDraftInput {
   file?: { file_id: string; mime: string } | null;
   /** (2026-12-17) Adminning asl xabari — karta unga javob (iqtibos) bo'ladi. */
   message_id?: number;
+  /** (2026-12-19) Admin shu xabarga javob qilib yozgan — o'sha karta tuzatiladi. */
+  reply_to?: number;
   /**
    * (2026-12-17) Albomdagi izohsiz rasm — Telegram izohni faqat birinchi
    * rasmga qo'yadi; kartada «kim / summani tekshiring» eslatmasi.

@@ -13,6 +13,8 @@ import {
   CASHIER_EDIT_CLOSED_TEXT,
   CASHIER_EDIT_DONE_TEXT,
   CASHIER_EDIT_OPEN_TEXT,
+  CASHIER_CORRECT_DONE_TEXT,
+  CASHIER_CORRECT_MANY_TEXT,
   CASHIER_FOLLOW_UP_WINDOW_MIN,
   CASHIER_MERGED_TEXT,
   CASHIER_UNKNOWN_TEXT,
@@ -1308,6 +1310,149 @@ describe('Bot kassir — davom xabari ochiq kartani tuzatadi (ega 2026-12-18)', 
     expect(t.calls('/finance/cashbox/spend')[0][3]).toMatchObject({
       card_id: '12',
     });
+  });
+
+  /** Admin xabari — kartaga / eski xabarga javob (reply). */
+  const replyTo = async (
+    t: ReturnType<typeof setup>,
+    text: string,
+    updateId: number,
+    messageId: number,
+  ) => {
+    await t.ctx.router.dispatch('elchi', {
+      update_id: updateId,
+      message: {
+        message_id: 900 + updateId,
+        chat: { id: CHAT, type: 'private' },
+        from: { id: CHAT },
+        text,
+        reply_to_message: { message_id: messageId },
+      },
+    });
+    await t.ctx.cashierService!.idle();
+  };
+
+  it('⭐ «yo`q, 3 mln edi» — summali bo`lsa ham shu kartaga tuzatish', async () => {
+    const t = setup();
+    await t.send('ijara 2 mln naqd berdim', 1);
+    await t.send("yo'q, 3 mln edi", 2);
+    expect(parseTexts(t)[1]).toBe(
+      "ijara 2 mln naqd berdim\nTuzatish: yo'q, 3 mln edi",
+    );
+    expect(rows(t).map((r) => r.status)).toEqual(['cancelled', 'preview']);
+  });
+
+  it('⭐ «yo`q, Barakashopga» — pul so`zisiz ham (karta ochiq bo`lsa)', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send(FIRST, 1);
+    await t.send("yo'q, Barakashopga", 2);
+    expect(parseTexts(t)[1]).toBe(`${FIRST}\nTuzatish: yo'q, Barakashopga`);
+    expect(rows(t)[0].status).toBe('cancelled');
+  });
+
+  it('«yo`q, rahmat» yoki karta yo`q — AI chaqirilmaydi', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send("yo'q, Barakashopga", 1);
+    await t.send(FIRST, 2);
+    await t.send("yo'q, kerak emas", 3);
+    expect(parseTexts(t)).toEqual([FIRST]);
+  });
+
+  it('⭐ oldingi amal yozib bo`lingan — «yo`q, 3 mln edi» yangi amal ochmaydi', async () => {
+    const t = setup();
+    await t.send('ijara 2 mln naqd berdim', 1);
+    await t.press('✅ Tasdiqlash');
+    expect(rows(t)[0].status).toBe('done');
+    await t.send("yo'q, 3 mln edi", 2);
+    expect(parseTexts(t)).toHaveLength(1);
+    expect(rows(t)[1].status).toBe('cancelled');
+    expect(t.card().text).toContain(CASHIER_CORRECT_DONE_TEXT);
+  });
+
+  it('⭐ ikkita ochiq karta — javob (reply) qilingani tuzatiladi, boshqasi qoladi', async () => {
+    const t = setup();
+    await t.send('ijara 2 mln naqd berdim', 1);
+    await t.send('Kommunal 95 ming naqd', 2);
+    const first = rows(t)[0];
+    await replyTo(t, '3 mln', 3, Number(first.message_id));
+    expect(parseTexts(t)[2]).toBe('ijara 2 mln naqd berdim\nTuzatish: 3 mln');
+    expect(rows(t).map((r) => r.status)).toEqual([
+      'cancelled',
+      'preview',
+      'preview',
+    ]);
+  });
+
+  it('ikkita ochiq karta va «yo`q, …» — qaysi biri ekani so`raladi', async () => {
+    const t = setup();
+    await t.send('ijara 2 mln naqd berdim', 1);
+    await t.send('Kommunal 95 ming naqd', 2);
+    await t.send("yo'q, 3 mln edi", 3);
+    expect(parseTexts(t)).toHaveLength(2);
+    expect(t.card().text).toContain(CASHIER_CORRECT_MANY_TEXT);
+    expect(rows(t).map((r) => r.status)).toEqual([
+      'preview',
+      'preview',
+      'cancelled',
+    ]);
+  });
+
+  it('yozilgan kartaga javob: to`liq yangi amal — yangi karta; «Barakashopga» — tushuntirish', async () => {
+    const t = setup({ route: followUpRoute });
+    await t.send('ijara 2 mln naqd berdim', 1);
+    await t.press('✅ Tasdiqlash');
+    const card = Number(rows(t)[0].message_id);
+    await replyTo(t, 'Kommunal 95 ming naqd', 2, card);
+    expect(parseTexts(t)[1]).toBe('Kommunal 95 ming naqd');
+    await replyTo(t, 'Barakashopga', 3, card);
+    expect(parseTexts(t)).toHaveLength(2);
+    expect(t.card().text).toContain(CASHIER_CORRECT_DONE_TEXT);
+  });
+
+  it('ochiq kartaga «rahmat» deb javob — AI chaqirilmaydi, karta qoladi', async () => {
+    const t = setup();
+    await t.send('ijara 2 mln naqd berdim', 1);
+    await replyTo(t, 'rahmat', 2, Number(rows(t)[0].message_id));
+    expect(parseTexts(t)).toHaveLength(1);
+    expect(rows(t)[0].status).toBe('preview');
+  });
+
+  it('javob boshqa xabarga — ochiq karta tegilmaydi, alohida karta', async () => {
+    const t = setup();
+    await t.send('ijara 2 mln naqd berdim', 1);
+    await replyTo(t, 'Kommunal 95 ming naqd', 2, 777);
+    expect(parseTexts(t)[1]).toBe('Kommunal 95 ming naqd');
+    expect(rows(t)[0].status).toBe('preview');
+  });
+
+  it('⭐ ikki xabar ketma-ket tez — ikkinchisi birinchisi o`qilguncha kutadi', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const t = setup({
+      route: (m, path, body, opts) => {
+        const text = body instanceof FormData ? body.get('text') : null;
+        return text === FIRST
+          ? (gate.then(() => undefined) as never)
+          : followUpRoute(m, path, body, opts);
+      },
+    });
+    t.ctx.cashierService!.previousPollMs = 5;
+    const dispatch = (text: string, id: number) =>
+      t.ctx.router.dispatch('elchi', {
+        update_id: id,
+        message: {
+          message_id: id,
+          chat: { id: CHAT, type: 'private' },
+          from: { id: CHAT },
+          text,
+        },
+      });
+    await dispatch(FIRST, 1);
+    await dispatch('Barakashopga berdim', 2);
+    setTimeout(release, 30);
+    await t.ctx.cashierService!.idle();
+    expect(parseTexts(t)[1]).toBe(`${FIRST}\nTuzatish: Barakashopga berdim`);
+    expect(rows(t).map((r) => r.status)).toEqual(['cancelled', 'preview']);
   });
 
   it('summali yangi xabar — alohida amal (birlashtirilmaydi)', async () => {

@@ -146,6 +146,8 @@ export interface CashierProposal {
   name_checked?: boolean;
   /** Admin nomni almashtirgan bo'lsa — bot dastlab o'qigan nom («» — yo'q edi). */
   read_name?: string;
+  /** Admin o'zi yozgan izoh. */
+  manual_comment?: string;
   /** Admin qo'lda o'zgartirganlari — davom xabarida yo'qolmasin. */
   picked?: CashierPicked;
 }
@@ -179,6 +181,7 @@ export type CashierCarry = Pick<
   | 'amount_choice'
   | 'name_checked'
   | 'read_name'
+  | 'manual_comment'
   | 'counterparty_query'
 > & { conflict_name: string | null };
 
@@ -1343,6 +1346,24 @@ export function looksLikeNewOperation(text: string): boolean {
   return AMOUNT_IN_TEXT_RE.test(text) || text.includes('\n');
 }
 
+/**
+ * (2026-12-19) Aniq tuzatish: «yo'q, 3 mln edi», «xato, Barakashopga»,
+ * «to'g'risi naqd». Faqat xabar BOSHIDA — «kartadan emas, naqd 500 ming
+ * berdim» yangi amal bo'lishi mumkin, u ochiq kartani yopib yubormasin.
+ */
+const SMALL_TALK_RE =
+  /^(?:\P{L}*|(?:ok\p{L}*|ha|xa|rahmat|raxmat|xo['ʻ’‘`]?p|mayli|bo['ʻ’‘`]?ldi|zo['ʻ’‘`]?r|bekor|kerak\s*emas|рахмат|ҳа|хўп|бўлди|бекор|керак\s*эмас|спасибо|да|не\s*надо)(?=$|[^\p{L}'ʻ’‘`]).*)$/isu;
+/** «rahmat», «ok», «bekor», 👍 — tuzatish emas (AI chaqirilmaydi). */
+export const isSmallTalk = (text: string): boolean =>
+  !/\d/.test(text) && SMALL_TALK_RE.test(text.trim());
+
+const CORRECTION_RE =
+  /^\s*(?:yo['ʻ’‘`]?q|xato|adashdim|adashibman|to['ʻ’‘`]?g['ʻ’‘`]?ri(?:si|la\p{L}*)|tuzat\p{L}*|йўқ|йук|нет|хато|ошибка|исправь)(?=[^\p{L}'ʻ’‘`])[^\p{L}\d]*(.*)$/isu;
+export function isCorrection(text: string): boolean {
+  const rest = CORRECTION_RE.exec(text)?.[1]?.trim() ?? '';
+  return /[\p{L}\d]{2}|\d/u.test(rest) && !isSmallTalk(rest);
+}
+
 /** Gateway javobidan qisqa server matni (xato kartasi uchun). */
 export function serverMessage(body: unknown): string {
   const message = (body as { message?: unknown } | null)?.message;
@@ -1784,6 +1805,7 @@ export function carryOf(
     !p.picked &&
     !p.name_checked &&
     p.read_name === undefined &&
+    !p.manual_comment &&
     p.manual_amount === null &&
     p.amount_choice === null
   ) {
@@ -1793,6 +1815,7 @@ export function carryOf(
     ...(p.picked ? { picked: p.picked } : {}),
     ...(p.name_checked ? { name_checked: true } : {}),
     ...(p.read_name === undefined ? {} : { read_name: p.read_name }),
+    ...(p.manual_comment ? { manual_comment: p.manual_comment } : {}),
     counterparty_query: p.counterparty_query,
     manual_amount: p.manual_amount,
     amount_choice: p.amount_choice,
@@ -1878,8 +1901,15 @@ export function applyCarry(
   if (market && p.method === 'card_to_market') {
     p.market = market.to as CashierRef;
   }
-  // Davom xabarida summa bo'lmaydi — qo'lda kiritilgan summa o'z kuchida.
-  p.manual_amount = carry.manual_amount;
-  p.amount_choice = carry.amount_choice;
+  // Qo'lda kiritilgan summa o'z kuchida — tuzatishda yangi summa aytilmasa.
+  if (!AMOUNT_IN_TEXT_RE.test(own)) {
+    p.manual_amount = carry.manual_amount;
+    p.amount_choice = carry.amount_choice;
+  }
+  // Qo'lda yozilgan izoh — tuzatish izoh haqida bo'lmasa, o'zgarmaydi.
+  if (carry.manual_comment && !/izoh|изоҳ|коммент/iu.test(own)) {
+    p.comment = carry.manual_comment;
+    p.manual_comment = carry.manual_comment;
+  }
   return Object.keys(picked).length ? { ...p, picked } : p;
 }

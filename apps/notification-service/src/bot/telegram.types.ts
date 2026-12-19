@@ -49,6 +49,8 @@ export interface TelegramMessage {
   from?: TelegramUser;
   text?: string;
   caption?: string;
+  /** (2026-12-19) Qaysi xabarga javob — kassir kartasini tuzatish uchun. */
+  reply_to_message?: { message_id?: number };
   /** (BOT-3d) Callback kelgan xabarning tugmalari (natija tahririda qoldirish). */
   reply_markup?: InlineKeyboardMarkup;
   photo?: TelegramPhotoSize[];

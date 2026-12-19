@@ -18,6 +18,7 @@ import {
   counterpartyMatchOf,
   counterpartyNote,
   formatSum,
+  isCorrection,
   isSalaryCategory,
   isSalaryRejection,
   looksLikeNewOperation,
@@ -1352,6 +1353,41 @@ describe('davom xabari — qo`lda tanlangani saqlanadi (2026-12-19)', () => {
     expect(applyCarry(courier, carry, ctx(), 'kuryerdan').operation).toBe(
       'courier_receive',
     );
+  });
+
+  it('⭐ tuzatishda yangi summa — qo`lda yozilgan eski summa qaytmaydi', () => {
+    const read = base();
+    const carry = picks(read, { ...read, manual_amount: 300_000 });
+    const fresh = { ...read, typed_amount: 3_000_000 };
+    expect(
+      effectiveAmount(applyCarry(fresh, carry, ctx(), "yo'q, 3 mln edi")),
+    ).toBe(3_000_000);
+  });
+
+  it('qo`lda yozilgan izoh — qoladi; «izohi …» deyilsa, yangisi', () => {
+    const read = base();
+    const typed = { ...read, comment: 'mening', manual_comment: 'mening' };
+    const carry = picks(read, typed);
+    const fresh = { ...read, comment: 'AI izohi' };
+    expect(applyCarry(fresh, carry, ctx(), 'Barakaga').comment).toBe('mening');
+    expect(applyCarry(fresh, carry, ctx(), "yo'q, izohi boshqa").comment).toBe(
+      'AI izohi',
+    );
+  });
+
+  it.each([
+    ["yo'q, 3 mln edi", true],
+    ['Yoq Barakashopga', true],
+    ["to'g'risi naqd", true],
+    ['xato, 500 ming', true],
+    ['нет, 300 тысяч', true],
+    ["yo'q", false],
+    ["yo'q, kerak emas", false],
+    ["yo'qotilgan tovar 200 ming", false],
+    ['kartadan emas, naqd 500 ming berdim', false],
+    ['xatolik jarimasi 50 ming', false],
+  ])('isCorrection «%s» → %s', (text, expected) => {
+    expect(isCorrection(text)).toBe(expected);
   });
 
   it('hech narsa tanlanmagan — olib o`tiladigan narsa yo`q', () => {
