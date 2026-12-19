@@ -745,6 +745,28 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
       user_can_mute: false,
     }),
+    // (2026-12-19 BE-9) SMS akkauntiga ulanib bo'lmadi (login/parol, ruxsat) yoki
+    // akkaunt kiritilmagan — SMS va OTP to'xtagan. Toshkent kuniga bir marta.
+    def({
+      key: 'sms.account_error',
+      category: NotificationCategory.SYSTEM,
+      priority: NotificationPriority.CRITICAL,
+      group_key_pattern: 'sms:account_error:{{day}}',
+      label_uz: 'SMS akkaunti ishlamayapti',
+      default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
+      user_can_mute: false,
+    }),
+    // (2026-12-19 BE-8) Provayder SMS'larni qabul qilyapti, lekin yetkazish
+    // hisobotlari (DLR) kelmayapti — webhook manzili/tokeni buzilgan bo'lishi mumkin.
+    def({
+      key: 'sms.dlr_missing',
+      category: NotificationCategory.SYSTEM,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: 'sms:dlr_missing:{{day}}',
+      label_uz: 'SMS yetkazish hisobotlari kelmayapti',
+      default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
+      user_can_mute: false,
+    }),
     // «AI kalit va modellar» (be-brief §10): kalit/model o'zgarishi va runtime
     // nosozligi — superadmin + admin inbox'iga (ops Telegram xabaridan tashqari).
     // Matn (title/body) ai-service'da; kalit qiymati hech qachon yo'q (faqat hint).

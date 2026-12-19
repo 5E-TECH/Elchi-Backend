@@ -68,6 +68,11 @@ export interface SmsDeliveryReport {
   /** Provayderning asl status matni (masalan "DELIVRD"). */
   providerStatus: string;
   at: Date;
+  /**
+   * (2026-12-19 BE-14) Provayder hisoblagan bo'laklar soni (Eskiz `sms_count`) —
+   * bizning hisobdan farq qilsa narx shu bilan to'g'rilanadi. Bo'lmasa undefined.
+   */
+  parts?: number;
 }
 
 /**

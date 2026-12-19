@@ -589,14 +589,25 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
         { ...tx, clientMessageId: 'r-1' },
         { ...tx, clientMessageId: 'r-2', text: 'a'.repeat(200) },
         { ...tx, clientMessageId: 'r-3' },
+        { ...tx, clientMessageId: 'r-4' },
+        { ...tx, clientMessageId: 'r-5' },
       ]);
       // Toshkent 13-okt 23:30 (=18:30Z) va 14-okt 00:30 (=13-okt 19:30Z) — UTC
       // bo'yicha bitta kun, Toshkent bo'yicha IKKI kun.
+      // r-1 — provayder qabul qilgan, DLR kelmagan (48 soatdan eski → no_report).
       await db.query(
-        `UPDATE notification_schema.sms_outbox SET created_at = '2026-10-13T18:30:00Z' WHERE client_message_id = 'r-1'`,
+        `UPDATE notification_schema.sms_outbox SET created_at = '2026-10-13T18:30:00Z', status = 'sent', sent_at = '2026-10-13T18:30:05Z' WHERE client_message_id = 'r-1'`,
       );
       await db.query(
-        `UPDATE notification_schema.sms_outbox SET created_at = '2026-10-13T19:30:00Z', status = 'delivered' WHERE client_message_id IN ('r-2', 'r-3')`,
+        `UPDATE notification_schema.sms_outbox SET created_at = '2026-10-13T19:30:00Z', status = 'delivered', sent_at = '2026-10-13T19:30:05Z', dlr_status = 'delivered' WHERE client_message_id IN ('r-2', 'r-3')`,
+      );
+      // (2026-12-19 BE-14) r-4 — provayderga YETMAGAN (bekor/rozilik/staging):
+      // pul YO'Q. r-5 — qabul qilingan, keyin DLR rad: pul BOR (provayder oladi).
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET created_at = '2026-10-13T19:40:00Z', status = 'failed', last_error = 'cancelled: campaign cancelled' WHERE client_message_id = 'r-4'`,
+      );
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET created_at = '2026-10-13T19:45:00Z', status = 'failed', sent_at = '2026-10-13T19:45:05Z', dlr_status = 'not_delivered' WHERE client_message_id = 'r-5'`,
       );
       const report = await service.costReport(
         new Date('2026-10-12T19:00:00Z'),
@@ -609,32 +620,87 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
           total: 1,
           parts: 1,
           cost: 95,
+          no_report: 1,
         }),
         expect.objectContaining({
           day: '2026-10-14',
           message_class: 'transactional',
-          total: 2,
+          total: 4,
           delivered: 2,
-          parts: 3,
-          cost: 285,
+          failed: 2,
+          not_sent: 1,
+          no_report: 0,
+          // r-2 (2) + r-3 (1) + r-5 (1); r-4 provayderga yetmagan.
+          parts: 4,
+          cost: 380,
         }),
       ]);
       expect(report.months).toEqual([
-        expect.objectContaining({ month: '2026-10', total: 3, cost: 380 }),
+        expect.objectContaining({ month: '2026-10', total: 5, cost: 475 }),
       ]);
       expect(report.by_class).toEqual([
         expect.objectContaining({
           message_class: 'transactional',
-          total: 3,
+          total: 5,
           delivered: 2,
+          not_sent: 1,
         }),
       ]);
       expect(report.totals).toMatchObject({
-        total: 3,
-        cost: 380,
+        total: 5,
+        cost: 475,
         untariffed: 0,
+        not_sent: 1,
+        no_report: 1,
+        // yetkazish foizi faqat provayderga yetganlar orasida: 2 / (2 + 1).
+        success_rate: 66.7,
         tariff_configured: true,
       });
+    });
+
+    it('2026-12-19 BE-8: dlrHealth — oxirgi sutka (2 soatdan eski) qabul qilinganlar va hisobot kelganlari', async () => {
+      await service.enqueue([
+        { ...tx, clientMessageId: 'h-1' },
+        { ...tx, clientMessageId: 'h-2' },
+        { ...tx, clientMessageId: 'h-3' },
+        { ...tx, clientMessageId: 'h-4' },
+      ]);
+      const now = new Date('2026-10-14T12:00:00Z');
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'sent', sent_at = '2026-10-14T06:00:00Z' WHERE client_message_id IN ('h-1', 'h-2')`,
+      );
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET dlr_status = 'delivered' WHERE client_message_id = 'h-2'`,
+      );
+      // 1 soat oldin — hisobot hali kelishi mumkin, sanalmaydi.
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'sent', sent_at = '2026-10-14T11:00:00Z' WHERE client_message_id = 'h-3'`,
+      );
+      // 2 kun oldin — oynadan tashqarida.
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'sent', sent_at = '2026-10-12T06:00:00Z' WHERE client_message_id = 'h-4'`,
+      );
+      expect(await service.dlrHealth(now)).toEqual({
+        accepted: 2,
+        reported: 1,
+      });
+    });
+
+    it('2026-12-19 BE-14: DLR dagi haqiqiy bo‘lak soni (Eskiz sms_count) narxni to‘g‘rilaydi', async () => {
+      await service.enqueue([{ ...tx, clientMessageId: 'parts-1' }]);
+      const [claimed] = await service.claimDue(10);
+      await service.markAccepted(claimed, 'p-1', null);
+      expect(
+        await service.applyDeliveryReport({
+          clientMessageId: 'parts-1',
+          status: 'delivered',
+          providerStatus: 'DELIVRD',
+          at: new Date(),
+          parts: 2,
+        }),
+      ).toBe(true);
+      const [row] = await rows();
+      expect(row).toMatchObject({ parts: 2, cost: '190.00' });
     });
 
     it('down(): 069 → 054 teskari tartibda jadvallarni olib tashlaydi, up qayta ishlaydi', async () => {

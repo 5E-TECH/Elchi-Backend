@@ -204,9 +204,14 @@ export class SmsOutboxScheduler implements OnModuleInit, OnModuleDestroy {
         }
         const adapter = await this.registry.resolve(row.sender_profile);
         if (!adapter) {
+          // (2026-12-19) Akkaunt yo'q — hisob xatosi: xabar yiqilmaydi,
+          // akkaunt kiritilgach o'zi ketadi (24 soat ichida).
           throw new SmsProviderError(
             `SMS provayder akkaunti sozlanmagan (${this.config.provider}/${row.sender_profile})`,
             true,
+            undefined,
+            undefined,
+            'account',
           );
         }
         const result = await adapter.send({
