@@ -27,6 +27,9 @@ kuryeri, admin, logist, market, superadmin.
 
 **Ma'lumot:** ~600 ta sinov buyurtmasi API orqali yaratiladi (oddiy xodim qo'lda
 bunchasini qila olmaydi); bekor qilish, jo'natish va qabul qilish — faqat ekranda.
+Izohi «TEST 1033». Sotuv qilinmaydi — P13 va P62 (qisman sotuv / sotuv kerak)
+alohida kelishiladi. Boshlashdan oldin sinov filiallarida turgan boshqa bekorlar va
+ochiq pochtalar yozib olinadi: «Hammasini jo'natish» ularni ham olib ketadi.
 
 ## Jadval
 
