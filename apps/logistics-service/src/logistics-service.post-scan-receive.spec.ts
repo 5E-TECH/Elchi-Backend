@@ -513,11 +513,39 @@ describe('skan-qabul — qulf kutish chegarasi', () => {
     const sqls = ctx.txManager.query.mock.calls.map(
       (call: unknown[]) => call[0],
     );
-    expect(sqls[0]).toBe("SET LOCAL lock_timeout = '7s'");
+    expect(sqls[0]).toBe("SET LOCAL lock_timeout = '2s'");
     expect(sqls[1]).toBe('SELECT pg_advisory_xact_lock(hashtext($1))');
   });
 
-  it('qulf 7 s da bo‘shamadi (55P03) — 409 `post_receive_busy`, order.update yo‘q', async () => {
+  it('⭐ shu pochtaning kutayotgan skanlari DB ulanish band qilmaydi (navbat jarayon ichida)', async () => {
+    const ctx = setup({ orders: [onTheRoad('101'), onTheRoad('102')] });
+    const run = ctx.txManager.query.getMockImplementation();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    ctx.txManager.query.mockImplementation(async (sql: string) => {
+      if (sql.startsWith('SELECT pg_advisory_xact_lock')) await held;
+      return run?.(sql);
+    });
+    const locks = () =>
+      ctx.txManager.query.mock.calls.filter((call: unknown[]) =>
+        String(call[0]).startsWith('SELECT pg_advisory_xact_lock'),
+      ).length;
+
+    const scans = [
+      scan(ctx, USERS.courier44, ['101']),
+      scan(ctx, USERS.courier44, ['102']),
+    ];
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(locks()).toBe(1);
+
+    release();
+    await Promise.all(scans);
+    expect(locks()).toBe(2);
+  });
+
+  it('qulf 2 s da bo‘shamadi (55P03) — 409 `post_receive_busy`, order.update yo‘q', async () => {
     const ctx = setup({ orders: [onTheRoad('101'), onTheRoad('102')] });
     ctx.txManager.query.mockImplementation((sql: string) =>
       sql.startsWith('SELECT pg_advisory_xact_lock')

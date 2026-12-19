@@ -4450,7 +4450,12 @@ export class BranchServiceService implements OnModuleInit {
     const orderById = new Map(
       eligibleOrders.map((order) => [this.canonicalId(order?.id), order]),
     );
-    const failed: Array<{ order_id: string; message: string }> = [];
+    const rejected: Array<{
+      order_id: string;
+      message: string;
+      /** order-service aniq rad etdi (4xx): bu so'rov yozmagan va yozmaydi. */
+      definite: boolean;
+    }> = [];
     let firstError: unknown;
     const moveOne = async (orderId: string) => {
       const order = orderById.get(orderId);
@@ -4480,11 +4485,11 @@ export class BranchServiceService implements OnModuleInit {
         });
       } catch (error) {
         firstError ??= error;
-        failed.push({
+        const reply = this.extractRpcError(error);
+        rejected.push({
           order_id: orderId,
-          message:
-            this.extractRpcError(error)?.message ??
-            ORDER_SERVICE_UNAVAILABLE_MESSAGE,
+          message: reply?.message ?? ORDER_SERVICE_UNAVAILABLE_MESSAGE,
+          definite: !!reply && reply.statusCode < 500,
         });
       }
     };
@@ -4500,26 +4505,41 @@ export class BranchServiceService implements OnModuleInit {
       );
     }
 
-    if (failed.length) {
-      // Javobi kechikkan, lekin yozilganlari — ketgan hisoblanadi.
+    let failed: Array<{ order_id: string; message: string }> = [];
+    const takenByOther = new Set<string>();
+    if (rejected.length) {
       const applied = new Set(
         await this.findOrdersOnTheWayToBranch(
-          failed.map((row) => row.order_id),
+          rejected.map((row) => row.order_id),
           destinationBranchId,
         ),
       );
-      const stillFailed = failed.filter((row) => !applied.has(row.order_id));
-      failed.splice(0, failed.length, ...stillFailed);
+      // Yo'lda turibdi: aniq rad etilgan bo'lsa — boshqa xodim jo'natgan,
+      // javobi kechikkan bo'lsa — shu so'rovning o'zi.
+      for (const row of rejected) {
+        if (applied.has(row.order_id) && row.definite) {
+          takenByOther.add(row.order_id);
+        }
+      }
+      failed = rejected
+        .filter((row) => !applied.has(row.order_id))
+        .map(({ order_id, message }) => ({ order_id, message }));
+      // Faqat aniq rad etilganlari hisobdan chiqadi: javobi kechikkan yozuv
+      // shu pochtaga keyin ham tushishi mumkin — pochta o'chmasin.
       await this.releaseUnsentOrders(
-        stillFailed.map((row) => ({
-          postId: assignmentMap.get(row.order_id) ?? '',
-          total: Number(orderById.get(row.order_id)?.total_price ?? 0),
-        })),
+        rejected
+          .filter((row) => row.definite)
+          .map((row) => ({
+            postId: assignmentMap.get(row.order_id) ?? '',
+            total: Number(orderById.get(row.order_id)?.total_price ?? 0),
+          })),
       );
     }
     const failedIdSet = new Set(failed.map((row) => row.order_id));
-    const movedOrderIds = eligibleOrderIds.filter((id) => !failedIdSet.has(id));
-    if (!movedOrderIds.length) {
+    const movedOrderIds = eligibleOrderIds.filter(
+      (id) => !failedIdSet.has(id) && !takenByOther.has(id),
+    );
+    if (!movedOrderIds.length && !takenByOther.size) {
       throw firstError;
     }
 
@@ -4531,7 +4551,7 @@ export class BranchServiceService implements OnModuleInit {
     // buyurtma ishora qilmay qolganda o'chiriladi; tekshirib bo'lmasa — qoladi
     // (bo'sh NEW pochta zararsiz: keyingi qabul unga tushadi).
     let shouldDeletePost =
-      movedOrderIds.length === orders.length &&
+      movedOrderIds.length + takenByOther.size === orders.length &&
       (await this.isPostFreeOfOrders(postId));
     if (shouldDeletePost) {
       try {
@@ -4549,20 +4569,22 @@ export class BranchServiceService implements OnModuleInit {
       }
     }
 
-    await this.activityLog.log({
-      entity_type: 'Post',
-      entity_id: String(postId),
-      action: 'branch.post_dispatch',
-      metadata: {
-        source_branch_id: sourceBranchId,
-        destination_branch_id: destinationBranchId,
-        order_count: movedOrderIds.length,
-        order_ids: movedOrderIds.slice(0, 20),
-        ...(failed.length ? { failed_count: failed.length } : {}),
-        post_deleted: shouldDeletePost,
-      },
-      ...this.auditActor(requester),
-    });
+    if (movedOrderIds.length) {
+      await this.activityLog.log({
+        entity_type: 'Post',
+        entity_id: String(postId),
+        action: 'branch.post_dispatch',
+        metadata: {
+          source_branch_id: sourceBranchId,
+          destination_branch_id: destinationBranchId,
+          order_count: movedOrderIds.length,
+          order_ids: movedOrderIds.slice(0, 20),
+          ...(failed.length ? { failed_count: failed.length } : {}),
+          post_deleted: shouldDeletePost,
+        },
+        ...this.auditActor(requester),
+      });
+    }
 
     return successRes(
       {
@@ -4572,7 +4594,7 @@ export class BranchServiceService implements OnModuleInit {
         selected_order_ids: selectedOrderIds,
         moved_orders_count: movedOrderIds.length,
         moved_order_ids: movedOrderIds,
-        already_sent_order_ids: alreadySentIds,
+        already_sent_order_ids: [...alreadySentIds, ...takenByOther],
         failed,
         post_deleted: shouldDeletePost,
         // Ega 2026-12-11 (pochta cheki, A): buyurtmalar tushgan manzil
@@ -4589,7 +4611,9 @@ export class BranchServiceService implements OnModuleInit {
       200,
       failed.length
         ? `${movedOrderIds.length} ta buyurtma filialga jo'natildi, ${failed.length} tasi jo'natilmadi`
-        : 'Post HQ dan branchga muvaffaqiyatli dispatch qilindi',
+        : movedOrderIds.length
+          ? 'Post HQ dan branchga muvaffaqiyatli dispatch qilindi'
+          : "Bu buyurtmalar shu filialga allaqachon jo'natilgan",
     );
   }
 

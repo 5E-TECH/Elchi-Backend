@@ -98,6 +98,7 @@ berayotgan bo'lsa — 409 `courier_assign_busy`.
 `POST /branches/posts/:id/dispatch-to-courier` — javobga `failed` qo'shildi.
 `POST /branches/posts/:postId/dispatch` (Bosh ofis → filial) — `failed` va
 `already_sent_order_ids` qo'shildi; `moved_order_ids` — faqat haqiqatan ketganlari.
+Boshqa xodim shu payt jo'natgan bo'lsa — `already_sent_order_ids` da, xato emas.
 
 ## 6. «Kelmagan» so'rovlari — `POST /post/return-requests/approve|reject`
 
@@ -112,6 +113,8 @@ qayta urinib ko'ring». `data.reason = upstream_timeout`.
 
 ## 8. Boshqa xato kodlari
 
+- `GET /post/orders/rejected/:id` — kuryer faqat o'zi jo'natgan (yoki o'ziga
+  qaytgan) bekor pochtani ochadi; boshqa kuryerniki — 403.
 - 503 `branch_lookup_unavailable`, `hq_lookup_unavailable` — filial ma'lumoti
   vaqtincha olinmadi, qayta urinish kerak (avval 403 «biriktirilmagan» edi).
 - `DELETE /post/:id` — ichida buyurtma bo'lsa 409 `post_not_empty`.

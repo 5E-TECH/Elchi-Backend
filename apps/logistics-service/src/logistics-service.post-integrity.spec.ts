@@ -15,6 +15,8 @@ function setup(options: {
   orders?: Row[];
   totals?: Partial<Record<'post' | 'canceled', Row[]>> | 'down';
   branchUser?: () => unknown;
+  /** O'chirish oldidan boshqa so'rov nima qilib ulgurgani. */
+  beforeDelete?: (posts: Map<string, Row>) => void;
 }) {
   const posts = new Map(
     (options.posts ?? []).map((row) => [String(row.id), { ...row }]),
@@ -38,7 +40,8 @@ function setup(options: {
     return qb;
   });
   qb.execute = jest.fn().mockResolvedValue({ affected: 1 });
-  const postRepo = {
+  const lockQuery = jest.fn().mockResolvedValue([]);
+  const postRepo: Row = {
     find: jest.fn(() => Promise.resolve([...posts.values()])),
     findOne: jest.fn(({ where }: { where: Row }) =>
       Promise.resolve(posts.get(String(where.id)) ?? null),
@@ -48,7 +51,19 @@ function setup(options: {
       posts.delete(String(row.id));
       return Promise.resolve(row);
     }),
+    delete: jest.fn((where: Row) => {
+      options.beforeDelete?.(posts);
+      const row = posts.get(String(where.id));
+      const hit = !!row && row.order_quantity === where.order_quantity;
+      if (hit) posts.delete(String(where.id));
+      return Promise.resolve({ affected: hit ? 1 : 0 });
+    }),
     createQueryBuilder: jest.fn(() => qb),
+    manager: {
+      transaction: jest.fn((run: (manager: unknown) => unknown) =>
+        run({ query: lockQuery, getRepository: () => postRepo }),
+      ),
+    },
   };
   const orderClient = {
     send: jest.fn((pattern: { cmd: string }, payload: Row) => {
@@ -74,7 +89,7 @@ function setup(options: {
     { send: jest.fn(() => of({})) } as any,
     { log: jest.fn().mockResolvedValue(undefined) } as any,
   );
-  return { service, postRepo, orderClient, posts, decrements };
+  return { service, postRepo, orderClient, posts, decrements, lockQuery };
 }
 
 const codeOf = async (promise: Promise<unknown>) => {
@@ -143,6 +158,30 @@ describe('Pochta butunligi', () => {
     });
     await late.service.releaseUnassignedOrders('9', 2, 70);
     expect(late.posts.has('9')).toBe(true);
+
+    // O'chirish paytida boshqa xodim shu pochtaga buyurtma qo'shdi — qoladi.
+    const raced = setup({
+      posts: [
+        {
+          id: '9',
+          order_quantity: 2,
+          status: Post_status.SENT,
+          region_id: '8',
+          branch_id: '20',
+        },
+      ],
+      beforeDelete: (posts) => {
+        posts.get('9')!.order_quantity = 4;
+      },
+    });
+    const kept: any = await raced.service.releaseUnassignedOrders('9', 2, 70);
+    expect(kept.data.post_deleted).toBe(false);
+    expect(raced.posts.has('9')).toBe(true);
+    // `receiveOrdersIntoPosts` bilan bitta navbat.
+    expect(raced.lockQuery).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtext($1))',
+      ['post_receive_orders:sent:8:20'],
+    );
   });
 
   it("ro'yxat ochilganda: begona o'tkazmalar BITTA yengil so'rovda tekshiriladi", async () => {

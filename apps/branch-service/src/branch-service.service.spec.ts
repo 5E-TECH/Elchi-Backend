@@ -1,5 +1,5 @@
 import { RpcException } from '@nestjs/microservices';
-import { of, throwError } from 'rxjs';
+import { of, throwError, TimeoutError } from 'rxjs';
 import {
   BranchServiceService,
   HQ_CODE_LOCKED_MESSAGE,
@@ -1961,16 +1961,17 @@ describe('BranchServiceService', () => {
     const orderClientWith = (
       failing: string[],
       rowOf: (id: string) => Record<string, unknown> = () => ({}),
+      failure: () => unknown = () => ({
+        statusCode: 409,
+        message: "Buyurtma shu orada o'zgardi",
+      }),
     ) =>
       orderClient.send.mockImplementation(
         ({ cmd }: { cmd: string }, payload: any) => {
           if (cmd === 'order.find_all') return of({ data: [], total: 0 });
           if (cmd === 'order.find_by_id') return of(rowOf(String(payload.id)));
           if (cmd === 'order.update' && failing.includes(String(payload.id))) {
-            return throwError(() => ({
-              statusCode: 409,
-              message: "Buyurtma shu orada o'zgardi",
-            }));
+            return throwError(failure);
           }
           return of({ data: {} });
         },
@@ -2003,11 +2004,15 @@ describe('BranchServiceService', () => {
     });
 
     it("⭐ xato qaytgan, lekin yozuv o'tgan (javob kechikkan) — ketgan hisoblanadi", async () => {
-      orderClientWith(['1001'], () => ({
-        status: 'on the road',
-        holder_branch_id: '20',
-        courier_id: null,
-      }));
+      orderClientWith(
+        ['1001'],
+        () => ({
+          status: 'on the road',
+          holder_branch_id: '20',
+          courier_id: null,
+        }),
+        () => new TimeoutError(),
+      );
 
       const res: any = await service.dispatchPostToBranch(
         '10',
@@ -2023,6 +2028,59 @@ describe('BranchServiceService', () => {
       });
       expect(logisticsCmds()).not.toContain(
         'logistics.post.release_unassigned',
+      );
+    });
+
+    it("⭐ javobi kechikkan, hali yozilmagan — «jo'natilmadi», lekin pochta hisobidan chiqarilmaydi (yozuv keyin tushishi mumkin)", async () => {
+      postOrders = [hqOrder('1001'), hqOrder('1002')];
+      orderClientWith(
+        ['1002'],
+        (id) => hqOrder(id),
+        () => new TimeoutError(),
+      );
+
+      const res: any = await service.dispatchPostToBranch(
+        '10',
+        '900',
+        '20',
+        ['1001', '1002'],
+        { id: '1', roles: ['superadmin'] },
+      );
+
+      expect(res.data).toMatchObject({
+        moved_order_ids: ['1001'],
+        failed: [{ order_id: '1002' }],
+      });
+      expect(logisticsCmds()).not.toContain(
+        'logistics.post.release_unassigned',
+      );
+    });
+
+    it("⭐ boshqa xodim shu payt jo'natgan — «allaqachon jo'natilgan», hisobi qaytariladi, jurnalga ikkinchi marta yozilmaydi", async () => {
+      orderClientWith(['1001'], () => ({
+        status: 'on the road',
+        holder_branch_id: '20',
+        courier_id: null,
+      }));
+
+      const res: any = await service.dispatchPostToBranch(
+        '10',
+        '900',
+        '20',
+        ['1001'],
+        { id: '1', roles: ['superadmin'] },
+      );
+
+      expect(res.statusCode).toBe(200);
+      expect(res.data).toMatchObject({
+        moved_orders_count: 0,
+        already_sent_order_ids: ['1001'],
+        failed: [],
+        destination_post_ids: [],
+      });
+      expect(logisticsClient.send).toHaveBeenCalledWith(
+        { cmd: 'logistics.post.release_unassigned' },
+        { post_id: '777', count: 1, total_price: 150000 },
       );
     });
 

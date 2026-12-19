@@ -229,6 +229,39 @@ describe('bekor buyurtmalarni ommaviy jo‘natish', () => {
     ).toHaveLength(1);
   });
 
+  it('⭐ pochtada, lekin hali kuryer qo‘lida ko‘rinadi: tuzatilmasa «jo‘natildi» deyilmaydi', async () => {
+    const openPost = {
+      id: '77',
+      courier_id: '7',
+      branch_id: '10',
+      status: Post_status.CANCELED,
+      order_quantity: 2,
+      post_total_price: 2000,
+      createdAt: new Date(),
+    };
+    const stuck = (id: number) =>
+      withCourier(id, {
+        status: Order_status.CANCELLED_SENT,
+        canceled_post_id: '77',
+      });
+    const ctx = setup({
+      orders: [stuck(1), stuck(2)],
+      posts: [openPost],
+      openPost,
+      failIds: ['2'],
+    });
+
+    const res: any = await ctx.service.createCanceledPost(courier, {
+      order_ids: ['1', '2'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['1'],
+      already_sent_count: 1,
+      failed: [{ order_id: '2' }],
+    });
+  });
+
   it('⭐ aralash ro‘yxat: yaroqlilari ketadi, qolganlari sababi bilan qaytadi', async () => {
     const ctx = setup({
       orders: [

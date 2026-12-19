@@ -466,6 +466,81 @@ describe('receiveCanceledPost — ommaviy qabul', () => {
     });
     expect(ctx.updates).toHaveLength(0);
   });
+
+  it('⭐ faqat qaytarish belgilangan, biri ham shu pochtada emas — 400, «allaqachon qabul qilingan» emas', async () => {
+    const ctx = setup({
+      posts: [courierPost()],
+      orders: [order('1'), order('9', { canceled_post_id: '70' })],
+    });
+
+    const error = await rejection(
+      ctx.service.receiveCanceledPost(manager10, '55', {
+        order_ids: [],
+        return_order_ids: ['9'],
+      }),
+    );
+
+    expect(error).toMatchObject({
+      statusCode: 400,
+      data: { reason: 'not_in_post' },
+    });
+    expect(ctx.updates).toHaveLength(0);
+  });
+
+  it('⭐ biri avval qabul qilingan, boshqasi yozilmadi — xabar yozilmaganini aytadi', async () => {
+    const ctx = setup({
+      posts: [courierPost()],
+      orders: [
+        order('1', { status: Order_status.CANCELLED, canceled_post_id: null }),
+        order('2'),
+      ],
+      updateErrors: {
+        '2': new RpcException({ statusCode: 500, message: 'band' }),
+      },
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1', '2'],
+      return_order_ids: [],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: [],
+      already_received_order_ids: ['1'],
+      failed: [{ order_id: '2' }],
+    });
+    expect(res.message).toBe('1 ta buyurtma qabul qilinmadi');
+  });
+
+  it('⭐ yopilgan pochtaga kechikib tushgan buyurtma ham qabul qilinadi; tanlanmagani kuryerga qaytmaydi', async () => {
+    const ctx = setup({
+      posts: [
+        courierPost({
+          status: Post_status.CANCELED_RECEIVED,
+          order_quantity: 5,
+        }),
+      ],
+      orders: [order('1'), order('2')],
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['1'],
+      returned_order_ids: [],
+    });
+    expect(ctx.orders.get('1')).toMatchObject({
+      status: Order_status.CANCELLED,
+      canceled_post_id: null,
+    });
+    expect(ctx.orders.get('2')).toMatchObject({ canceled_post_id: '55' });
+    expect(ctx.posts.get('55')).toMatchObject({
+      status: Post_status.CANCELED_RECEIVED,
+      order_quantity: 5,
+    });
+  });
 });
 
 describe('kuryer jo‘natishi va qaytgan pochta aralashmaydi', () => {
@@ -638,6 +713,22 @@ describe('bekor pochtalar ro‘yxati', () => {
         id: '30',
         roles: ['manager'],
         branch_id: '20',
+      }),
+    );
+    expect(error.statusCode).toBe(403);
+  });
+
+  it('⭐ kuryer — faqat o‘z pochtasi: shu filialning boshqa kuryeri pochtasi 403', async () => {
+    const ctx = setup({ posts: [courierPost()], orders: [order('1')] });
+
+    const own: any = await ctx.service.getRejectedPostOrders('55', courier7);
+    expect(own.data).toHaveLength(1);
+
+    const error = await rejection(
+      ctx.service.getRejectedPostOrders('55', {
+        id: '70',
+        roles: ['courier'],
+        branch_id: '10',
       }),
     );
     expect(error.statusCode).toBe(403);

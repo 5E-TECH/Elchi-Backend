@@ -227,9 +227,16 @@ const POST_RECEIVE_BLOCKED_STATUSES: ReadonlySet<string> = new Set<string>([
 
 /** Skan-qabul ketma-ketligi: `pg_advisory_xact_lock(hashtext('post_receive:<id>'))`. */
 const POST_SCAN_RECEIVE_LOCK_PREFIX = 'post_receive:';
-/** Qulf kutish chegarasi — gateway `timeout(8000)` dan oldin (`SET LOCAL lock_timeout`). */
-const POST_SCAN_RECEIVE_LOCK_TIMEOUT = '7s';
-/** Shu pochtaning boshqa skani 7 s dan ortiq qulfni ushlab turdi — 409. */
+/**
+ * Kutish chegarasi: jarayon ichidagi navbat (5 s) + DB qulfi (2 s) — gateway
+ * `timeout(8000)` dan oldin. Ommaviy qabul shu qulfni uzoqroq ushlaydi:
+ * kutayotgan har skan DB ulanish band qilsa, pool (10) tugab qolardi.
+ */
+const POST_SCAN_RECEIVE_GATE_MS = 5_000;
+const POST_SCAN_RECEIVE_LOCK_TIMEOUT = '2s';
+const POST_SCAN_RECEIVE_MAX_ACTIVE = 4;
+const postScanGate = new KeyedGate(POST_SCAN_RECEIVE_MAX_ACTIVE);
+/** Shu pochta 7 s dan ortiq band — 409. */
 export const POST_SCAN_RECEIVE_BUSY_MESSAGE =
   'Pochta boshqa skan bilan band — qayta skanerlang';
 
@@ -5098,14 +5105,31 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     const empty =
       Number(post.order_quantity ?? 0) === 0 &&
-      (await this.countAttachedOrders(String(post.id))) === 0;
+      (await this.countAttachedOrders(String(post.id))) === 0 &&
+      (await this.deleteEmptyTransferPost(post));
     if (empty) {
-      await this.postRepo.remove(post);
       void this.removePostFromSearch({ ...post, id: String(postId) });
     } else {
       void this.syncPostToSearch(post);
     }
     return successRes({ post_id: String(postId), post_deleted: empty });
+  }
+
+  /**
+   * Bo'sh o'tkazma pochtasini o'chiradi — `receiveOrdersIntoPosts` bilan bitta
+   * qulf ostida va faqat soni hali ham 0 bo'lsa: shu orada boshqa xodim unga
+   * buyurtma qo'shgan bo'lsa, buyurtmalar o'chgan pochtaga bog'lanib qolmaydi.
+   */
+  private async deleteEmptyTransferPost(post: Post): Promise<boolean> {
+    return this.postRepo.manager.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `post_receive_orders:${post.status}:${post.region_id ?? ''}:${post.branch_id ?? ''}`,
+      ]);
+      const result = await manager
+        .getRepository(Post)
+        .delete({ id: String(post.id), order_quantity: 0 });
+      return Number(result.affected ?? 0) > 0;
+    });
   }
 
   /**
@@ -5843,14 +5867,16 @@ export class LogisticsServiceService implements OnModuleInit {
     const requesterId = String(requester?.id ?? '').trim();
     const isSender =
       !!requesterId && String(post.courier_id ?? '').trim() === requesterId;
+    if (!isSender && this.isPureCourierRequester(requester)) {
+      this.forbidden("Bu bekor pochtani boshqa kuryer jo'natgan");
+    }
     const scopedBranchId = await this.resolveScopedBranchId(requester);
     if (
       scopedBranchId &&
       !isSender &&
       String(post.branch_id ?? '') !== scopedBranchId &&
-      (this.isPureCourierRequester(requester) ||
-        (await this.resolveCanceledPostSender(post)).sender.branch_id !==
-          scopedBranchId)
+      (await this.resolveCanceledPostSender(post)).sender.branch_id !==
+        scopedBranchId
     ) {
       this.forbidden(
         "Bu bekor pochta sizning filialingizga tegishli emas — uni ko'ra olmaysiz",
@@ -6646,27 +6672,28 @@ export class LogisticsServiceService implements OnModuleInit {
       this.badRequest("Skanerlangan buyurtma ko'rsatilmagan");
     }
 
+    const lockKey = `${POST_SCAN_RECEIVE_LOCK_PREFIX}${id}`;
     let outcome: Awaited<ReturnType<typeof this.processScanReceive>>;
     try {
-      outcome = await this.postRepo.manager.transaction(async (manager) => {
-        // Navbatdagi skan qulfni gateway (8 s) voz kechgandan keyin ham
-        // ulanishni band qilib kutib turmasin — 7 s dan keyin 409.
-        await manager.query(
-          `SET LOCAL lock_timeout = '${POST_SCAN_RECEIVE_LOCK_TIMEOUT}'`,
-        );
-        await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
-          `${POST_SCAN_RECEIVE_LOCK_PREFIX}${id}`,
-        ]);
-        return this.processScanReceive(
-          manager,
-          requester,
-          id,
-          requestedIds,
-          options,
-        );
-      });
+      outcome = await postScanGate.run(lockKey, POST_SCAN_RECEIVE_GATE_MS, () =>
+        this.postRepo.manager.transaction(async (manager) => {
+          await manager.query(
+            `SET LOCAL lock_timeout = '${POST_SCAN_RECEIVE_LOCK_TIMEOUT}'`,
+          );
+          await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+            lockKey,
+          ]);
+          return this.processScanReceive(
+            manager,
+            requester,
+            id,
+            requestedIds,
+            options,
+          );
+        }),
+      );
     } catch (err) {
-      if (isLockNotAvailableError(err)) {
+      if (err instanceof GateTimeoutError || isLockNotAvailableError(err)) {
         throw new RpcException(
           errorRes(POST_SCAN_RECEIVE_BUSY_MESSAGE, 409, {
             reason: 'post_receive_busy',
@@ -11459,21 +11486,44 @@ export class LogisticsServiceService implements OnModuleInit {
         },
       );
 
-    await this.runInPool(toRepair, CANCELED_SEND_UPDATE_CONCURRENCY, (order) =>
-      writeOrder(
-        order,
-        String(order.canceled_post_id ?? '') || null,
-        flow.notes.repaired,
+    const repairs = await this.resolveBulkWrites(
+      toRepair,
+      await this.runInPool(
+        toRepair,
+        CANCELED_SEND_UPDATE_CONCURRENCY,
+        (order) =>
+          writeOrder(
+            order,
+            String(order.canceled_post_id ?? '') || null,
+            flow.notes.repaired,
+          ),
       ),
+      (row) =>
+        !this.isCancelledSentOrder(row.status) ||
+        !this.shouldRepairCanceledPostOrderHolder(
+          row,
+          flow.targetBranchId,
+          targetIsHq,
+        ),
     );
+    if (repairs.failed.length) {
+      // Pochtada, lekin hali jo'natuvchining qo'lida ko'rinadi — «jo'natildi»
+      // deyilmaydi, qayta bosilsa to'g'rilanadi.
+      const unrepaired = new Set(repairs.failed.map((row) => row.order_id));
+      const kept = alreadySentIds.filter((id) => !unrepaired.has(id));
+      alreadySentIds.splice(0, alreadySentIds.length, ...kept);
+    }
     if (!toSend.length) {
+      if (!alreadySentIds.length) {
+        throw repairs.firstError as Error;
+      }
       return {
         ...base,
         post: null,
         existingPostId,
         sentIds: [],
         alreadySentIds,
-        failed: [],
+        failed: repairs.failed,
       };
     }
 
@@ -11521,7 +11571,7 @@ export class LogisticsServiceService implements OnModuleInit {
     );
     const sent = [...writes.done, ...writes.already];
     const sentIds = sent.map((order) => String(order.id));
-    const failed = writes.failed;
+    const failed = [...repairs.failed, ...writes.failed];
     const addedTotal = sumOrderTotals(sent);
 
     if (!sentIds.length) {
@@ -12230,10 +12280,10 @@ export class LogisticsServiceService implements OnModuleInit {
       );
     }
 
-    const pending =
-      post.status === Post_status.CANCELED
-        ? await this.findPendingCanceledOrders(String(post.id))
-        : [];
+    // Yopilgan pochtada ham qaraladi: yopilish paytida kechikib yozilgan
+    // buyurtma shu yerda turib qolgan bo'lishi mumkin.
+    const wasOpen = post.status === Post_status.CANCELED;
+    const pending = await this.findPendingCanceledOrders(String(post.id));
     const pendingById = new Map(
       pending.map((order) => [String(order.id), order]),
     );
@@ -12288,7 +12338,9 @@ export class LogisticsServiceService implements OnModuleInit {
       }
     }
     if (failed.length && failed.length === outsideIds.length) {
-      const nothingElse = !selected.length && !explicitReturnIds?.length;
+      const nothingElse =
+        !selected.length &&
+        !explicitReturnIds?.some((orderId) => pendingById.has(orderId));
       if (nothingElse) {
         this.badRequest(
           `Bu buyurtmalar ushbu pochtaga tegishli emas: ${failed
@@ -12348,7 +12400,9 @@ export class LogisticsServiceService implements OnModuleInit {
             const order = pendingById.get(orderId);
             return order ? [order] : [];
           })
-        : pending.filter((order) => !receiveIdSet.has(String(order.id)));
+        : wasOpen
+          ? pending.filter((order) => !receiveIdSet.has(String(order.id)))
+          : [];
     let returnedIds: string[] = [];
     let requeuedPostIds: string[] = [];
     if (toReturn.length) {
@@ -12368,23 +12422,19 @@ export class LogisticsServiceService implements OnModuleInit {
       firstError ??= requeued.firstError;
     }
 
-    const settled =
-      post.status === Post_status.CANCELED
-        ? await this.settleCanceledPost(post, pending, {
-            received: new Set([
-              ...receivedIds,
-              ...writes.already.map((order) => String(order.id)),
-            ]),
-            returned: new Set(returnedIds),
-          })
-        : { post, remainingOrderIds: [] as string[] };
+    const settled = wasOpen
+      ? await this.settleCanceledPost(post, pending, {
+          received: new Set([
+            ...receivedIds,
+            ...writes.already.map((order) => String(order.id)),
+          ]),
+          returned: new Set(returnedIds),
+        })
+      : { post, remainingOrderIds: [] as string[] };
     const postClosed = settled.post.status === Post_status.CANCELED_RECEIVED;
     if (receivedIds.length || returnedIds.length) {
       await this.logCanceledPostAction(requester, settled.post, {
-        action: postClosed
-          ? ActivityAction.STATUS_CHANGE
-          : 'logistics.canceled_post_partial_receive',
-        closed: postClosed,
+        kind: wasOpen && postClosed ? 'closed' : 'partial_receive',
         metadata: {
           order_count: receivedIds.length,
           order_ids: receivedIds.slice(0, 10),
@@ -12420,11 +12470,13 @@ export class LogisticsServiceService implements OnModuleInit {
         post_closed: postClosed,
       },
       200,
-      !receivedIds.length && !returnedIds.length
-        ? 'Bu buyurtmalar allaqachon qabul qilingan'
-        : failed.length
+      failed.length
+        ? receivedIds.length || returnedIds.length
           ? `${failed.length} ta buyurtma qabul qilinmadi — qolganlari qabul qilindi`
-          : 'Bekor qilingan buyurtmalar qabul qilindi',
+          : `${failed.length} ta buyurtma qabul qilinmadi`
+        : receivedIds.length || returnedIds.length
+          ? 'Bekor qilingan buyurtmalar qabul qilindi'
+          : 'Bu buyurtmalar allaqachon qabul qilingan',
     );
   }
 
@@ -12452,8 +12504,7 @@ export class LogisticsServiceService implements OnModuleInit {
     requester: RequesterContext,
     post: Post,
     entry: {
-      action: string;
-      closed: boolean;
+      kind: 'closed' | 'partial_receive' | 'return';
       metadata: Record<string, unknown>;
     },
   ): Promise<void> {
@@ -12461,8 +12512,15 @@ export class LogisticsServiceService implements OnModuleInit {
       this.activityLog.log({
         entity_type: 'Post',
         entity_id: String(post.id),
-        action: entry.action,
-        ...(entry.closed ? { new_value: { status: post.status } } : {}),
+        action:
+          entry.kind === 'closed'
+            ? ActivityAction.STATUS_CHANGE
+            : entry.kind === 'return'
+              ? 'logistics.canceled_post_return'
+              : 'logistics.canceled_post_partial_receive',
+        ...(entry.kind === 'closed'
+          ? { new_value: { status: post.status } }
+          : {}),
         ...this.auditActor(requester),
         metadata: entry.metadata,
       }),
@@ -12578,8 +12636,7 @@ export class LogisticsServiceService implements OnModuleInit {
     const postClosed = settled.post.status === Post_status.CANCELED_RECEIVED;
     if (requeued.returnedIds.length) {
       await this.logCanceledPostAction(requester, settled.post, {
-        action: 'logistics.canceled_post_return',
-        closed: false,
+        kind: 'return',
         metadata: {
           order_count: requeued.returnedIds.length,
           order_ids: requeued.returnedIds.slice(0, 10),

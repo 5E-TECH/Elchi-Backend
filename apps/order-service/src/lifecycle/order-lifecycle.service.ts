@@ -102,6 +102,7 @@ import {
   ORDER_OPERATOR_MARKET_CHANGED_MESSAGE,
   isExternalOperatorText,
   requestContext,
+  isRetryableRmqError,
   rmqSend,
   RMQ_SERVICE_TIMEOUT,
   resolvePartnerMoneyFields,
@@ -7461,13 +7462,20 @@ export class OrderLifecycleService {
           },
         );
       } catch (error) {
-        const reason = this.describeRpcError(error);
+        // Javob kechikdi (kuryerning ommaviy jo'natmasi navbatida) — pochtaga
+        // keyinroq o'zi tushishi mumkin.
+        const late = isRetryableRmqError(error);
+        const reason = late
+          ? 'logistika xizmati vaqtida javob bermadi'
+          : this.describeRpcError(error);
         this.logger.warn(
           `rollback ${String(id)}: bekor qilinganlar pochtasi yaratilmadi — ${reason}`,
         );
-        cancelPostWarning =
-          `Buyurtma bekor qilindi, lekin bekor qilinganlar pochtasiga ` +
-          `qo'shilmadi (${reason}). Uni pochtaga qo'lda qo'shing.`;
+        cancelPostWarning = late
+          ? `Buyurtma bekor qilindi, pochtaga qo'shilishi kechikyapti. ` +
+            `Bir daqiqadan keyin tekshiring — qo'shilmagan bo'lsa, qo'lda qo'shing.`
+          : `Buyurtma bekor qilindi, lekin bekor qilinganlar pochtasiga ` +
+            `qo'shilmadi (${reason}). Uni pochtaga qo'lda qo'shing.`;
       }
     }
 
