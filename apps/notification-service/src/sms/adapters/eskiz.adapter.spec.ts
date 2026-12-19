@@ -212,6 +212,20 @@ describe('EskizAdapter', () => {
     });
   });
 
+  it('2026-12-19 BE-14: DLR dagi sms_count — haqiqiy bo‘lak soni (yaroqsiz bo‘lsa yo‘q)', () => {
+    const adapter = new EskizAdapter(creds, jest.fn() as never);
+    const parse = (sms_count: unknown) =>
+      adapter.parseDeliveryReport({
+        query: { cmid: 'notif-15' },
+        body: { status: 'DELIVRD', sms_count },
+      });
+    expect(parse('2')).toMatchObject({ parts: 2 });
+    expect(parse(3)).toMatchObject({ parts: 3 });
+    expect(parse(undefined)).not.toHaveProperty('parts');
+    expect(parse('0')).not.toHaveProperty('parts');
+    expect(parse('abc')).not.toHaveProperty('parts');
+  });
+
   it('DLR is matched by OUR id (cmid) and mapped to one vocabulary', () => {
     const adapter = new EskizAdapter(creds, jest.fn() as never);
     expect(

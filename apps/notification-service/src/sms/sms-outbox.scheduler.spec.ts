@@ -240,11 +240,13 @@ describe('SmsOutboxScheduler', () => {
     expect(outbox.claimDue).not.toHaveBeenCalled();
   });
 
-  it('a missing provider account is retryable (row is not burned)', async () => {
+  it('a missing provider account is an ACCOUNT error (row is not burned, no attempt spent)', async () => {
     registry.resolve.mockResolvedValue(null);
     await make().tick();
-    expect(outbox.markFailed.mock.calls[0][1]).toMatch(/akkaunti sozlanmagan/);
-    expect(outbox.markFailed.mock.calls[0][2]).toBe(true);
+    expect(outbox.markFailed).not.toHaveBeenCalled();
+    expect(outbox.deferAccountError.mock.calls[0][1]).toMatch(
+      /akkaunti sozlanmagan/,
+    );
   });
 
   it('SMS_CRON_ENABLED=false: warns and registers no cron', () => {

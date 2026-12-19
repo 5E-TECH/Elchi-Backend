@@ -575,11 +575,21 @@ export class SmsOutboxService {
     if (row.dlr_status && SMS_DLR_FINAL.includes(row.dlr_status)) return true;
     const failed = SMS_DLR_FINAL_FAILURES.includes(report.status);
     const delivered = report.status === 'delivered';
+    // (BE-14) Provayder boshqa bo'lak soni hisoblagan bo'lsa (masalan, maxsus
+    // belgi tufayli) — narx haqiqiy bo'lak bo'yicha.
+    const parts =
+      report.parts && report.parts !== row.parts ? report.parts : null;
+    const cost =
+      parts !== null && row.cost !== null && row.parts > 0
+        ? ((Number(row.cost) / row.parts) * parts).toFixed(2)
+        : null;
     await this.repo.update(
       { id: row.id },
       {
         dlr_status: report.status,
         dlr_at: report.at,
+        ...(parts !== null ? { parts } : {}),
+        ...(cost !== null ? { cost } : {}),
         ...(delivered ? { status: 'delivered' as const } : {}),
         ...(failed
           ? {
@@ -633,6 +643,12 @@ export class SmsOutboxService {
   /**
    * Xarajat hisoboti (8auPBa1O #6): Toshkent kuni × sinf kesimida soni, yetkazilgan,
    * xato, so'm. Tarifsiz qatorlar alohida sanaladi ("tarif sozlanmagan").
+   *
+   * (2026-12-19 BE-14) Pul — faqat provayder QABUL QILGAN qatorlar (`sent_at`
+   * bor): bekor qilingan, rozilik yo'q, staging'da to'silgan, noto'g'ri raqam
+   * kabi provayderga yetmagan qatorlar uchun pul to'lanmaydi. `failed` — yakuniy
+   * rad (provayderga yetgan yoki yo'q), `not_sent` — shundan provayderga
+   * yetmaganlari; `no_report` — qabul qilingan, 48 soatda DLR kelmagan.
    */
   async costReport(from: Date, to: Date) {
     const rows: Array<Record<string, unknown>> = await this.dataSource.query(
@@ -641,9 +657,12 @@ export class SmsOutboxService {
               COUNT(*)::int AS "total",
               COUNT(*) FILTER (WHERE o."status" = 'delivered')::int AS "delivered",
               COUNT(*) FILTER (WHERE o."status" = 'failed')::int AS "failed",
-              COALESCE(SUM(o."parts"), 0)::int AS "parts",
-              COALESCE(SUM(o."cost"), 0)::numeric AS "cost",
-              COUNT(*) FILTER (WHERE o."cost" IS NULL)::int AS "untariffed"
+              COUNT(*) FILTER (WHERE o."status" = 'failed' AND o."sent_at" IS NULL)::int AS "not_sent",
+              COUNT(*) FILTER (WHERE o."status" = 'sent' AND o."dlr_status" IS NULL
+                                 AND o."sent_at" < NOW() - INTERVAL '48 hours')::int AS "no_report",
+              COALESCE(SUM(o."parts") FILTER (WHERE o."sent_at" IS NOT NULL), 0)::int AS "parts",
+              COALESCE(SUM(o."cost") FILTER (WHERE o."sent_at" IS NOT NULL), 0)::numeric AS "cost",
+              COUNT(*) FILTER (WHERE o."cost" IS NULL AND o."sent_at" IS NOT NULL)::int AS "untariffed"
          FROM "notification_schema"."sms_outbox" o
         WHERE o."created_at" >= $1 AND o."created_at" < $2
         GROUP BY 1, 2
@@ -656,6 +675,8 @@ export class SmsOutboxService {
       total: Number(row.total),
       delivered: Number(row.delivered),
       failed: Number(row.failed),
+      not_sent: Number(row.not_sent ?? 0),
+      no_report: Number(row.no_report ?? 0),
       parts: Number(row.parts),
       cost: Number(row.cost),
       untariffed: Number(row.untariffed),
@@ -665,11 +686,22 @@ export class SmsOutboxService {
         total: acc.total + row.total,
         delivered: acc.delivered + row.delivered,
         failed: acc.failed + row.failed,
+        not_sent: acc.not_sent + row.not_sent,
+        no_report: acc.no_report + row.no_report,
         parts: acc.parts + row.parts,
         cost: acc.cost + row.cost,
         untariffed: acc.untariffed + row.untariffed,
       }),
-      { total: 0, delivered: 0, failed: 0, parts: 0, cost: 0, untariffed: 0 },
+      {
+        total: 0,
+        delivered: 0,
+        failed: 0,
+        not_sent: 0,
+        no_report: 0,
+        parts: 0,
+        cost: 0,
+        untariffed: 0,
+      },
     );
     // Oylik va sinf kesimidagi yig'indi (8auPBa1O #6) — kunlik qatorlardan.
     const months = this.rollup(days, (row) => row.day.slice(0, 7), 'month');
@@ -678,7 +710,9 @@ export class SmsOutboxService {
       (row) => row.message_class,
       'message_class',
     );
-    const finished = totals.delivered + totals.failed;
+    // Yetkazish foizi — faqat provayderga yetganlar orasida (yetmagani
+    // provayder sifatini ko'rsatmaydi).
+    const finished = totals.delivered + totals.failed - totals.not_sent;
     return {
       days,
       months,
@@ -695,6 +729,32 @@ export class SmsOutboxService {
     };
   }
 
+  /**
+   * (2026-12-19 BE-8) Yetkazish hisobotlari (DLR) kelyaptimi: oxirgi 24 soatda
+   * (2 soatdan eski) provayder qabul qilgan qatorlar va ulardan DLR kelganlari.
+   * Webhook manzili buzilsa hammasi abadiy «sent» qolardi va hech kim bilmasdi.
+   */
+  async dlrHealth(now = new Date()): Promise<{
+    accepted: number;
+    reported: number;
+  }> {
+    const rows: Array<{ accepted: unknown; reported: unknown }> =
+      await this.dataSource.query(
+        `SELECT COUNT(*)::int AS "accepted",
+                COUNT(*) FILTER (WHERE o."dlr_status" IS NOT NULL)::int AS "reported"
+           FROM "notification_schema"."sms_outbox" o
+          WHERE o."sent_at" >= $1 AND o."sent_at" < $2`,
+        [
+          new Date(now.getTime() - 24 * 60 * 60_000),
+          new Date(now.getTime() - 2 * 60 * 60_000),
+        ],
+      );
+    return {
+      accepted: Number(rows[0]?.accepted ?? 0),
+      reported: Number(rows[0]?.reported ?? 0),
+    };
+  }
+
   private rollup<K extends string>(
     days: Array<{
       day: string;
@@ -702,6 +762,8 @@ export class SmsOutboxService {
       total: number;
       delivered: number;
       failed: number;
+      not_sent: number;
+      no_report: number;
       parts: number;
       cost: number;
       untariffed: number;
@@ -716,6 +778,8 @@ export class SmsOutboxService {
         total: 0,
         delivered: 0,
         failed: 0,
+        not_sent: 0,
+        no_report: 0,
         parts: 0,
         cost: 0,
         untariffed: 0,
@@ -724,6 +788,8 @@ export class SmsOutboxService {
         'total',
         'delivered',
         'failed',
+        'not_sent',
+        'no_report',
         'parts',
         'cost',
         'untariffed',

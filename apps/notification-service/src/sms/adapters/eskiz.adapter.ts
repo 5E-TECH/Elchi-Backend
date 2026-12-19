@@ -135,11 +135,15 @@ export class EskizAdapter implements SmsPort {
     const status = ESKIZ_STATUS[providerStatus];
     if (!clientMessageId || !status) return null;
     const at = parseEskizTime(asText(body.status_date ?? body.updated_at));
+    const parts = Number(asText(body.sms_count));
     return {
       clientMessageId,
       status,
       providerStatus,
       at: at ?? new Date(),
+      ...(Number.isInteger(parts) && parts >= 1 && parts <= 20
+        ? { parts }
+        : {}),
     };
   }
 
