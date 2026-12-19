@@ -273,12 +273,14 @@ export function buildCashboxCardChangedMessage(input: {
 /**
  * (T6) `finance.payment.corrected` — SUMMASIZ. Nishon: qabul qiluvchi MAIN
  * kassa — superadmin/admin/registrator; BRANCH — o'sha filial menejerlari;
- * kontragentlar (kuryer / market) — `user:<id>`.
+ * kontragentlar (kuryer / market) — `user:<id>`. Filial → bosh ofis
+ * (`branch_payment`) ikkala kassani ham o'zgartiradi — filial menejerlari ham,
+ * asosiy kassa xodimlari ham.
  */
 export function buildPaymentCorrectedMessage(input: {
   correction_id: string | number;
   action: 'reverse' | 'edit';
-  payment_kind: 'courier_payment' | 'market_payment';
+  payment_kind: 'courier_payment' | 'market_payment' | 'branch_payment';
   receiver_cashbox_type: 'main' | 'branch';
   branch_id?: string | number | null;
   user_ids: Array<string | number | null | undefined>;
@@ -289,9 +291,12 @@ export function buildPaymentCorrectedMessage(input: {
     input.receiver_cashbox_type === 'branch' && isUserId(input.branch_id)
       ? String(input.branch_id)
       : null;
-  const targets: FinanceRealtimeTarget[] = branchId
-    ? [{ role: BRANCH_SHIFT_ROLE, branch_id: branchId }]
-    : MAIN_SHIFT_ROLES.map((role) => ({ role }));
+  const targets: FinanceRealtimeTarget[] = [
+    ...(branchId ? [{ role: BRANCH_SHIFT_ROLE, branch_id: branchId }] : []),
+    ...(!branchId || input.payment_kind === 'branch_payment'
+      ? MAIN_SHIFT_ROLES.map((role) => ({ role }))
+      : []),
+  ];
   for (const id of new Set(input.user_ids.filter(isUserId).map(String))) {
     targets.push({ user_id: id });
   }

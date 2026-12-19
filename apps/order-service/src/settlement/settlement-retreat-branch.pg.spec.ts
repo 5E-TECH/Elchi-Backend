@@ -312,7 +312,7 @@ describePg('T6 — filial bo`g`inlarini orqaga surish (haqiqiy Postgres)', () =>
     });
   });
 
-  describe('branch_to_hq (A / C)', () => {
+  describe('branch_to_hq (A / C, oddiy filial → bosh ofis)', () => {
     it('⭐ topshiriq → qaytarish = boshlang`ich holat; market ulushi 0 qator (X737-5) ham', async () => {
       const r1 = await row({ branchAmount: 100_000, marketAmount: 80_000 });
       const r2 = await row({ branchAmount: 50_000, marketAmount: 0 });
@@ -363,6 +363,53 @@ describePg('T6 — filial bo`g`inlarini orqaga surish (haqiqiy Postgres)', () =>
       expect(await state(r2)).toMatchObject({ status: CS, branchAt: false });
       expect(await state(r1)).toMatchObject({ status: MS, branchAt: true });
       expect(await carryOf('branch_to_hq', X)).toBe(-100_000);
+    });
+
+    it('⭐ (2026-12-19) qisman yopilgan buyurtma: to`lov → qaytarish — qoldiq ham, qatorlar ham, qarz ham boshlang`ich holatda', async () => {
+      const r1 = await row({ branchAmount: 100_000, marketAmount: 80_000 });
+      const r2 = await row({ branchAmount: 50_000, marketAmount: 40_000 });
+      // Oldingi (to'g'ri) to'lov: r1 yopildi, 10 000 — qoldiqda.
+      await advance('branch_to_hq', X, 110_000, 'pay-h8a');
+      const before = {
+        r1: await state(r1),
+        r2: await state(r2),
+        carry: await carryOf('branch_to_hq', X),
+        payable: await branchPayable(),
+      };
+      expect(before).toMatchObject({ carry: 10_000, payable: 40_000 });
+
+      // Xato to'lov: r2 ning bir qismi (30 000) — yopmaydi, qoldiqqa.
+      await advance('branch_to_hq', X, 30_000, 'pay-h8b');
+      expect(await branchPayable()).toBe(10_000);
+      await retreat('branch_to_hq', X, 30_000, 'pc:8:branch_to_hq');
+      // Takror yetkazish — hech narsa.
+      await retreat('branch_to_hq', X, 30_000, 'pc:8:branch_to_hq');
+
+      expect({
+        r1: await state(r1),
+        r2: await state(r2),
+        carry: await carryOf('branch_to_hq', X),
+        payable: await branchPayable(),
+      }).toEqual(before);
+    });
+
+    it('⭐ (2026-12-19) qarzdan ortiq to`lov (15 mln xato) → qaytarish: ortig`i ham, qatorlar ham tiklanadi; tahrir — yangi summa bilan to`langandek', async () => {
+      const r1 = await row({ branchAmount: 100_000, marketAmount: 80_000 });
+      const r2 = await row({ branchAmount: 50_000, marketAmount: 40_000 });
+      const before = { r1: await state(r1), r2: await state(r2) };
+
+      await advance('branch_to_hq', X, 15_000_000, 'pay-h9');
+      expect(await branchPayable()).toBe(150_000 - 15_000_000);
+      await retreat('branch_to_hq', X, 15_000_000, 'pc:9:branch_to_hq');
+      expect({ r1: await state(r1), r2: await state(r2) }).toEqual(before);
+      expect(await carryOf('branch_to_hq', X)).toBe(0);
+      expect(await branchPayable()).toBe(150_000);
+
+      // Tahrir: orqaga + yangi summa.
+      await advance('branch_to_hq', X, 100_000, 'pc:9:settlement');
+      expect(await state(r1)).toMatchObject({ status: BS, branchAt: true });
+      expect(await state(r2)).toEqual(before.r2);
+      expect(await branchPayable()).toBe(50_000);
     });
 
     it('HQ filiali — hech narsa (advance`da ham qoldiqsiz)', async () => {

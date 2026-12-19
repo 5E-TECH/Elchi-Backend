@@ -958,6 +958,15 @@ function rejectionData<T extends Record<string, string | string[] | null>>(
   return { ...fields, reason, details: { ...fields } };
 }
 
+/** «Kuryerga biriktirish» qabul qiladigan holatlar. */
+const COURIER_ASSIGNABLE_STATUSES: readonly Order_status[] = [
+  Order_status.NEW,
+  Order_status.RECEIVED,
+  Order_status.WAITING,
+];
+/** `orders_not_assignable` javobidagi id'lar chegarasi (gateway ro'yxati ≤50). */
+const NOT_ASSIGNABLE_IDS_LIMIT = 50;
+
 /**
  * Tuman qamrovi imtiyozlari (ega qarori, 2026-11-02): ko'chishdan oldin
  * `order.open_custody_by_district` sahifalab o'qiladi. Bir sahifa kutish
@@ -9303,6 +9312,81 @@ export class LogisticsServiceService implements OnModuleInit {
     }
   }
 
+  /**
+   * «Kuryerga biriktirish» buyurtmalari — biriktirib bo'lmaydiganlarining
+   * HAMMASI bitta javobda (2026-12-19). Jo'natish savati (frontend, 12 soat)
+   * eskirib, unda sotilgan / yopilgan buyurtma qolishi mumkin: ilgari faqat
+   * BIRINCHISI matnda aytilar, filial tekshiruvi undan oldin turgani uchun esa
+   * ko'pincha «aralash filialdan» chiqardi. Endi `data.reason =
+   * orders_not_assignable`, `details.order_ids` va shu tartibdagi
+   * `details.statuses` — frontend ularni savatdan o'zi chiqaradi.
+   *
+   * `statuses`: buyurtma holati, `deleted` (topilmadi) yoki `other_branch`.
+   * `staffBranchId` berilsa (filial xodimi) begona filial buyurtmasining holati
+   * OCHILMAYDI (#620) — faqat `other_branch`; bunday buyurtmalarning o'zi
+   * bo'lsa rad matni va kodi chaqiruvchida (`otherBranch` — uning `data` si).
+   */
+  private async loadCourierAssignableOrders(
+    orderIds: string[],
+    staffBranchId: string | null,
+    branchScopeOf: (order: OrderRow) => string,
+  ): Promise<{ orders: OrderRow[]; otherBranch?: Record<string, unknown> }> {
+    const rows = await Promise.all(
+      orderIds.map(async (id) => {
+        try {
+          return (await this.findOrderById(id)) ?? null;
+        } catch (error) {
+          if (downstreamStatusCode(error) === 404) return null;
+          throw error;
+        }
+      }),
+    );
+
+    const blocked: Array<{ id: string; status: string }> = [];
+    rows.forEach((order, index) => {
+      if (!order) {
+        blocked.push({ id: orderIds[index], status: 'deleted' });
+      } else if (staffBranchId && branchScopeOf(order) !== staffBranchId) {
+        blocked.push({ id: orderIds[index], status: 'other_branch' });
+      } else if (
+        !COURIER_ASSIGNABLE_STATUSES.includes(order.status as Order_status)
+      ) {
+        blocked.push({ id: orderIds[index], status: String(order.status) });
+      }
+    });
+    const orders = rows.filter((order): order is OrderRow => order !== null);
+    if (!blocked.length) {
+      return { orders };
+    }
+
+    const listed = blocked.slice(0, NOT_ASSIGNABLE_IDS_LIMIT);
+    const data = rejectionData('orders_not_assignable', {
+      order_ids: listed.map((item) => item.id),
+      statuses: listed.map((item) => item.status),
+    });
+    const label = (items: typeof blocked) =>
+      `${items.length > 1 ? 'Buyurtmalar' : 'Buyurtma'} ${coverageOrderIdList(
+        items.map((item) => item.id),
+      ).replaceAll('#', '№')}`;
+
+    const wrongStatus = blocked.filter(
+      (item) => item.status !== 'deleted' && item.status !== 'other_branch',
+    );
+    if (wrongStatus.length) {
+      // Rizo e2e (2026-12-11): foydalanuvchiga ko'rinadigan matn — ichki holat
+      // kodlarisiz (NEW/RECEIVED/WAITING), oddiy o'zbekcha.
+      this.badRequest(
+        `${label(wrongStatus)} holati mos emas: kuryerga faqat yangi, qabul qilingan yoki kutilayotgan buyurtma biriktiriladi`,
+        data,
+      );
+    }
+    const deleted = blocked.filter((item) => item.status === 'deleted');
+    if (deleted.length) {
+      this.notFound(`${label(deleted)} topilmadi`, data);
+    }
+    return { orders, otherBranch: data };
+  }
+
   async assignOrdersToCourier(
     requester: RequesterContext,
     dto: { order_ids: string[]; courier_id: string; branch_id?: string | null },
@@ -9345,11 +9429,16 @@ export class LogisticsServiceService implements OnModuleInit {
       requesterRoles.includes(Roles.ADMIN);
 
     let orders: OrderRow[] | null = null;
+    let otherBranch: Record<string, unknown> | undefined;
     let scopeBranchId: string;
     // Tuman qamrovi uchun doira filiali qatori (menejer — biriktiruv javobidan).
     let scopeBranchRow: BranchCoverageRow | null = null;
     if (isSystemPrivileged) {
-      orders = await Promise.all(orderIds.map((id) => this.findOrderById(id)));
+      ({ orders } = await this.loadCourierAssignableOrders(
+        orderIds,
+        null,
+        resolveOrderBranchScope,
+      ));
       scopeBranchId = resolveOrderBranchScope(orders[0]);
       if (!scopeBranchId) {
         this.badRequest('Order(lar) filialga biriktirilmagan');
@@ -9408,17 +9497,22 @@ export class LogisticsServiceService implements OnModuleInit {
     }
 
     if (!orders) {
-      orders = await Promise.all(orderIds.map((id) => this.findOrderById(id)));
+      ({ orders, otherBranch } = await this.loadCourierAssignableOrders(
+        orderIds,
+        scopeBranchId,
+        resolveOrderBranchScope,
+      ));
     }
 
     const firstBranchId = resolveOrderBranchScope(orders[0]);
     if (!firstBranchId) {
-      this.badRequest('Order(lar) filialga biriktirilmagan');
+      this.badRequest('Order(lar) filialga biriktirilmagan', otherBranch);
     }
 
     if (firstBranchId !== scopeBranchId) {
       this.forbidden(
         "Manager/registrator faqat o'z filiali orderlarini biriktira oladi",
+        otherBranch,
       );
     }
 
@@ -9428,20 +9522,7 @@ export class LogisticsServiceService implements OnModuleInit {
     if (hasMixedBranch) {
       this.badRequest(
         'Orderlar aralash filialdan: faqat bitta filial orderlarini tanlang',
-      );
-    }
-
-    const invalidStatusOrder = orders.find(
-      (order) =>
-        order.status !== Order_status.NEW &&
-        order.status !== Order_status.RECEIVED &&
-        order.status !== Order_status.WAITING,
-    );
-    if (invalidStatusOrder) {
-      // Rizo e2e (2026-12-11): foydalanuvchiga ko'rinadigan matn — ichki holat
-      // kodlarisiz (NEW/RECEIVED/WAITING), oddiy o'zbekcha.
-      this.badRequest(
-        `Buyurtma №${invalidStatusOrder.id} holati mos emas: kuryerga faqat yangi, qabul qilingan yoki kutilayotgan buyurtma biriktiriladi`,
+        otherBranch,
       );
     }
 

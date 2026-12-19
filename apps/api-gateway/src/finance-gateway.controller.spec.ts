@@ -358,8 +358,17 @@ describe('FinanceGatewayController', () => {
         });
       }
       if (pattern.cmd === 'finance.history.find_all') {
-        // Davr ichida HQ'ga 40 000 topshirilgan.
-        return of({ data: { items: [{ amount: 40_000 }] } });
+        // Davr ichida HQ'ga 40 000 topshirilgan. (2026-12-19) Qaytarilgan
+        // 15 000 000 sanalmaydi; tahrirdan keyingi yangi to'lov — sanaladi.
+        return of({
+          data: {
+            items: [
+              { amount: 30_000, correction: null },
+              { amount: 15_000_000, correction: { role: 'original' } },
+              { amount: 10_000, correction: { role: 'replacement' } },
+            ],
+          },
+        });
       }
       return of({ data: {} });
     });

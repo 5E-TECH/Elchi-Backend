@@ -203,7 +203,7 @@ interface CourierSettlementScope {
 
 /** (T6) `finance.payment_correction.context` javobi. */
 interface PaymentCorrectionContext {
-  payment_kind?: 'courier_payment' | 'market_payment' | null;
+  payment_kind?: 'courier_payment' | 'market_payment' | 'branch_payment' | null;
   receiver_cashbox_type?: Cashbox_type | null;
   receiver_branch_id?: string | null;
   courier_id?: string | null;
@@ -1650,6 +1650,7 @@ export class FinanceGatewayController {
           data?: {
             items?: Array<{
               amount?: number | string;
+              correction?: { role?: string } | null;
             }>;
           };
         }>(
@@ -1667,6 +1668,9 @@ export class FinanceGatewayController {
       : null;
     const paidToHq = (branchToMainHistoryResponse?.data?.items ?? []).reduce(
       (sum, history) => {
+        // (2026-12-19) Qaytarilgan / tahrirlangan asl o'tkazma sanalmaydi:
+        // pul filialga qaytgan, tahrirdagi yangi summa — o'z qatorida.
+        if (history?.correction?.role === 'original') return sum;
         const amount = Number(history?.amount ?? 0);
         return sum + (Number.isFinite(amount) && amount > 0 ? amount : 0);
       },
@@ -4564,11 +4568,11 @@ export class FinanceGatewayController {
     summary: 'Find cashbox history detail by id',
     description:
       "T6 (iPlY5yop): `correction` — `null` yoki `{ id, action, payment_kind, role, reason, created_by_name, created_at, original_amount, new_amount, related_history_id, related }`; `related` — o'sha kassadagi juft oyoq `{ id, source_type, role, operation_type, amount, created_at }` (asl → yangi/teskari; teskari/yangi → asl). " +
-      "Superadminga `correctable: { allowed, code?, reason?, deadline, window_days, edit_allowed, root_history_id, transfer }`, qamrovdan tashqari turda (oddiy filial → HQ topshirig'i ham) `correctable: null`; boshqa rollarda kalit yo'q. " +
-      "(2026-11-26) `edit_allowed: false` — filial ishtirokidagi to'lov (`transfer.variant`: `courier_click_branch`, `market_branch`, `branch_click_market`) faqat QAYTARILADI; tahrir so'ralsa 409 `NOT_CORRECTABLE` / `reason: 'reverse_only'`. " +
-      "mUhkJHmi (N2 «Qayerdan → Qayerga»): `transfer` — `null` (to'lov shakli aniqlanmadi: LEGACY_UNLINKED, unsupported_type, reversal_row) yoki `{ kind: 'courier_payment'|'market_payment', variant: 'courier'|'courier_click'|'courier_click_branch'|'market'|'market_branch'|'branch_click_market', payment_method: 'cash'|'click'|'click_to_market', amount, receiver: { cashbox_type: 'main'|'branch', branch_id, name }, courier: { id, name } | null, market: { id, name } | null }`; " +
-      "`receiver` — pul qaytadigan kassa: kuryer to'lovida pulni olgan kassa, marketga to'lovda to'lagan kassa (MAIN yoki filial), `branch_click_market` da filial (MAIN da `branch_id` va `name` — `null`); `courier` — faqat kuryer to'lovida; `market` — marketga to'lov va click_to_market. Shakl bo'lsa har hukmda bor (ALREADY_CORRECTED, WINDOW_EXPIRED, COURIER_MOVED ham). Nomlar fail-open — topilmasa `null`. " +
-      "(2026-11-14) Barcha rollarga: `source_branch` — `branch_to_main` qatorida pulni topshirgan filial `{ id, name }`, boshqa turda `null`; `transfer_source_user` — o'tkazma manbasi `{ id, name, role, phone_number }` yoki `null`; `card` — `click` to'lovida MAIN / BRANCH kassaning qaysi kartasiga tushgan / qaysi kartasidan chiqqan `{ id, name, is_default, kind, bank_name, card_network, last4, holder_name }` (`card_id` siz — Asosiy karta; yozuvi yo'q bo'lsa `id: null`), naqd, «Marketga o'tkazma» va kuryer/market kassasida `null`. Fail-open — `null`. " +
+      "Superadminga `correctable: { allowed, code?, reason?, deadline, window_days, edit_allowed, root_history_id, transfer }`, qamrovdan tashqari turda `correctable: null`; boshqa rollarda kalit yo'q. " +
+      "(2026-11-26) `edit_allowed: false` — filial ishtirokidagi to'lov (`transfer.variant`: `courier_click_branch`, `market_branch`, `branch_click_market`) faqat QAYTARILADI; tahrir so'ralsa 409 `NOT_CORRECTABLE` / `reason: 'reverse_only'`. (2026-12-19) Oddiy filial → bosh ofis (`branch_to_main`, naqd / click; `variant: 'branch'`) qaytariladi ham, tahrirlanadi ham; bog'lanmagan eski yozuvda `allowed: false`, `code: 'LEGACY_UNLINKED'`. " +
+      "mUhkJHmi (N2 «Qayerdan → Qayerga»): `transfer` — `null` (to'lov shakli aniqlanmadi: LEGACY_UNLINKED, unsupported_type, reversal_row) yoki `{ kind: 'courier_payment'|'market_payment'|'branch_payment', variant: 'courier'|'courier_click'|'courier_click_branch'|'market'|'market_branch'|'branch_click_market'|'branch', payment_method: 'cash'|'click'|'click_to_market', amount, receiver: { cashbox_type: 'main'|'branch', branch_id, name }, courier: { id, name } | null, market: { id, name } | null }`; " +
+      "`receiver` — pul qaytadigan kassa: kuryer to'lovida pulni olgan kassa, marketga to'lovda to'lagan kassa (MAIN yoki filial), `branch_click_market` va `branch` da filial (MAIN da `branch_id` va `name` — `null`); `courier` — faqat kuryer to'lovida; `market` — marketga to'lov va click_to_market. Shakl bo'lsa har hukmda bor (ALREADY_CORRECTED, WINDOW_EXPIRED, COURIER_MOVED ham). Nomlar fail-open — topilmasa `null`. " +
+      "(2026-11-14) Barcha rollarga: `source_branch` — `branch_to_main` qatorida (2026-12-19: uning teskari qatorida ham) pulni topshirgan filial `{ id, name }`, boshqa turda `null`; `transfer_source_user` — o'tkazma manbasi `{ id, name, role, phone_number }` yoki `null`; `card` — `click` to'lovida MAIN / BRANCH kassaning qaysi kartasiga tushgan / qaysi kartasidan chiqqan `{ id, name, is_default, kind, bank_name, card_network, last4, holder_name }` (`card_id` siz — Asosiy karta; yozuvi yo'q bo'lsa `id: null`), naqd, «Marketga o'tkazma» va kuryer/market kassasida `null`. Fail-open — `null`. " +
       "63HO6cBU: FILIAL kassasi qatorida `card` doim `null` (filialda karta yo'q). `branch_leg: true` qatorda (filial oyog'i, kuryer → filial to'lovi) KURYER uchun `payment_method`, `card_id`, `card`, `transfer_source_user_id`, `transfer_source_user` — `null`; SA/admin, menejer, registrator — saqlanadi (ega qarori Q2). " +
       "(2026-12-17) `market_transfer` — faqat superadmin, admin, menejer, registrator (kuryer va marketda kalit yo'q): «Marketga o'tkazma» (`click_to_market`) yozuvining qarshi tomoni yoki `null` (boshqa usul, eski `transfer_id` siz yozuv, shakl topilmadi). " +
       "`{ variant: 'courier_click'|'courier_click_branch'|'branch_click_market', leg: 'payer'|'market'|'trace', amount, market: { id, name, phone_number }, from: { kind: 'branch'|'courier', id, name, phone_number, manager: { id, name, phone_number } | null, via_branch: { id, name } | null } }`. " +
@@ -4756,15 +4760,15 @@ export class FinanceGatewayController {
   @ApiParam({
     name: 'id',
     description:
-      "To'lovning ISTALGAN oyog'i (kuryer / qabul qiluvchi / market kassasidagi cashbox_history id)",
+      "To'lovning ISTALGAN oyog'i (kuryer / filial / qabul qiluvchi / market kassasidagi cashbox_history id)",
   })
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiBody({ type: ReversePaymentRequestDto })
   @ApiOperation({
     summary:
-      "(T6) Kuryerdan qabul / marketga to'lovni TO'LIQ qaytarish — FAQAT superadmin",
+      "(T6) Kuryerdan qabul / marketga to'lov / filialdan bosh ofisga o'tkazmani TO'LIQ qaytarish — FAQAT superadmin",
     description:
-      "Har asl oyoqqa teskari qator (`payment_reversal`, `reverses_history_id`, `comment` = sabab); asl qatorlar o'zgarmaydi. Kuryer to'lovi: kuryer +X, qabul qiluvchi (MAIN/BRANCH) −X; click_to_market: + MAIN (yoki menejer yozganda filial) sof 0, market +X. Marketga to'lov: to'lagan kassa (MAIN yoki filial) +X, market +X. Filialdan marketga o'tkazma: filial +X, MAIN sof 0, market +X. Bitta tranzaksiya, xatoda pul o'zgarmaydi; buyurtmalar daftari orqaga (outbox). " +
+      "Har asl oyoqqa teskari qator (`payment_reversal`, `reverses_history_id`, `comment` = sabab); asl qatorlar o'zgarmaydi. Kuryer to'lovi: kuryer +X, qabul qiluvchi (MAIN/BRANCH) −X; click_to_market: + MAIN (yoki menejer yozganda filial) sof 0, market +X. Marketga to'lov: to'lagan kassa (MAIN yoki filial) +X, market +X. Filialdan marketga o'tkazma: filial +X, MAIN sof 0, market +X. Filialdan bosh ofisga (2026-12-19): filial +X, MAIN −X (`click` da pul tushgan karta ham). Bitta tranzaksiya, xatoda pul o'zgarmaydi; buyurtmalar daftari orqaga (outbox). " +
       "201 `{ correction, cashboxes, idempotent: false }`; o'sha kalit → 200 `idempotent: true`; o'sha kalit boshqa so'rovda → 409 `IDEMPOTENCY_KEY_REUSED`. " +
       'Xatolar (`code`): 404 `NOT_FOUND`; 409 `NOT_CORRECTABLE` / `LEGACY_UNLINKED` / `ALREADY_CORRECTED` / `WINDOW_EXPIRED` (+ `deadline`) / `INSUFFICIENT_BALANCE` / `CARD_ARCHIVED`; 400 `IDEMPOTENCY_KEY_REQUIRED`. ' +
       "(2026-11-28, ega) Smena SHART EMAS: filial yoki asosiy kassa smenasi yopiq bo'lsa ham o'tadi (`SHIFT_REQUIRED` / `BRANCH_SHIFT_REQUIRED` bu yo'lda qaytmaydi). Smena ochiq bo'lsa teskari qatorlar shu smena jamisiga kiradi; yopiq bo'lsa — keyingi smenaning ochilish qoldig'ida va hisobotida «Smenalar orasida (smenasiz)».",
@@ -4840,7 +4844,7 @@ export class FinanceGatewayController {
       "(T6) To'lov summasini tuzatish (qaytarish + yangi summa) — FAQAT superadmin",
     description:
       "Qaytarish + yangi summali to'lov (o'sha usul / karta / qabul qiluvchi), BITTA tranzaksiyada; kvitansiya (`finance.payment_received`) yo'q, tomonlarga `finance.payment_corrected`. Javob `/reverse` bilan bir xil shakl (`correction.action = edit`). " +
-      "Qo'shimcha xatolar: 409 `SAME_AMOUNT`; 409 `AMOUNT_EXCEEDS` + `max` (kuryer qoldig'i + X; market qarzi + X — kichigi). Tahrirdan keyingi to'lovni yana tuzatish mumkin, muddat zanjirning birinchi to'lovidan. Smena shart emas (`/reverse` kabi).",
+      "Qo'shimcha xatolar: 409 `SAME_AMOUNT`; 409 `AMOUNT_EXCEEDS` + `max` (kuryer qoldig'i + X; market qarzi + X — kichigi; filialdan bosh ofisga — filial kassasi + X, «Kassa qarzga ishlaydi» filialida chegara yo'q). Tahrirdan keyingi to'lovni yana tuzatish mumkin, muddat zanjirning birinchi to'lovidan. Smena shart emas (`/reverse` kabi).",
   })
   async correctPaymentAmount(
     @Req() req: { user: JwtUser },

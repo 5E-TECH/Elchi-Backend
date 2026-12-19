@@ -229,6 +229,47 @@ describe('B1 — Kassa tarixi', () => {
     expect(list.getCell('H12').value).toMatchObject({ formula: 'SUM(H7:H11)' });
   });
 
+  it('⭐ (2026-12-19) oddiy filial → bosh ofis va uning qaytarilishi: yo`nalish va holat', async () => {
+    const route = {
+      variant: 'branch',
+      cashbox_type: 'branch',
+      branch_id: '5',
+      courier: null,
+      market: null,
+    };
+    const { list } = await build({
+      items: [
+        row(1, {
+          source_type: 'branch_to_main',
+          route,
+          correction: {
+            role: 'original',
+            action: 'reverse',
+            related_history_id: '2',
+          },
+        }),
+        row(2, {
+          operation_type: 'expense',
+          source_type: 'payment_reversal',
+          route,
+          correction: {
+            role: 'reversal',
+            action: 'reverse',
+            related_history_id: '1',
+          },
+        }),
+      ],
+    });
+    expect(list.getCell('N7').value).toBe(
+      'Andijon filiali kassasi → Asosiy kassa',
+    );
+    expect(list.getCell('O7').value).toBe('Qaytarilgan');
+    expect(list.getCell('N8').value).toBe(
+      'Andijon filiali kassasi → Asosiy kassa',
+    );
+    expect(list.getCell('O8').value).toBe('Qaytarish (#1)');
+  });
+
   it('bitta kassa, faqat davr filtri — qoldiq va «Mos keldi» nazorati', async () => {
     const { summary } = await build();
     expect(value(summary.getCell('B10'))).toBe(1500);

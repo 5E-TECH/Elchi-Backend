@@ -11,6 +11,7 @@ import {
   MAIN_SHIFT_ROLES,
   REALTIME_NOTIFY_PATTERN,
   buildCashboxCardChangedMessage,
+  buildPaymentCorrectedMessage,
   buildShiftAccountCheckedMessage,
   buildShiftClosedMessage,
 } from './finance-realtime.service';
@@ -185,6 +186,37 @@ describe('rWdLuoP3 — finance realtime hodisalari (nomlar, payload, nishonlar)'
       late: false,
     });
     expect(regular.payload).not.toHaveProperty('late');
+  });
+
+  it('⭐ (2026-12-19) `finance.payment.corrected`, filial → bosh ofis: filial menejerlari HAM, asosiy kassa xodimlari HAM (ikkala kassa o`zgaradi); boshqa turlar avvalgidek bitta tomon', () => {
+    const base = {
+      correction_id: '7',
+      action: 'reverse' as const,
+      receiver_cashbox_type: 'branch' as const,
+      branch_id: '15',
+      user_ids: [],
+      cashbox_ids: ['2', '3'],
+      at: new Date('2026-12-19T08:00:00.000Z'),
+    };
+    const branch = { role: BRANCH_SHIFT_ROLE, branch_id: '15' };
+    const message = buildPaymentCorrectedMessage({
+      ...base,
+      payment_kind: 'branch_payment',
+    });
+    expect(message.targets).toEqual([
+      branch,
+      ...MAIN_SHIFT_ROLES.map((role) => ({ role })),
+    ]);
+    expect(message.payload).toMatchObject({
+      payment_kind: 'branch_payment',
+      cashbox_type: 'branch',
+      branch_id: '15',
+      cashbox_ids: ['2', '3'],
+    });
+    expect(
+      buildPaymentCorrectedMessage({ ...base, payment_kind: 'courier_payment' })
+        .targets,
+    ).toEqual([branch]);
   });
 
   it('`finance.cashbox.card_changed` — faqat superadmin/admin (kartalar MAIN kassada), takrorsiz karta id lari', () => {

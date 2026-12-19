@@ -23,6 +23,52 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — «Filialdan bosh ofisga o'tkazma»: «Qaytarish» va «Summani tahrirlash» (ega)
+
+Deploy: **finance-service**, **api-gateway**, order-service (faqat izoh) + **migratsiya 1716000000297** (yangi
+`payment_kind`, eski juftlarni bog'lash; env yo'q).
+Chiqish tartibi ixtiyoriy, lekin birga chiqqani ma'qul: eski frontend noma'lum turda tugmalarni ko'rsatadi, faqat matn
+umumiy («Pul teskari yo'nalishda qaytadi»; qayerdan → qayerga yo'q); yangi frontend eski backendda tugma chizmaydi.
+
+- ✏️ [finance] Oddiy `branch_to_main` (naqd va `click`) endi T6 qamrovida: `GET /finance/history/:id` →
+  `correctable` (oldin `null`): `transfer.kind: 'branch_payment'`, `transfer.variant: 'branch'`, `edit_allowed: true`,
+  `receiver` — pul QAYTADIGAN filial kassasi `{ cashbox_type: 'branch', branch_id, name }`, `courier` va `market` —
+  `null`. Ikkala oyoqdan (filial chiqimi, asosiy kassa kirimi) ham.
+- ✏️ [finance] `POST /finance/history/:id/reverse` va `…/correct-amount` shu turda ham ishlaydi. Filial +X, asosiy kassa −X
+  (`click` da pul tushgan karta ham); filialning bosh ofisga qarzi tiklanadi. Tahrirda 409 `AMOUNT_EXCEEDS` + `max` —
+  filial kassasidagi pul + X. Asosiy kassada / kartada pul yetmasa — 409 `INSUFFICIENT_BALANCE` + `required`.
+- 🆕 `correction.payment_kind` va `finance.payment.corrected` realtime hodisasida yangi qiymat `branch_payment` (hodisa
+  filial menejerlariga ham, asosiy kassa xodimlariga ham boradi).
+- ⚠️ Migratsiya bog'lay olmagan eski yozuv — `allowed: false`, `code: 'LEGACY_UNLINKED'`.
+- ✏️ `GET /finance/history/:id` → `source_branch` teskari qatorda (`payment_reversal`) ham keladi.
+- ✏️ Menejer hisob-kitobidagi `hq_ga_tollangan` qaytarilgan / tahrirlangan asl to'lovni sanamaydi.
+  → **Frontendda:** 🔧 `branch_payment` / `branch` uchun «Filial kassasi → Bosh ofis» matnlari (uz/ru/en); tugmalar
+  ikkala oyoqdan.
+
+### 2026-12-19 — Skaner: biriktirib bo'lmaydigan buyurtmalar ro'yxati va `unmatched[].code`
+
+Deploy: **logistics-service**, **order-service** (tartib ahamiyatsiz), gateway — faqat hujjat. Migratsiya/env yo'q.
+Orqaga mos.
+
+- ✏️ `POST /orders/assign-to-courier` — sotilgan / yopilgan / topilmagan buyurtmalar HAMMASI bitta javobda:
+  `data.reason = "orders_not_assignable"`, `data.details.order_ids` va shu tartibda `data.details.statuses` (buyurtma
+  holati, `deleted` yoki `other_branch`; ≤ 50). Holat kodi 400; faqat topilmaganlar bo'lsa 404, faqat begona
+  filialniki bo'lsa avvalgidek 403/400. Holat endi filial tekshiruvidan OLDIN qaraladi.
+  → Frontend: jo'natish savati shu buyurtmalarni o'zi chiqaradi va sababini aytadi.
+- ✏️ `POST /orders/external/receive-by-scan` — `unmatched[]` da `code`: `not_found` | `not_external` |
+  `wrong_status` | `not_receivable` (`reason` matni o'zgarmadi).
+  → Frontend: `not_found` kodi bir daqiqa eslab qolinadi, qayta skan so'rov yubormaydi.
+
+### 2026-12-19 — Tarmoq uzilishlari jurnali (sekin internet rejasi, 0-qadam)
+
+Deploy: **api-gateway**. Migratsiya/env yo'q. Orqaga mos.
+
+- 🆕 `POST /client-errors/network` (har qanday kirgan foydalanuvchi; 6 / daqiqa) →
+  `{ events: [{ kind: offline|network|timeout, method, route, result: failed|recovered|cancelled, attempts, ms, ago_s,
+  conn?, background? }] (1–30), dropped? }` → 204. Bazaga yozilmaydi: gateway jurnalida bitta `client_network` qatori.
+  `route` — yo'l shabloni (`orders/:id/tracking`); so'rov satri, id yoki telefon raqami bo'lsa — 400.
+  → Frontend: uzilishlarni telefonda yig'ib, aloqa qaytgach bitta so'rovda yuboradi (foydalanuvchiga ko'rinmaydi).
+
 ### 2026-12-19 — «Barchasini o'qilgan» faqat joriy kategoriya (FE-19)
 
 Deploy: **notification-service** + **api-gateway**. Migratsiya/env yo'q. Orqaga mos.

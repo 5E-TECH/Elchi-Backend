@@ -42,7 +42,7 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
         if (pattern.cmd === 'order.find_by_id') {
           const row = ordersMap.get(String(payload.id));
           if (!row) {
-            throw new Error('not found');
+            throw new RpcException({ statusCode: 404, message: 'not found' });
           }
           return of(row);
         }
@@ -359,5 +359,131 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
       ([pattern]: [{ cmd: string }]) => pattern.cmd === 'order.update',
     );
     expect(updateCalls).toHaveLength(0);
+  });
+
+  describe("biriktirib bo'lmaydigan buyurtmalar — hammasi bitta javobda (eskirgan savat)", () => {
+    const order = (
+      id: string,
+      status: Order_status,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      id,
+      branch_id: '10',
+      status,
+      courier_id: null,
+      post_id: null,
+      total_price: 100000,
+      region_id: '1',
+      ...extra,
+    });
+    const reject = async (
+      orders: Array<Record<string, unknown>>,
+      ids: string[],
+      requester: { id: string; roles: string[] } = {
+        id: '77',
+        roles: ['branch'],
+      },
+    ) => {
+      const { service, orderClient } = setup({ orders });
+      const error = await service
+        .assignOrdersToCourier(requester, { order_ids: ids, courier_id: '44' })
+        .then(
+          () => {
+            throw new Error('Expected RpcException');
+          },
+          (caught: unknown) => caught,
+        );
+      expect(error).toBeInstanceOf(RpcException);
+      const updates = orderClient.send.mock.calls.filter(
+        ([pattern]: [{ cmd: string }]) => pattern.cmd === 'order.update',
+      );
+      expect(updates).toHaveLength(0);
+      return (error as RpcException).getError() as {
+        statusCode: number;
+        message: string;
+        data: {
+          reason?: string;
+          details?: { order_ids: string[]; statuses: string[] };
+        } | null;
+      };
+    };
+
+    it('sotilgan, yopilgan va topilmagan — id va holatlari `details` da, matnda hamma raqam', async () => {
+      const body = await reject(
+        [
+          order('101', Order_status.RECEIVED),
+          order('588', Order_status.SOLD),
+          order('589', Order_status.CLOSED),
+        ],
+        ['588', '101', '589', '700'],
+      );
+
+      expect(body.statusCode).toBe(400);
+      expect(body.message).toContain('Buyurtmalar №588, №589 holati mos emas');
+      expect(body.data).toMatchObject({
+        reason: 'orders_not_assignable',
+        details: {
+          order_ids: ['588', '589', '700'],
+          statuses: [Order_status.SOLD, Order_status.CLOSED, 'deleted'],
+        },
+      });
+    });
+
+    it('faqat topilmagan buyurtma — avvalgidek 404, id si bilan', async () => {
+      const body = await reject(
+        [order('101', Order_status.RECEIVED)],
+        ['101', '700'],
+      );
+      expect(body.statusCode).toBe(404);
+      expect(body.data?.details).toEqual({
+        order_ids: ['700'],
+        statuses: ['deleted'],
+      });
+    });
+
+    it('filial xodimi: begona filial buyurtmasining holati ochilmaydi — `other_branch`, 403 matni avvalgidek', async () => {
+      const body = await reject(
+        [order('900', Order_status.SOLD, { holder_branch_id: '11' })],
+        ['900'],
+      );
+      expect(body.statusCode).toBe(403);
+      expect(body.message).toContain("faqat o'z filiali");
+      expect(body.data?.details).toEqual({
+        order_ids: ['900'],
+        statuses: ['other_branch'],
+      });
+    });
+
+    it("SA: sotilgan buyurtma boshqa filialda bo'lsa ham «filialga mos emas» emas, holati aytiladi", async () => {
+      const body = await reject(
+        [
+          order('588', Order_status.SOLD, { branch_id: '11' }),
+          order('101', Order_status.RECEIVED),
+        ],
+        ['588', '101'],
+        { id: '1', roles: ['superadmin'] },
+      );
+      expect(body.statusCode).toBe(400);
+      expect(body.message).toContain('Buyurtma №588 holati mos emas');
+      expect(body.data?.details).toEqual({
+        order_ids: ['588'],
+        statuses: [Order_status.SOLD],
+      });
+    });
+
+    it('buyurtmani o`qib bo`lmadi (502) «topilmadi» emas — yuqoriga chiqadi', async () => {
+      const { service, orderClient } = setup();
+      orderClient.send.mockImplementation((pattern: { cmd: string }) => {
+        if (pattern.cmd === 'order.find_by_id') throw new Error('timeout');
+        return of({});
+      });
+      await expectRpcStatus(
+        service.assignOrdersToCourier(
+          { id: '77', roles: ['branch'] },
+          { order_ids: ['101'], courier_id: '44' },
+        ),
+        502,
+      );
+    });
   });
 });

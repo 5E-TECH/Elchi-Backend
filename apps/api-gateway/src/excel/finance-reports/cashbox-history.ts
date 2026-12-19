@@ -64,6 +64,8 @@ export interface HistoryCorrectionView {
   role: string;
   action: string;
   relatedId: string | null;
+  /** Juft (bog'liq) qatorning manbasi: teskari qatorda — asl to'lov turi. */
+  relatedSource: string;
   reason: string | null;
 }
 
@@ -102,6 +104,7 @@ const correctionOf = (value: unknown): HistoryCorrectionView | null => {
     role,
     action: asText(raw.action),
     relatedId: textOrNull(raw.related_history_id),
+    relatedSource: asText(recordOf(raw.related)?.source_type),
     reason: textOrNull(raw.reason),
   };
 };
@@ -167,6 +170,8 @@ export const routeText = (
       return `${branch} kassasi → ${market}`;
     case 'branch_click_market':
       return `${branch} → ${market} (o'tkazma, bosh ofis yozgan)`;
+    case 'branch':
+      return `${branch} kassasi → ${MAIN_CASHBOX_NAME}`;
     default:
       return null;
   }
