@@ -26,8 +26,8 @@ PR'lar (pastdagi tartib).
 | BE-3 | yuqori | `ai.wallet.*` turlari katalogda yo'q edi: dispatch 400, notifier faqat log — AI hamyon xabarlari hech qachon kelmagan. | **PR-1** (`ai.wallet_*` nomi bilan katalogga qo'shildi + yuboruvchilar testi) |
 | BE-4 | yuqori | «Xabar yuborish» orqali mijozlarga SMS `transactional` — rozilik, bekor havolasi, tungi taqiqsiz. | **PR-1** (mijoz va `marketing` qatorlari doim `promo`) |
 | BE-5 | yuqori | Qayta urinish oynasi ~90 s; har 4xx (balans tugagan, login xato) qatorni butunlay yiqitadi; qayta navbatga qo'yish yo'q. | reja (PR-4) |
-| BE-6 | yuqori | Provayder shablon tasdig'i yuborishda tekshirilmaydi; dispatch erkin matn yuboradi. | reja (PR-4) |
-| BE-7 | o'rta | Xizmat va reklama SMS bitta kunlik kvotada; kvota yiqilgan qatorlarni ham sanaydi. | reja (PR-4) |
+| BE-6 | yuqori | Provayder shablon tasdig'i yuborishda tekshirilmaydi; dispatch erkin matn yuboradi. | reja — Eskiz akkaunti bilan (matnlar Eskiz'da tasdiqlanadi; tasdiqsiz matn qanday yuborilishi — ega qarori) |
+| BE-7 | o'rta | Xizmat va reklama SMS bitta kunlik kvotada; kvota yiqilgan qatorlarni ham sanaydi. | **PR-4d** (#1009: reklama — umumiy kvota ichida `SMS_PROMO_DAILY_CAP`, sukut yarmi; yetmagan yiqilganlar sanalmaydi) |
 | BE-8 | o'rta | DLR kelmasa qator abadiy «sent»; zaxira so'rovi yo'q. | reja (PR-4) |
 | BE-9 | o'rta | Balans monitori faqat `default` akkaunt, faqat `admin` ga, xatolar faqat logda. | reja (PR-4) |
 | BE-10 | o'rta | Yetkazilmagan SMS ro'yxati, qidiruv va qayta yuborish yo'q. | reja (PR-4) |
