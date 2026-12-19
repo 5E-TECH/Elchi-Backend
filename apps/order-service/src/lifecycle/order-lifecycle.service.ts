@@ -289,6 +289,12 @@ import {
   normalizeCanceledPostSender,
   type CancelHandoverMethod,
 } from '../cancel-return/cancel-return';
+import {
+  buildCancelUnreceivedMark,
+  CANCELLED_POST_UNRECEIVED_TRACKING_ACTION,
+  describeCancelUnreceived,
+  type CanceledPostUnreceived,
+} from '../cancel-return/cancel-unreceived';
 import { snapshotEditedFields } from '../domain/tracking-audit';
 
 /** Market bekorlar QR'i (va uning yonidagi kod) amal qilish vaqti — 2 daqiqa. */
@@ -1067,6 +1073,7 @@ export class OrderLifecycleService {
         post_id?: string | null;
         source?: 'post_receive' | 'not_arrived' | null;
       } | null;
+      canceled_post_unreceived?: CanceledPostUnreceived | null;
     },
   ): Promise<{
     action?: string;
@@ -1076,6 +1083,43 @@ export class OrderLifecycleService {
     if (oldStatus === order.status) return null;
     const postId = order.post_id ? String(order.post_id) : null;
     const requesterId = String(requester?.id ?? '').trim();
+
+    // Ega 2026-12-20: bekor pochtada qabul qilinmadi — jo'natuvchiga qaytdi.
+    const unreceived = requester?.canceled_post_unreceived;
+    if (
+      unreceived &&
+      oldStatus === Order_status.CANCELLED_SENT &&
+      order.status === Order_status.CANCELLED
+    ) {
+      const courierId =
+        order.holder_type === OrderHolderType.COURIER
+          ? String(order.holder_courier_id ?? '').trim() || null
+          : null;
+      const courierName = courierId
+        ? await this.resolveUserTrackingName(courierId)
+        : null;
+      return {
+        action: CANCELLED_POST_UNRECEIVED_TRACKING_ACTION,
+        description: describeCancelUnreceived({
+          byHq: Boolean(unreceived.by_hq),
+          byBranchName: unreceived.by_branch_name ?? null,
+          holderType: order.holder_type,
+          courierName,
+          branchName: unreceived.to_branch_name ?? null,
+        }),
+        metadata: {
+          canceled_post_id: unreceived.post_id ?? null,
+          by_hq: Boolean(unreceived.by_hq),
+          by_branch_id: unreceived.by_branch_id ?? null,
+          by_branch_name: unreceived.by_branch_name ?? null,
+          returned_to: courierId ? 'COURIER' : 'BRANCH',
+          courier_id: courierId,
+          courier_name: courierName,
+          to_branch_id: order.holder_branch_id ?? null,
+          to_branch_name: unreceived.to_branch_name ?? null,
+        },
+      };
+    }
 
     // Ega talabi 2026-12-04: pochtada topilmagan buyurtma kuryerda
     // «Kutilmoqda» qoladi — tarixda BITTA qator: «qaytarish so'rovi
@@ -18567,6 +18611,12 @@ export class OrderLifecycleService {
         to_branch_name?: string | null;
       } | null;
       /**
+       * Ega 2026-12-20: bekor pochtada qabul qilinmadi — buyurtma jo'natuvchi
+       * (kuryer yoki filial) ro'yxatiga qaytadi (`cancelled (sent) →
+       * cancelled`). Bu QABUL emas: tarix qatori va `cancel_unreceived` shundan.
+       */
+      canceled_post_unreceived?: CanceledPostUnreceived | null;
+      /**
        * Kuryer «Bu buyurtma kelmagan» — qaytarish so'rovi: holat o'zgarmaydi
        * (`on the road`), tarixdagi qator va qulf ostidagi tekshiruv shundan.
        */
@@ -18822,6 +18872,30 @@ export class OrderLifecycleService {
       order.last_handover_by = this.numericActorId(requester?.id);
     }
 
+    const canceledPostUnreceived =
+      requester?.canceled_post_unreceived &&
+      oldStatus === Order_status.CANCELLED_SENT &&
+      order.status === Order_status.CANCELLED
+        ? requester.canceled_post_unreceived
+        : null;
+    if (canceledPostUnreceived) {
+      order.cancel_unreceived = buildCancelUnreceivedMark({
+        at: new Date(),
+        post_id: String(
+          canceledPostUnreceived.post_id ?? previousCanceledPostId ?? '',
+        ),
+        holder_type: order.holder_type,
+        by_hq: Boolean(canceledPostUnreceived.by_hq),
+        by_branch_id: canceledPostUnreceived.by_branch_id,
+        by_branch_name: canceledPostUnreceived.by_branch_name,
+      });
+    } else if (
+      order.cancel_unreceived &&
+      (custodyChanged || oldStatus !== order.status)
+    ) {
+      order.cancel_unreceived = null;
+    }
+
     const transitionAllowed = options?.rollback
       ? isValidRollbackStatusTransition(oldStatus, order.status)
       : options?.paymentReversal
@@ -19012,6 +19086,7 @@ export class OrderLifecycleService {
       await orderRepo.save(order);
 
       const canceledPostAccepted =
+        !canceledPostUnreceived &&
         oldStatus === Order_status.CANCELLED_SENT &&
         order.status === Order_status.CANCELLED &&
         previousCanceledPostId &&
@@ -19461,30 +19536,41 @@ export class OrderLifecycleService {
       // 6kHnNH9j: ombor buyurtmasi — kuryerga berish → chiqim, bekor posilka
       // filialga qaytdi → omborga qaytish (outbox, shu tranzaksiyada).
       // VkKDSNNn: oldingi egalik filiali — Markaziy ombordan chiqish/qaytish.
-      await this.orderWarehouse?.onOrderWritten(
-        {
-          order,
-          oldStatus,
-          previousHolderType,
-          previousHolderBranchId,
-          requester,
-          // CY4FfGex: «Tezkor qabul» — bekor posilka HQ ga keldi (holat
-          // o'zgarmasdan); Markaziy ombor buyurtmasi omborga qaytadi.
-          hqCancelledReceive: Boolean(hqCancelledReceive),
-        },
-        manager,
-      );
+      // Bekor pochtada qabul qilinmagan buyurtma hech qayerga KELMADI va
+      // kuryerga yangidan BERILMADI — ombor harakati, «kuryerga biriktirildi»
+      // xabari va 2-xil yetkazuvchiga jo'natish yo'q.
+      if (!canceledPostUnreceived) {
+        await this.orderWarehouse?.onOrderWritten(
+          {
+            order,
+            oldStatus,
+            previousHolderType,
+            previousHolderBranchId,
+            requester,
+            // CY4FfGex: «Tezkor qabul» — bekor posilka HQ ga keldi (holat
+            // o'zgarmasdan); Markaziy ombor buyurtmasi omborga qaytadi.
+            hqCancelledReceive: Boolean(hqCancelledReceive),
+          },
+          manager,
+        );
+      }
 
       // (ePpLHPX2) Kuryerga biriktirildi (logistics scan-assign /
       // assign-to-courier `order.update` → shu yer) — bildirishnoma shu
       // tranzaksiyada outbox orqali; kuryer o'zgarmagan bo'lsa hech narsa.
-      await this.orderNotifications?.onCourierAssigned(
-        { order, previous_courier_id: previousCourierId },
-        manager,
-      );
-      // 2-xil yetkazuvchi (2026-12-03): kuryer o'zgardi — integration-service
-      // bog'langan kompaniyaga jo'natadi / bekor qiladi (outbox, shu tranzaksiyada).
-      await this.signalCarrierCourierChange(order, previousCourierId, manager);
+      if (!canceledPostUnreceived) {
+        await this.orderNotifications?.onCourierAssigned(
+          { order, previous_courier_id: previousCourierId },
+          manager,
+        );
+        // 2-xil yetkazuvchi (2026-12-03): kuryer o'zgardi — integration-service
+        // bog'langan kompaniyaga jo'natadi / bekor qiladi (outbox, shu tranzaksiyada).
+        await this.signalCarrierCourierChange(
+          order,
+          previousCourierId,
+          manager,
+        );
+      }
 
       // Atomic search index update: enqueue the outbox event in the same
       // transaction so the search publisher only sees committed state.

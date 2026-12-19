@@ -647,7 +647,7 @@ export class ReceiveCanceledPostRequestDto extends ReceivePostRequestDto {
     type: [String],
     example: ['3'],
     description:
-      "Filial: kuryerga qaytariladigan buyurtmalar — faqat shular qaytadi, belgilanmagan qolganlari pochtada kutadi (pochta ochiq). Berilmasa — avvalgi qoida (belgilanmaganlarning hammasi kuryerga qaytadi). Bosh ofisda e'tiborga olinmaydi",
+      "Qabul qilinmagan (kelmagan) buyurtmalar: jo'natuvchining oddiy bekor ro'yxatiga qaytadi — kuryer jo'natgan bo'lsa kuryerga, filial jo'natgan bo'lsa filialga (holat `cancelled`, `cancel_unreceived` belgisi bilan). Na `order_ids`, na shu ro'yxatda bo'lgani pochtada kutadi (pochta ochiq). `order_ids: []` bilan ham yuborsa bo'ladi. Berilmasa: filialda — belgilanmaganlarning hammasi qaytadi, Bosh ofisda — pochtada qoladi",
   })
   @IsOptional()
   @IsArray()

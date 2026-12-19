@@ -742,7 +742,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
     );
   });
 
-  it('returns unreceived courier canceled orders back to the courier post', async () => {
+  it('returns unreceived courier canceled orders to the courier ordinary list', async () => {
     const orderClient = statefulOrders([
       {
         id: '101',
@@ -808,8 +808,9 @@ describe('LogisticsServiceService createCanceledPost', () => {
       expect.objectContaining({
         order_ids: ['101'],
         returned_order_ids: ['102'],
+        returned_to: 'COURIER',
         remaining_order_ids: [],
-        requeued_post_ids: ['66'],
+        requeued_post_ids: [],
         post_closed: true,
       }),
     );
@@ -818,22 +819,23 @@ describe('LogisticsServiceService createCanceledPost', () => {
       expect.objectContaining({
         id: '102',
         dto: {
-          status: Order_status.CANCELLED_SENT,
+          status: Order_status.CANCELLED,
           branch_id: '10',
           courier_id: '7',
           assigned_at: null,
-          canceled_post_id: '66',
+          canceled_post_id: null,
         },
       }),
     );
-    // Eski pochtalar: qabul qilingani qoladi, qayta navbatga qo'yilgani
-    // (102) — yangi qaytarish pochtasida.
+    expect(postRepo.create).not.toHaveBeenCalled();
+    // Eski pochtalar: qabul qilingani hisobda qoladi, kelmagani (102) — iz.
     expect(postRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
         id: '55',
         status: Post_status.CANCELED_RECEIVED,
         order_quantity: 1,
         post_total_price: 1_000_000,
+        unreceived_orders: [{ order_id: '102', at: expect.any(String) }],
       }),
     );
   });

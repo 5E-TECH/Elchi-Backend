@@ -1764,7 +1764,7 @@ describe('receiveCanceledPost — faqat ochilgan pochta (egizagiga tegilmaydi)',
     }) as never);
     const requeue = jest.spyOn(
       service as any,
-      'requeueUnreceivedCanceledOrders',
+      'releaseUnreceivedCanceledOrders',
     );
 
     const res: any = await service.receiveCanceledPost(MANAGER, '55', {

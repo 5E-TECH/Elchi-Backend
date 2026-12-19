@@ -1539,7 +1539,7 @@ export class LogisticsGatewayController {
   @ApiOperation({
     summary: 'Receive canceled post (branch manager or HQ)',
     description:
-      '`order_ids` qabul qilinadi. Filialda `return_order_ids` — kuryerga qaytariladiganlari, qolgani pochtada kutadi. Javob: `order_ids`, `already_received_order_ids`, `failed` [{order_id, reason, message}], `returned_order_ids`, `remaining_order_ids`, `post_status`, `post_closed`. Qayta bosish — 200; boshqa xodim shu payt qabul qilyapti — 409 `canceled_post_busy`.',
+      "`order_ids` qabul qilinadi, `return_order_ids` (kelmaganlari) — jo'natuvchining oddiy bekor ro'yxatiga qaytadi, qolgani pochtada kutadi. Javob: `order_ids`, `already_received_order_ids`, `failed` [{order_id, reason, message}], `returned_order_ids`, `returned_to` (`COURIER` | `BRANCH` | null), `remaining_order_ids`, `post_status`, `post_closed`. Qayta bosish — 200; boshqa xodim shu payt qabul qilyapti — 409 `canceled_post_busy`.",
   })
   @ApiParam({ name: 'id', description: 'Post ID (id)' })
   @ApiBody({ type: ReceiveCanceledPostRequestDto })

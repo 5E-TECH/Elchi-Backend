@@ -660,8 +660,10 @@ describe('OrderServiceService filters', () => {
       { courierRole: 'courier' },
     );
     expect(trackingQb.andWhere).toHaveBeenCalledWith(
-      '(t.action IS NULL OR t.action != :cancelledPostReceived)',
-      { cancelledPostReceived: 'cancelled_post_received' },
+      '(t.action IS NULL OR t.action NOT IN (:...postSettled))',
+      {
+        postSettled: ['cancelled_post_received', 'cancelled_post_unreceived'],
+      },
     );
   });
 
