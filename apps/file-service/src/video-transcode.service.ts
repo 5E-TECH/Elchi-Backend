@@ -13,7 +13,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { ChildProcess, execFile } from 'child_process';
 import { createReadStream, createWriteStream } from 'fs';
-import { mkdtemp, rm, stat } from 'fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'fs/promises';
 import { setPriority, tmpdir } from 'os';
 import { join } from 'path';
 import { Readable } from 'stream';
@@ -37,9 +37,10 @@ const POLL_MS = 60 * 1000;
 const MAX_LOST_SECONDS = 2;
 
 /**
- * 720p (uzun tomoni ≤ 1280), H.264 + AAC, `faststart`. Kichik video
- * kattalashtirilmaydi, tomonlar juft songa yaxlitlanadi. `-threads 2` —
- * server'ning qolgan ishiga protsessor qoladi.
+ * 720p (uzun tomoni ≤ 1280), ≤ 30 kadr/s, H.264 + AAC, `faststart`. Kichik
+ * video kattalashtirilmaydi, tomonlar juft songa yaxlitlanadi. `-threads 2` —
+ * server'ning qolgan ishiga protsessor qoladi, xotira ham yadro soniga qarab
+ * o'smaydi. `-maxrate` — diskdagi joy kafolatlangan: bir daqiqa ≤ ~16 MB.
  */
 export const ffmpegArgs = (source: string, output: string): string[] => [
   '-nostdin',
@@ -65,6 +66,12 @@ export const ffmpegArgs = (source: string, output: string): string[] => [
   'veryfast',
   '-crf',
   '28',
+  '-maxrate',
+  '2M',
+  '-bufsize',
+  '4M',
+  '-fpsmax',
+  '30',
   '-pix_fmt',
   'yuv420p',
   '-threads',
@@ -286,17 +293,22 @@ export class VideoTranscodeService implements OnModuleInit, OnModuleDestroy {
             new UnusableVideoError(
               error.killed
                 ? `${command}: vaqt tugadi`
-                : `${command}: ${stderr.trim().slice(0, 400) || error.message}`,
+                : `${command}: ${stderr.trim().slice(0, 400) || error.signal || error.message}`,
             ),
           );
         },
       );
       this.child = child;
+      if (!child.pid) return;
       try {
-        if (child.pid) setPriority(child.pid, 19);
+        setPriority(child.pid, 19);
       } catch {
         // Jarayon allaqachon tugagan.
       }
+      // Konteynerda xotira yetmasa yadro xizmatni emas, aynan shuni o'chiradi.
+      writeFile(`/proc/${child.pid}/oom_score_adj`, '1000').catch(
+        () => undefined, // Linux emas yoki jarayon tugagan
+      );
     });
   }
 
