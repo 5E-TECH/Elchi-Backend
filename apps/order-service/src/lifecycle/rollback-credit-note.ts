@@ -44,6 +44,14 @@ const money = (value: number) =>
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so'm`;
 
+/**
+ * Qaytarish javobi xabaridagi summa: izohdagi bilan bir xil ajratilgan
+ * («100 000 so'm»), lekin manfiy kredit ishorasi saqlanadi — bu matnda
+ * «Qarz» so'zi yo'q.
+ */
+export const signedRollbackMoney = (value: number) =>
+  `${Math.round(value) < 0 ? '-' : ''}${money(value)}`;
+
 /** Kredit matni; summa 0 yoki noto'g'ri — `''` (izoh o'zgarmaydi). */
 export function rollbackCreditNote(
   party: RollbackCreditParty,

@@ -125,6 +125,7 @@ import {
 } from '../domain/order-status.machine';
 import {
   rollbackHistoryComment,
+  signedRollbackMoney,
   withRollbackCreditNote,
 } from './rollback-credit-note';
 import {
@@ -7590,14 +7591,14 @@ export class OrderLifecycleService {
     const courierCreditNote =
       (remittedCourierCredit
         ? `. Kuryer ${remittedCourierCredit.branchId ? 'filialga' : 'bosh ofisga'} ` +
-          `topshirgan ${remittedCarryCredit(remittedCourierCredit)} so'm ` +
+          `topshirgan ${signedRollbackMoney(remittedCarryCredit(remittedCourierCredit))} ` +
           "uning keyingi topshirig'iga hisoblanadi"
         : '') +
       (settledLedger && settledLedger.branchCredit > 0
-        ? `. Filialga ${settledLedger.branchCredit} so'm keyingi bosh ofis topshirig'iga hisoblanadi`
+        ? `. Filialga ${signedRollbackMoney(settledLedger.branchCredit)} keyingi bosh ofis topshirig'iga hisoblanadi`
         : '') +
       (settledLedger && settledLedger.marketDebit > 0
-        ? `. Market ${settledLedger.marketDebit} so'm oldindan olgan — keyingi to'lovidan ayiriladi`
+        ? `. Market ${signedRollbackMoney(settledLedger.marketDebit)} oldindan olgan — keyingi to'lovidan ayiriladi`
         : '');
     if (rollbackTarget === 'cancelled') {
       return successRes(

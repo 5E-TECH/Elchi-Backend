@@ -1,6 +1,7 @@
 import {
   rollbackCreditNote,
   rollbackHistoryComment,
+  signedRollbackMoney,
   withRollbackCreditNote,
 } from './rollback-credit-note';
 
@@ -34,6 +35,14 @@ describe('rollbackCreditNote — kassa tarixidagi kredit matni', () => {
     expect(rollbackCreditNote('market', -5000)).toBe(
       "5 000 so'm keyingi to'lovga qo'shiladi",
     );
+  });
+
+  it('qaytarish xabaridagi summa: ajratilgan, manfiy ishora saqlanadi', () => {
+    expect(signedRollbackMoney(100000)).toBe("100 000 so'm");
+    expect(signedRollbackMoney(1250000)).toBe("1 250 000 so'm");
+    expect(signedRollbackMoney(-5000)).toBe("-5 000 so'm");
+    expect(signedRollbackMoney(0)).toBe("0 so'm");
+    expect(signedRollbackMoney(-0.4)).toBe("0 so'm");
   });
 
   it('0 / noto`g`ri summa — matn yo`q, izoh o`zgarmaydi', () => {

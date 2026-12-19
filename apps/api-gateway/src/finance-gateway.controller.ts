@@ -2087,6 +2087,12 @@ export class FinanceGatewayController {
       requestQuery.cashbox_type === Cashbox_type.FOR_MARKET
         ? this.loadMarketSaleAmounts(requestUserId)
         : null;
+    // Market nomi va telefoni — sahifa to'g'ridan havola / F5 bilan ochilganda
+    // ham ko'rinsin (kuryer kassasidagi C3 `user` bilan bir xil). Finance bilan
+    // parallel; identity javob bermasa — null (hech qachon reject bo'lmaydi).
+    const marketUserPromise = saleAmountsPromise
+      ? this.loadUserSummary(requestUserId)
+      : null;
 
     const response = await this.send(
       { cmd: 'finance.cashbox.find_by_user' },
@@ -2106,6 +2112,7 @@ export class FinanceGatewayController {
       !Array.isArray(response.data)
     ) {
       response.data.sale_amounts = await saleAmountsPromise;
+      response.data.user = await marketUserPromise;
     }
 
     const withHistory = query.with_history ?? true;
