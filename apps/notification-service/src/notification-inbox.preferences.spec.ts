@@ -154,7 +154,22 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
   const dispatch = (dto: Partial<DispatchNotificationDto>) =>
     service.dispatch({ title: 'Sarlavha', ...dto } as DispatchNotificationDto);
 
-  it('mP1WGG1W TC4/TC12: marketing — rozilik yo‘q → hech kim tushmaydi; 400 EMAS, skipped_by_preference', async () => {
+  it('BE-2 (2026-12-19): marketing — yozuv yo‘q → ilova ichida hammaga keladi', async () => {
+    const res: any = await dispatch({
+      recipient_ids: ['42', '43'],
+      type: 'marketing.promo',
+      data: { campaign_id: '1' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.data.dispatched).toBe(2);
+    expect(res.data.skipped_by_preference ?? 0).toBe(0);
+  });
+
+  it('mP1WGG1W TC12: marketing — hammasi o‘chirgan → hech kim tushmaydi; 400 EMAS, skipped_by_preference', async () => {
+    prefRows = [
+      { user_id: '42', scope: 'marketing', channel: 'all', enabled: false },
+      { user_id: '43', scope: 'marketing', channel: 'all', enabled: false },
+    ];
     const res: any = await dispatch({
       recipient_ids: ['42', '43'],
       type: 'marketing.promo',
@@ -168,9 +183,9 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
     expect(gatewayClient.emit).not.toHaveBeenCalled();
   });
 
-  it('mP1WGG1W TC4: marketing — rozilik bergani tushadi, bermagani yo‘q', async () => {
+  it('mP1WGG1W TC4: marketing — o‘chirgani tushadi, qolgani keladi', async () => {
     prefRows = [
-      { user_id: '43', scope: 'marketing', channel: 'all', enabled: true },
+      { user_id: '42', scope: 'marketing', channel: 'all', enabled: false },
     ];
     const res: any = await dispatch({
       recipient_ids: ['42', '43'],
@@ -179,6 +194,27 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
     });
     expect(res.data.recipient_ids).toEqual(['43']);
     expect(res.data.skipped_by_preference).toBe(1);
+  });
+
+  it('BE-1: guruh nishoni yo‘q — Telegram shaxsiy (sozlama ta’sir qiladi); market_id bor — guruh relay', async () => {
+    const plan = jest.spyOn((service as any).planner, 'plan');
+    await dispatch({
+      recipient_id: '42',
+      type: 'order.sold',
+      data: { order_id: 1 },
+    });
+    await dispatch({
+      recipient_id: '42',
+      type: 'order.sold',
+      data: { order_id: 2 },
+      telegram: { market_id: '5' },
+    });
+    expect(plan.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ telegramPersonal: true }),
+    );
+    expect(plan.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ telegramPersonal: false }),
+    );
   });
 
   it('mP1WGG1W TC5 + 7Ec56EIw TC5: xodim xabari default yoqiq; realtime o‘chirgan qatorga emit yo‘q, delivery.realtime=skipped', async () => {

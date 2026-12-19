@@ -21,8 +21,8 @@ PR'lar (pastdagi tartib).
 
 | # | Daraja | Kamchilik | Holat |
 |---|---|---|---|
-| BE-1 | yuqori | Shaxsiy sozlamalar ikki joyda: FE `auth/my-settings` ga yozadi, dispatch esa faqat `notification_preferences` ni o'qiydi. Telegram DM'ni o'chirib bo'lmaydi. | reja (PR-3) |
-| BE-2 | yuqori | `marketing` sukut bo'yicha o'chiq, sozlama yozuvi hech kimda yo'q — «Reklama» xabari hech kimga yetmaydi. | reja (PR-3) |
+| BE-1 | yuqori | Shaxsiy sozlamalar ikki joyda: FE `auth/my-settings` ga yozadi, dispatch esa faqat `notification_preferences` ni o'qiydi. Telegram DM'ni o'chirib bo'lmaydi. | **PR-3** (#1004: `scope '*'` umumiy kanal kaliti, Telegram DM — shaxsiy kanal; FE panel shu API'ga ulandi) |
+| BE-2 | yuqori | `marketing` sukut bo'yicha o'chiq, sozlama yozuvi hech kimda yo'q — «Reklama» xabari hech kimga yetmaydi. | **PR-3** (#1004: sukut — ilova ichida; push/SMS/Telegram faqat o'zi yoqsa) |
 | BE-3 | yuqori | `ai.wallet.*` turlari katalogda yo'q edi: dispatch 400, notifier faqat log — AI hamyon xabarlari hech qachon kelmagan. | **PR-1** (`ai.wallet_*` nomi bilan katalogga qo'shildi + yuboruvchilar testi) |
 | BE-4 | yuqori | «Xabar yuborish» orqali mijozlarga SMS `transactional` — rozilik, bekor havolasi, tungi taqiqsiz. | **PR-1** (mijoz va `marketing` qatorlari doim `promo`) |
 | BE-5 | yuqori | Qayta urinish oynasi ~90 s; har 4xx (balans tugagan, login xato) qatorni butunlay yiqitadi; qayta navbatga qo'yish yo'q. | reja (PR-4) |
@@ -54,29 +54,29 @@ PR'lar (pastdagi tartib).
 
 | # | Daraja | Kamchilik | Holat |
 |---|---|---|---|
-| FE-1 | yuqori | Yon paneldagi «Bildirishnoma sozlamalari» aslida market Telegram guruhlari; «Bildirishnoma qo'shish» guruh ulaydi. | reja (PR-2) |
-| FE-2 | yuqori | Yuborish, Yuborilganlar va SMS'ga menyuda kirish yo'q — faqat qo'ng'iroqcha → quti → tugma. | reja (PR-2) |
-| FE-3 | yuqori | `/notifications/send|sent|sms` da yon panel «Bildirishnoma sozlamalari» (Telegram) ni belgilaydi. | reja (PR-2) |
-| FE-4 | yuqori | Sozlamalar → Bildirishnomalar `/notifications/preferences` ni chaqirmaydi; «faqat saqlanadi» ogohlantirishi noto'g'ri. | reja (PR-3) |
-| FE-5 | yuqori | «Reklama» kategoriyasi formada bor, lekin backend uni hamma uchun o'chiq ko'radi. | reja (PR-3) |
-| FE-6 | yuqori | SMS yuborishning uch yo'li, uch xil qoida; uch xil tarix. | reja (PR-2/PR-5) |
-| FE-7 | o'rta | Quti nomi rol va ekranga qarab har xil. | reja (PR-2) |
+| FE-1 | yuqori | Yon paneldagi «Bildirishnoma sozlamalari» aslida market Telegram guruhlari; «Bildirishnoma qo'shish» guruh ulaydi. | **PR-2** (Elchi-Frontend#575: «Xabar yuborish» bo'limi, tablar) |
+| FE-2 | yuqori | Yuborish, Yuborilganlar va SMS'ga menyuda kirish yo'q — faqat qo'ng'iroqcha → quti → tugma. | **PR-2** (Elchi-Frontend#575) |
+| FE-3 | yuqori | `/notifications/send|sent|sms` da yon panel «Bildirishnoma sozlamalari» (Telegram) ni belgilaydi. | **PR-2** (Elchi-Frontend#575) |
+| FE-4 | yuqori | Sozlamalar → Bildirishnomalar `/notifications/preferences` ni chaqirmaydi; «faqat saqlanadi» ogohlantirishi noto'g'ri. | **PR-3** (FE: panel `/notifications/preferences` ga ulandi, ogohlantirish olib tashlandi, eski tanlov bir marta ko'chiriladi) |
+| FE-5 | yuqori | «Reklama» kategoriyasi formada bor, lekin backend uni hamma uchun o'chiq ko'radi. | **PR-3** (#1004 sukut + FE izohi; /inbox da «Sozlamalar») |
+| FE-6 | yuqori | SMS yuborishning uch yo'li, uch xil qoida; uch xil tarix. | qisman **PR-2** (bitta bo'lim); qoidalar — PR-5 |
+| FE-7 | o'rta | Quti nomi rol va ekranga qarab har xil. | **PR-2** (Elchi-Frontend#575: hamma rolda «Bildirishnomalar», qutida yuborish tugmalari yo'q) |
 | FE-8 | o'rta | Bildirishnoma havolasi tekshirilmaydi; quti qatori haqiqiy havola emas. | reja (PR-5) |
 | FE-9 | o'rta | Quti sahifasi oxirgi element o'chirilganda bo'sh qoladi. | reja (PR-5) |
-| FE-10 | o'rta | SMS sahifasida orqaga havola yo'q; «Yuborilganlar» va yuborish sahifasi qutiga qaytaradi. | reja (PR-2) |
+| FE-10 | o'rta | SMS sahifasida orqaga havola yo'q; «Yuborilganlar» va yuborish sahifasi qutiga qaytaradi. | **PR-2** (Elchi-Frontend#575: orqaga havola o'rniga bo'lim tablari) |
 | FE-11 | o'rta | «Qayta yuborish» bo'sh forma ochadi. | reja (PR-5) |
 | FE-12 | o'rta | Formada texnik «Guruh kaliti» majburiy maydon. | reja (PR-5) |
-| FE-13 | o'rta | Telegram guruhlarida market qidiruvi va «Nofaol» filtri yo'q. | reja (PR-2) |
+| FE-13 | o'rta | Telegram guruhlarida market qidiruvi va «Nofaol» filtri yo'q. | reja (PR-5; API'da `market_id`, `is_active` filtri bor) |
 | FE-14…23 | past | Nofaol market nomi, telefonda tugmalar, kesh yangilanmasligi, sahifalash, xato holatida «Qayta urinish», sonlar filtrga mos emas, kod nomlari va h.k. | reja (PR-5) |
 
 ## Tuzatish tartibi
 
-1. **PR-1 (BE):** katalog (BE-3, BE-13), mijozga SMS faqat reklama qoidasida
+1. **PR-1 (BE, #1003 — dev'da):** katalog (BE-3, BE-13), mijozga SMS faqat reklama qoidasida
    (BE-4), GSM-7 matn (BE-12), SAVEPOINT (BE-15), `.env.example` (BE-25).
-2. **PR-2 (FE):** navigatsiya: qo'ng'iroqcha → shaxsiy «Bildirishnomalar»; yon
-   panel → «Xabar yuborish» (Yangi xabar · Yuborilganlar · SMS) va «Telegram
-   guruhlari».
-3. **PR-3 (FE + BE):** shaxsiy sozlamalarni `/notifications/preferences` ga ulash,
-   «Reklama» sukuti.
+2. **PR-2 (FE, Elchi-Frontend#575):** navigatsiya: qo'ng'iroqcha → shaxsiy «Bildirishnomalar»;
+   yon panelda bitta «Xabar yuborish» bo'limi, tablari: Yangi xabar · Yuborilganlar · SMS ·
+   Telegram guruhlari (yangi menyu bandi qo'shilmadi — maket qoidasi).
+3. **PR-3 (BE #1004 + FE):** shaxsiy sozlamalarni `/notifications/preferences` ga ulash
+   (umumiy kanal kaliti `*`, Telegram DM), «Reklama» sukuti — ilova ichida.
 4. **PR-4 (BE + FE):** SMS ishonchliligi (BE-5…11, 14, 16, 17, 20, 21, 28).
 5. **PR-5 (FE):** quti va yuborish formasidagi mayda kamchiliklar.

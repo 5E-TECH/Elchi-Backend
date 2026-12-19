@@ -50,6 +50,21 @@ describe('ChannelPlannerService', () => {
       recipientIds: ids,
     });
 
+  it('BE-1: shaxsiy Telegram belgisi sozlama filtriga uzatiladi', async () => {
+    await planner.plan({
+      type: 'order.manual',
+      category: NotificationCategory.ORDER,
+      priority: NotificationPriority.NORMAL,
+      requested: ['in_app', 'telegram'],
+      recipientIds: ['1'],
+      telegramPersonal: true,
+    });
+    expect(preferences.mutesFor).toHaveBeenCalledWith(
+      ['1'],
+      expect.objectContaining({ telegramPersonal: true }),
+    );
+  });
+
   it('Jht84wGp TC3: obunasi yo‘q foydalanuvchi — delivery.push = no_subscription (DB qatorida)', async () => {
     const res = await plan(['in_app', 'push']);
     expect(res.byRecipient.get('1')?.delivery).toEqual({
