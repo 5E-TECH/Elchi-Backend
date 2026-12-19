@@ -12,8 +12,9 @@ import {
  * to'lov qatori qaysi kassada bo'lmasin, BUTUN to'lov (bitta `transfer_id`
  * oyoqlari, `classifyTransfer`) — kuryer, filial, asosiy kassa va market.
  * Teskari qator (`payment_reversal`) — asl to'lovning yo'nalishi.
- * Shakli aniqlanmagan qator (oddiy filial → HQ topshirig'i, qo'lda kirim,
- * sotuv …) — `route: null` (Excel boshqa ustunlardan yozadi).
+ * Oddiy filial → HQ o'tkazmasi — `branch` (2026-12-19). Shakli aniqlanmagan
+ * qator (bog'lanmagan eski yozuv, qo'lda kirim, sotuv …) — `route: null`
+ * (Excel boshqa ustunlardan yozadi).
  */
 export interface HistoryRouteParty {
   id: string;

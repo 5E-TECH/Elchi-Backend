@@ -2733,9 +2733,10 @@ export class OrderSettlementService {
 
   /**
    * T6-BE-3 — `order.settlement.retreat`: superadmin to'lovni (kuryerdan
-   * qabul / marketga to'lov) QAYTARGANDA daftar orqaga suriladi (finance
-   * outbox'idan, pul tranzaksiyasi bilan bitta tranzaksiyada navbatga
-   * qo'yilgan). Kassa allaqachon qaytarilgan — bu yerda faqat daftar.
+   * qabul / marketga to'lov / filialdan bosh ofisga o'tkazma) QAYTARGANDA
+   * daftar orqaga suriladi (finance outbox'idan, pul tranzaksiyasi bilan bitta
+   * tranzaksiyada navbatga qo'yilgan). Kassa allaqachon qaytarilgan — bu yerda
+   * faqat daftar.
    *
    * X — qaytarilgan summa. Qadamlar (bitta tranzaksiya, qoldiq qatori
    * QULFLANGAN):
@@ -2751,7 +2752,8 @@ export class OrderSettlementService {
    * Invariant: kuryer balansi = Σ PENDING − qoldiq — qaytarishdan keyin ham
    * (`getCourierSettlementScope`). Idempotent: `request_id` (M8 belgisi,
    * alohida pattern) — qayta yetkazishda hech narsa qilinmaydi.
-   * `branch_to_hq` qo'llanmaydi (alohida karta) — 400.
+   * `branch_to_hq` — A / C (2026-11-26) va oddiy filial → bosh ofis o'tkazmasi
+   * (2026-12-19): BRANCH_SETTLED → COURIER_SETTLED; HQ filiali — hech narsa.
    */
   async retreatSettlement(data: {
     level:
@@ -2790,7 +2792,7 @@ export class OrderSettlementService {
       );
     }
     /**
-     * (2026-11-26) `branch_to_hq` — A / C qaytarilganda. C10: tomoni HQ'ning
+     * (2026-11-26) `branch_to_hq` — A / C va filial → bosh ofis qaytarilganda. C10: tomoni HQ'ning
      * o'zi bo'lgan filial → HQ siljishi qatorsiz va qoldiqsiz (advance'da
      * ham) — orqaga surish ham hech narsa qilmaydi.
      */

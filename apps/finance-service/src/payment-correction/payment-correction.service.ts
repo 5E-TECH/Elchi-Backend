@@ -133,7 +133,7 @@ function fail(
 const MESSAGES: Record<PaymentCorrectionErrorCode, string> = {
   NOT_FOUND: 'Kassa yozuvi topilmadi',
   NOT_CORRECTABLE:
-    "Bu yozuvni qaytarib / tuzatib bo'lmaydi (faqat kuryerdan qabul va marketga to'lov)",
+    "Bu yozuvni qaytarib / tuzatib bo'lmaydi (faqat kuryerdan qabul, marketga to'lov va filialdan bosh ofisga o'tkazma)",
   LEGACY_UNLINKED:
     "Eski yozuv: to'lov oyoqlari bog'lanmagan — qaytarib bo'lmaydi",
   ALREADY_CORRECTED: "To'lov allaqachon qaytarilgan yoki tuzatilgan",
@@ -169,13 +169,15 @@ const opposite = (op: Operation_type) =>
 /**
  * 63HO6cBU (N3) — tahrirdagi YANGI qator usuli: filial qabul qiluvchi bitta
  * jami, «O'tkazma» (click) — `cash`; `click_to_market` va boshqa kassalar —
- * asl usul. Teskari qatorlar asl usulda qoladi.
+ * asl usul. Filial → bosh ofisda pulni MAIN oladi — usul (naqd / karta) asl
+ * holicha. Teskari qatorlar asl usulda qoladi.
  */
 function replacementMethod(
   shape: TransferShape,
   receiverBox: Cashbox,
 ): PaymentMethod {
-  return receiverBox.cashbox_type === Cashbox_type.BRANCH &&
+  return shape.kind === 'courier_payment' &&
+    receiverBox.cashbox_type === Cashbox_type.BRANCH &&
     shape.payment_method !== PaymentMethod.CLICK_TO_MARKET
     ? PaymentMethod.CASH
     : shape.payment_method;
@@ -185,11 +187,26 @@ const isCardMethod = (method: PaymentMethod) =>
   method === PaymentMethod.CLICK || method === PaymentMethod.CLICK_TO_MARKET;
 
 /**
- * Qabul qiluvchi kassadan oraliqda eng ko'p chiqadigan summa (`required`):
- * kuryer to'lovida avval X chiqadi (tahrirda keyin yangi summa kiradi);
- * click_to_market da MAIN sof 0; marketga to'lov tahririda — farq.
+ * Pul CHIQADIGAN kassa (yetarlilik shunda tekshiriladi): odatda
+ * `receiverCashbox`, filial → bosh ofisda esa MAIN (pul filialga qaytadi).
+ */
+const fundsCashboxId = (shape: TransferShape): string =>
+  String(
+    shape.kind === 'branch_payment' && shape.mainIncomeLeg
+      ? shape.mainIncomeLeg.cashbox_id
+      : shape.receiverCashbox.id,
+  );
+
+/**
+ * Shu kassadan oraliqda eng ko'p chiqadigan summa (`required`): kuryer
+ * to'lovida va filial → bosh ofisda avval X chiqadi (tahrirda keyin yangi
+ * summa kiradi); click_to_market da MAIN sof 0; marketga to'lov tahririda —
+ * farq.
  */
 const peakOutflow = (shape: TransferShape, newAmount: number | null) => {
+  if (shape.kind === 'branch_payment') {
+    return shape.amount;
+  }
   if (shape.kind === 'courier_payment') {
     return shape.clickToMarket ? 0 : shape.amount;
   }
@@ -197,14 +214,16 @@ const peakOutflow = (shape: TransferShape, newAmount: number | null) => {
 };
 
 /**
- * T6-BE-2 — SUPERADMIN to'lovni (kuryerdan qabul / marketga to'lov) TO'LIQ
- * QAYTARADI yoki SUMMASINI TUZATADI.
+ * T6-BE-2 — SUPERADMIN to'lovni (kuryerdan qabul / marketga to'lov /
+ * 2026-12-19: filialdan bosh ofisga o'tkazma) TO'LIQ QAYTARADI yoki SUMMASINI
+ * TUZATADI.
  *
  * Hech narsa o'chirilmaydi: har asl oyoqqa TESKARI qator
  * (`payment_reversal`, `reverses_history_id`, summa / usul / karta /
  * kontragent asldan, `comment` = sabab), asl qatorlar o'zgarmaydi. Tahrir =
  * qaytarish + yangi summali to'lov (`applyCourierPaymentInTx` /
- * `applyMarketPaymentInTx`, `dedup_epoch = pc:<id>`) — BITTA tranzaksiyada.
+ * `applyMarketPaymentInTx` / `applyBranchToMainInTx`, `dedup_epoch =
+ * pc:<id>`) — BITTA tranzaksiyada.
  *
  * Pul — muqaddas: qulf tartibi kuryer → MAIN/BRANCH → market (oddiy to'lov
  * bilan bir xil — deadlock yo'q), har tekshiruv qulf ostida, xatoda HECH
@@ -403,7 +422,22 @@ export class PaymentCorrectionService {
       const languages = await this.resolveLanguages(
         this.recipientIds(pre.shape, input.managerIds),
       );
-      return await this.run(input, history, windowDays, languages);
+      // Filial → bosh ofis tahriri: yangi summa filial kassasidan chiqadi —
+      // «Kassa qarzga ishlaydi» qulflardan OLDIN o'qiladi (RPC qulf ichida
+      // kutmasin; xato — yopiq, oddiy o'tkazmadagidek).
+      const branchDebtEnabled =
+        action === 'edit' && pre.shape.kind === 'branch_payment'
+          ? await this.finance.isBranchCashboxDebtEnabled(
+              String(pre.shape.receiverCashbox.user_id),
+            )
+          : false;
+      return await this.run(
+        input,
+        history,
+        windowDays,
+        languages,
+        branchDebtEnabled,
+      );
     } catch (error) {
       this.rethrow(error);
     }
@@ -414,6 +448,7 @@ export class PaymentCorrectionService {
     history: HistoryWithCashbox,
     windowDays: number,
     languages: Map<string, string>,
+    branchDebtEnabled: boolean,
   ) {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -478,6 +513,7 @@ export class PaymentCorrectionService {
       const courierBox = box(shape.courierLeg?.cashbox_id);
       const receiverBox = box(shape.receiverCashbox.id) as Cashbox;
       const marketBox = box(shape.marketLeg?.cashbox_id);
+      const fundsBox = box(fundsCashboxId(shape)) as Cashbox;
       const X = shape.amount;
 
       // (2026-11-28, ega) Smena SHART EMAS: superadmin tuzatishi filial /
@@ -501,6 +537,11 @@ export class PaymentCorrectionService {
         const caps: number[] = [];
         if (courierBox) caps.push(round2(Number(courierBox.balance) + X));
         if (marketBox) caps.push(round2(Number(marketBox.balance) + X));
+        // Filial bergan puldan (qaytgan X bilan) ortig'ini bera olmaydi;
+        // «Kassa qarzga ishlaydi» filialida chegara yo'q (oddiy o'tkazmadagidek).
+        if (shape.kind === 'branch_payment' && !branchDebtEnabled) {
+          caps.push(Math.max(round2(Number(receiverBox.balance) + X), 0));
+        }
         const max = caps.length ? Math.min(...caps) : Number.POSITIVE_INFINITY;
         if (next > max) failCode(409, C.AMOUNT_EXCEEDS, { max });
       }
@@ -509,7 +550,7 @@ export class PaymentCorrectionService {
       const debtBranchBoxId = await this.assertFunds(
         tx,
         shape,
-        receiverBox,
+        fundsBox,
         input.newAmount,
       );
 
@@ -548,7 +589,8 @@ export class PaymentCorrectionService {
 
       // Teskari qatorlar — kassa hech qachon oraliqda manfiyga tushmaydigan
       // tartibda (click_to_market: MAIN / filial avval +X, keyin −X; C: MAIN
-      // +X → market → MAIN −X → filial +X).
+      // +X → market → MAIN −X → filial +X; oddiy filial → bosh ofis: MAIN −X →
+      // filial +X).
       const order: Array<HistoryWithCashbox | null> =
         shape.variant === 'branch_click_market'
           ? [
@@ -557,14 +599,16 @@ export class PaymentCorrectionService {
               shape.mainIncomeLeg,
               shape.branchLeg,
             ]
-          : shape.kind === 'market_payment'
-            ? [shape.mainMarketLeg, shape.marketLeg]
-            : [
-                shape.courierLeg,
-                shape.marketLeg,
-                shape.mainMarketLeg,
-                shape.receiverLeg,
-              ];
+          : shape.kind === 'branch_payment'
+            ? [shape.mainIncomeLeg, shape.branchLeg]
+            : shape.kind === 'market_payment'
+              ? [shape.mainMarketLeg, shape.marketLeg]
+              : [
+                  shape.courierLeg,
+                  shape.marketLeg,
+                  shape.mainMarketLeg,
+                  shape.receiverLeg,
+                ];
       for (const leg of order) {
         if (!leg) continue;
         await this.writeReversal(tx, leg, box(leg.cashbox_id) as Cashbox, {
@@ -621,9 +665,11 @@ export class PaymentCorrectionService {
       }
       // A / C: asl to'lov `branch_to_hq` ni ham X ga yopgan (filial puli HQ
       // nomidan marketga ketdi) — market bo'g'inidan KEYIN, kuryerdan OLDIN.
+      // Oddiy filial → bosh ofisda bu YAGONA bo'g'in.
       if (
         (shape.variant === 'courier_click_branch' ||
-          shape.variant === 'branch_click_market') &&
+          shape.variant === 'branch_click_market' ||
+          shape.variant === 'branch') &&
         branchId
       ) {
         await this.enqueueRetreat(
@@ -655,6 +701,7 @@ export class PaymentCorrectionService {
           transferId: replacementTransferId as string,
           epoch,
           requesterId: input.requesterId,
+          branchDebtEnabled,
         });
         // T3 — chek yangi MAIN oyog'iga, holat yangi summa bilan.
         await this.receipts?.carryOverForCorrection(tx, {
@@ -785,10 +832,38 @@ export class PaymentCorrectionService {
       transferId: string;
       epoch: string;
       requesterId: string;
+      branchDebtEnabled: boolean;
     },
   ) {
     const iso = (value: Date | null | undefined) =>
       value ? new Date(value).toISOString() : undefined;
+    if (shape.kind === 'branch_payment') {
+      const original = shape.mainIncomeLeg as HistoryWithCashbox;
+      const result = await this.finance.applyBranchToMainInTx(
+        tx,
+        {
+          branch_id: String(receiverBox.user_id),
+          amount: ctx.amount,
+          payment_method: shape.payment_method,
+          payment_date: iso(original.payment_date),
+          comment: original.comment ?? undefined,
+          created_by: ctx.requesterId,
+          dedup_epoch: ctx.epoch,
+          transfer_source_user_id:
+            original.transfer_source_user_id ?? undefined,
+          card_id: original.card_id ?? undefined,
+        },
+        {
+          branchDebtEnabled: ctx.branchDebtEnabled,
+          transferId: ctx.transferId,
+          skipShiftGate: true,
+        },
+      );
+      if (result.idempotent) {
+        failCode(409, C.ALREADY_CORRECTED);
+      }
+      return;
+    }
     if (shape.kind === 'courier_payment' && shape.courierLeg) {
       const original = shape.courierLeg;
       const result = await this.finance.applyCourierPaymentInTx(
@@ -889,6 +964,8 @@ export class PaymentCorrectionService {
    *    chiqadi — usul cho'ntagi va karta (nomli — o'z qoldig'i, Asosiy —
    *    hosila qoldiq) yetishi shart; click_to_market da MAIN sof 0;
    *  • marketga to'lov tahriri: MAIN ga X qaytadi, keyin yangi summa chiqadi;
+   *  • filial → bosh ofis: MAIN dan X chiqadi — naqd / karta cho'ntagi va
+   *    pul tushgan karta yetishi shart;
    *  • to'lov kartasi arxivda — CARD_ARCHIVED;
    *  • cards1111: to'lov kartasi o'chirilgan — NOT_CORRECTABLE
    *    (`cashbox_deleted`), matni — «To'lov kartasi o'chirilgan …».
@@ -896,13 +973,13 @@ export class PaymentCorrectionService {
   private async assertFunds(
     tx: EntityManager,
     shape: TransferShape,
-    receiverBox: Cashbox,
+    fundsBox: Cashbox,
     newAmount: number | null,
   ): Promise<string | null> {
     const method = shape.payment_method;
     // 63HO6cBU (P0) — filial kassasi bitta jami: karta (nomli / Asosiy)
     // tekshirilmaydi, yetarlilik — JAMI bo'yicha.
-    const isBranch = receiverBox.cashbox_type === Cashbox_type.BRANCH;
+    const isBranch = fundsBox.cashbox_type === Cashbox_type.BRANCH;
     const cardLeg = isBranch ? null : correctionCardLeg(shape);
     // O'chirilgan karta ham o'qiladi — aniq xato matni uchun.
     const card = cardLeg
@@ -917,7 +994,7 @@ export class PaymentCorrectionService {
           reason: R.CASHBOX_DELETED,
         });
       }
-      if (String(card.cashbox_id) !== String(receiverBox.id)) {
+      if (String(card.cashbox_id) !== String(fundsBox.id)) {
         failCode(409, C.NOT_CORRECTABLE, { reason: R.CASHBOX_DELETED });
       }
       if (!card.is_active && !card.is_default) {
@@ -933,27 +1010,25 @@ export class PaymentCorrectionService {
      */
     if (
       isBranch &&
-      (await this.finance.isBranchCashboxDebtEnabled(
-        String(receiverBox.user_id),
-      ))
+      (await this.finance.isBranchCashboxDebtEnabled(String(fundsBox.user_id)))
     ) {
-      return String(receiverBox.id);
+      return String(fundsBox.id);
     }
     const insufficient = () =>
       failCode(409, C.INSUFFICIENT_BALANCE, { required: peak });
     const bucket = isBranch
-      ? Number(receiverBox.balance_cash) + Number(receiverBox.balance_card)
+      ? Number(fundsBox.balance_cash) + Number(fundsBox.balance_card)
       : isCardMethod(method)
-        ? Number(receiverBox.balance_card)
-        : Number(receiverBox.balance_cash);
+        ? Number(fundsBox.balance_card)
+        : Number(fundsBox.balance_cash);
     if (round2(bucket - peak) < 0) insufficient();
     if (isBranch || method !== PaymentMethod.CLICK) return null;
     if (card && !card.is_default) {
       if (round2(Number(card.balance) - peak) < 0) insufficient();
       return null;
     }
-    const named = await sumNamedCardBalances(tx, String(receiverBox.id));
-    if (round2(Number(receiverBox.balance_card) - named - peak) < 0) {
+    const named = await sumNamedCardBalances(tx, String(fundsBox.id));
+    if (round2(Number(fundsBox.balance_card) - named - peak) < 0) {
       insufficient();
     }
     return null;
@@ -1016,8 +1091,9 @@ export class PaymentCorrectionService {
         leg: shape.courierLeg,
       });
     }
-    // Filial kassasi oyog'i: A — qabul (kirim), B — to'lov (chiqim), C —
-    // filialning o'tkazmasi. Menejer(lar)ga o'z kassasi qoldig'i bilan.
+    // Filial kassasi oyog'i: A — qabul (kirim), B — to'lov (chiqim), C va
+    // oddiy filial → bosh ofis — filialning o'tkazmasi. Menejer(lar)ga o'z
+    // kassasi qoldig'i bilan.
     const branchLeg =
       shape.receiverCashbox.cashbox_type === Cashbox_type.BRANCH
         ? (shape.receiverLeg ?? shape.branchLeg ?? shape.mainMarketLeg)

@@ -356,6 +356,8 @@ jobs:
           apps/finance-service/src/finance-branch-to-market.pg.spec.ts
           apps/finance-service/src/finance-m4-manager-market.pg.spec.ts
           apps/finance-service/src/payment-correction/payment-correction.pg.spec.ts
+          apps/finance-service/src/payment-correction/payment-correction.branch-to-main.pg.spec.ts
+          apps/finance-service/src/payment-correction/branch-to-main-corrections.migration.pg.spec.ts
           apps/finance-service/src/cashbox-card-delete.cards1111.pg.spec.ts
           apps/finance-service/src/cashbox-card.pg.spec.ts
           apps/finance-service/src/cashbox-shift.pg.spec.ts
@@ -365,6 +367,7 @@ jobs:
           apps/order-service/src/settlement/settlement-market-paid-by-branch.migration.pg.spec.ts
           apps/order-service/src/settlement/settlement-m4-manager-market.pg.spec.ts
           apps/order-service/src/settlement/settlement-retreat.T6.pg.spec.ts
+          apps/order-service/src/settlement/settlement-retreat-branch.pg.spec.ts
           apps/order-service/src/settlement/financial-balance-provider-held.pg.spec.ts
           apps/order-service/src/order-service.rollback-rules.D1D4.pg.spec.ts
           apps/order-service/src/lifecycle/provider-return-sale-reversal.pg.spec.ts
