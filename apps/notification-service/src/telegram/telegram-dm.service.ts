@@ -463,6 +463,11 @@ export class TelegramDmService {
       [];
     if (keys.length && this.transport && this.fileClient) {
       const files = await this.readFiles(keys.slice(0, 10));
+      const skipped = keys.length - files.length;
+      if (skipped > 0) {
+        // Katta video (Telegram chegarasi) — jim tushib qolmasin.
+        text += `\n\n📎 ${skipped} ta fayl bu yerga sig'madi — uni ilovada oching.`;
+      }
       if (files.length && text.length > MEDIA_CAPTION_SAFE_CHARS) {
         filesAfterText = files;
       } else if (files.length) {

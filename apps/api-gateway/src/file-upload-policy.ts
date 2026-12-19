@@ -33,6 +33,13 @@ export const UPLOAD_MAX_FILE_BYTES = 10 * MB;
  * (Telegram `getFile` bundan kattasini bermaydi). Avvalgi 50 MB dan kichik.
  */
 export const UPLOAD_MAX_VIDEO_BYTES = 20 * MB;
+/**
+ * Bo'laklab yuklash (`POST files/uploads`) — fayl xotirada to'liq turmaydi,
+ * shuning uchun video limiti katta. Aniq limitni file-service qo'yadi.
+ */
+export const CHUNKED_UPLOAD_MAX_VIDEO_BYTES = 80 * MB;
+/** Bitta bo'lak uchun multer chegarasi (aniq hajmni file-service aytadi). */
+export const UPLOAD_CHUNK_MAX_BYTES = 5 * MB;
 /** Multer xotira chegarasi — eng katta ruxsat (video). */
 export const UPLOAD_MULTER_MAX_BYTES = UPLOAD_MAX_VIDEO_BYTES;
 

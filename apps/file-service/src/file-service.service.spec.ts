@@ -11,9 +11,11 @@ jest.mock('qrcode', () => ({
 
 describe('FileServiceService', () => {
   let service: FileServiceService;
+  const transcodes = { enqueue: jest.fn().mockResolvedValue(undefined) };
   const qrCodeModule = jest.requireMock('qrcode');
 
   beforeEach(() => {
+    transcodes.enqueue.mockClear();
     const config = {
       getOrThrow: jest.fn((k: string) => {
         if (k === 'MINIO_ENDPOINT') return '127.0.0.1';
@@ -33,11 +35,15 @@ describe('FileServiceService', () => {
       }),
     } as any;
 
-    service = new FileServiceService(config, {
-      record: jest.fn().mockResolvedValue(undefined),
-      find: jest.fn().mockResolvedValue(null),
-      forget: jest.fn().mockResolvedValue(undefined),
-    } as any);
+    service = new FileServiceService(
+      config,
+      {
+        record: jest.fn().mockResolvedValue(undefined),
+        find: jest.fn().mockResolvedValue(null),
+        forget: jest.fn().mockResolvedValue(undefined),
+      } as any,
+      transcodes as any,
+    );
   });
 
   it('upload throws when file_name is missing', async () => {
@@ -79,6 +85,38 @@ describe('FileServiceService', () => {
 
     expect(res.statusCode).toBe(201);
     expect(res.data.key).toBe('k1');
+  });
+
+  it('video siqish navbatiga tushadi, rasm — yo‘q', async () => {
+    const uploaded = (key: string, mime_type: string) =>
+      jest.spyOn(service as any, 'uploadBuffer').mockResolvedValue({
+        key,
+        bucket: 'b',
+        file_name: key,
+        mime_type,
+        size: 12,
+        url: 'u',
+      });
+    uploaded('proof-1-u-v.mp4', 'video/mp4');
+    const mp4 = Buffer.alloc(12);
+    mp4.write('ftyp', 4, 'latin1');
+    await service.upload({
+      file_name: 'v.mp4',
+      mime_type: 'video/mp4',
+      file_base64: mp4.toString('base64'),
+    });
+    expect(transcodes.enqueue).toHaveBeenCalledWith('proof-1-u-v.mp4');
+
+    transcodes.enqueue.mockClear();
+    uploaded('proof-1-u-a.png', 'image/png');
+    await service.upload({
+      file_name: 'a.png',
+      mime_type: 'image/png',
+      file_base64: Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      ]).toString('base64'),
+    });
+    expect(transcodes.enqueue).not.toHaveBeenCalled();
   });
 
   // ugoDD9TT: mahsulot rasmlari uchun WebP (RIFF....WEBP imzosi bilan).

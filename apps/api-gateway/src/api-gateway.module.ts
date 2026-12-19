@@ -68,6 +68,7 @@ import { TelegramIdThrottlerGuard } from './auth/telegram-id-throttler.guard';
 import { InvestorGatewayController } from './investor-gateway.controller';
 import { BranchGatewayController } from './branch-gateway.controller';
 import { FileGatewayController } from './file-gateway.controller';
+import { FileUploadsGatewayController } from './file-uploads-gateway.controller';
 import { ScanGatewayController } from './scan-gateway.controller';
 import { PrinterGatewayController } from './printer-gateway.controller';
 import { ExcelGatewayController } from './excel-gateway.controller';
@@ -199,6 +200,7 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     InvestorGatewayController,
     BranchGatewayController,
     FileGatewayController,
+    FileUploadsGatewayController,
     ScanGatewayController,
     AnalyticsGatewayController,
     PrinterGatewayController,

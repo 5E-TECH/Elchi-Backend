@@ -25,10 +25,12 @@ WORKDIR /app
 # last.
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json ./
+# Videoni siqish (video-transcode.service.ts). Umumiy qatlamlardan KEYIN.
+RUN apk add --no-cache ffmpeg
 COPY --from=builder /app/dist ./dist
 # qUEE0Bgd: ilova root ostida ishlamaydi. Fayllar root'niki bo'lib qoladi (ilova
 # o'z kodini o'zgartira olmaydi), chown yo'q — umumiy qatlamlar buzilmaydi. USER
-# qatlam yaratmaydi; hech narsa diskka yozilmaydi (multer memoryStorage, log
-# stdout), /tmp ochiq.
+# qatlam yaratmaydi; diskka faqat siqilayotgan video yoziladi (/tmp, ishdan
+# keyin o'chadi), log — stdout.
 USER node
 CMD ["node", "dist/apps/file-service/main.js"]

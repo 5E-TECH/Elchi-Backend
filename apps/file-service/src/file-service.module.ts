@@ -1,10 +1,14 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ChunkedUploadService } from './chunked-upload.service';
 import { FileObject } from './entities/file-object.entity';
+import { FileUpload } from './entities/file-upload.entity';
+import { VideoTranscode } from './entities/video-transcode.entity';
 import { FileOwnershipService } from './file-ownership.service';
 import { FileServiceController } from './file-service.controller';
 import { FileServiceService } from './file-service.service';
+import { VideoTranscodeService } from './video-transcode.service';
 import {
   AppLoggerModule,
   DatabaseModule,
@@ -21,12 +25,18 @@ import {
     }),
     AppLoggerModule.forRoot({ serviceName: 'file-service' }),
     RmqModule,
-    // (dgvwZasd B) Faqat egalik reestri (`file_schema.file_objects`).
+    // `file_schema`: egalik reestri (dgvwZasd B), bo'laklab yuklash seanslari
+    // va video siqish navbati. Fayllarning o'zi — MinIO'da.
     DatabaseModule,
-    TypeOrmModule.forFeature([FileObject]),
+    TypeOrmModule.forFeature([FileObject, FileUpload, VideoTranscode]),
     // TODO: S3Module / MinIO connection qo'shish
   ],
   controllers: [FileServiceController],
-  providers: [FileServiceService, FileOwnershipService],
+  providers: [
+    FileServiceService,
+    FileOwnershipService,
+    ChunkedUploadService,
+    VideoTranscodeService,
+  ],
 })
 export class FileServiceModule {}

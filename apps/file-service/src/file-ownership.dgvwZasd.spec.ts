@@ -31,6 +31,7 @@ describe('Fayl egaligi reestri — file-service (dgvwZasd B)', () => {
     const service = new FileServiceService(
       config,
       new FileOwnershipService(repo),
+      { enqueue: jest.fn() } as any,
     );
     const s3Send = jest.fn().mockResolvedValue({});
     (service as any).s3 = { send: s3Send };
