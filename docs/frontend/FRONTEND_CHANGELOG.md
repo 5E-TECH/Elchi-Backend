@@ -34,7 +34,7 @@ Orqaga mos: `POST /files/upload` o'zgarmagan (rasm 10 MB, video 20 MB).
   Takror yuborish xavfsiz. 600 so'rov/daqiqa.
 - 🆕 [gateway] `GET /files/uploads/:id` → `received: number[]` — uzilishdan keyin faqat qolganini yuborish uchun.
 - 🆕 [gateway] `POST /files/uploads/:id/complete` → `{data: {key, mime_type, size}}`; `key` — `proofFileKeys` uchun.
-  Bo'lak yetishmasa 409, takror chaqirish xavfsiz. Tashlab ketilgan yuklash 24 soatda o'zi o'chadi.
+  Bo'lak yetishmasa 409, takror chaqirish xavfsiz. Yuborilgan bo'lak 1 soat saqlanadi: eskirgani `received` da bo'lmaydi, qayta yuboriladi.
 - 404 — seans eskirgan (24 soat) yoki begona: yuklash boshidan boshlanadi.
 - 🟢 [file] Yuklangan har video fonda 720p mp4 ga siqiladi, kaliti o'zgarmaydi (`.mov` kalitida ham mp4 bo'lishi mumkin).
 - 🟢 [gateway] `GET /files/:key/content` 4 MB dan katta faylni oqim bilan beradi; javob shakli o'zgarmagan.

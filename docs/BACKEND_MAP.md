@@ -1778,17 +1778,20 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   Signed URLs; size/TTL from env.
 - **Chunked upload (migr 299):** `file.upload_{start,chunk,status,complete}` ←
   gateway `files/uploads` (roles of the `proof` folder). 1 MB chunks
-  are temporary objects `upload-part-<id>-<n>`; which ones arrived is read from
+  are temporary objects `ai-tmp/upload-<id>/<n>` (the only prefix the R2 backup
+  skips; swept after 1 h by ai-service); which ones arrived is read from
   MinIO, not from the DB, so an upload resumes after a restart. `complete`
   joins them (~6 MB in RAM at a time) under the key fixed at `start` and is safe
   to repeat. Limits: video 80 MB, image 10 MB. Session belongs to the uploader
-  (others get 404); unfinished ones are removed after 24 h.
+  (others get 404); an unfinished session is removed after 24 h.
 - **Video compression (migr 299, `video_transcodes`):** every uploaded video
   (chunked or `file.upload`) is queued; one at a time, `nice 19`, ffmpeg → 720p
   H.264/AAC mp4 written over the SAME key. The original stays when the result is
   not smaller (mp4 only — mov/webm are always replaced, not every phone plays
-  them), is shorter than the source, ffmpeg fails, or the object changed
-  meanwhile. Row stuck in `processing` > 20 min is taken again, 3 attempts.
+  them), is shorter than the source, a frame is lost, ffmpeg fails, or the
+  object changed meanwhile. ffmpeg has its own memory ceiling (container limit −
+  220 MB, max 800 MB): 4K 60 fps HDR needs ~420 MB, so it compresses in 1 GB
+  (prod) and stays original in 512 MB (staging) without taking the service down. Row stuck in `processing` > 20 min is taken again, 3 attempts.
 - `file.read` with `length` returns one range plus `total_size`/`etag`
   (gateway streams large files this way); without it — the whole file (≤ 50 MB).
 - **Ownership registry (dgvwZasd B, migr 193):** `file_schema.file_objects`

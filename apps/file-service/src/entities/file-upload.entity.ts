@@ -10,10 +10,10 @@ import {
  * Bo'laklab yuklash seansi (`file.upload_start` → `…_chunk` → `…_complete`).
  *
  * Kelgan bo'laklar bu yerda SANALMAYDI — haqiqat MinIO'dagi vaqtinchalik
- * obyektlarda (`upload-part-<id>-<nomer>`), shuning uchun uzilishdan keyin
+ * obyektlarda (`ai-tmp/upload-<id>/<nomer>`), shuning uchun uzilishdan keyin
  * davom ettirish servis qayta ishga tushganda ham ishlaydi. `key` boshidan
  * ma'lum: yig'ish takrorlansa ham AYNAN o'sha fayl chiqadi.
- * Qator va bo'laklar 24 soatdan keyin tozalanadi.
+ * Bo'laklar 1 soatdan, qator 24 soatdan keyin tozalanadi.
  */
 @Entity({ name: 'file_uploads' })
 @Index('IDX_FILE_UPLOADS_CREATED', ['created_at'])

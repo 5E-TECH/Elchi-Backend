@@ -150,7 +150,8 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
       await s3.send(
         new ListObjectsV2Command({
           Bucket: bucket,
-          Prefix: `upload-part-${id}`,
+          // Zaxira skripti chetlab o'tadigan papka (MO_EXCLUDE).
+          Prefix: `ai-tmp/upload-${id}/`,
         }),
       )
     ).KeyCount;
@@ -163,6 +164,7 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
     expect(total_chunks).toBe(11);
 
     for (const index of [0, 2, 10, 1]) await send(upload_id, data, index);
+    expect(await chunksLeft(upload_id)).toBe(4);
     await send(upload_id, data, 2); // javobi yo'qolgan bo'lak takrorlandi
     const status = await uploads.status({ owner, upload_id });
     expect(status.data.received).toEqual([0, 1, 2, 10]);

@@ -4,6 +4,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
+import { AI_IMAGE_TMP_PREFIX } from '@app/common/ai/ai-image-store';
 import { ConfigService } from '@nestjs/config';
 import { RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -32,7 +33,7 @@ export const CHUNKED_MAX_VIDEO_BYTES = 80 * MB;
 export const CHUNKED_MAX_IMAGE_BYTES = 10 * MB;
 const IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
-/** Tugallanmagan seans va bo'laklar shuncha vaqtdan keyin o'chiriladi. */
+/** Tugallanmagan seans shuncha vaqtdan keyin o'chiriladi. */
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const CLEANUP_EVERY_MS = 60 * 60 * 1000;
 
@@ -258,8 +259,14 @@ export class ChunkedUploadService implements OnModuleInit, OnModuleDestroy {
     return Math.min(row.chunk_bytes, row.size_bytes - index * row.chunk_bytes);
   }
 
+  /**
+   * AYNAN `ai-tmp/` ichida: zaxira (`backup-minio-offsite.sh`) faqat shu
+   * papkani chetlab o'tadi. Boshqa joyda bo'laklar R2 ga ko'chib, o'chgach
+   * `--max-delete 50` dan oshardi — zaxira har soatda rad etilardi. Papkaning
+   * umri 1 soat (ai-service tozalaydi): o'chgan bo'lakni ilova qayta yuboradi.
+   */
   private chunkPrefix(id: string): string {
-    return `upload-part-${id}-`;
+    return `${AI_IMAGE_TMP_PREFIX}upload-${id}/`;
   }
 
   private chunkKey(id: string, index: number): string {

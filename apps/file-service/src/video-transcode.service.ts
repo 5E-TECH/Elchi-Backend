@@ -57,7 +57,8 @@ export const ffmpegMemoryLimit = (containerLimit: string): number => {
  * video kattalashtirilmaydi, tomonlar juft songa yaxlitlanadi. Dekoder bitta
  * oqimda: har qo'shimcha oqim 4K da o'nlab MB kadr ushlab turadi. Enkoder 2 —
  * server'ning qolgan ishiga protsessor qoladi. `-max_error_rate 0` — xotira
- * o'rtada yetmay kadrlar tushib qolsa ham natija qabul qilinmaydi. `-maxrate` — diskdagi joy kafolatlangan: bir daqiqa ≤ ~16 MB.
+ * o'rtada yetmay kadrlar tushib qolsa, natija qabul qilinmaydi. `-maxrate` —
+ * diskdagi joy kafolatlangan: bir daqiqa ≤ ~16 MB.
  */
 export const ffmpegArgs = (source: string, output: string): string[] => [
   '-nostdin',
