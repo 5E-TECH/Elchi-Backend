@@ -165,7 +165,8 @@ export class ClientNetworkEventDto {
   conn?: string;
 
   @ApiPropertyOptional({
-    description: 'Fon so‘rovi — foydalanuvchiga xabar chiqmaydi.',
+    description:
+      'Ilova yashirin edi (telefon qulfi, boshqa ilova) — foydalanuvchi uzilishni ko‘rmagan.',
   })
   @IsOptional()
   @IsBoolean()
