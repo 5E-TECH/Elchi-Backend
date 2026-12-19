@@ -6,7 +6,9 @@ import {
   CASH_INTENT_CONVERT_DIRECTIONS,
   CASH_INTENT_MAX_CARDS,
   CASH_INTENT_MAX_CATEGORIES,
+  CASH_INTENT_MAX_NAMES,
   CASH_INTENT_METHODS,
+  CASH_INTENT_NAME_TYPES,
   CASH_INTENT_OPERATIONS,
   CASH_INTENT_TEXT_MAX_CHARS,
   CARD_MASK,
@@ -19,6 +21,8 @@ import {
   type CashIntentCategoryRef,
   type CashIntentConvertDirection,
   type CashIntentMethod,
+  type CashIntentNameRef,
+  type CashIntentNameType,
   type CashIntentOperation,
 } from '@app/common';
 import {
@@ -55,6 +59,8 @@ export const CASH_INTENT_SYSTEM = [
   "card_choice — <kartalar> ro'yxatidagi tartib raqami: expense va market_payment da to'lagan kartamiz, courier_receive / branch_receive da pul tushgan kartamiz (chekdagi oluvchi kartaning oxirgi 4 raqami bo'yicha), card_convert da o'sha karta. from_card_choice / to_card_choice — faqat card_transfer uchun. Kartalar odam nomi bilan ham ataladi («Kamola», «Shodiyor aka»): «Kamola kartasidan» — bu karta, counterparty_name emas. Kartani FAQAT matnda (nomi, banki, oxirgi 4 raqami) yoki chekda aniq aytilgan bo'lsa tanla; aytilmagan bo'lsa yoki bir nechta karta mos kelsa — null (asosiy kartani o'zing qo'yma).",
   "counterparty_name — firma, market, kuryer yoki filial nomi, matnda yozilganidek, qo'shimchasiz («8810 firmaga» → «8810», «Jasurdan» → «Jasur»), telefon raqamisiz. Nom market, kuryer yoki filialmi — bilmasang ham yoz: kod uni ro'yxatlardan tekshiradi. comment — amal maqsadi, adminning so'zlari bilan, qisqa (masalan «dekabr ijarasi»).",
   "market_name — faqat «Marketga o'tkazma» da: kuryer yoki filial pulni to'g'ridan-to'g'ri MARKET kartasiga o'tkazgan (Click / karta). Odatda «Farg'ona - 8810», «Jasur → Alion», «Andijondan 8810 ga» ko'rinishida: chapdagi (kimdan) — kuryer yoki filial → counterparty_name; o'ngdagi (kimga) — market → market_name; method — card_to_market; operation — courier_receive yoki branch_receive (qaysiligini bilmasang — courier_receive, kod ro'yxatdan tekshiradi). Boshqa amallarda market_name — bo'sh satr.",
+  "<nomlar> — tizimdagi market, kuryer va filiallardan xabardagi so'zlarga TALAFFUZI o'xshashlari. Xabar ko'pincha ovozdan yozilgan va nom buzilgan bo'ladi: «yumii», «yumee», «yu mi» — bu «YOUME»; «i bazar» — «eBaazar»; «hepi beybi» — «Happy Baby». Aytilgan nom ro'yxatdagi nom bilan bir xil o'qilsa — counterparty_choice = o'sha TARTIB RAQAMI (market_name uchun — market_choice). Ishonching komil bo'lmasa yoki ro'yxatda yo'q bo'lsa — null; faqat boshi yoki bir bo'lagi o'xshash boshqa nomni tanlama. counterparty_name baribir xabarda yozilganidek.",
+  "Admin marketni ko'pincha «firma» deydi: «yumii degan firmaga 2 mln berdim», «yumii firmadan 110 ming ayir» (uning hisobidan ayirish = unga to'langan pul). Aytilgan nom <nomlar> da market bo'lsa — market_payment, expense emas, category_choice null.",
   "receipt_found — rasm to'lov cheki / o'tkazma kvitansiyasi bo'lsa true. receipt_* — faqat rasmdan: to'lov summasi (komissiya emas), valyuta (ISO: UZS, USD), sana, oluvchi va to'lovchi ismi, kartaning FAQAT OXIRGI 4 RAQAMI, bank, tranzaksiya raqami. To'liq karta raqamini HECH QACHON qaytarma.",
   '«Tuzatish:» bilan boshlangan qator — adminning oldingi xabariga keyingi xabari (tuzatish): undagi qiymatlar (kim, amal turi, usul, summa) yuqoridagilarni ALMASHTIRADI; unda aytilmagani yuqoridagi xabardan olinadi.',
   'confidence — 0 dan 1 gacha: amal turi va summaga ishonch.',
@@ -95,7 +101,9 @@ export const CASH_INTENT_SCHEMA: Record<string, unknown> = Object.freeze({
     from_card_choice: nullable({ type: 'integer' }),
     to_card_choice: nullable({ type: 'integer' }),
     counterparty_name: text(),
+    counterparty_choice: nullable({ type: 'integer' }),
     market_name: text(),
+    market_choice: nullable({ type: 'integer' }),
     comment: text(),
     receipt_found: { type: 'boolean' },
     receipt_amount: nullable({ type: 'number' }),
@@ -119,7 +127,9 @@ export const CASH_INTENT_SCHEMA: Record<string, unknown> = Object.freeze({
     'from_card_choice',
     'to_card_choice',
     'counterparty_name',
+    'counterparty_choice',
     'market_name',
+    'market_choice',
     'comment',
     'receipt_found',
     'receipt_amount',
@@ -192,6 +202,26 @@ export function normalizeCards(raw: unknown): CashIntentCardRef[] {
   return out;
 }
 
+/** O'xshash nomlar: turi ma'lum, id raqamli, nom bo'sh emas, ≤ 30. */
+export function normalizeNames(raw: unknown): CashIntentNameRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CashIntentNameRef[] = [];
+  for (const row of raw.slice(0, CASH_INTENT_MAX_NAMES)) {
+    const r = (row ?? {}) as Record<string, unknown>;
+    const type = oneOf<CashIntentNameType>(CASH_INTENT_NAME_TYPES, r.type);
+    const id = idText(r.id);
+    const name = refName(r.name);
+    if (type && /^\d{1,20}$/.test(id) && name) out.push({ type, id, name });
+  }
+  return out;
+}
+
+const NAME_TYPE_LABEL: Record<CashIntentNameType, string> = {
+  market: 'market',
+  courier: 'kuryer',
+  branch: 'filial',
+};
+
 /** Karta raqami: 4-4-4-4(-3) guruhli yoki yaxlit 13–19 raqam. */
 const CASH_TEXT_PAN_RE =
   /(?<!\d)(?:\d{4}([ -]?)\d{4}\1\d{4}\1\d{4}(?:\1?\d{1,3})?|\d{13,19})(?!\d)/g;
@@ -216,9 +246,12 @@ export function pickByChoice<T extends { id: string }>(
   list: readonly T[],
   choice: unknown,
 ): string | null {
+  return rowByChoice(list, choice)?.id ?? null;
+}
+
+function rowByChoice<T>(list: readonly T[], choice: unknown): T | null {
   if (typeof choice !== 'number' || !Number.isInteger(choice)) return null;
-  if (choice < 1 || choice > list.length) return null;
-  return list[choice - 1].id;
+  return choice >= 1 && choice <= list.length ? list[choice - 1] : null;
 }
 
 /** Ro'yxatlar va admin matni — `userText` (system emas: kesh barqaror qolsin). */
@@ -226,6 +259,7 @@ export function buildCashIntentUserText(
   text: string,
   categories: readonly CashIntentCategoryRef[],
   cards: readonly CashIntentCardRef[],
+  names: readonly CashIntentNameRef[] = [],
 ): string {
   const categoryLines = categories.map((c, i) => `${i + 1}. ${c.name}`);
   const cardLines = cards.map((c, i) => {
@@ -239,6 +273,11 @@ export function buildCashIntentUserText(
     '<kartalar>',
     ...(cardLines.length ? cardLines : ["(ro'yxat bo'sh)"]),
     '</kartalar>',
+    '<nomlar>',
+    ...(names.length
+      ? names.map((n, i) => `${i + 1}. ${n.name} — ${NAME_TYPE_LABEL[n.type]}`)
+      : ["(o'xshashi yo'q)"]),
+    '</nomlar>',
     '<xabar>',
     text || '(matn yo‘q — faqat rasm)',
     '</xabar>',
@@ -282,10 +321,11 @@ export class CashIntentService {
     if (!text && !image) return { ok: false, reason: 'invalid_json' };
     const categories = normalizeCategories(req?.categories);
     const cards = normalizeCards(req?.cards);
+    const names = normalizeNames(req?.names);
     const model = this.model();
     const r = await this.claude.extractJson<Record<string, unknown>>({
       system: CASH_INTENT_SYSTEM,
-      userText: buildCashIntentUserText(text, categories, cards),
+      userText: buildCashIntentUserText(text, categories, cards, names),
       schema: CASH_INTENT_SCHEMA,
       model,
       maxTokens: CASH_INTENT_MAX_TOKENS,
@@ -316,6 +356,7 @@ export class CashIntentService {
     return sanitizeCashIntent(r.data ?? {}, {
       categories,
       cards,
+      names,
       hasImage: Boolean(image),
       model: r.model,
     });
@@ -328,6 +369,7 @@ export function sanitizeCashIntent(
   ctx: {
     categories: readonly CashIntentCategoryRef[];
     cards: readonly CashIntentCardRef[];
+    names?: readonly CashIntentNameRef[];
     hasImage: boolean;
     model: string;
   },
@@ -336,6 +378,8 @@ export function sanitizeCashIntent(
     oneOf(CASH_INTENT_OPERATIONS, data.operation) ?? 'unknown';
   const amount = sanitizeBalance(data.amount);
   const receiptAmount = sanitizeBalance(data.receipt_amount);
+  const names = ctx.names ?? [];
+  const marketRef = rowByChoice(names, data.market_choice);
   const receipt: AiCashIntentReceipt | null =
     ctx.hasImage && data.receipt_found === true
       ? {
@@ -368,6 +412,8 @@ export function sanitizeCashIntent(
     to_card_id: pickByChoice(ctx.cards, data.to_card_choice),
     counterparty_name: sanitizeText(data.counterparty_name, 120),
     market_name: sanitizeText(data.market_name, 120),
+    counterparty_ref: rowByChoice(names, data.counterparty_choice),
+    market_ref: marketRef?.type === 'market' ? marketRef : null,
     comment: sanitizeText(data.comment, 200),
     receipt,
     confidence: sanitizeConfidence(data.confidence),

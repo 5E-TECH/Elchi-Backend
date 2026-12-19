@@ -78,6 +78,38 @@ describe('CashIntentService', () => {
     confidence: 0.5,
   };
 
+  it('⭐ (2026-12-19) o`xshash nomlar: AI ga raqamli ro`yxat, tanlov → market / kuryer; noto`g`ri raqam — null', async () => {
+    const names = [
+      { type: 'market', id: '31', name: 'YOUME' },
+      { type: 'courier', id: '51', name: 'Fatxulla' },
+      { type: 'hacker', id: '9', name: 'X' },
+    ] as never;
+    const run = async (data: Record<string, unknown>) => {
+      const { service, claude } = make({
+        ok: true,
+        model: 'm',
+        data: { ...empty, operation: 'market_payment', ...data },
+      });
+      const res: any = await service.extract({
+        ...base,
+        names,
+        text: 'yumii degan firmadan 110 ming ayir',
+      });
+      return { res, userText: claude.extractJson.mock.calls[0][0].userText };
+    };
+    const a = await run({ counterparty_name: 'yumii', counterparty_choice: 1 });
+    expect(a.userText).toContain(
+      '<nomlar>\n1. YOUME — market\n2. Fatxulla — kuryer\n</nomlar>',
+    );
+    expect(a.res).toMatchObject({
+      counterparty_name: 'yumii',
+      counterparty_ref: { type: 'market', id: '31', name: 'YOUME' },
+      market_ref: null,
+    });
+    const b = await run({ counterparty_choice: 3, market_choice: 2 });
+    expect(b.res).toMatchObject({ counterparty_ref: null, market_ref: null });
+  });
+
   it('⭐ matn: tartib raqami → ID, summa, usul; meta internal; rasm yuborilmaydi', async () => {
     const { service, claude } = make({
       ok: true,
@@ -108,6 +140,8 @@ describe('CashIntentService', () => {
       to_card_id: null,
       counterparty_name: 'Baraka MChJ',
       market_name: null,
+      counterparty_ref: null,
+      market_ref: null,
       comment: 'dekabr ijarasi',
       receipt: null,
       confidence: 0.91,

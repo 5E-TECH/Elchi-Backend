@@ -58,7 +58,7 @@ export interface CashierReceiptSettings {
 }
 
 export interface CashierCounterpartyMatch {
-  kind: 'switched' | 'other_type' | 'ambiguous' | 'not_found';
+  kind: 'switched' | 'other_type' | 'ambiguous' | 'not_found' | 'guessed';
   /** Izoh faqat shu amalda ko'rinadi (admin amalni o'zgartirsa — yo'q). */
   operation: CashierOperation;
   types: CashierCounterpartyType[];
@@ -1440,6 +1440,7 @@ const MATCH_KINDS: readonly CashierCounterpartyMatch['kind'][] = [
   'other_type',
   'ambiguous',
   'not_found',
+  'guessed',
 ];
 
 /** Gateway `counterparty_match` — noto'g'ri bo'lsa `null`. */
@@ -1504,6 +1505,13 @@ export function counterpartyNote(
           : null;
       case 'ambiguous':
         return `${name} — yaqin nom bir nechta ro'yxatda bor (${match.types.map((t) => TYPE_WORD[t]).join(', ')}) — amal turini tekshiring: ${FIX_OPERATION_HINT}.`;
+      case 'guessed':
+        // Amal turi to'g'ri, nom talaffuzidan topildi (admin boshqasini
+        // tanlagan bo'lsa — izoh yo'q).
+        return p.counterparty &&
+          similar.some((c) => !c.weak && c.id === p.counterparty?.id)
+          ? `${name} — «${clip(p.counterparty.title, 60)}» deb tushunildi. Boshqa bo'lsa — nomini yozing yoki ayting.`
+          : null;
       default:
         return null;
     }
@@ -1619,7 +1627,7 @@ const normName = (v: string) =>
     .trim();
 
 /**
- * Nomzodlardan avtomatik tanlov: bitta nomzod yoki nomi AYNAN mos yagona
+ * Nomzodlardan avtomatik tanlov: ishonchli (`weak` emas) yagona nomzod yoki nomi AYNAN mos yagona
  * nomzod. Aks holda admin tugma bilan tanlaydi (pul noto'g'ri odamga
  * yozilmasin — tasdiq kartasida nom baribir ko'rinadi). (staging 2026-12-18)
  * Yagona nomzod faqat o'xshash bo'lsa (`weak`: «Kamol aka» → «… Shodiyor
@@ -1629,7 +1637,10 @@ export function autoPick(
   candidates: CashierCandidate[],
   query: string | null,
 ): CashierCandidate | null {
-  if (candidates.length === 1 && !candidates[0].weak) return candidates[0];
+  // (ega 2026-12-19) «yumii» → «YOUME»: gateway aniq g'olibdan boshqasini `weak`
+  // qiladi — o'xshashlari bo'lsa ham o'sha tanlanadi (kartada izoh bilan).
+  const solid = candidates.filter((c) => !c.weak);
+  if (solid.length === 1) return solid[0];
   const q = query ? normName(query) : '';
   if (!q) return null;
   const exact = candidates.filter((c) => normName(c.name) === q);

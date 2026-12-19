@@ -1162,6 +1162,43 @@ describe('egasining cheklari (staging 2026-12-18) — o`xshash nomzod o`zi tanla
     expect(proposalFromParse(data, strong).counterparty?.id).toBe('10');
   });
 
+  it('⭐ (ega 2026-12-19) «yumii» → YOUME: o`xshashlari `weak` bo`lsa ham g`olib tanlanadi, kartada izoh', () => {
+    const c = (id: string, name: string, weak?: true) => ({
+      type: 'market' as const,
+      id,
+      name,
+      balance: null,
+      ...(weak ? { weak } : {}),
+    });
+    const rows = [c('31', 'YOUME'), c('33', 'Yomon narx', true)];
+    expect(autoPick(rows, 'yumii')?.id).toBe('31');
+    // Ikkitasi ham ishonchli — admin tanlaydi.
+    expect(autoPick([c('31', 'YOUME'), c('35', 'Yumee')], 'yumii')).toBeNull();
+
+    const match = counterpartyMatchOf({
+      kind: 'guessed',
+      operation: 'market_payment',
+      types: ['market'],
+      near: true,
+    });
+    const p = base({
+      operation: 'market_payment',
+      counterparty: { id: '31', title: 'YOUME', balance: null },
+      counterparty_query: 'yumii',
+    });
+    expect(counterpartyNote(p, match, rows)).toBe(
+      "«yumii» — «YOUME» deb tushunildi. Boshqa bo'lsa — nomini yozing yoki ayting.",
+    );
+    // Admin boshqasini tanladi — izoh yo'q.
+    expect(
+      counterpartyNote(
+        { ...p, counterparty: { id: '33', title: 'Yomon narx' } },
+        match,
+        rows,
+      ),
+    ).toBeNull();
+  });
+
   it('autoPick: `weak` faqat `true` bo`lsa; nomi aynan mos — tanlanadi', () => {
     const c = (over: Record<string, unknown> = {}) => ({
       type: 'courier' as const,
