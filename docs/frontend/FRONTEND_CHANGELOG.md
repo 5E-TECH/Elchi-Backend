@@ -23,6 +23,25 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — Karta «Ko'chirma»: har qatorda kimga / nima uchun / kim (ega, maket v3)
+
+Deploy: **finance-service**, **api-gateway**. Migratsiya/env yo'q. Hammasi QO'SHIMCHA kalitlar — eski frontend
+o'zgarishsiz ishlaydi (`normalizeCashboxCardLedger` noma'lum kalitlarni tashlab yuboradi).
+
+- ✏️ [finance] `GET /finance/cashbox/cards/:id/ledger` → `data.items[]` tarix qatorlari (`source: 'history'`) endi:
+  `source_id`, `source_user_id`, `source_party` (`'user'` — market/kuryer, `'branch'` — filial id si, `null`),
+  `expense_category_name`, `reverses_history_id`. HAR qatorda (harakatlar ham) `day_key` — ish kuni `YYYY-MM-DD`
+  («Kun almashish vaqti» bo'yicha).
+- 🆕 [finance] `data.day_totals` — `{ [day_key]: { total_in, total_out, net, count } }`: faqat SAHIFADAGI kunlar uchun,
+  lekin BUTUN oraliq bo'yicha (kun ikki sahifaga bo'linsa ham sarlavha summasi bir xil).
+- 🆕 [gateway] Har qatorda nomlar (faqat `{ id, name }`, PII yo'q; identity/branch ishlamasa `null`, javob baribir 200):
+  `created_by_user` (kim kiritgan), `source_user` (`source_party: 'user'` — market yoki kuryer), `source_branch`
+  (`source_party: 'branch'` — `branch_to_main` va uni qaytargan `payment_reversal`).
+- ✏️ [gateway] `…/ledger/export` Excel «Manba» ustuni: «tur · kontragent · kategoriya» (masalan
+  «Market to'lovi · Elchi_Netline», «Qo'lda chiqim · Qaytarilgan pullar»). Ustunlar tartibi o'zgarmadi.
+  → **Frontendda:** `CardLedgerDialog` qatorlari maket v3 bo'yicha — kun guruhlari (`day_key` + `day_totals.net`),
+  sarlavha = kontragent / kategoriya, ostida «tur · vaqt · kim», izoh alohida, chiqim qizil / kirim yashil.
+
 ### 2026-12-19 — «Filialdan bosh ofisga o'tkazma»: «Qaytarish» va «Summani tahrirlash» (ega)
 
 Deploy: **finance-service**, **api-gateway**, order-service (faqat izoh) + **migratsiya 1716000000297** (yangi

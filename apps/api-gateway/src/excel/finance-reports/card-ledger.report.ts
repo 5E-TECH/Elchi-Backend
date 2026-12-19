@@ -77,6 +77,10 @@ interface LedgerRow {
   who: string | null;
 }
 
+/** Gateway qo'shgan `{ id, name }` nomi (`attachCardLedgerNames`). */
+const refName = (value: unknown): string | null =>
+  textOrNull((value as { name?: unknown } | null | undefined)?.name);
+
 /** Karta haqida bitta qator: nomi · tizim •••• raqam · turi · bank · egasi. */
 const cardLine = (card: Record<string, unknown>): string => {
   const kind = asText(card.kind);
@@ -127,9 +131,17 @@ export function buildCardLedgerReport(
       income: delta >= 0,
       amount: Math.abs(delta),
       balance: toAmount(raw.balance_after),
-      source: source
-        ? cashboxSourceLabel(source, method, isBranch ? 'branch' : 'main')
-        : null,
+      // 2026-12-19: «Market to'lovi · Elchi_Netline», «Qo'lda chiqim · Qaytarilgan pullar».
+      source:
+        [
+          source
+            ? cashboxSourceLabel(source, method, isBranch ? 'branch' : 'main')
+            : null,
+          refName(raw.source_user) ?? refName(raw.source_branch),
+          textOrNull(raw.expense_category_name),
+        ]
+          .filter(Boolean)
+          .join(' · ') || null,
       method: method ? paymentMethodLabel(method) : null,
       card: cardId ? (input.cardNames.get(cardId) ?? `#${cardId}`) : null,
       comment: textOrNull(raw.comment),
@@ -296,6 +308,7 @@ export function buildCardLedgerReport(
       { header: 'Kiritgan', value: (x) => x.who },
     ],
   });
+  wrapColumn(ws, table, 6);
   wrapColumn(ws, table, 9);
   // Boshlang'ich qoldiq qatori — faqat sana, yorliq qalin.
   ws.getCell(table.first, 3).numFmt = F.date;

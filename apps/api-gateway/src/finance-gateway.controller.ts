@@ -161,10 +161,10 @@ import {
 import { fileOwnerOf } from './file-ownership';
 import { buildCardLedgerReport } from './excel/finance-reports/card-ledger.report';
 import {
-  fetchBranchNames,
-  fetchCardNames,
-  fetchUserNames,
-} from './excel/finance-reports/report-names';
+  attachCardLedgerNames,
+  fetchCardLedgerNames,
+} from './excel/finance-reports/card-ledger-names';
+import { fetchCardNames } from './excel/finance-reports/report-names';
 
 /** (kiZgTybn) Smena yopish: karta qoldig'i rasmi chegaralari. */
 const SHIFT_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
@@ -6408,7 +6408,7 @@ export class FinanceGatewayController {
   ) {
     const cardId = this.assertCardId(id);
     const scope = await this.resolveCardScope(req?.user);
-    return this.send(
+    const result = await this.send<{ data?: Record<string, unknown> }>(
       { cmd: 'finance.cashbox.cards.ledger' },
       {
         id: cardId,
@@ -6419,6 +6419,22 @@ export class FinanceGatewayController {
         ...scope,
       },
     );
+    // 2026-12-19 (maket v3) — qatorga kim kiritgan / kimga / qaysi filial
+    // nomlari. Faqat qaytayotgan sahifa; fail-open (nomsiz, lekin 200).
+    const data = result?.data;
+    if (!data || !Array.isArray(data.items) || !data.items.length) {
+      return result;
+    }
+    const items = data.items as Array<Record<string, unknown>>;
+    const names = await fetchCardLedgerNames(
+      { identity: this.identityClient, branch: this.branchClient },
+      this.toRequester(req?.user),
+      items,
+    );
+    return {
+      ...result,
+      data: { ...data, items: attachCardLedgerNames(items, names) },
+    };
   }
 
   @Get('cashbox/cards/:id/ledger/export')
@@ -6459,25 +6475,27 @@ export class FinanceGatewayController {
     const branchId =
       data.cashbox_type === 'branch' ? toText(data.branch_id) || null : null;
     // Nomlar — bulk va fail-open (xato bo'lsa `#id` bilan fayl baribir chiqadi).
-    const [userNames, cardNames, branchNames] = await Promise.all([
-      fetchUserNames(
-        this.identityClient,
-        items.map((row) => row.created_by),
+    // 2026-12-19: «Manba» ustuniga kontragent (market/kuryer/filial) ham.
+    const [ledgerNames, cardNames] = await Promise.all([
+      fetchCardLedgerNames(
+        { identity: this.identityClient, branch: this.branchClient },
+        this.toRequester(req?.user),
+        // Sarlavhadagi filial nomi uchun ham filial ro'yxati kerak.
+        branchId
+          ? [...items, { source_party: 'branch', source_user_id: branchId }]
+          : items,
       ),
       items.some((row) => toText(row.counterparty_card_id))
         ? fetchCardNames(this.financeClient, branchId)
         : new Map<string, string>(),
-      branchId
-        ? fetchBranchNames(this.branchClient, this.toRequester(req?.user))
-        : new Map<string, string>(),
     ]);
     const buffer = await buildCardLedgerReport({
-      data,
+      data: { ...data, items: attachCardLedgerNames(items, ledgerNames) },
       from_date: fromDate,
       to_date: toDate,
       cardNames,
-      userNames,
-      branchNames,
+      userNames: ledgerNames.userNames,
+      branchNames: ledgerNames.branchNames,
     });
     res.set({
       'Content-Type':

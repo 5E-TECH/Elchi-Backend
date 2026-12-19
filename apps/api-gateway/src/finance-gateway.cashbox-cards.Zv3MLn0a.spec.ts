@@ -376,6 +376,218 @@ describe('Zv3MLn0a — /finance/cashbox/cards gateway kontrakti', () => {
     expect(anonymous.getCell('L12').value).toBe('#77');
   });
 
+  describe("ko'chirma qatoriga nomlar (2026-12-19, maket v3)", () => {
+    const ledgerItems = () => [
+      {
+        kind: 'expense',
+        source: 'history',
+        id: '301',
+        created_at: '2026-12-19T08:01:00.000Z',
+        amount: 10_000_000,
+        delta: -10_000_000,
+        balance_after: 6_324_000,
+        source_type: 'market_payment',
+        payment_method: 'click',
+        source_user_id: '501',
+        source_party: 'user',
+        created_by: '77',
+        day_key: '2026-12-19',
+      },
+      {
+        kind: 'income',
+        source: 'history',
+        id: '300',
+        created_at: '2026-12-17T05:57:00.000Z',
+        amount: 20_000_000,
+        delta: 20_000_000,
+        balance_after: 16_324_000,
+        source_type: 'branch_to_main',
+        payment_method: 'click',
+        // FILIAL id si — identity'ga yuborilmasligi kerak.
+        source_user_id: '13',
+        source_party: 'branch',
+        created_by: '77',
+        day_key: '2026-12-17',
+      },
+      {
+        kind: 'expense',
+        source: 'history',
+        id: '299',
+        created_at: '2026-12-16T18:00:00.000Z',
+        amount: 1_600_000,
+        delta: -1_600_000,
+        balance_after: -3_676_000,
+        source_type: 'manual_expense',
+        payment_method: 'click',
+        source_user_id: null,
+        source_party: null,
+        expense_category_name: 'Qaytarilgan pullar',
+        comment: 'viktorya sekrek',
+        created_by: '16022',
+        day_key: '2026-12-16',
+      },
+      {
+        kind: 'transfer_out',
+        source: 'movement',
+        id: '7',
+        created_at: '2026-12-16T17:00:00.000Z',
+        amount: 500,
+        delta: -500,
+        balance_after: -2_076_000,
+        counterparty_card_id: '9',
+        created_by: null,
+        day_key: '2026-12-16',
+      },
+    ];
+    const serveLedger = (items: Array<Record<string, unknown>>) =>
+      finance.send.mockImplementation(() =>
+        of({
+          statusCode: 200,
+          message: 'Card ledger',
+          data: {
+            cashbox_type: 'main',
+            card: { id: '5', name: 'Saidjon Ismatov' },
+            items,
+            day_totals: {
+              '2026-12-19': {
+                total_in: 0,
+                total_out: 10_000_000,
+                net: -10_000_000,
+                count: 1,
+              },
+            },
+            pagination: { total: items.length, page: 1, limit: 20 },
+          },
+        }),
+      );
+    const identityIds = () =>
+      (identity.send.mock.calls as unknown as Array<[unknown, any]>)
+        .filter(
+          ([p]) => (p as { cmd?: string }).cmd === 'identity.user.find_by_ids',
+        )
+        .flatMap(([, payload]) => payload.ids as string[]);
+
+    beforeEach(() => {
+      identity.send.mockReset();
+      branch.send.mockReset();
+      identity.send.mockImplementation(() =>
+        of({
+          data: [
+            // PII maydonlari javobga O'TMASLIGI kerak.
+            { id: '77', name: 'Bekzod Ismatov', phone_number: '+998901112233' },
+            { id: '501', name: '9028 (beepost)', username: 'beepost9028' },
+            // Filial id si bilan bir xil raqamli BEGONA foydalanuvchi.
+            { id: '13', name: 'Begona Odam' },
+          ],
+        }),
+      );
+      branch.send.mockImplementation(((pattern: { cmd: string }) =>
+        pattern.cmd === 'branch.find_all'
+          ? of({
+              statusCode: 200,
+              data: { items: [{ id: '13', name: 'Qiziltepa filiali' }] },
+            })
+          : of({ statusCode: 200, data: { id: '13' } })) as never);
+    });
+
+    it('JSON: created_by_user / source_user / source_branch; filial id si identity ga bormaydi; PII yo`q', async () => {
+      serveLedger(ledgerItems());
+      const res = await request(app.getHttpServer()).get(
+        '/finance/cashbox/cards/5/ledger?page=1&limit=20',
+      );
+      expect(res.status).toBe(200);
+      expect(identityIds()).toEqual(['77', '501', '16022']);
+      expect(identityIds()).not.toContain('13');
+      const [market, fromBranch, manual, movement] = res.body.data.items;
+      expect(market).toMatchObject({
+        created_by_user: { id: '77', name: 'Bekzod Ismatov' },
+        source_user: { id: '501', name: '9028 (beepost)' },
+        source_branch: null,
+      });
+      expect(fromBranch).toMatchObject({
+        source_user: null,
+        source_branch: { id: '13', name: 'Qiziltepa filiali' },
+      });
+      // Ismi topilmagan xodim — null (FE «—»).
+      expect(manual).toMatchObject({
+        created_by_user: null,
+        source_user: null,
+        source_branch: null,
+        expense_category_name: 'Qaytarilgan pullar',
+      });
+      expect(movement).toMatchObject({
+        created_by_user: null,
+        source_user: null,
+        source_branch: null,
+      });
+      expect(JSON.stringify(res.body)).not.toMatch(
+        /phone_number|username|Begona/,
+      );
+      // Qolgan konvert o'zgarmaydi.
+      expect(res.body.message).toBe('Card ledger');
+      expect(res.body.data.day_totals['2026-12-19'].net).toBe(-10_000_000);
+      expect(res.body.data.pagination.total).toBe(4);
+    });
+
+    it('JSON: identity / branch ishlamasa — 200, nomlar null', async () => {
+      serveLedger(ledgerItems());
+      identity.send.mockImplementation(() =>
+        throwError(() => new Error('down')),
+      );
+      branch.send.mockImplementation(() => throwError(() => new Error('down')));
+      const res = await request(app.getHttpServer()).get(
+        '/finance/cashbox/cards/5/ledger',
+      );
+      expect(res.status).toBe(200);
+      for (const row of res.body.data.items) {
+        expect(row.created_by_user).toBeNull();
+        expect(row.source_user).toBeNull();
+        expect(row.source_branch).toBeNull();
+      }
+    });
+
+    it("JSON: bo'sh sahifa — identity/branch chaqirilmaydi; filial qatori bo'lmasa branch.find_all yo'q", async () => {
+      serveLedger([]);
+      const empty = await request(app.getHttpServer()).get(
+        '/finance/cashbox/cards/5/ledger',
+      );
+      expect(empty.status).toBe(200);
+      expect(empty.body.data.items).toEqual([]);
+      expect(identity.send).not.toHaveBeenCalled();
+      expect(branch.send).not.toHaveBeenCalled();
+
+      serveLedger([ledgerItems()[0]]);
+      await request(app.getHttpServer()).get('/finance/cashbox/cards/5/ledger');
+      expect(branch.send).not.toHaveBeenCalled();
+    });
+
+    it('Excel «Manba»: «tur · kontragent · kategoriya»', async () => {
+      serveLedger(ledgerItems());
+      const res = await request(app.getHttpServer())
+        .get('/finance/cashbox/cards/5/ledger/export')
+        .buffer(true)
+        .parse((r, cb) => {
+          const chunks: Buffer[] = [];
+          r.on('data', (c: Buffer) => chunks.push(c));
+          r.on('end', () => cb(null, Buffer.concat(chunks)));
+        });
+      expect(res.status).toBe(200);
+      expect(identityIds()).not.toContain('13');
+      const workbook = new Workbook();
+      await workbook.xlsx.load(res.body as never);
+      const ws = workbook.worksheets[0];
+      // Eskidan yangiga: 12 — o'tkazma, 13 — qo'lda chiqim, 14 — filial, 15 — market.
+      const manba = [12, 13, 14, 15].map((r) => ws.getCell(`H${r}`).value);
+      expect(manba).toEqual([
+        null,
+        "Qo'lda chiqim · Qaytarilgan pullar",
+        "Filialdan bosh ofisga o'tkazma · Qiziltepa filiali",
+        "Market to'lovi · 9028 (beepost)",
+      ]);
+      expect(ws.getCell('L15').value).toBe('Bekzod Ismatov');
+    });
+  });
+
   it('to`lovlar: filial→HQ `card_id` finance ga, `branch_card_id` (63HO6cBU) — e`tiborsiz; kuryerdan qabul DTO `card_id` ni qabul qiladi (raqam bo`lmasa xato)', async () => {
     await request(app.getHttpServer())
       .post('/finance/cashbox/payment/branch-to-main')
