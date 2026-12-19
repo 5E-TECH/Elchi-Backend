@@ -10,7 +10,12 @@ import {
   reportToBuffer,
   toExcelDate,
 } from '@app/report-kit';
-import { businessDayEnd, businessDayKey, businessDayStart } from '@app/common';
+import {
+  businessDayEnd,
+  businessDayKey,
+  businessDayStart,
+  isDayKey,
+} from '@app/common';
 import {
   MAIN_CASHBOX_NAME,
   asText,
@@ -274,7 +279,12 @@ export function buildCardLedgerReport(
   const openingRow: LedgerRow = {
     opening: true,
     n: null,
-    date: toExcelDate(fromBound),
+    // Davr ish kuni chegarasida — o'sha kun aynan 00:00 (exceljs UTC maydonlarini
+    // devordagi soat deb yozadi); `toExcelDate` kun kalitiga +5 soat qo'shardi.
+    date:
+      fromBound && isDayKey(fromBound)
+        ? new Date(`${fromBound}T00:00:00.000Z`)
+        : toExcelDate(fromBound),
     kind: 'Davr boshida',
     income: true,
     amount: 0,
