@@ -392,6 +392,92 @@ describe('AiAssistantGatewayController (F7PWp6cK)', () => {
         },
       );
     });
+
+    describe('⭐ bitta kalit — saytdagi yordamchi va Telegram bot (ega 2026-12-19)', () => {
+      /** `calls` — yozuv buyruqlari haqiqiy tartibda. */
+      const linked = (
+        bot: boolean | undefined,
+        fail: { ai?: boolean; bot?: boolean } = {},
+      ) => {
+        const calls: Array<[string, Record<string, unknown>]> = [];
+        const down = () =>
+          throwError(() => ({ statusCode: 503, message: 'ishlamayapti' }));
+        const ai = jest.fn(
+          (pattern: { cmd: string }, payload: Record<string, unknown>) => {
+            calls.push([pattern.cmd, payload]);
+            return fail.ai ? down() : of({ user_id: '25', enabled: true });
+          },
+        );
+        const identity = jest.fn(
+          (pattern: { cmd: string }, payload: Record<string, unknown>) => {
+            if (pattern.cmd === 'identity.user.find_by_id') {
+              return of({ data: { role: 'admin', bot_cashier_enabled: bot } });
+            }
+            calls.push([pattern.cmd, payload]);
+            return fail.bot ? down() : of({ statusCode: 200 });
+          },
+        );
+        const controller = new AiAssistantGatewayController(
+          { send: ai } as unknown as ClientProxy,
+          { send: identity } as unknown as ClientProxy,
+        );
+        const save = (enabled: boolean) =>
+          controller.updateAccess(
+            { user_id: '25', enabled },
+            fakeReq(['superadmin'], '1'),
+          );
+        return { calls, save, order: () => calls.map(([cmd]) => cmd) };
+      };
+      const AI = 'ai.assistant.access.update';
+      const BOT = 'identity.user.update';
+
+      it('yoqish — avval yordamchi, oxirida bot; so‘rovchi superadmin uzatiladi', async () => {
+        const t = linked(false);
+        await expect(t.save(true)).resolves.toMatchObject({
+          data: { enabled: true, bot_cashier_enabled: true },
+        });
+        expect(t.order()).toEqual([AI, BOT]);
+        expect(t.calls[1][1]).toEqual({
+          id: '25',
+          dto: { bot_cashier_enabled: true },
+          requester: { id: '1', roles: ['superadmin'], branch_id: null },
+          current_session_id: null,
+        });
+      });
+
+      it('o‘chirish — bot BIRINCHI o‘chadi', async () => {
+        const t = linked(true);
+        await t.save(false);
+        expect(t.order()).toEqual([BOT, AI]);
+        expect(t.calls[0][1]).toMatchObject({
+          dto: { bot_cashier_enabled: false },
+        });
+      });
+
+      it('bot allaqachon shu holatda — ortiqcha yozilmaydi (faqat limit o‘zgardi)', async () => {
+        const t = linked(true);
+        await t.save(true);
+        expect(t.order()).toEqual([AI]);
+      });
+
+      it('farqli holat (yordamchi yoqiq, bot o‘chiq) — qayta saqlash tenglashtiradi', async () => {
+        const t = linked(undefined);
+        await t.save(true);
+        expect(t.order()).toEqual([AI, BOT]);
+      });
+
+      it('yarmida xato — so‘rov xato qaytaradi va botga ortiqcha huquq qolmaydi', async () => {
+        const on = linked(false, { ai: true });
+        await expect(on.save(true)).rejects.toMatchObject({ statusCode: 503 });
+        expect(on.order()).toEqual([AI]);
+
+        const off = linked(true, { bot: true });
+        await expect(off.save(false)).rejects.toMatchObject({
+          statusCode: 503,
+        });
+        expect(off.order()).toEqual([BOT]);
+      });
+    });
   });
 
   describe('DTO validatsiyasi', () => {

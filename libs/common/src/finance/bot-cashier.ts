@@ -4,7 +4,8 @@
  * bot MAVJUD kassa endpointini adminning o'z Telegram JWT'si bilan chaqiradi.
  *
  * Yoqish: `identity_schema.admins.bot_cashier_enabled` (faqat SUPERADMIN,
- * faqat admin/superadmin xodimga). Superadmin uchun sukut YOQIQ (ega
+ * faqat admin/superadmin xodimga). Adminda kalit saytdagi AI yordamchi bilan
+ * BITTA (ega 2026-12-19): `PATCH /ai/assistant/access` ikkalasini yozadi. Superadmin uchun sukut YOQIQ (ega
  * 2026-12-16, mig 295 + identity seed); admin uchun sukut o'chiq. Bot tokeni (`identity.auth.telegram_actor`)
  * shu holatni `BOT_CASHIER_CLAIM` claim'ida olib yuradi; gateway pul
  * endpointlarida Telegram tokeni bilan kelgan so'rovni shu claim'siz
@@ -16,7 +17,7 @@ import { Roles } from '../enums';
 export const BOT_CASHIER_CLAIM = 'bot_cashier';
 
 export const BOT_CASHIER_DISABLED_MESSAGE =
-  "Telegram kassir yordamchisi sizga yoqilmagan — superadmin «Xodimlar» bo'limida yoqadi";
+  'Telegram kassir yordamchisi sizga yoqilmagan — superadmin «AI yordamchi» → «Kirish huquqi» da yoqadi';
 
 /**
  * Amalda yoqiqmi: bayroq TRUE va rol HOZIR admin/superadmin (rol keyin

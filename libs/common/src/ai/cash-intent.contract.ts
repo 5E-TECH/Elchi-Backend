@@ -64,6 +64,21 @@ export interface CashIntentCardRef {
   is_default: boolean;
 }
 
+/** AI'ga beriladigan o'xshash nomlar soni (matndagi nomga eng yaqinlari). */
+export const CASH_INTENT_MAX_NAMES = 30;
+export const CASH_INTENT_NAME_TYPES = ['market', 'courier', 'branch'] as const;
+export type CashIntentNameType = (typeof CASH_INTENT_NAME_TYPES)[number];
+
+/**
+ * (ega 2026-12-19) Matndagi nomga TALAFFUZI o'xshash market / kuryer / filial
+ * (ovozdan «YOUME» → «yumii»). Faqat nom — telefon va boshqa ma'lumot yo'q.
+ */
+export interface CashIntentNameRef {
+  type: CashIntentNameType;
+  id: string;
+  name: string;
+}
+
 export interface AiCashIntentRequest {
   /** Admin matni (yoki rasm izohi); rasm bo'lsa bo'sh bo'lishi mumkin. */
   text?: string | null;
@@ -73,6 +88,8 @@ export interface AiCashIntentRequest {
   categories: CashIntentCategoryRef[];
   /** HQ asosiy kassa kartalari (faollari). */
   cards: CashIntentCardRef[];
+  /** Matnga o'xshash nomlar (gateway tanlaydi); bo'lmasa — AI nomni o'zi yozadi. */
+  names?: CashIntentNameRef[];
   requester: AiRequester;
   /** Kuzatuv uchun (bot qoralama id'si va h.k.) — ≤ 80 belgi. */
   trace_id?: string | null;
@@ -114,6 +131,9 @@ export type AiCashIntentResponse =
        * 8810» → «8810»). Aks holda null.
        */
       market_name: string | null;
+      /** (2026-12-19) `names` dan tanlangan kontragent / market yoki null. */
+      counterparty_ref?: CashIntentNameRef | null;
+      market_ref?: CashIntentNameRef | null;
       comment: string | null;
       /** Rasm yo'q yoki chek emas — null. */
       receipt: AiCashIntentReceipt | null;

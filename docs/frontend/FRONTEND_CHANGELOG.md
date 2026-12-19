@@ -23,6 +23,17 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — AI yordamchi va Telegram kassir yordamchisi: bitta kalit (ega)
+
+Deploy: **api-gateway**, **notification-service** (bot matnlari). Migratsiya/env yo'q.
+
+- ✏️ [gateway] `PATCH /ai/assistant/access` — `enabled` endi Telegram botdagi kassir yordamchisini ham boshqaradi
+  (`admins.bot_cashier_enabled` shu qiymatga tenglashadi); javobda `bot_cashier_enabled` qo'shildi. Body o'zgarmagan.
+  Yarmida xato bo'lsa — xato qaytadi, shu so'rovni qayta yuborish xavfsiz.
+- 🔧 [gateway] `PATCH /users/:id` `{bot_cashier_enabled}` ishlayveradi (superadminning o'z akkaunti uchun); adminda kalit
+  «AI yordamchi → Kirish huquqi» oynasida bitta bo'ladi. Eskidan farqli holat (`GET /users?role=admin` dagi
+  `bot_cashier_enabled` ≠ `GET /ai/assistant/access` dagi `enabled`) oynada ko'rsatiladi va saqlanganda tenglashadi.
+
 ### 2026-12-19 — Karta «Ko'chirma»: «Maosh» qatorida xodim, Excel «Davr boshida» 00:00
 
 Deploy: **finance-service**, **api-gateway**. Migratsiya/env yo'q. Orqaga mos.

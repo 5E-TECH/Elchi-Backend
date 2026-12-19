@@ -66,7 +66,10 @@ export class AiAssistantAccessUpdateDto {
   @Matches(/^\d{1,19}$/, { message: "user_id noto'g'ri" })
   user_id!: string;
 
-  @ApiProperty({ description: 'Yordamchidan foydalanish ruxsati' })
+  @ApiProperty({
+    description:
+      'Ruxsat: saytdagi AI yordamchi va Telegram botdagi kassir yordamchisi (ikkalasi birga yoqiladi / o‘chadi)',
+  })
   @IsBoolean()
   enabled!: boolean;
 

@@ -4,6 +4,7 @@ import {
   SPEECH_AUDIO_MAX_BYTES,
   SPEECH_TEXT_MAX_CHARS,
   isAiAllowedInEnv,
+  normalizeKeyterms,
   normalizeSpeechMime,
   type AiSpeechTranscribeRequest,
   type AiSpeechTranscribeResponse,
@@ -94,6 +95,40 @@ export class SpeechToTextService {
     if (budget < STT_MIN_BUDGET_MS) return { ok: false, reason: 'network' };
 
     const model = this.setting('AI_STT_MODEL') || STT_DEFAULT_MODEL;
+    const keyterms = normalizeKeyterms(
+      Array.isArray(req?.keyterms) ? req.keyterms : [],
+    );
+    const deadline = Date.now() + budget;
+    const first = await this.request(
+      { key, model, mime, audio, keyterms },
+      deadline,
+    );
+    // Nomlar ro'yxati rad etilsa (400 / 422) ovoz yo'qolmasin — ro'yxatsiz yana.
+    if (
+      first.ok ||
+      first.reason !== 'invalid_audio' ||
+      !keyterms.length ||
+      deadline - Date.now() < STT_MIN_BUDGET_MS
+    ) {
+      return first;
+    }
+    this.logger.warn(
+      `stt_keyterms_rejected model=${model} terms=${keyterms.length} — ro'yxatsiz qayta`,
+    );
+    return this.request({ key, model, mime, audio, keyterms: [] }, deadline);
+  }
+
+  private async request(
+    input: {
+      key: string;
+      model: string;
+      mime: string;
+      audio: Buffer;
+      keyterms: readonly string[];
+    },
+    deadline: number,
+  ): Promise<AiSpeechTranscribeResponse> {
+    const { key, model, mime, audio, keyterms } = input;
     const language = this.setting('AI_STT_LANGUAGE');
     const form = new FormData();
     form.append(
@@ -106,6 +141,8 @@ export class SpeechToTextService {
     if (language) form.append('language_code', language);
     form.append('tag_audio_events', 'false');
     form.append('diarize', 'false');
+    // Har nom — alohida `keyterms` maydoni (rasmiy SDK bilan bir xil).
+    for (const term of keyterms) form.append('keyterms', term);
 
     const started = Date.now();
     let res: Response;
@@ -114,7 +151,7 @@ export class SpeechToTextService {
         method: 'POST',
         headers: { 'xi-api-key': key },
         body: form,
-        signal: AbortSignal.timeout(budget),
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
       });
     } catch (error) {
       this.logger.warn(
@@ -151,7 +188,7 @@ export class SpeechToTextService {
     const probability = numOrNull(body?.language_probability);
     const duration = numOrNull(body?.audio_duration_secs);
     this.logger.log(
-      `stt_ok model=${model} lang=${language_code ?? '-'} p=${probability ?? '-'} secs=${duration ?? '-'} chars=${text.length} ms=${Date.now() - started}`,
+      `stt_ok model=${model} lang=${language_code ?? '-'} p=${probability ?? '-'} secs=${duration ?? '-'} terms=${keyterms.length} chars=${text.length} ms=${Date.now() - started}`,
     );
     return {
       ok: true,

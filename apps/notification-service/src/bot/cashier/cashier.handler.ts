@@ -9,6 +9,8 @@ import {
 import type { TelegramBotAction } from '../../entities/telegram-bot-action.entity';
 import type { BotActor } from '../bot-actor.service';
 import { pickPhotoSize } from '../bot-media';
+import { STAFF_AI_ORDER_TEXT } from '../ai-order/ai-order.handler';
+import { hasPhoneNumber } from '../ai-order/ai-order.service';
 import { splitOperations } from './cashier-text';
 import type {
   BotActionHandler,
@@ -19,6 +21,7 @@ import {
   CASHIER_ACTIONS,
   CASHIER_EXPIRED_TEXT,
   CASHIER_IMAGE_MAX_BYTES,
+  CASHIER_NOT_ENABLED_TEXT,
   CashierService,
   looksLikeCash,
 } from './cashier.service';
@@ -56,10 +59,21 @@ export const isCashierActor = (actor: BotActor | null): actor is BotActor =>
   );
 
 /**
+ * Admin / superadmin, lekin kassir yordamchisi yoqilmagan. (2026-12-19, prod
+ * shikoyati) Bunday adminning pul xabariga bot «Tushunarsiz buyruq» derdi,
+ * ovoziga esa jim edi — sababi aytilmagani uchun bot buzilgandek ko'ringan.
+ */
+export const isCashierOffActor = (actor: BotActor | null): actor is BotActor =>
+  Boolean(
+    actor && CASHIER_ROLES.includes(actor.role) && !isCashierActor(actor),
+  );
+
+/**
  * Admin shaxsiy chatda MATN (raqam yoki summa so'zi bilan) yoki chek RASMI
  * tashlaydi → «⏳» → tasdiq kartasi. Router zanjirida AI-buyurtmadan OLDIN
  * (aks holda adminning rasmi «faqat market» javobiga tushardi). Yoqilmagan
- * admin va boshqa rollar — bu handlerga tushmaydi (oldingidek).
+ * admin — «yoqilmagan» javobi (matnga — router `unknownTextReply`); boshqa
+ * rollar bu handlerga tushmaydi (oldingidek).
  */
 @Injectable()
 export class CashierHandler implements BotMessageHandler {
@@ -69,6 +83,15 @@ export class CashierHandler implements BotMessageHandler {
     if (!ctx.isPrivate) return null;
     const actor = await ctx.actor();
     return isCashierActor(actor) ? actor : null;
+  }
+
+  /** Yoqilmagan admin (shaxsiy chat) — sababi va qayerda yoqilishi aytiladi. */
+  private async replyIfOff(ctx: BotContext, suffix = ''): Promise<boolean> {
+    if (!ctx.isPrivate || !isCashierOffActor(await ctx.actor())) return false;
+    await ctx.reply(`${CASHIER_NOT_ENABLED_TEXT}${suffix}`, {
+      parse_mode: 'HTML',
+    });
+    return true;
   }
 
   async handle(ctx: BotContext): Promise<boolean> {
@@ -114,7 +137,12 @@ export class CashierHandler implements BotMessageHandler {
     const message = ctx.update.message;
     if (!message?.photo?.length && !message?.document) return false;
     const actor = await this.cashierActor(ctx);
-    if (!actor) return false;
+    if (!actor) {
+      // Rasm chek ham, buyurtma ham bo'lishi mumkin — ikkalasi aytiladi;
+      // izohida telefon bo'lsa — buyurtma (javobi AI-buyurtma handlerida).
+      if (hasPhoneNumber(message.caption ?? '')) return false;
+      return this.replyIfOff(ctx, `\n\n${STAFF_AI_ORDER_TEXT}`);
+    }
     const caption = (message.caption ?? '')
       .trim()
       .slice(0, CASH_INTENT_TEXT_MAX_CHARS);
@@ -159,14 +187,15 @@ export class CashierHandler implements BotMessageHandler {
   /**
    * (ega 2026-12-18) Ovozli buyruq: Telegram ovozi (yoki audio fayl) ≤ 60 s,
    * ≤ 2 MB → «⏳» → fonda matnga aylantiriladi → oddiy matn tahlili →
-   * karta (eshitilgan matn bilan). Yoqilmagan kassirga — jim (avvalgidek).
+   * karta (eshitilgan matn bilan). Yoqilmagan adminga — sababi aytiladi,
+   * ovoz yuklanmaydi; boshqa rollarga — jim (avvalgidek).
    */
   async handleVoice(ctx: BotContext): Promise<boolean> {
     const message = ctx.update.message;
     const voice = message?.voice ?? message?.audio;
     if (!voice?.file_id) return false;
     const actor = await this.cashierActor(ctx);
-    if (!actor) return false;
+    if (!actor) return this.replyIfOff(ctx);
     // Telegram ovozida tur yo'q bo'lsa ham — OGG/Opus.
     const mime = normalizeSpeechMime(
       voice.mime_type ?? (message?.voice ? 'audio/ogg' : ''),

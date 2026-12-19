@@ -31,9 +31,11 @@ import {
   AI_SPEECH_TRANSCRIBE_PATTERN,
   CASHBOX_RECEIPT_MAX_BYTES,
   SPEECH_AUDIO_MAX_BYTES,
+  normalizeKeyterms,
   normalizeSpeechMime,
   CASH_INTENT_MAX_CARDS,
   CASH_INTENT_MAX_CATEGORIES,
+  CASH_INTENT_MAX_NAMES,
   Cashbox_type,
   FINANCE_CASH_ASSISTANT_PRECHECK,
   Roles as RoleEnum,
@@ -44,6 +46,7 @@ import {
   type AiSpeechTranscribeResponse,
   type CashAssistantPrecheckResult,
   type CashIntentCardRef,
+  type CashIntentNameRef,
   type CashIntentCategoryRef,
   type CashIntentOperation,
 } from '@app/common';
@@ -66,6 +69,17 @@ import {
   resolveCards,
   type CashAssistantNameConflict,
 } from './card-match';
+import {
+  SOUND_HINT_MIN,
+  SOUND_MARGIN,
+  SOUND_SIMILAR_MIN,
+  bestScoreInText,
+  isSoundMatch,
+  soundName,
+  soundScore,
+  textQueries,
+  type SoundName,
+} from './name-sound';
 import { GENERIC_WORDS_RE, nameWords, uzStem } from './name-words';
 import {
   CashAssistantCandidatesQueryDto,
@@ -166,6 +180,9 @@ function levenshtein(a: string, b: string): number {
   }
   return prev[b.length];
 }
+
+/** AI tanlagan nom shunchalik o'xshasa — bot o'zi tanlaydi (aks holda so'raydi). */
+export const AI_PICK_SOUND_MIN = 0.72;
 
 /** Yaqin nom uchun chegara: «Fargana» ~ «Farg'ona» (0.86), «Jasr» ~ «Jasur» (0.8). */
 export const NAME_SIMILARITY_MIN = 0.6;
@@ -293,6 +310,80 @@ export function isStrongNameMatch(
   });
 }
 
+/** Nom emas: summa, usul va amal so'zlari — o'xshash nom qidirilmaydi. */
+const NOT_NAME_RE =
+  /^(degan|deb|bugun|kecha|pul|puli|uchun|bilan|orqali|karta\p{L}*|naqd\p{L}*|ber(dim|di|dik|ildi|ing)?|ol(dim|di|dik|indi|ing)?|o?tkaz\p{L}*|topshir\p{L}*|tola\p{L}*|ayir\p{L}*|chiq\p{L}*|yoz\p{L}*|xarajat\p{L}*|bir|ikki|uch|tort|besh|olti|yetti|sakkiz|toqqiz|on|yigirma|ottiz|qirq|ellik|oltmish|yetmish|sakson|toqson|yuz|yarim|milyon|kerak|va|yana|shu|bu|men|u|tuzatish)$/iu;
+export const isNotNameWord = (word: string): boolean =>
+  /^\d/.test(word)
+    ? AMOUNT_TOKEN_RE.test(word) && !/^\d{3,6}$/.test(word)
+    : FILLER_WORD_RE.test(word) || NOT_NAME_RE.test(word);
+
+/** Nom bo'yicha topilgan qatorlar: aniq, talaffuzi bir xil yoki faqat o'xshash. */
+interface NameRow {
+  id: string;
+  name: string;
+  weak?: true;
+}
+
+/**
+ * (ega 2026-12-19) Nomzodlarni saralaydi: aniq mos → talaffuzi / yozilishi
+ * yaqin → faqat o'xshash (`weak`). Yaqinlar ichida aniq g'olib bo'lsa
+ * («yumii» → «YOUME» 0.95, keyingisi 0.63), qolganlari `weak` — bot g'olibni
+ * o'zi tanlaydi; teng bo'lsa — admin tanlaydi.
+ */
+export function rankByName(
+  name: string | null,
+  rows: ReadonlyArray<{ id: string; name: string; sound?: SoundName }>,
+): NameRow[] {
+  const scored = rows.map((row) => {
+    const sound = row.sound ?? soundName(row.name);
+    const exact = isStrongNameMatch(name, row.name);
+    return {
+      row: { id: row.id, name: row.name },
+      exact,
+      near:
+        !exact &&
+        (isNearNameMatch(name, row.name) || isSoundMatch(name, sound)),
+      score: Math.max(nameSimilarity(name, row.name), soundScore(name, sound)),
+    };
+  });
+  const group = (x: (typeof scored)[number]) => (x.exact ? 2 : x.near ? 1 : 0);
+  scored.sort((a, b) => group(b) - group(a) || b.score - a.score);
+  const top = scored[0];
+  return scored.map((x) => {
+    const solid =
+      group(x) > 0 &&
+      group(x) === group(top) &&
+      (x.exact || top.score - x.score < SOUND_MARGIN);
+    return solid ? x.row : { ...x.row, weak: true as const };
+  });
+}
+
+/**
+ * AI o'xshash nomlar ro'yxatidan tanlagani. Aniq mos nom bo'lsa — o'zgarmaydi
+ * (admin yozgani ustun). Aks holda u birinchi; talaffuzi ham yetarli yaqin
+ * bo'lsa — yagona tanlov, aks holda faqat taklif (`weak`).
+ */
+export function withAiPick(
+  name: string | null,
+  rows: readonly NameRow[],
+  pick: { id: string; name: string } | null,
+): NameRow[] {
+  if (!pick || rows.some((row) => isStrongNameMatch(name, row.name))) {
+    return [...rows];
+  }
+  const trusted = soundScore(name, pick.name) >= AI_PICK_SOUND_MIN;
+  const first: NameRow = {
+    id: pick.id,
+    name: pick.name,
+    ...(trusted ? {} : { weak: true as const }),
+  };
+  const rest = rows
+    .filter((row) => row.id !== pick.id)
+    .map((row) => (trusted ? { ...row, weak: true as const } : row));
+  return [first, ...rest];
+}
+
 export const OPERATION_BY_CANDIDATE: Record<
   CashAssistantCandidateType,
   CashIntentOperation
@@ -321,12 +412,14 @@ const INFLOW_TYPES: ReadonlySet<CashAssistantCandidateType> = new Set([
  *   - `other_type` — nom boshqa turda bor, amal o'zgarmadi (yo'nalish yoki
  *     kategoriya boshqa) — admin «Tuzatish» bilan o'zgartiradi;
  *   - `ambiguous` — bir nechta turda bor;
- *   - `not_found` — xarajatda: market / kuryer / filial orasida yo'q.
+ *   - `not_found` — xarajatda: market / kuryer / filial orasida yo'q;
+ *   - `guessed` — (2026-12-19) amal to'g'ri, lekin nom aniq emas, talaffuzi
+ *     yoki yozilishi bo'yicha topildi («yumii» → «YOUME») — doim `near: true`.
  * `near: true` — aniq mos yo'q, faqat yaqin nom (kirill / harf xatosi) —
  * bot «nomni tekshiring» deydi.
  */
 export interface CounterpartyMatch {
-  kind: 'switched' | 'other_type' | 'ambiguous' | 'not_found';
+  kind: 'switched' | 'other_type' | 'ambiguous' | 'not_found' | 'guessed';
   operation: CashIntentOperation;
   types: CashAssistantCandidateType[];
   near?: true;
@@ -369,7 +462,14 @@ export function resolveCounterpartyOperation(input: {
     };
   }
   const own = CANDIDATE_TYPE_BY_OPERATION[operation];
-  if (own && strong.includes(own)) return { operation, match: null };
+  if (own && strong.includes(own)) {
+    return {
+      operation,
+      match: exact.length
+        ? null
+        : { kind: 'guessed', operation, types: [own], near: true },
+    };
+  }
   if (strong.length > 1) {
     return {
       operation,
@@ -407,18 +507,30 @@ export function resolveCounterpartyOperation(input: {
 export function resolveTransferOperation(input: {
   operation: CashIntentOperation;
   strong: readonly CashAssistantCandidateType[];
+  /** Aniq mos yo'q — talaffuzi / yozilishi yaqin turlar. */
+  near?: readonly CashAssistantCandidateType[];
 }): { operation: CashIntentOperation; match: CounterpartyMatch | null } {
-  const inflow = CANDIDATE_TYPES.filter(
-    (type) => INFLOW_TYPES.has(type) && input.strong.includes(type),
-  );
+  const inflowOf = (types: readonly CashAssistantCandidateType[] = []) =>
+    CANDIDATE_TYPES.filter(
+      (type) => INFLOW_TYPES.has(type) && types.includes(type),
+    );
+  const exact = inflowOf(input.strong);
+  const inflow = exact.length ? exact : inflowOf(input.near);
+  const flag = exact.length ? {} : { near: true as const };
   if (inflow.length === 1) {
     const target = OPERATION_BY_CANDIDATE[inflow[0]];
+    const same = target === input.operation;
     return {
       operation: target,
       match:
-        target === input.operation
+        same && exact.length
           ? null
-          : { kind: 'switched', operation: target, types: inflow },
+          : {
+              kind: same ? 'guessed' : 'switched',
+              operation: target,
+              types: inflow,
+              ...flag,
+            },
     };
   }
   const operation =
@@ -430,7 +542,7 @@ export function resolveTransferOperation(input: {
     operation,
     match:
       inflow.length > 1
-        ? { kind: 'ambiguous', operation, types: inflow }
+        ? { kind: 'ambiguous', operation, types: inflow, ...flag }
         : null,
   };
 }
@@ -634,10 +746,24 @@ export function orderCandidates(
  * bot MAVJUD endpointlarni (`PATCH /finance/cashbox/spend` va h.k.) shu
  * adminning tokeni bilan chaqirganda yoziladi.
  */
+/** Nomlar ro'yxati shuncha vaqt xotirada turadi (yangi market 1 daqiqada chiqadi). */
+export const DIRECTORY_TTL_MS = 60_000;
+
+interface DirectoryRow {
+  id: string;
+  name: string;
+  sound: SoundName;
+}
+
 @ApiTags('Finance')
 @Controller('finance/cash-assistant')
 export class CashAssistantGatewayController {
   private readonly logger = new Logger('CashAssistant');
+  /** Nomlar ro'yxati (faqat id va nom) — har xabarda qayta so'ralmasin. */
+  private readonly directory = new Map<
+    CashAssistantCandidateType,
+    { at: number; rows: DirectoryRow[] }
+  >();
 
   constructor(
     @Inject('FINANCE') private readonly financeClient: ClientProxy,
@@ -681,7 +807,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi',
     description:
-      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance, weak? }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda yoki harf xatosi bilan); `card_match` (`{ card?, from_card?, to_card?: { reason: unnamed|ambiguous|receipt_conflict, card_ids } }` | null — karta faqat matnda (nomi, banki, oxirgi 4 raqami) yoki chekda aniq bo'lsa tanlanadi, aks holda tegishli `*card_id` — null va shu yerda sababi, ehtimoliy kartalari bilan; HQ da bitta karta bo'lsa — o'sha); `name_conflict` (`{ name, direction: from|to, card_ids, types }` | null — nom ham kartaga, ham kuryer / filial / marketga mos, qaysi biri ekani aniq emas — bot so'raydi); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance, weak? }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found|guessed, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda, harf xatosi yoki talaffuzi bo'yicha («yumii» → «YOUME»); `guessed` — amal to'g'ri, nom shunday taxmin qilindi. Nomzodlardan aniq g'olib bo'lsa, qolganlari `weak`); `card_match` (`{ card?, from_card?, to_card?: { reason: unnamed|ambiguous|receipt_conflict, card_ids } }` | null — karta faqat matnda (nomi, banki, oxirgi 4 raqami) yoki chekda aniq bo'lsa tanlanadi, aks holda tegishli `*card_id` — null va shu yerda sababi, ehtimoliy kartalari bilan; HQ da bitta karta bo'lsa — o'sha); `name_conflict` (`{ name, direction: from|to, card_ids, types }` | null — nom ham kartaga, ham kuryer / filial / marketga mos, qaysi biri ekani aniq emas — bot so'raydi); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
   })
   @UseInterceptors(
     FileInterceptor('photo', {
@@ -702,7 +828,7 @@ export class CashAssistantGatewayController {
       throw new BadRequestException('Matn yoki chek rasmi kerak');
     }
     // Ro'yxatlar bo'lmasa ham AI ishlaydi (kategoriya / karta — null, bot so'raydi).
-    const [categories, cards, receiptSettings] = await Promise.all([
+    const [categories, cards, receiptSettings, names] = await Promise.all([
       this.loadCategories().catch(() => [] as CashIntentCategoryRef[]),
       this.loadCards().catch(() => [] as CashIntentCardRef[]),
       this.rpc<{ data?: unknown }>(
@@ -712,12 +838,14 @@ export class CashAssistantGatewayController {
       )
         .then((r) => r?.data ?? null)
         .catch(() => null),
+      this.namesLikeText(text, user),
     ]);
     const ai = await this.callAi({
       text,
       image,
       categories,
       cards,
+      names,
       user,
     });
     if (!ai.ok) {
@@ -741,31 +869,45 @@ export class CashAssistantGatewayController {
         },
       };
     }
-    const proposal = { ...ai, market_name: ai.market_name ?? null };
+    const proposal = {
+      ...ai,
+      market_name: ai.market_name ?? null,
+      counterparty_ref: ai.counterparty_ref ?? null,
+      market_ref: ai.market_ref ?? null,
+    };
     // AI `market_name` — faqat haqiqiy o'tkazmada; aks holda u to'lov oluvchi.
     if (proposal.market_name && !acceptsTransfer({ ...proposal, text })) {
       proposal.counterparty_name ??= proposal.market_name;
+      proposal.counterparty_ref ??= proposal.market_ref;
       proposal.market_name = null;
     }
+    // AI ro'yxatdan tanlagan, lekin nomni yozmagan bo'lsa — ro'yxatdagi nom.
+    proposal.counterparty_name ??= proposal.counterparty_ref?.name ?? null;
     // (ega 2026-12-19) «Kamola kartasidan 500 ming reklama» — «Kamola» karta.
     if (
       proposal.operation === 'expense' &&
       isCardNameOnly(text, proposal.counterparty_name, cards)
     ) {
       proposal.counterparty_name = null;
+      proposal.counterparty_ref = null;
     }
     // Kontragent nomi market / kuryer / filial ro'yxatida — amal turi shundan.
     let lookup = await this.lookupCounterparty(
       proposal.operation,
       proposal.counterparty_name,
       user,
+      proposal.counterparty_ref,
     );
     // «Farg'ona - 8810»: kimdan (kuryer / filial) → qaysi marketga.
     let marketRows: CashAssistantCandidate[] = [];
     if (proposal.market_name) {
       marketRows =
-        (await this.candidatesOrNull('market', proposal.market_name, user)) ??
-        [];
+        (await this.candidatesOrNull(
+          'market',
+          proposal.market_name,
+          user,
+          proposal.market_ref,
+        )) ?? [];
     } else {
       const pair = dashPair(text);
       // «A - B … naqd» — o'tkazma emas (faqat Click / karta).
@@ -790,6 +932,7 @@ export class CashAssistantGatewayController {
       ? resolveTransferOperation({
           operation: proposal.operation,
           strong: lookup.strong,
+          near: lookup.near,
         })
       : resolveCounterpartyOperation({
           operation: proposal.operation,
@@ -985,6 +1128,7 @@ export class CashAssistantGatewayController {
     image: { clean: Buffer; mime: string } | null;
     categories: CashIntentCategoryRef[];
     cards: CashIntentCardRef[];
+    names: CashIntentNameRef[];
     user: JwtUser;
   }): Promise<AiCashIntentResponse> {
     if (!this.aiClient) return { ok: false, reason: 'disabled' };
@@ -1016,6 +1160,7 @@ export class CashAssistantGatewayController {
               ...imagePart,
               categories: input.categories,
               cards: input.cards,
+              names: input.names,
               requester: {
                 id: String(input.user?.sub ?? ''),
                 roles: this.roles(input.user),
@@ -1143,6 +1288,7 @@ export class CashAssistantGatewayController {
     user: JwtUser,
   ): Promise<AiSpeechTranscribeResponse> {
     if (!this.aiClient) return { ok: false, reason: 'disabled' };
+    const keyterms = await this.speechKeyterms(user);
     try {
       return await firstValueFrom(
         this.aiClient
@@ -1151,6 +1297,7 @@ export class CashAssistantGatewayController {
             {
               audio_base64: audio.toString('base64'),
               mime,
+              keyterms,
               requester: {
                 id: String(user?.sub ?? ''),
                 roles: this.roles(user),
@@ -1241,6 +1388,8 @@ export class CashAssistantGatewayController {
     operation: CashIntentOperation,
     name: string | null,
     user: JwtUser,
+    /** AI o'xshash nomlar ro'yxatidan tanlagani. */
+    pick: CashIntentNameRef | null = null,
   ): Promise<{
     byType: Map<CashAssistantCandidateType, CashAssistantCandidate[]>;
     strong: CashAssistantCandidateType[];
@@ -1264,7 +1413,14 @@ export class CashAssistantGatewayController {
     let searched = true;
     const take = async (types: readonly CashAssistantCandidateType[]) => {
       const found = await Promise.all(
-        types.map((type) => this.candidatesOrNull(type, name, user)),
+        types.map((type) =>
+          this.candidatesOrNull(
+            type,
+            name,
+            user,
+            pick?.type === type ? pick : null,
+          ),
+        ),
       );
       types.forEach((type, i) => {
         const rows = found[i];
@@ -1275,7 +1431,7 @@ export class CashAssistantGatewayController {
         byType.set(type, rows);
         if (rows.some((row) => isStrongNameMatch(name, row.name))) {
           strong.push(type);
-        } else if (rows.some((row) => isNearNameMatch(name, row.name))) {
+        } else if (rows.some((row) => !row.weak)) {
           near.push(type);
         }
       });
@@ -1284,6 +1440,10 @@ export class CashAssistantGatewayController {
     if (own) await take([own]);
     if (!own || !strong.includes(own)) {
       await take(CANDIDATE_TYPES.filter((type) => type !== own));
+    }
+    // Bir nechta ro'yxatda yaqin nom bor — AI matn ma'nosidan tanlagani.
+    if (!strong.length && near.length > 1 && pick && near.includes(pick.type)) {
+      near.splice(0, near.length, pick.type);
     }
     return { byType, strong, near, searched };
   }
@@ -1409,44 +1569,114 @@ export class CashAssistantGatewayController {
     return (await this.candidatesOrNull(type, name, user)) ?? [];
   }
 
-  /** ≤ 5 nomzod qoldig'i bilan; qidiruv xatosi — `null` («topilmadi» emas). */
+  /**
+   * ≤ 5 nomzod qoldig'i bilan; qidiruv xatosi — `null` («topilmadi» emas).
+   * Aniq mos nom bo'lmasa — butun ro'yxatdan talaffuzi yoki yozilishi yaqin
+   * nomlar («yumii» → «YOUME», «Фаргона» → «Farg'ona»); bot faqat aniq
+   * g'olibni o'zi tanlaydi, qolgani `weak` (staging 2026-12-18 qoidasi).
+   */
   private async candidatesOrNull(
     type: CashAssistantCandidateType,
     name: string | null,
     user: JwtUser,
+    pick: CashIntentNameRef | null = null,
   ): Promise<CashAssistantCandidate[] | null> {
+    const terms = counterpartySearchTerms(name);
     try {
-      let rows: Array<{ id: string; name: string; weak?: true }> = [];
-      for (const term of counterpartySearchTerms(name)) {
+      let rows: Array<{ id: string; name: string }> = [];
+      for (const term of terms) {
         rows = await this.searchCounterparty(type, term, user);
         if (rows.length) break;
       }
-      // (ega 2026-12-17) Xato yozilgan nom («Fargona», «Фаргона», «Andjon»)
-      // — ro'yxatdan eng yaqin nomlar (qayta yozdirmaslik uchun).
-      if (!rows.length && counterpartySearchTerms(name).length) {
-        rows = (
-          await this.searchCounterparty(type, null, user, LIST_FETCH_LIMIT)
-        )
-          .map((row) => ({ row, score: nameSimilarity(name, row.name) }))
-          .filter((x) => x.score >= NAME_SIMILARITY_MIN)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, CANDIDATE_LIMIT)
-          .map((x) => x.row);
+      if (
+        terms.length &&
+        !rows.some((row) => isStrongNameMatch(name, row.name))
+      ) {
+        // Qidiruvdan topilgani bo'lsa, ro'yxat xatosi uni yo'qotmasin.
+        const all = await this.directoryOf(type, user).catch((error) => {
+          if (rows.length) return [] as DirectoryRow[];
+          throw error;
+        });
+        const found = new Set(rows.map((row) => row.id));
+        rows = [
+          ...rows,
+          ...all.filter(
+            (row) =>
+              !found.has(row.id) &&
+              (nameSimilarity(name, row.name) >= NAME_SIMILARITY_MIN ||
+                soundScore(name, row.sound) >= SOUND_SIMILAR_MIN),
+          ),
+        ];
       }
-      // (staging 2026-12-18) Nom so'z bo'yicha ham, yaqin yozilish bo'yicha
-      // ham mos emas (faqat o'xshash, qisman yoki telefon bo'yicha topilgan) —
-      // bot yagona bo'lsa ham o'zi tanlamaydi.
       return await this.withBalances(
         type,
-        rows.map((row) =>
-          isStrongNameMatch(name, row.name) || isNearNameMatch(name, row.name)
-            ? row
-            : { ...row, weak: true as const },
+        withAiPick(name, rankByName(name, rows), pick).slice(
+          0,
+          CANDIDATE_LIMIT,
         ),
       );
     } catch {
       return null;
     }
+  }
+
+  /** Turdagi hamma nomlar (≤ 500), 1 daqiqa xotirada. Xato — chaqiruvchiga. */
+  private async directoryOf(
+    type: CashAssistantCandidateType,
+    user: JwtUser,
+  ): Promise<DirectoryRow[]> {
+    const cached = this.directory.get(type);
+    if (cached && Date.now() - cached.at < DIRECTORY_TTL_MS) return cached.rows;
+    const rows = (
+      await this.searchCounterparty(type, null, user, LIST_FETCH_LIMIT)
+    ).map((row) => ({ ...row, sound: soundName(row.name) }));
+    this.directory.set(type, { at: Date.now(), rows });
+    return rows;
+  }
+
+  /**
+   * Matndagi so'zlarga talaffuzi eng yaqin nomlar — AI shulardan tanlaydi.
+   * Ro'yxat ishlamasa — bo'sh (AI nomni o'zi yozadi, kod keyin qidiradi).
+   */
+  private async namesLikeText(
+    text: string,
+    user: JwtUser,
+  ): Promise<CashIntentNameRef[]> {
+    const queries = textQueries(text, isNotNameWord);
+    if (!queries.length) return [];
+    const lists = await Promise.all(
+      CANDIDATE_TYPES.map((type) =>
+        this.directoryOf(type, user)
+          .then((rows) => rows.map((row) => ({ type, row })))
+          .catch(() => []),
+      ),
+    );
+    return lists
+      .flat()
+      .map(({ type, row }) => ({
+        ref: { type, id: row.id, name: row.name },
+        score: bestScoreInText(queries, row.sound),
+      }))
+      .filter((x) => x.score >= SOUND_HINT_MIN)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, CASH_INTENT_MAX_NAMES)
+      .map((x) => x.ref);
+  }
+
+  /** Ovozda uchrashi mumkin nomlar — provayder ularni to'g'ri yozsin. */
+  private async speechKeyterms(user: JwtUser): Promise<string[]> {
+    const [cards, ...lists] = await Promise.all([
+      this.loadCards()
+        .then((rows) => rows.map((card) => card.name))
+        .catch(() => [] as string[]),
+      ...CANDIDATE_TYPES.map((type) =>
+        this.directoryOf(type, user)
+          .then((rows) => rows.map((row) => row.name))
+          .catch(() => [] as string[]),
+      ),
+    ]);
+    const [markets = [], couriers = [], branches = []] = lists;
+    return normalizeKeyterms([...cards, ...branches, ...markets, ...couriers]);
   }
 
   private async withBalances(

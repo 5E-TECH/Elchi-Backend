@@ -79,6 +79,62 @@ describe('SpeechToTextService — ElevenLabs Scribe', () => {
     expect(form.get('language_code')).toBeNull();
   });
 
+  it('⭐ (2026-12-19) nomlar — alohida `keyterms` maydonlari; taqiqlangan belgi, raqam va takror olinadi', async () => {
+    const { service, fetchMock } = setup();
+    fetchMock.mockResolvedValue(json(200, { text: 'YOUME ga 110 ming' }));
+    await service.transcribe(
+      request({
+        keyterms: [
+          'YOUME',
+          'youme',
+          "Farg'ona",
+          'Chilonzor filiali (Bahodir)',
+          '8810',
+          'Market 24',
+          '<x>{y}[z]\\',
+          'bir ikki uch tort besh olti yetti',
+          null,
+        ],
+      }),
+    );
+    const form = fetchMock.mock.calls[0][1]?.body as FormData;
+    expect(form.getAll('keyterms')).toEqual([
+      'YOUME',
+      "Farg'ona",
+      'Chilonzor filiali Bahodir',
+      'Market',
+      'x y z',
+      'bir ikki uch tort besh',
+    ]);
+  });
+
+  it('⭐ provayder nomlar ro`yxatini rad etsa (422) — ro`yxatsiz qayta, ovoz yo`qolmaydi', async () => {
+    const { service, fetchMock } = setup();
+    fetchMock
+      .mockResolvedValueOnce(json(422, { detail: 'keyterms' }))
+      .mockResolvedValueOnce(json(200, { text: 'yumii ga 110 ming' }));
+    const res = await service.transcribe(request({ keyterms: ['YOUME'] }));
+    expect(res).toMatchObject({ ok: true, text: 'yumii ga 110 ming' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const second = fetchMock.mock.calls[1][1]?.body as FormData;
+    expect(second.getAll('keyterms')).toEqual([]);
+    expect((second.get('file') as File).size).toBe(OGG.length);
+  });
+
+  it('ro`yxatsiz 422 yoki boshqa xato — qayta urinilmaydi', async () => {
+    const bare = setup();
+    bare.fetchMock.mockResolvedValue(json(422, {}));
+    expect(await bare.service.transcribe(request())).toEqual({
+      ok: false,
+      reason: 'invalid_audio',
+    });
+    expect(bare.fetchMock).toHaveBeenCalledTimes(1);
+    const busy = setup();
+    busy.fetchMock.mockResolvedValue(json(429, {}));
+    await busy.service.transcribe(request({ keyterms: ['YOUME'] }));
+    expect(busy.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('AI_STT_MODEL / AI_STT_LANGUAGE env bilan', async () => {
     const { service, fetchMock } = setup({
       AI_STT_MODEL: 'scribe_v3',
