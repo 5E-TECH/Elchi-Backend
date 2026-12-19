@@ -410,6 +410,18 @@ export const identityValidationSchema = Joi.object({
   OTP_RESEND_SECONDS: Joi.number().integer().min(10).default(60),
   OTP_HOURLY_LIMIT: Joi.number().integer().min(1).default(5),
   OTP_DAILY_LIMIT: Joi.number().integer().min(1).default(10),
+  // (2026-12-19 BE-23) `phone_verify` (istalgan raqamga SMS) — butun tizim
+  // bo'yicha; `login` OTP kvotasi raqam almashtirib yeb qo'yilmasin.
+  OTP_PHONE_VERIFY_HOURLY_CAP: Joi.number()
+    .integer()
+    .min(1)
+    .empty('')
+    .default(20),
+  OTP_PHONE_VERIFY_DAILY_CAP: Joi.number()
+    .integer()
+    .min(1)
+    .empty('')
+    .default(100),
 });
 
 /**

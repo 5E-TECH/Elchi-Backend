@@ -22,7 +22,7 @@ describe('OtpService', () => {
     rows = [];
     let nextId = 1;
     const matches = (row: any, where: any) =>
-      row.phone === where.phone &&
+      (where.phone === undefined || row.phone === where.phone) &&
       row.purpose === where.purpose &&
       (where.consumed_at === undefined || row.consumed_at === null) &&
       (where.created_at === undefined ||
@@ -210,6 +210,55 @@ describe('OtpService', () => {
         )
       ).statusCode,
     ).toBe(400);
+  });
+
+  it('2026-12-19 BE-23: phone_verify — butun tizim bo‘yicha 20/soat; raqam almashtirish yordam bermaydi, login OTP ta’sirlanmaydi', async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await service.request(
+        {
+          phone_number: `9012${String(i).padStart(5, '0')}`,
+          purpose: 'phone_verify',
+        },
+        now,
+      );
+    }
+    const blocked = await err(
+      service.request(
+        { phone_number: '901299999', purpose: 'phone_verify' },
+        now,
+      ),
+    );
+    expect(blocked).toMatchObject({ statusCode: 429, retry_after: 600 });
+    expect(rmqSendMock).toHaveBeenCalledTimes(20);
+    // Mijoz kirishi (login) o'z yo'lida ishlaydi.
+    await service.request({ phone_number: '901234567' }, now);
+    expect(rmqSendMock).toHaveBeenCalledTimes(21);
+    // Bir soatdan keyin yana mumkin.
+    await service.request(
+      { phone_number: '901299999', purpose: 'phone_verify' },
+      new Date(now.getTime() + 61 * 60_000),
+    );
+    expect(rmqSendMock).toHaveBeenCalledTimes(22);
+  });
+
+  it('2026-12-19 BE-23: phone_verify — kuniga 100 tadan ortiq emas', async () => {
+    for (let i = 0; i < 100; i += 1) {
+      rows.push({
+        id: `old-${i}`,
+        phone: `+99890${String(i).padStart(7, '0')}`,
+        purpose: 'phone_verify',
+        consumed_at: null,
+        created_at: new Date(now.getTime() - 2 * 60 * 60_000),
+      });
+    }
+    const blocked = await err(
+      service.request(
+        { phone_number: '901299999', purpose: 'phone_verify' },
+        now,
+      ),
+    );
+    expect(blocked).toMatchObject({ statusCode: 429, retry_after: 86400 });
+    expect(rmqSendMock).not.toHaveBeenCalled();
   });
 
   it('OTP login is for customers only', async () => {
