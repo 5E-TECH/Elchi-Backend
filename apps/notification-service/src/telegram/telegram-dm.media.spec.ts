@@ -183,6 +183,33 @@ describe('Telegram isbot fayllari — xotira chegarasi', () => {
     await second;
   });
 
+  it("navbat to'la bo'lsa kutmaydi — matn ketadi, keyin yana qabul qiladi", async () => {
+    const { requests, texts, send } = setup({ a: video(5 * MB) });
+    const queued = [1, 2, 3, 4, 5].map((chat) => send(String(chat), ['a']));
+    await flush(() => requests.length > 0);
+    await send('6', ['a']);
+    expect(texts).toEqual([
+      "Xarajat\n\n📎 1 ta fayl bu yerga sig'madi — uni ilovada oching.",
+    ]);
+    for (let i = 0; i < 5; i++) {
+      await flush(() => requests.length > i);
+      requests[i].done();
+    }
+    await Promise.all(queued);
+    const next = send('7', ['a']);
+    await flush(() => requests.length > 5);
+    requests[5].done();
+    await next;
+    expect(requests.map(({ form }) => form.get('chat_id'))).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '7',
+    ]);
+  });
+
   it("o'qish o'rtasida fayl almashsa: matn ketadi, navbat qotmaydi", async () => {
     const { requests, texts, send } = setup({
       a: video(5 * MB, { fail: true }),

@@ -46,6 +46,11 @@ export const MEDIA_MAX_BYTES = 49 * MB;
 const PHOTO_MAX_BYTES = 10 * MB;
 /** Shundan katta xabarlar navbat bilan bittadan yuboriladi. */
 const LARGE_MEDIA_BYTES = 4 * MB;
+/**
+ * Navbatdagi katta xabarlar. Har biri RMQ'ning 20 ta joyidan (prefetch) birini
+ * band qiladi: hammasi band bo'lsa, xizmatning qolgan so'rovlari 504 bo'lardi.
+ */
+const LARGE_MEDIA_QUEUE = 5;
 /** Birinchi bo'lak kichik: hajmni bilish uchun (siqilgan rasm shunga sig'adi). */
 const FIRST_READ_BYTES = MB;
 const READ_BYTES = 4 * MB;
@@ -103,6 +108,7 @@ export class TelegramDmService {
   private readonly logger = new Logger(TelegramDmService.name);
   /** Katta faylli xabarlar navbati (`withFiles`). */
   private largeMedia: Promise<unknown> = Promise.resolve();
+  private largeQueued = 0;
 
   constructor(
     @InjectRepository(Notification)
@@ -601,7 +607,8 @@ export class TelegramDmService {
    * xotirani tugatib, butun xizmatni o'chirardi (o'lchangan: bitta 80 MB fayl
    * +700 MB). Shuning uchun:
    *  - avval hajmi bilinadi, sig'maydigani umuman o'qilmaydi;
-   *  - katta xabarlar bittadan: oldingisi ketmaguncha keyingisi o'qilmaydi.
+   *  - katta xabarlar bittadan: oldingisi ketmaguncha keyingisi o'qilmaydi;
+   *    navbat to'la bo'lsa — faylsiz ketadi (`send([])`, matn ilovaga yo'llaydi).
    */
   private async withFiles<T>(
     keys: string[],
@@ -628,7 +635,11 @@ export class TelegramDmService {
       return send(files);
     };
     if (total <= LARGE_MEDIA_BYTES) return run();
-    const turn = this.largeMedia.then(run);
+    if (this.largeQueued >= LARGE_MEDIA_QUEUE) return send([]);
+    this.largeQueued += 1;
+    const turn = this.largeMedia.then(run).finally(() => {
+      this.largeQueued -= 1;
+    });
     this.largeMedia = turn.catch(() => undefined);
     return turn;
   }
