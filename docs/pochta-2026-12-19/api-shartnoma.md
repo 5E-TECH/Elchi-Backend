@@ -22,7 +22,8 @@ Javob `data`:
 | `failed: [{ order_id, reason, message }]` | yozilmay qolgan (qayta urinish mumkin) |
 
 `reason`: `not_found`, `not_cancelled`, `not_with_courier`, `not_in_branch`,
-`sent_by_other`, `update_failed`.
+`sent_by_other`, `order_in_return_batch` (marketga qaytarish partiyasida),
+`changed` (shu orada boshqa xodim o'zgartirdi), `update_failed`.
 Hech biri yaramasa — 400/403, `data.reason` (bitta sabab bo'lsa o'sha, aks holda
 `nothing_eligible`) va `data.details.skipped`.
 Oldingi jo'natish tugamagan — 409 `data.reason = canceled_send_busy`.
@@ -39,6 +40,7 @@ Javob: `data` (qabul qilinganlar), `not_received_order_ids: string[]`,
 `already_received: boolean` (qayta bosilgan, hammasi avval qabul qilingan — 200),
 `post_status: 'sent' | 'received'`, `remaining_count: number | null`.
 Boshqa xodim shu payt qabul qilyapti — 409 `post_receive_busy`. Gateway 60 s.
+Buyurtma raqami son bo'lmasa — 400 «Buyurtma raqami noto'g'ri» (§1–3, §6).
 
 ## 3. Bekor pochtani qabul qilish — `POST /post/cancel/receive/:id`
 
@@ -53,6 +55,7 @@ Javob `data`: `order_ids` (hozir qabul qilingani), `already_received_order_ids`,
 `failed: [{ order_id, reason, message }]`, `returned_order_ids`,
 `requeued_post_ids`, `remaining_order_ids` (pochtada qolgani), `post_status`,
 `post_closed`. Qayta bosish — 200. Band — 409 `canceled_post_busy`.
+`failed[].reason`: `not_in_post` (bu pochtada emas), `changed`, `update_failed`.
 
 `POST /post/cancel/return/:id` — tanasi o'zgarmadi, javobga `failed` qo'shildi.
 
@@ -78,7 +81,8 @@ Har qatorda qo'shimcha:
 | `returned_from_post_id: string \| null` | bo'sh emas — qabul qiluvchi olmagan, jo'natuvchiga qaytgan buyurtmalar pochtasi (qaysi pochtadan) |
 
 `order_quantity` / `post_total_price` — faqat SHU pochtaning buyurtmalari
-(egizak pochtalar endi qo'shib yuborilmaydi).
+(egizak pochtalar endi qo'shib yuborilmaydi). Buyurtmasi qolmagan ochiq bekor
+pochta ro'yxatda ko'rinmaydi.
 
 `GET /post/orders/rejected/:id` — jo'natuvchining o'zi va jo'natgan filial xodimi
 ham ocha oladi (faqat ko'rish).
@@ -87,15 +91,27 @@ ham ocha oladi (faqat ko'rish).
 
 Tanasi o'zgarmadi; gateway 60 s. Buyurtma allaqachon AYNI kuryerning bugungi
 pochtasida bo'lsa — xato emas (200). Javob `data` ga `assigned_order_ids`,
-`already_assigned_order_ids`, `failed: [{ order_id, message }]` qo'shildi.
+`already_assigned_order_ids`, `failed: [{ order_id, reason, message }]` qo'shildi:
+bittasi yozilmasa qolganlari kuryerda qoladi. Shu kuryerga boshqa xodim ham
+berayotgan bo'lsa — 409 `courier_assign_busy`.
+
+`POST /branches/posts/:id/dispatch-to-courier` — javobga `failed` qo'shildi.
+`POST /branches/posts/:postId/dispatch` (Bosh ofis → filial) — `failed` va
+`already_sent_order_ids` qo'shildi; `moved_order_ids` — faqat haqiqatan ketganlari.
 
 ## 6. «Kelmagan» so'rovlari — `POST /post/return-requests/approve|reject`
 
 Tanasi o'zgarmadi; gateway 60 s. Hammasi avval ko'rib chiqilgan bo'lsa — 200 va
-`already_processed: true`.
+`already_processed: true` (avval 404 / 409 edi).
 
 ## 7. Vaqt tugashi
 
 504 matni: yozuvda «Javob kechikdi. Amal serverda davom etayotgan bo'lishi mumkin —
 qayta bosmang, ro'yxatni yangilab tekshiring», o'qishda «Ma'lumot vaqtida kelmadi —
 qayta urinib ko'ring». `data.reason = upstream_timeout`.
+
+## 8. Boshqa xato kodlari
+
+- 503 `branch_lookup_unavailable`, `hq_lookup_unavailable` — filial ma'lumoti
+  vaqtincha olinmadi, qayta urinish kerak (avval 403 «biriktirilmagan» edi).
+- `DELETE /post/:id` — ichida buyurtma bo'lsa 409 `post_not_empty`.
