@@ -49,9 +49,9 @@ export class CashAssistantTranscribeSwaggerDto {
 
 /** `GET /finance/cash-assistant/candidates` — kontragentni nomi bilan qidirish. */
 export class CashAssistantCandidatesQueryDto {
-  @ApiProperty({ enum: ['market', 'courier', 'branch'] })
-  @IsIn(['market', 'courier', 'branch'])
-  type!: 'market' | 'courier' | 'branch';
+  @ApiProperty({ enum: ['market', 'courier', 'branch', 'staff'] })
+  @IsIn(['market', 'courier', 'branch', 'staff'])
+  type!: 'market' | 'courier' | 'branch' | 'staff';
 
   @ApiPropertyOptional({
     minLength: 2,

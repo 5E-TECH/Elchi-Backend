@@ -110,6 +110,35 @@ describe('CashIntentService', () => {
     expect(b.res).toMatchObject({ counterparty_ref: null, market_ref: null });
   });
 
+  it('⭐ (ega 2026-12-19) maosh / avans: xodim ro`yxatda «xodim» bo`lib boradi, amal qabul qilinadi', async () => {
+    const { service, claude } = make({
+      ok: true,
+      model: 'm',
+      data: {
+        ...empty,
+        operation: 'salary_payment',
+        amount: 200000,
+        counterparty_name: 'Shaxriyor',
+        counterparty_choice: 1,
+        comment: 'oyligidan',
+      },
+    });
+    const res: any = await service.extract({
+      ...base,
+      names: [{ type: 'staff', id: '71', name: 'Shaxriyor' }],
+      text: 'Shaxriyorga 200 ming sum oyligidan berdim',
+    });
+    expect(claude.extractJson.mock.calls[0][0].userText).toContain(
+      '1. Shaxriyor — xodim',
+    );
+    expect(res).toMatchObject({
+      operation: 'salary_payment',
+      amount: 200000,
+      category_id: null,
+      counterparty_ref: { type: 'staff', id: '71', name: 'Shaxriyor' },
+    });
+  });
+
   it('⭐ matn: tartib raqami → ID, summa, usul; meta internal; rasm yuborilmaydi', async () => {
     const { service, claude } = make({
       ok: true,
@@ -450,6 +479,9 @@ describe('cash-intent sxema va prompt', () => {
     expect(CASH_INTENT_SYSTEM).toContain('OXIRGI 4 RAQAMI');
     // (ega 2026-12-19) Kartalar odam nomi bilan ham ataladi, taxmin yo'q.
     expect(CASH_INTENT_SYSTEM).toContain('odam nomi bilan');
+    // (ega 2026-12-19) Oddiy gaplar: maosh, kim oldi, umumiy joy nomi.
+    expect(CASH_INTENT_SYSTEM).toContain('X BIZDAN oldi');
+    expect(CASH_INTENT_SYSTEM).toContain('Bu MARKET emas');
     expect(CASH_INTENT_SYSTEM).toContain("asosiy kartani o'zing qo'yma");
     expect(CASH_INTENT_SYSTEM).not.toContain('<kategoriyalar>\n1.');
   });

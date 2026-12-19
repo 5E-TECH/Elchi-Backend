@@ -138,7 +138,7 @@ export const CASHIER_NOT_ENABLED_TEXT =
  * «Tushunarsiz buyruq» o'rniga nima yozish kerakligi aytiladi.
  */
 export const CASHIER_NOT_CASH_TEXT =
-  "🤔 Bu kassa amaliga o'xshamadi. Summasi bilan yozing, masalan: «Baraka MChJ ga ijara 2 mln naqd berdim» yoki «Ofis uchun suv 150 ming kartadan».\n\nBot hozircha savollarga javob bermaydi — faqat kassa amallarini yozadi.";
+  "🤔 Bu kassa amaliga o'xshamadi. Summasi bilan yozing, masalan: «Baraka MChJ ga ijara 2 mln naqd berdim», «Ujin uchun 100 ming naqd» yoki «Shaxriyorga 200 ming avans».\n\nBot hozircha savollarga javob bermaydi — faqat kassa amallarini yozadi.";
 export const CASHIER_AI_DISABLED_TEXT =
   '❌ AI hozir o‘chiq — amalni panelda kiriting.';
 export const CASHIER_EMPTY_TEXT =
@@ -160,7 +160,7 @@ export const CASHIER_SEARCH_FAILED_TEXT =
   "⚠️ Qidirib bo'lmadi — birozdan so'ng qayta yozing.";
 /** /start dagi qisqa ko'rsatma (faqat yoqilgan adminga). */
 export const CASHIER_HINT_TEXT =
-  '💼 <b>Kassir yordamchisi:</b> kimga qancha naqd berganingizni yozing (masalan «Baraka MChJ ga ijara 2 mln naqd») yoki karta o‘tkazmasi chekini rasm qilib «kimdan kimga» izohi bilan yuboring. 🎙 Ovozli xabar bilan ham aytsa bo‘ladi. Bot tushunib, tasdiqlashga ko‘rsatadi. Kassaga faqat ✅ Tasdiqlash dan keyin yoziladi.';
+  '💼 <b>Kassir yordamchisi:</b> kimga qancha naqd berganingizni yozing (masalan «Baraka MChJ ga ijara 2 mln naqd», «Ujin uchun 100 ming naqd», «Shaxriyorga 200 ming avans») yoki karta o‘tkazmasi chekini rasm qilib «kimdan kimga» izohi bilan yuboring. 🎙 Ovozli xabar bilan ham aytsa bo‘ladi. Bot tushunib, tasdiqlashga ko‘rsatadi. Kassaga faqat ✅ Tasdiqlash dan keyin yoziladi.';
 
 /** Tahrir kiritishi (summa / izoh / nom) shuncha kutiladi. */
 export const CASHIER_INPUT_TTL_MS = 15 * 60_000;
@@ -260,7 +260,7 @@ const CASH_AMOUNT_WORD_RE =
  * karta «Summani yozish» ni so'raydi (avval bot jim edi).
  */
 const CASH_VERB_RE =
-  /(?:^|[^\p{L}])(?:berdim|oldim|to['ʻ’‘`]?ladim|o['ʻ’‘`]?tkazdim|tashladim|qabul\s*qildim|xarajat|chiqim|kirim|бердим|олдим|тўладим|ўтказдим|ташладим|харажат|заплатил|получил|перевел|перевёл|отдал|взял)/iu;
+  /(?:^|[^\p{L}])(?:(?:avans\p{L}*|oyli[gk]\p{L}*|maosh\p{L}*|аванс\p{L}*|ойли[гк]\p{L}*|маош\p{L}*)\s+(?:oldi|berildi|олди|берилди)|berdim|oldim|to['ʻ’‘`]?ladim|o['ʻ’‘`]?tkazdim|tashladim|qabul\s*qildim|xarajat|chiqim|kirim|бердим|олдим|тўладим|ўтказдим|ташладим|харажат|заплатил|получил|перевел|перевёл|отдал|взял)/iu;
 
 /** Xabarda summa bor: raqam yoki summa so'zi («ming», «mln», «yarim»…). */
 export const hasAmountHint = (text: string): boolean =>
@@ -297,12 +297,14 @@ const COUNTERPARTY_PATH: Record<CashierCounterpartyType, string> = {
   market: 'market',
   courier: 'courier',
   branch: 'branch',
+  staff: 'staff',
 };
 
 const LIST_TITLES: Record<CashierCounterpartyType, string> = {
   market: 'Marketlar',
   courier: 'Kuryerlar',
   branch: 'Filiallar',
+  staff: 'Xodimlar (maosh)',
 };
 
 const ALL_OPERATIONS: CashierOperation[] = [
@@ -310,6 +312,7 @@ const ALL_OPERATIONS: CashierOperation[] = [
   'market_payment',
   'courier_receive',
   'branch_receive',
+  'salary_payment',
   'card_transfer',
   'card_convert',
 ];
@@ -1391,7 +1394,7 @@ export class CashierService implements OnModuleDestroy {
       return;
     }
     if (f === 'cat') {
-      // Maosh («Xodimlar oyligi») ro'yxatda yo'q — u ilovadagi «Maosh to'lash».
+      // Maosh («Xodimlar oyligi») ro'yxatda yo'q — u alohida amal («Maosh / avans»).
       const list = pickableCategories(parse.categories);
       const total = list.length;
       if (!total) {
@@ -2051,6 +2054,10 @@ export class CashierService implements OnModuleDestroy {
           amount,
           receiptAttached: Boolean(receiptId),
           doneAt: new Date(),
+          salaryBalance:
+            typeof body?.data?.balance_after === 'number'
+              ? body.data.balance_after
+              : null,
         }),
         [],
         'HTML',

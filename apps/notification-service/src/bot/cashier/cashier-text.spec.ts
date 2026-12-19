@@ -628,7 +628,7 @@ describe('kontragent nomi ro‘yxatda (ega 2026-12-17)', () => {
         { type: 'branch', id: '3', name: 'Baraka filial', balance: null },
       ]),
     ).toBe(
-      "«Baraka MChJ» nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. O'xshash: «Barakashop» (market). Shu bo'lsa — nomini yozing yoki ayting («Barakashopga berdim»), karta tuzatiladi.",
+      "«Baraka MChJ» nomli market, kuryer, filial yoki xodim topilmadi — firma xarajati deb olindi. O'xshash: «Barakashop» (market). Shu bo'lsa — nomini yozing yoki ayting («Barakashopga berdim»), karta tuzatiladi.",
     );
   });
 
@@ -641,7 +641,7 @@ describe('kontragent nomi ro‘yxatda (ega 2026-12-17)', () => {
         types: [],
       }),
     ).toBe(
-      "«8810» nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. Market yoki kuryer bo'lsa — ✏️ Tuzatish → 🔀 Amal turi.",
+      "«8810» nomli market, kuryer, filial yoki xodim topilmadi — firma xarajati deb olindi. Market yoki xodim bo'lsa — ✏️ Tuzatish → 🔀 Amal turi.",
     );
     expect(
       counterpartyNote(base({ counterparty_query: 'Jasur' }), {
@@ -816,7 +816,7 @@ describe('bir nechta amal va tasdiqlangan karta (ega 2026-12-17)', () => {
   });
 });
 
-describe('maosh kategoriyasi (BE #863 — faqat «Maosh to‘lash»)', () => {
+describe('maosh kategoriyasi (BE #863 — xarajat qilib yozilmaydi)', () => {
   const categories = [
     { id: '3', name: 'Ijara', ledger_category: 'rent' },
     { id: '5', name: 'Xodimlar oyligi', ledger_category: 'salary' },
@@ -846,7 +846,7 @@ describe('maosh kategoriyasi (BE #863 — faqat «Maosh to‘lash»)', () => {
     );
   });
 
-  it('⭐ AI maosh kategoriyasini tanlasa — taklif qilinmaydi, karta «Maosh to‘lash» ni aytadi, ✅ uchun kategoriya kerak', () => {
+  it('⭐ AI maosh kategoriyasini tanlasa — taklif qilinmaydi, karta «Maosh / avans» ni aytadi, ✅ uchun kategoriya kerak', () => {
     const data = {
       proposal: {
         operation: 'expense',
@@ -869,14 +869,14 @@ describe('maosh kategoriyasi (BE #863 — faqat «Maosh to‘lash»)', () => {
       }),
     ).toEqual(['category']);
     const text = renderPreview({ proposal: p, parse: parsed, hasPhoto: false });
-    expect(text).toContain("ilovadagi Kassa → «Maosh to'lash» orqali");
+    expect(text).toContain('«💼 Maosh / avans» ni tanlang');
     // Boshqa kategoriya tanlangach — ogohlantirish yo'qoladi.
     const fixed = renderPreview({
       proposal: { ...p, category_id: '6' },
       parse: parsed,
       hasPhoto: false,
     });
-    expect(fixed).not.toContain('Maosh bot orqali emas');
+    expect(fixed).not.toContain('Maosh xarajat qilib yozilmaydi');
   });
 
   it('oddiy kategoriya — salary_hint yo‘q (taklif o‘zgarmagan)', () => {
@@ -901,7 +901,7 @@ describe('maosh kategoriyasi (BE #863 — faqat «Maosh to‘lash»)', () => {
     ).toEqual(['salary']);
     const text = renderPreview({ proposal: p, parse: pr, hasPhoto: false });
     expect(text).toContain('Kategoriya: Xodimlar oyligi');
-    expect(text).toContain('Maosh bot orqali emas');
+    expect(text).toContain('Maosh xarajat qilib yozilmaydi');
     expect(text).toContain('Yetishmaydi:</b> boshqa kategoriya');
     expect(text).not.toContain('✅ tugmani bosing');
     // Eslatma o'zi shu matn bo'lsa — ikki marta yozilmaydi.
@@ -911,7 +911,7 @@ describe('maosh kategoriyasi (BE #863 — faqat «Maosh to‘lash»)', () => {
       hasPhoto: false,
       notice: CASHIER_SALARY_TEXT,
     });
-    expect(once.split('Maosh bot orqali emas')).toHaveLength(2);
+    expect(once.split('Maosh xarajat qilib yozilmaydi')).toHaveLength(2);
   });
 
   it('server rad matni (SALARY_VIA_PAYOUT_MESSAGE) taniladi', () => {
@@ -1430,5 +1430,110 @@ describe('davom xabari — qo`lda tanlangani saqlanadi (2026-12-19)', () => {
   it('hech narsa tanlanmagan — olib o`tiladigan narsa yo`q', () => {
     expect(carryOf(base(), ctx())).toBeNull();
     expect(carryOf(null, null)).toBeNull();
+  });
+});
+
+describe('maosh / avans (ega 2026-12-19)', () => {
+  const salary = (over: Partial<CashierProposal> = {}) =>
+    base({
+      operation: 'salary_payment',
+      typed_amount: 200_000,
+      category_id: null,
+      counterparty: {
+        type: 'staff',
+        id: '71',
+        title: 'Shaxriyor',
+        balance: 1_500_000,
+      },
+      counterparty_query: 'Shaxriyor',
+      comment: 'oyligidan',
+      ...over,
+    });
+  const ctx = { hasPhoto: false, settings: null };
+  const view = (p: CashierProposal, sourceText?: string) =>
+    renderPreview({ proposal: p, parse: parse(), hasPhoto: false, sourceText });
+
+  it('⭐ so`rov — ilovadagi «Maosh to‘lash» yo`li; kategoriya so`ralmaydi, xodim shart', () => {
+    expect(missingFields(salary(), ctx)).toEqual([]);
+    expect(missingFields(salary({ counterparty: null }), ctx)).toEqual([
+      'counterparty',
+    ]);
+    expect(buildOperationRequest(salary(), null)).toEqual({
+      method: 'POST',
+      path: '/finance/salaries/pay',
+      body: {
+        user_id: '71',
+        amount: 200_000,
+        method: 'cash',
+        comment: 'oyligidan · Telegram bot',
+      },
+    });
+    expect(
+      buildOperationRequest(
+        salary({ method: 'card', card_id: '11', comment: null }),
+        null,
+      )?.body,
+    ).toMatchObject({
+      method: 'click',
+      card_id: '11',
+      comment: 'maosh hisobidan · Telegram bot',
+    });
+  });
+
+  it('⭐ karta: pul chiqadi, maosh qoldig`i va to`lovdan keyingi holat', () => {
+    const text = view(salary());
+    expect(text).toContain('🟫🟫🟫 <b>Maosh / avans</b>');
+    expect(text).toContain('xodim maosh hisobidan ayriladi');
+    expect(text).toContain("unga qarzimiz 1 500 000 so'm");
+    expect(text).toContain(
+      "To'lovdan keyin unga qarzimiz 1 300 000 so'm qoladi",
+    );
+    expect(confirmLabel(salary(), [])).toContain('Maosh: Shaxriyor');
+  });
+
+  it('⭐ qoldiqdan ko`p — xato emas, «avans bo`ladi» deb aytiladi', () => {
+    const p = salary({ typed_amount: 2_000_000 });
+    expect(view(p)).toContain("To'lovdan keyin 500 000 so'm avans bo'ladi");
+    expect(overBalanceLine(p)).toBeNull();
+    expect(view(salary({ typed_amount: 1_500_000 }))).toContain(
+      "maosh hisobi 0 bo'ladi",
+    );
+  });
+
+  it('⭐ «bonus» — maoshdan ayrilishi aytiladi', () => {
+    expect(view(salary(), 'Shaxriyorga 200 ming bonus')).toContain(
+      'maosh hisobidan AYRILADI',
+    );
+    expect(view(salary(), 'Shaxriyorga 200 ming avans')).not.toContain(
+      'AYRILADI',
+    );
+  });
+
+  it('⭐ yozilgach — xodimning yangi maosh hisobi', () => {
+    const done = (salaryBalance: number) =>
+      renderDone({
+        proposal: salary(),
+        parse: parse(),
+        amount: 200_000,
+        salaryBalance,
+      });
+    expect(done(1_300_000)).toContain("Endi: unga qarzimiz 1 300 000 so'm");
+    expect(done(-100_000)).toContain("Endi: avans olgan 100 000 so'm");
+  });
+
+  it('⭐ xodim maosh ro`yxatida yo`q — sababi aytiladi', () => {
+    const p = salary({ counterparty: null });
+    const note = (match: CashierParse['counterparty_match']) =>
+      counterpartyNote(p, match);
+    expect(
+      note({ kind: 'not_found', operation: 'salary_payment', types: [] }),
+    ).toContain("maosh belgilanmagan yoki maoshini filial to'laydi");
+    expect(
+      note({
+        kind: 'other_type',
+        operation: 'salary_payment',
+        types: ['courier'],
+      }),
+    ).toContain("kuryerlar ro'yxatida bor, lekin maosh ro'yxatida yo'q");
   });
 });

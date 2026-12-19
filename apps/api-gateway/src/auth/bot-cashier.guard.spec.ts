@@ -2,6 +2,7 @@ import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { BOT_CASHIER_DISABLED_MESSAGE } from '@app/common';
 import { FinanceGatewayController } from '../finance-gateway.controller';
+import { SalaryGatewayController } from '../salary-gateway.controller';
 import { BOT_CASHIER_ROUTE_KEY, BotCashierGuard } from './bot-cashier.guard';
 
 /**
@@ -52,6 +53,13 @@ describe('BotCashierGuard', () => {
     )[handler] as () => unknown;
     expect(typeof fn).toBe('function');
     expect(reflector.get(BOT_CASHIER_ROUTE_KEY, fn)).toBe('when_telegram');
+  });
+
+  it('⭐ maosh to`lash (bot «Maosh / avans») — belgilangan', () => {
+    const pay = (
+      SalaryGatewayController.prototype as unknown as Record<string, unknown>
+    ).pay as () => unknown;
+    expect(reflector.get(BOT_CASHIER_ROUTE_KEY, pay)).toBe('when_telegram');
   });
 
   it.each(MONEY_HANDLERS)(
