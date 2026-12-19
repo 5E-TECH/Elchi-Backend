@@ -97,16 +97,22 @@ describe('har kun — alohida pochta (Toshkent kuni)', () => {
     };
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) =>
-        pattern.cmd === 'order.find_by_id'
+        pattern.cmd === 'order.find_all'
           ? of({
-              id: '7',
-              status: Order_status.CANCELLED,
-              courier_id: '44',
-              holder_type: 'COURIER',
-              holder_courier_id: '44',
-              branch_id: '10',
-              total_price: 100_000,
-              region_id: '14',
+              data: {
+                data: [
+                  {
+                    id: '7',
+                    status: Order_status.CANCELLED,
+                    courier_id: '44',
+                    holder_type: 'COURIER',
+                    holder_courier_id: '44',
+                    branch_id: '10',
+                    total_price: 100_000,
+                    region_id: '14',
+                  },
+                ],
+              },
             })
           : of({ statusCode: 200 }),
       ),
@@ -128,6 +134,56 @@ describe('har kun — alohida pochta (Toshkent kuni)', () => {
       expect.objectContaining({
         courier_id: '44',
         branch_id: '10',
+        status: Post_status.CANCELED,
+      }),
+    );
+    expect(where.createdAt?.type).toBe('moreThanOrEqual');
+    expect(where.createdAt?.value).toEqual(today());
+  });
+
+  it('menejer → Bosh ofis: faqat bugungi ochiq bekor pochtaga qo‘shiladi (2026-12-19)', async () => {
+    const postRepo = {
+      findOne: jest.fn().mockResolvedValue(null),
+      create: jest.fn((payload: Row) => payload),
+      save: jest.fn((post: Row) => Promise.resolve({ ...post, id: '601' })),
+      find: jest.fn().mockResolvedValue([]),
+    };
+    const orderClient = {
+      send: jest.fn((pattern: { cmd: string }) =>
+        pattern.cmd === 'order.find_all'
+          ? of({
+              data: {
+                data: [
+                  {
+                    id: '7',
+                    status: Order_status.CANCELLED,
+                    holder_type: 'BRANCH',
+                    holder_branch_id: '10',
+                    branch_id: '10',
+                    total_price: 100_000,
+                    region_id: '14',
+                  },
+                ],
+              },
+            })
+          : of({ statusCode: 200 }),
+      ),
+    };
+    const branchClient = {
+      send: jest.fn(() => of({ data: { id: '1', type: 'HQ' } })),
+    };
+    const service = makeService({ postRepo, orderClient, branchClient });
+
+    await service.createCanceledPost(
+      { id: '44', roles: ['manager'], branch_id: '10' },
+      { order_ids: ['7'] },
+    );
+
+    const where = postRepo.findOne.mock.calls[0][0].where;
+    expect(where).toEqual(
+      expect.objectContaining({
+        courier_id: '44',
+        branch_id: '1',
         status: Post_status.CANCELED,
       }),
     );

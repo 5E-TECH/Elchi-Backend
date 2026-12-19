@@ -22,6 +22,7 @@ import type {
 } from './dto/region-logist.dto';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
 import { ReceivePostDto } from './dto/receive-post.dto';
+import { SendCanceledOrdersDto } from './dto/send-canceled-orders.dto';
 import { PostIdDto } from './dto/post-id.dto';
 import { Post_status } from '@app/common';
 import type { ActivityLogQuery } from '@app/common';
@@ -545,7 +546,7 @@ export class LogisticsServiceController {
   createCanceledPost(
     @Payload()
     data: {
-      dto: ReceivePostDto;
+      dto: SendCanceledOrdersDto;
       requester: { id: string; roles?: string[]; branch_id?: string | null };
     },
     @Ctx() context: RmqContext,

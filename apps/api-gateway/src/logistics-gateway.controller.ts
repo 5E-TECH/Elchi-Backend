@@ -74,6 +74,7 @@ import {
   ReassignPostRequestDto,
   PostIdRequestDto,
   ReceivePostRequestDto,
+  SendCanceledOrdersRequestDto,
   ReceivePostResponseDto,
   ReceivePostScanRequestDto,
   ReturnCanceledOrdersRequestDto,
@@ -237,6 +238,15 @@ export function parsePostReceiptFormat(raw: unknown): PostReceiptFormat {
 export const POST_EXPORT_TIMEOUT_MS = 15000;
 
 /**
+ * Bekor buyurtmalarni ommaviy yozadigan amallar (jo'natish, qabul, filialga
+ * qaytarish). 8 s yetmasdi: prod'da (2026-12-19) 50 ta buyurtma jo'natilganda
+ * xodim 504 ko'rgan, ish esa orqada tugagan. Cloudflare chegarasi — 100 s.
+ */
+const CANCELED_POST_WRITE_TIMEOUT_MS = 60_000;
+const CANCELED_SEND_TIMEOUT_MESSAGE =
+  "Javob kechikdi. Jo'natish davom etayotgan bo'lishi mumkin — bir daqiqadan keyin ro'yxatni yangilang, qolganini qayta jo'nating";
+
+/**
  * Sof kuryer — COURIER va xodim rollaridan (logistics COURIER_STAFF_ROLES)
  * birortasi yo'q. Ega qarori 3: Excel / chek — faqat o'z pochtasi.
  */
@@ -366,14 +376,17 @@ export class LogisticsGatewayController {
     }
   }
 
-  private sendLogisticsWithTimeout(pattern: { cmd: string }, payload: object) {
+  private sendLogisticsWithTimeout(
+    pattern: { cmd: string },
+    payload: object,
+    timeoutMs = 8000,
+    timeoutMessage = 'Logistika xizmati vaqtida javob bermadi (timeout)',
+  ) {
     return firstValueFrom(
-      this.logisticsClient.send(pattern, payload).pipe(timeout(8000)),
+      this.logisticsClient.send(pattern, payload).pipe(timeout(timeoutMs)),
     ).catch((error: unknown) => {
       if (error instanceof TimeoutError) {
-        throw new GatewayTimeoutException(
-          'Logistika xizmati vaqtida javob bermadi (timeout)',
-        );
+        throw new GatewayTimeoutException(timeoutMessage);
       }
       throw error;
     });
@@ -1444,25 +1457,27 @@ export class LogisticsGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Create canceled post (courier → branch, manager → HQ)',
+    description:
+      "Tanlangan (`order_ids`) yoki qo'ldagi barcha (`all: true`) bekor buyurtmalar bugungi qaytarish pochtasiga qo'shiladi. Javob 200/201: `data.sent_count`, `data.already_sent_count` (takroriy bosish — xato emas), `data.skipped` [{order_id, reason, message}] — jo'natib bo'lmaydiganlari (`not_found`, `not_cancelled`, `not_with_courier`, `not_in_branch`, `sent_by_other`), `data.failed` — yozilmaganlari (qayta bosish mumkin). Hech biri jo'natilmasa — 400 / 403, `data.reason` va `data.skipped` bilan. Shu xodimning oldingi jo'natishi tugamagan bo'lsa — 409 `canceled_send_busy`.",
   })
-  @ApiBody({ type: ReceivePostRequestDto })
+  @ApiBody({ type: SendCanceledOrdersRequestDto })
   createCanceledPost(
-    @Body() dto: ReceivePostRequestDto,
+    @Body() dto: SendCanceledOrdersRequestDto,
     @Req() req: { user: JwtUser },
   ) {
-    return this.logisticsClient
-      .send(
-        { cmd: 'logistics.post.cancel.create' },
-        {
-          dto,
-          requester: {
-            id: req.user.sub,
-            roles: req.user.roles ?? [],
-            branch_id: req.user.branch_id ?? null,
-          },
+    return this.sendLogisticsWithTimeout(
+      { cmd: 'logistics.post.cancel.create' },
+      {
+        dto,
+        requester: {
+          id: req.user.sub,
+          roles: req.user.roles ?? [],
+          branch_id: req.user.branch_id ?? null,
         },
-      )
-      .pipe(timeout(8000));
+      },
+      CANCELED_POST_WRITE_TIMEOUT_MS,
+      CANCELED_SEND_TIMEOUT_MESSAGE,
+    );
   }
 
   @Post('post/cancel/receive/:id')

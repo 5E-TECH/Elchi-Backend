@@ -3,6 +3,27 @@ import { Order_status, Post_status } from '@app/common';
 import { RpcException } from '@nestjs/microservices';
 import { LogisticsServiceService } from './logistics-service.service';
 
+/**
+ * `sendCanceledOrders` (2026-12-19): jo'natish advisory qulf tranzaksiyasida,
+ * buyurtmaning joriy pochtasi esa `find({ id: In(...) })` bilan o'qiladi.
+ */
+function withSendLock<T extends { findOne: jest.Mock }>(repo: T) {
+  return {
+    ...repo,
+    find: jest.fn(async ({ where }: { where: { id: { value: string[] } } }) => {
+      const posts = await Promise.all(
+        where.id.value.map((id) => repo.findOne({ where: { id } })),
+      );
+      return posts.filter(Boolean);
+    }),
+    manager: {
+      transaction: jest.fn((run: (manager: unknown) => unknown) =>
+        run({ query: jest.fn().mockResolvedValue([]) }),
+      ),
+    },
+  };
+}
+
 describe('LogisticsServiceService createCanceledPost', () => {
   it('uses live canceled order stats for rejected post cards', async () => {
     const post = {
@@ -65,28 +86,34 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('marks canceled orders as sent with the courier requester', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED,
-            courier_id: '7',
-            holder_type: 'COURIER',
-            holder_branch_id: '10',
-            holder_courier_id: '7',
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED,
+                  courier_id: '7',
+                  holder_type: 'COURIER',
+                  holder_branch_id: '10',
+                  holder_courier_id: '7',
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
       }),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) =>
         Promise.resolve({ ...post, id: post.id ?? '55' }),
       ),
-    };
+    });
     const branchClient = {
       send: jest.fn(() =>
         of({
@@ -148,28 +175,34 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('allows courier-held canceled orders even when holder branch differs from courier branch', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED,
-            courier_id: null,
-            holder_type: 'COURIER',
-            holder_branch_id: '99',
-            holder_courier_id: '7',
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED,
+                  courier_id: null,
+                  holder_type: 'COURIER',
+                  holder_branch_id: '99',
+                  holder_courier_id: '7',
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
       }),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) =>
         Promise.resolve({ ...post, id: post.id ?? '55' }),
       ),
-    };
+    });
     const branchClient = {
       send: jest.fn(() => of({ data: { branch_id: '10', role: 'COURIER' } })),
     };
@@ -195,24 +228,30 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('does not fail or duplicate when courier sends an already sent canceled order', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED_SENT,
-            canceled_post_id: '55',
-            branch_id: '10',
-            courier_id: null,
-            holder_type: 'BRANCH',
-            holder_branch_id: '10',
-            holder_courier_id: null,
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED_SENT,
+                  canceled_post_id: '55',
+                  branch_id: '10',
+                  courier_id: null,
+                  holder_type: 'BRANCH',
+                  holder_branch_id: '10',
+                  holder_courier_id: null,
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
       }),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue({
         id: '55',
@@ -224,7 +263,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       }),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) => Promise.resolve(post)),
-    };
+    });
     const branchClient = {
       send: jest.fn(() =>
         of({
@@ -252,9 +291,11 @@ describe('LogisticsServiceService createCanceledPost', () => {
     );
 
     expect(response.statusCode).toBe(200);
-    expect(response.data).toEqual({
+    expect(response.data).toMatchObject({
       post_id: '55',
       order_ids: ['101'],
+      sent_count: 0,
+      already_sent_count: 1,
     });
     expect(
       orderClient.send.mock.calls.some(
@@ -267,24 +308,30 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('repairs an already sent canceled order that is still held by the courier', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED_SENT,
-            canceled_post_id: '55',
-            branch_id: '10',
-            courier_id: '7',
-            holder_type: 'COURIER',
-            holder_branch_id: null,
-            holder_courier_id: '7',
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED_SENT,
+                  canceled_post_id: '55',
+                  branch_id: '10',
+                  courier_id: '7',
+                  holder_type: 'COURIER',
+                  holder_branch_id: null,
+                  holder_courier_id: '7',
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
       }),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue({
         id: '55',
@@ -296,7 +343,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       }),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) => Promise.resolve(post)),
-    };
+    });
     const branchClient = {
       send: jest.fn(() =>
         of({
@@ -343,24 +390,30 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('repairs an already sent canceled order with a missing holder branch', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED_SENT,
-            canceled_post_id: '55',
-            branch_id: '10',
-            courier_id: null,
-            holder_type: 'BRANCH',
-            holder_branch_id: null,
-            holder_courier_id: null,
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED_SENT,
+                  canceled_post_id: '55',
+                  branch_id: '10',
+                  courier_id: null,
+                  holder_type: 'BRANCH',
+                  holder_branch_id: null,
+                  holder_courier_id: null,
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
       }),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       findOne: jest.fn().mockResolvedValue({
         id: '55',
         courier_id: '7',
@@ -371,7 +424,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       }),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) => Promise.resolve(post)),
-    };
+    });
     const branchClient = {
       send: jest.fn(() =>
         of({
@@ -418,19 +471,25 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('moves already sent canceled orders from an inactive post into the active post', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED_SENT,
-            canceled_post_id: 'old-post',
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED_SENT,
+                  canceled_post_id: 'old-post',
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
       }),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       find: jest.fn().mockResolvedValue([]),
       // Faol CANCELED pochta yo'q; 'old-post' — kuryerning O'Z nofaol
       // (filial qisman qabul qilgan) qaytish pochtasi: egalik tekshiruvi uni
@@ -452,7 +511,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       save: jest.fn((post) =>
         Promise.resolve({ ...post, id: post.id ?? '55' }),
       ),
-    };
+    });
     const branchClient = {
       send: jest.fn(() =>
         of({
@@ -499,27 +558,33 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('rejects a canceled order owned by another courier', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED,
-            courier_id: '99',
-            holder_type: 'COURIER',
-            holder_branch_id: '10',
-            holder_courier_id: '99',
-            total_price: 1_000_000,
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED,
+                  courier_id: '99',
+                  holder_type: 'COURIER',
+                  holder_branch_id: '10',
+                  holder_courier_id: '99',
+                  total_price: 1_000_000,
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
       }),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) =>
         Promise.resolve({ ...post, id: post.id ?? '55' }),
       ),
-    };
+    });
     const branchClient = {
       send: jest.fn(() => of({ data: { branch_id: '10', role: 'COURIER' } })),
     };
@@ -741,13 +806,19 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('creates an HQ canceled post from the manager branch', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED,
-            branch_id: '10',
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED,
+                  branch_id: '10',
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
@@ -756,13 +827,13 @@ describe('LogisticsServiceService createCanceledPost', () => {
     const branchClient = {
       send: jest.fn(() => of({ data: { id: '1', type: 'HQ' } })),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) =>
         Promise.resolve({ ...post, id: post.id ?? '77' }),
       ),
-    };
+    });
     const activityLog = {
       log: jest.fn().mockResolvedValue(undefined),
       query: jest.fn(),
@@ -819,16 +890,22 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('uses current holder branch when manager sends a received courier cancellation to HQ', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED,
-            branch_id: '1',
-            holder_type: 'BRANCH',
-            holder_branch_id: '10',
-            canceled_post_id: null,
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED,
+                  branch_id: '1',
+                  holder_type: 'BRANCH',
+                  holder_branch_id: '10',
+                  canceled_post_id: null,
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
@@ -837,13 +914,13 @@ describe('LogisticsServiceService createCanceledPost', () => {
     const branchClient = {
       send: jest.fn(() => of({ data: { id: '1', type: 'HQ' } })),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) =>
         Promise.resolve({ ...post, id: post.id ?? '77' }),
       ),
-    };
+    });
     const service = new LogisticsServiceService(
       postRepo as any,
       {} as any,
@@ -879,14 +956,20 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('sends a courier cancellation already received by the manager to HQ', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED,
-            branch_id: '10',
-            canceled_post_id: null,
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED,
+                  branch_id: '10',
+                  canceled_post_id: null,
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
@@ -895,13 +978,13 @@ describe('LogisticsServiceService createCanceledPost', () => {
     const branchClient = {
       send: jest.fn(() => of({ data: { id: '1', type: 'HQ' } })),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) =>
         Promise.resolve({ ...post, id: post.id ?? '77' }),
       ),
-    };
+    });
     const service = new LogisticsServiceService(
       postRepo as any,
       {} as any,
@@ -936,16 +1019,22 @@ describe('LogisticsServiceService createCanceledPost', () => {
   it('does not reject or duplicate an already sent manager cancellation', async () => {
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') {
+        if (pattern.cmd === 'order.find_all') {
           return of({
-            id: '101',
-            status: Order_status.CANCELLED_SENT,
-            canceled_post_id: '77',
-            branch_id: '1',
-            holder_type: 'BRANCH',
-            holder_branch_id: '1',
-            total_price: 1_000_000,
-            region_id: '1',
+            data: {
+              data: [
+                {
+                  id: '101',
+                  status: Order_status.CANCELLED_SENT,
+                  canceled_post_id: '77',
+                  branch_id: '1',
+                  holder_type: 'BRANCH',
+                  holder_branch_id: '1',
+                  total_price: 1_000_000,
+                  region_id: '1',
+                },
+              ],
+            },
           });
         }
         return of({ statusCode: 200 });
@@ -954,7 +1043,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
     const branchClient = {
       send: jest.fn(() => of({ data: { id: '1', type: 'HQ' } })),
     };
-    const postRepo = {
+    const postRepo = withSendLock({
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue({
         id: '77',
@@ -966,7 +1055,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       }),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) => Promise.resolve(post)),
-    };
+    });
     const service = new LogisticsServiceService(
       postRepo as any,
       {} as any,
@@ -984,7 +1073,12 @@ describe('LogisticsServiceService createCanceledPost', () => {
     );
 
     expect(response.statusCode).toBe(200);
-    expect(response.data).toEqual({ post_id: '77', order_ids: ['101'] });
+    expect(response.data).toMatchObject({
+      post_id: '77',
+      order_ids: ['101'],
+      sent_count: 0,
+      already_sent_count: 1,
+    });
     expect(
       orderClient.send.mock.calls.some(
         ([pattern]) => pattern.cmd === 'order.update',

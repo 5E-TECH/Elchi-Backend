@@ -635,6 +635,38 @@ export class ReceivePostRequestDto {
   order_ids!: string[];
 }
 
+/** Bitta jo'natishdagi eng ko'p buyurtma (tanlab jo'natishda). */
+export const CANCELED_SEND_MAX_ORDERS = 1000;
+
+/**
+ * `POST post/cancel` tanasi: tanlangan buyurtmalar (`order_ids`) yoki
+ * jo'natuvchi qo'lidagi barcha bekor buyurtmalar (`all: true`, 2026-12-19).
+ */
+export class SendCanceledOrdersRequestDto {
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['1', '2'],
+    description: "Tanlangan buyurtmalar. `all: true` bo'lsa — shart emas",
+  })
+  @ValidateIf((dto: SendCanceledOrdersRequestDto) => dto.all !== true)
+  @IsNotEmpty({ message: 'Buyurtmalar tanlanmagan' })
+  @IsArray()
+  @ArrayMaxSize(CANCELED_SEND_MAX_ORDERS, {
+    message: `Bir martada ko'pi bilan ${CANCELED_SEND_MAX_ORDERS} ta buyurtma jo'natiladi`,
+  })
+  @IsString({ each: true })
+  order_ids?: string[];
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      "Hammasini jo'natish: kuryer — qo'lidagi barcha bekor buyurtmalar (o'z filialiga), filial menejeri — filialda turgan barcha bekor buyurtmalar (Bosh ofisga). `order_ids` e'tiborga olinmaydi",
+  })
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
+}
+
 /**
  * `PATCH post/receive/:id` tanasi (2026-11-07): `ReceivePostRequestDto` +
  * ixtiyoriy `scan`. FAQAT shu endpointda — `post/cancel` va
