@@ -23,6 +23,19 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — SMS xarajat hisoboti: faqat yuborilganlar puli; yangi ogohlantirishlar
+
+Deploy: **notification-service**. Migratsiya, env yo'q.
+
+- ✏️ `GET /notifications/sms/report` (`days[]`, `months[]`, `by_class[]`, `totals`): `cost` va `parts` endi
+  faqat provayder qabul qilgan SMS'lar bo'yicha (bekor qilingan, rozilik yo'q, staging'da to'silgan
+  qatorlar pulga qo'shilmaydi). Yangi maydonlar: `not_sent` — yiqilganlardan provayderga yetmaganlari;
+  `no_report` — qabul qilingan, 48 soatda yetkazish hisoboti kelmagan. `totals.success_rate` — faqat
+  provayderga yetganlar orasida. → Frontend: o'zgarish shart emas; xohlasa `not_sent`/`no_report` ni ko'rsatish mumkin.
+- 🟢 Yangi bildirishnoma turlari (superadmin + admin, o'chirib bo'lmaydi): `sms.account_error`
+  (CRITICAL — SMS akkauntiga ulanib bo'lmadi yoki kiritilmagan), `sms.dlr_missing` (HIGH — yetkazish
+  hisobotlari kelmayapti). `sms.balance_low` endi OTP akkauntini ham tekshiradi.
+
 ### 2026-12-18 — Omborlar: `hq_tier_enabled` (Markaziy ombor pog'onasi yoqiqmi)
 
 Deploy: **catalog-service** (gateway faqat Swagger). Migratsiya, env yo'q.
