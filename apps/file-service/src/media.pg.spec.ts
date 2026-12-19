@@ -23,7 +23,10 @@ import { VideoTranscode } from './entities/video-transcode.entity';
 import { FileOwnershipService } from './file-ownership.service';
 import { FileServiceService } from './file-service.service';
 import { createObjectStorage } from './object-storage';
-import { VideoTranscodeService } from './video-transcode.service';
+import {
+  ffmpegMemoryLimit,
+  VideoTranscodeService,
+} from './video-transcode.service';
 
 /**
  * HAQIQIY Postgres + MinIO (+ ffmpeg) — mock bu yerda hech narsani
@@ -372,6 +375,29 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
         const key = await uploadAll(cut);
         expect((await transcode(key)).status).toBe('failed');
         expect(sha((await stored(key)).body)).toBe(sha(cut));
+      },
+      120_000,
+    );
+
+    itFfmpeg(
+      'xotira yetmasa ffmpeg o‘zi to‘xtaydi — asl fayl qoladi',
+      async () => {
+        expect(ffmpegMemoryLimit(`${512 * MB}\n`)).toBe(292 * MB);
+        expect(ffmpegMemoryLimit('max\n')).toBe(800 * MB);
+        const source = make('memory.mp4', '1920x1080');
+        const key = await uploadAll(source);
+        jest.restoreAllMocks();
+        jest
+          .spyOn(
+            transcodes as unknown as { memoryLimit(): Promise<number> },
+            'memoryLimit',
+          )
+          .mockResolvedValue(24 * MB);
+        await transcodes.run();
+        expect(
+          await ds.getRepository(VideoTranscode).findOneByOrFail({ key }),
+        ).toMatchObject({ status: 'failed', attempts: 1 });
+        expect(sha((await stored(key)).body)).toBe(sha(source));
       },
       120_000,
     );

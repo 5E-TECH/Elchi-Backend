@@ -13,7 +13,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { ChildProcess, execFile } from 'child_process';
 import { createReadStream, createWriteStream } from 'fs';
-import { mkdtemp, rm, stat, writeFile } from 'fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'fs/promises';
 import { setPriority, tmpdir } from 'os';
 import { join } from 'path';
 import { Readable } from 'stream';
@@ -36,11 +36,27 @@ const POLL_MS = 60 * 1000;
 /** Dalil yo'qolmasin: natija aslidan shuncha soniyadan ko'p qisqa bo'lmaydi. */
 const MAX_LOST_SECONDS = 2;
 
+const MB = 1024 * 1024;
+/** Konteyner xotirasidan xizmatning o'ziga (Node, yuklashlar) qoladigani. */
+const SERVICE_MEMORY = 220 * MB;
+const MAX_FFMPEG_MEMORY = 800 * MB;
+
+/**
+ * ffmpeg ola oladigan xotira. Chegara o'ziniki bo'lishi SHART: 4K 60 kadr/s
+ * HDR video 512 MB li konteynerni to'ldirganda yadro ffmpeg bilan birga
+ * xizmatni ham o'chirgan (o'lchangan) — yuklashlar uzilardi. Endi yetmasa
+ * ffmpeg'ning o'zi xato qaytaradi va video asl holida qoladi.
+ */
+export const ffmpegMemoryLimit = (containerLimit: string): number => {
+  const limit = Number.parseInt(containerLimit, 10) || Infinity; // «max»
+  return Math.min(limit - SERVICE_MEMORY, MAX_FFMPEG_MEMORY);
+};
+
 /**
  * 720p (uzun tomoni ≤ 1280), ≤ 30 kadr/s, H.264 + AAC, `faststart`. Kichik
- * video kattalashtirilmaydi, tomonlar juft songa yaxlitlanadi. `-threads 2` —
- * server'ning qolgan ishiga protsessor qoladi, xotira ham yadro soniga qarab
- * o'smaydi. `-maxrate` — diskdagi joy kafolatlangan: bir daqiqa ≤ ~16 MB.
+ * video kattalashtirilmaydi, tomonlar juft songa yaxlitlanadi. Dekoder bitta
+ * oqimda: har qo'shimcha oqim 4K da o'nlab MB kadr ushlab turadi. Enkoder 2 —
+ * server'ning qolgan ishiga protsessor qoladi. `-maxrate` — diskdagi joy kafolatlangan: bir daqiqa ≤ ~16 MB.
  */
 export const ffmpegArgs = (source: string, output: string): string[] => [
   '-nostdin',
@@ -50,8 +66,10 @@ export const ffmpegArgs = (source: string, output: string): string[] => [
   '-y',
   '-protocol_whitelist',
   'file',
+  '-filter_threads',
+  '1',
   '-threads',
-  '2',
+  '1',
   '-i',
   source,
   '-vf',
@@ -277,16 +295,31 @@ export class VideoTranscodeService implements OnModuleInit, OnModuleDestroy {
     return Number.parseFloat(text) || 0;
   }
 
-  private exec(command: string, args: string[]): Promise<string> {
+  private async memoryLimit(): Promise<number> {
+    return ffmpegMemoryLimit(
+      await readFile('/sys/fs/cgroup/memory.max', 'utf8').catch(() => 'max'),
+    );
+  }
+
+  private async exec(command: string, args: string[]): Promise<string> {
+    const limitKb = Math.floor((await this.memoryLimit()) / 1024);
     return new Promise((resolve, reject) => {
       const child = execFile(
-        command,
-        args,
+        'sh',
+        // macOS'da (dev) bu chegara yo'q — siqish chegarasiz ketaveradi.
+        [
+          '-c',
+          `ulimit -d ${limitKb} 2>/dev/null; exec "$@"`,
+          'sh',
+          command,
+          ...args,
+        ],
         { timeout: FFMPEG_TIMEOUT_MS, killSignal: 'SIGKILL' },
         (error, stdout, stderr) => {
           this.child = undefined;
           if (!error) return resolve(stdout);
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          // 127 — sh: buyruq topilmadi.
+          if (error.code === 127) {
             return reject(new FfmpegMissingError(command));
           }
           reject(
@@ -305,7 +338,7 @@ export class VideoTranscodeService implements OnModuleInit, OnModuleDestroy {
       } catch {
         // Jarayon allaqachon tugagan.
       }
-      // Konteynerda xotira yetmasa yadro xizmatni emas, aynan shuni o'chiradi.
+      // Ikkinchi himoya: xotira baribir yetmasa yadro avval shuni tanlaydi.
       writeFile(`/proc/${child.pid}/oom_score_adj`, '1000').catch(
         () => undefined, // Linux emas yoki jarayon tugagan
       );
