@@ -497,7 +497,8 @@ export class SubscribePushRequestDto {
 export class NotificationPreferenceItemDto {
   @ApiProperty({
     example: 'order',
-    description: 'Kategoriya (order, marketing, …) yoki aniq tur (order.sold)',
+    description:
+      "Kategoriya (order, marketing, …), aniq tur (order.sold) yoki '*' — umumiy kanal kaliti (faqat realtime, push, sms, email, telegram)",
   })
   @IsString()
   @IsNotEmpty()
@@ -505,10 +506,12 @@ export class NotificationPreferenceItemDto {
   scope!: string;
 
   @ApiProperty({
-    enum: ['all', 'in_app', 'realtime', 'push', 'sms', 'email'],
+    enum: ['all', 'in_app', 'realtime', 'push', 'sms', 'email', 'telegram'],
     example: 'push',
+    description:
+      'telegram — faqat shaxsiy chat (DM); market/filial guruhiga relay sozlamaga bog‘liq emas',
   })
-  @IsIn(['all', 'in_app', 'realtime', 'push', 'sms', 'email'])
+  @IsIn(['all', 'in_app', 'realtime', 'push', 'sms', 'email', 'telegram'])
   channel!: string;
 
   @ApiProperty({

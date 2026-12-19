@@ -961,6 +961,12 @@ export class NotificationInboxService {
       priority: dto.priority ?? NotificationPriority.NORMAL,
       requested: dto.channels,
       recipientIds: recipients.map((r) => r.id),
+      // Guruh nishoni yo'q TELEGRAM — shaxsiy DM (`TelegramDmService.wantsDm`).
+      telegramPersonal: !(
+        dto.telegram?.market_id ||
+        dto.telegram?.group_id ||
+        dto.telegram?.branch_id
+      ),
     });
     const fallback = this.initialDelivery(plan.channels);
     return {

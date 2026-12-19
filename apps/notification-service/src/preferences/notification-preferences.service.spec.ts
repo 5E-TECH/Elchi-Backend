@@ -68,25 +68,32 @@ describe('NotificationPreferencesService (mP1WGG1W)', () => {
   ) => ({ type, category, priority, channels });
 
   describe('mutesFor — dispatch filtri', () => {
-    it('TC4: `marketing` uchun yozuv yo‘q → qabul qiluvchi TUSHMAYDI (default o‘chiq, fail-closed)', async () => {
+    it('BE-2 (2026-12-19): `marketing` uchun yozuv yo‘q → ilova ichida KELADI, push — faqat o‘zi yoqsa', async () => {
       const res = await service.mutesFor(
         ['1', '2'],
-        ctx('marketing.promo', NotificationCategory.MARKETING),
+        ctx('marketing.promo', NotificationCategory.MARKETING, [
+          'in_app',
+          'realtime',
+          'push',
+          'sms',
+        ]),
       );
-      expect(res.get('1')).toBe('all');
-      expect(res.get('2')).toBe('all');
+      expect([...(res.get('1') as Set<string>)]).toEqual(['push', 'sms']);
+      expect([...(res.get('2') as Set<string>)]).toEqual(['push', 'sms']);
     });
 
-    it('marketing: rozilik bergan (enabled=true) qabul qiluvchi tushadi', async () => {
+    it('marketing: o‘chirgan (enabled=false) tushadi; hammasini yoqqan — to‘liq oladi', async () => {
       rawRows = [
+        { user_id: '1', scope: 'marketing', channel: 'all', enabled: false },
         { user_id: '2', scope: 'marketing', channel: 'all', enabled: true },
       ];
       const res = await service.mutesFor(
-        ['1', '2'],
+        ['1', '2', '3'],
         ctx('marketing.promo', NotificationCategory.MARKETING),
       );
       expect(res.get('1')).toBe('all');
       expect(res.has('2')).toBe(false);
+      expect([...(res.get('3') as Set<string>)]).toEqual(['push']);
     });
 
     it('TC5: xodim xabari uchun yozuv yo‘q → qabul qiluvchi TUSHADI (default yoqiq)', async () => {
@@ -145,7 +152,7 @@ describe('NotificationPreferencesService (mP1WGG1W)', () => {
         { ids },
       );
       expect(qb.andWhere).toHaveBeenCalledWith('p.scope IN (:...scopes)', {
-        scopes: ['order.sold', 'order'],
+        scopes: ['order.sold', 'order', '*'],
       });
       expect(qb.andWhere).toHaveBeenCalledWith('p.isDeleted = false');
       expect([...(res.get('7') as Set<string>)]).toEqual(['push']);
@@ -167,7 +174,10 @@ describe('NotificationPreferencesService (mP1WGG1W)', () => {
     });
 
     it('telegram (guruh relay) sozlamaga tushmaydi', () => {
-      const rows = [{ scope: 'order', channel: 'push', enabled: false }];
+      const rows = [
+        { scope: 'order', channel: 'push', enabled: false },
+        { scope: '*', channel: 'telegram', enabled: false },
+      ];
       expect(
         effectiveMutes(
           rows,
@@ -178,6 +188,67 @@ describe('NotificationPreferencesService (mP1WGG1W)', () => {
           ]),
         ),
       ).toEqual(new Set(['push']));
+    });
+
+    it('BE-1: shaxsiy Telegram (DM) — sozlama o‘chira oladi (umumiy yoki kategoriya)', () => {
+      const dm = (
+        rows: Array<{ scope: string; channel: string; enabled: boolean }>,
+      ) =>
+        effectiveMutes(rows, {
+          ...ctx('order.sold', NotificationCategory.ORDER, [
+            'in_app',
+            'telegram',
+          ]),
+          telegramPersonal: true,
+        });
+      expect(dm([{ scope: '*', channel: 'telegram', enabled: false }])).toEqual(
+        new Set(['telegram']),
+      );
+      expect(
+        dm([{ scope: 'order', channel: 'telegram', enabled: false }]),
+      ).toEqual(new Set(['telegram']));
+      expect(dm([])).toBeNull();
+    });
+
+    it('BE-1: umumiy kanal kaliti (`*`) — qattiq filtr: aniq qator uni bekor qilmaydi, quti tegilmaydi', () => {
+      const rows = [
+        { scope: '*', channel: 'sms', enabled: false },
+        { scope: 'order', channel: 'sms', enabled: true },
+        { scope: '*', channel: 'realtime', enabled: true },
+      ];
+      expect(
+        effectiveMutes(
+          rows,
+          ctx('order.sold', NotificationCategory.ORDER, [
+            'in_app',
+            'realtime',
+            'sms',
+          ]),
+        ),
+      ).toEqual(new Set(['sms']));
+      // `*` realtime=true o'chirilgan kategoriyani qayta yoqmaydi.
+      expect(
+        effectiveMutes(
+          [
+            { scope: 'finance', channel: 'all', enabled: false },
+            { scope: '*', channel: 'realtime', enabled: true },
+          ],
+          ctx('finance.paid', NotificationCategory.FINANCE),
+        ),
+      ).toBe('all');
+    });
+
+    it('mutesFor umumiy (`*`) qatorlarni ham BITTA so‘rovda o‘qiydi', async () => {
+      rawRows = [{ user_id: '5', scope: '*', channel: 'push', enabled: false }];
+      const res = await service.mutesFor(
+        ['5'],
+        ctx('order.sold', NotificationCategory.ORDER),
+      );
+      expect(qb.andWhere).toHaveBeenCalledWith('p.scope IN (:...scopes)', {
+        scopes: ['order.sold', 'order', '*'],
+      });
+      expect([...(res.get('5') as Set<string>)]).toEqual(['push']);
+      expect(qb.getRawMany).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -205,7 +276,26 @@ describe('NotificationPreferencesService (mP1WGG1W)', () => {
           updated_at: new Date('2026-10-14T00:00:00Z'),
         },
       ]);
-      expect(res.data.defaults).toEqual({ marketing: false, other: true });
+      expect(res.data.defaults).toEqual({
+        marketing: {
+          in_app: true,
+          realtime: true,
+          push: false,
+          sms: false,
+          email: false,
+          telegram: false,
+        },
+        other: true,
+      });
+      expect(res.data.global_scope).toBe('*');
+      expect(res.data.global_channels).toEqual([
+        'realtime',
+        'push',
+        'sms',
+        'email',
+        'telegram',
+      ]);
+      expect(res.data.channels).toContain('telegram');
       expect(res.data.locked_types).toContain('account.password_changed');
       expect((await rpcError(service.get({}))).statusCode).toBe(400);
     });
@@ -271,12 +361,31 @@ describe('NotificationPreferencesService (mP1WGG1W)', () => {
       );
     });
 
+    it('BE-1 update: umumiy kanal (`*`) va Telegram qabul qilinadi', async () => {
+      await service.update({
+        user_id: '42',
+        items: [
+          { scope: '*', channel: 'sms', enabled: false },
+          { scope: 'order', channel: 'telegram', enabled: false },
+        ],
+      });
+      expect(insertQb.values).toHaveBeenCalledWith([
+        expect.objectContaining({ scope: '*', channel: 'sms', enabled: false }),
+        expect.objectContaining({
+          scope: 'order',
+          channel: 'telegram',
+          enabled: false,
+        }),
+      ]);
+    });
+
     it('update: noma’lum scope / kanal / enabled turi — 400', async () => {
       for (const item of [
         { scope: 'nope', channel: 'push', enabled: false },
         { scope: 'order', channel: 'fax', enabled: false },
-        { scope: 'order', channel: 'telegram', enabled: false },
         { scope: 'order', channel: 'push', enabled: 'no' },
+        { scope: '*', channel: 'in_app', enabled: false },
+        { scope: '*', channel: 'all', enabled: false },
         { scope: 'x.test', channel: 'push', enabled: false },
       ]) {
         expect(

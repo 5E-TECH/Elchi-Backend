@@ -39546,7 +39546,7 @@
           "scope": {
             "type": "string",
             "example": "order",
-            "description": "Kategoriya (order, marketing, …) yoki aniq tur (order.sold)"
+            "description": "Kategoriya (order, marketing, …), aniq tur (order.sold) yoki '*' — umumiy kanal kaliti (faqat realtime, push, sms, email, telegram)"
           },
           "channel": {
             "type": "string",
@@ -39556,9 +39556,11 @@
               "realtime",
               "push",
               "sms",
-              "email"
+              "email",
+              "telegram"
             ],
-            "example": "push"
+            "example": "push",
+            "description": "telegram — faqat shaxsiy chat (DM); market/filial guruhiga relay sozlamaga bog‘liq emas"
           },
           "enabled": {
             "type": "object",

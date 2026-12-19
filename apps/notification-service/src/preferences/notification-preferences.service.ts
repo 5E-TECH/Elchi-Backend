@@ -27,11 +27,29 @@ export const PREFERENCE_CHANNELS: readonly string[] = Object.freeze([
   NotificationChannel.PUSH,
   NotificationChannel.SMS,
   NotificationChannel.EMAIL,
+  NotificationChannel.TELEGRAM,
+]);
+
+/**
+ * (2026-12-19 BE-1) UMUMIY kanal kaliti — `scope = '*'`: «SMS kelmasin»,
+ * «Telegram'ga yozmasin» barcha kategoriya va turlar uchun. Bu QATTIQ
+ * filtr: aniqroq qator (`order`, `sms` = true) uni bekor qilmaydi. `in_app`
+ * va `all` bu yerda YO'Q — quti (inbox) doim yoziladi, aks holda bitta
+ * kalit hamma narsani o'chirardi.
+ */
+export const PREFERENCE_GLOBAL_SCOPE = '*';
+export const GLOBAL_PREFERENCE_CHANNELS: readonly string[] = Object.freeze([
+  NotificationChannel.REALTIME,
+  NotificationChannel.PUSH,
+  NotificationChannel.SMS,
+  NotificationChannel.EMAIL,
+  NotificationChannel.TELEGRAM,
 ]);
 
 /**
  * Shaxsiy kanallar — sozlama faqat shularga ta'sir qiladi. TELEGRAM —
- * market GURUHIGA relay (shaxsiy kanal emas), sozlama unga tegmaydi.
+ * faqat SHAXSIY chatga (DM) ketganda (`MuteContext.telegramPersonal`);
+ * market/filial GURUHIGA relay shaxsiy kanal emas, sozlama unga tegmaydi.
  */
 const PERSONAL_CHANNELS: ReadonlySet<string> = new Set([
   NotificationChannel.REALTIME,
@@ -54,6 +72,11 @@ export interface MuteContext {
   priority?: NotificationPriority | string | null;
   /** Dispatch'da so'ralgan kanallar. */
   channels: readonly string[];
+  /**
+   * TELEGRAM qabul qiluvchining shaxsiy chatiga ketadi (guruh nishoni yo'q)
+   * — shunda u shaxsiy kanal va sozlama uni o'chira oladi.
+   */
+  telegramPersonal?: boolean;
 }
 
 /** `'all'` — qabul qiluvchi ro'yxatdan tushadi; Set — o'chirilgan kanallar. */
@@ -74,15 +97,28 @@ export function isMutableNotification(ctx: {
   return ctx.priority !== NotificationPriority.CRITICAL;
 }
 
-/** Yozuv yo'q holat: xodim xabarlari YOQIQ, `marketing` O'CHIQ (fail-closed). */
-export function defaultEnabled(category: string): boolean {
-  return category !== NotificationCategory.MARKETING;
+/**
+ * (2026-12-19 BE-2) `marketing` sukuti: ilova ichida (quti + jonli) YOQIQ —
+ * aks holda «Reklama» xabari hech kimga yetmasdi (sozlama yozuvi hech kimda
+ * yo'q edi). Bezovta qiluvchi kanallar (push, SMS, email, Telegram) —
+ * O'CHIQ, faqat foydalanuvchi o'zi yoqsa.
+ */
+export const MARKETING_DEFAULT_CHANNELS: ReadonlySet<string> = new Set([
+  NotificationChannel.IN_APP,
+  NotificationChannel.REALTIME,
+]);
+
+/** Yozuv yo'q holat: xodim xabarlari YOQIQ, `marketing` — faqat ilova ichida. */
+export function defaultEnabled(category: string, channel: string): boolean {
+  if (category !== NotificationCategory.MARKETING) return true;
+  return MARKETING_DEFAULT_CHANNELS.has(channel);
 }
 
 /**
  * Bitta foydalanuvchining qatorlari bo'yicha natija (SOF). Ustuvorlik:
  * (tur, kanal) → (tur, all) → (kategoriya, kanal) → (kategoriya, all) →
- * sukut. `in_app` o'chiq — `'all'` (inbox qatorisiz push/sms ham ketmaydi).
+ * sukut; so'ng UMUMIY kanal kaliti (`'*'`, kanal) — qattiq filtr.
+ * `in_app` o'chiq — `'all'` (inbox qatorisiz push/sms ham ketmaydi).
  */
 export function effectiveMutes(
   rows: readonly PreferenceRow[],
@@ -91,17 +127,20 @@ export function effectiveMutes(
   const find = (scope: string, channel: string) =>
     rows.find((row) => row.scope === scope && row.channel === channel)?.enabled;
   const enabledFor = (channel: string): boolean =>
-    find(ctx.type, channel) ??
-    find(ctx.type, PREFERENCE_ALL) ??
-    find(ctx.category, channel) ??
-    find(ctx.category, PREFERENCE_ALL) ??
-    defaultEnabled(ctx.category);
+    (find(ctx.type, channel) ??
+      find(ctx.type, PREFERENCE_ALL) ??
+      find(ctx.category, channel) ??
+      find(ctx.category, PREFERENCE_ALL) ??
+      defaultEnabled(ctx.category, channel)) &&
+    (channel === NotificationChannel.IN_APP ||
+      find(PREFERENCE_GLOBAL_SCOPE, channel) !== false);
+  const personal = (channel: string) =>
+    PERSONAL_CHANNELS.has(channel) ||
+    (channel === NotificationChannel.TELEGRAM && ctx.telegramPersonal === true);
 
   if (!enabledFor(NotificationChannel.IN_APP)) return 'all';
   const muted = new Set(
-    ctx.channels.filter(
-      (channel) => PERSONAL_CHANNELS.has(channel) && !enabledFor(channel),
-    ),
+    ctx.channels.filter((channel) => personal(channel) && !enabledFor(channel)),
   );
   return muted.size ? muted : null;
 }
@@ -140,7 +179,9 @@ export class NotificationPreferencesService {
     const result = new Map<string, MuteResult>();
     if (!userIds.length || !isMutableNotification(ctx)) return result;
 
-    const scopes = [...new Set([ctx.type, String(ctx.category)])];
+    const scopes = [
+      ...new Set([ctx.type, String(ctx.category), PREFERENCE_GLOBAL_SCOPE]),
+    ];
     const rows = await this.repo
       .createQueryBuilder('p')
       .select('p.user_id', 'user_id')
@@ -191,8 +232,16 @@ export class NotificationPreferencesService {
           updated_at: row.updatedAt,
         })),
         channels: PREFERENCE_CHANNELS,
+        // (BE-1) `scope: '*'` — umumiy kanal kaliti (faqat shu kanallar).
+        global_scope: PREFERENCE_GLOBAL_SCOPE,
+        global_channels: GLOBAL_PREFERENCE_CHANNELS,
+        // (BE-2) Yozuv yo'q holat: `marketing` — kanal bo'yicha, boshqasi yoqiq.
         defaults: {
-          [NotificationCategory.MARKETING]: false,
+          [NotificationCategory.MARKETING]: Object.fromEntries(
+            PREFERENCE_CHANNELS.filter((ch) => ch !== PREFERENCE_ALL).map(
+              (ch) => [ch, defaultEnabled(NotificationCategory.MARKETING, ch)],
+            ),
+          ),
           other: true,
         },
         // `user_can_mute=false` — o'chirib bo'lmaydigan turlar.
@@ -234,9 +283,14 @@ export class NotificationPreferencesService {
         typeof item.channel === 'string'
           ? item.channel.trim().toLowerCase()
           : '';
-      if (!CATEGORY_SCOPES.has(scope) && !findNotificationType(scope)) {
+      const global = scope === PREFERENCE_GLOBAL_SCOPE;
+      if (
+        !global &&
+        !CATEGORY_SCOPES.has(scope) &&
+        !findNotificationType(scope)
+      ) {
         throw badRequest(
-          `scope "${scope.slice(0, 120)}" noma'lum: kategoriya (${[
+          `scope "${scope.slice(0, 120)}" noma'lum: "${PREFERENCE_GLOBAL_SCOPE}", kategoriya (${[
             ...CATEGORY_SCOPES,
           ].join(', ')}) yoki GET /notifications/types dagi tur`,
         );
@@ -244,6 +298,11 @@ export class NotificationPreferencesService {
       if (!PREFERENCE_CHANNELS.includes(channel)) {
         throw badRequest(
           `channel "${channel.slice(0, 16)}" noma'lum: ${PREFERENCE_CHANNELS.join(', ')}`,
+        );
+      }
+      if (global && !GLOBAL_PREFERENCE_CHANNELS.includes(channel)) {
+        throw badRequest(
+          `"${PREFERENCE_GLOBAL_SCOPE}" uchun kanal: ${GLOBAL_PREFERENCE_CHANNELS.join(', ')} (quti doim yoziladi)`,
         );
       }
       if (item.enabled !== null && typeof item.enabled !== 'boolean') {
