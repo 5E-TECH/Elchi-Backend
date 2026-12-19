@@ -686,6 +686,19 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       });
     });
 
+    it('countWaiting — faqat shu akkaunt orqali hali yuborilmaganlar', async () => {
+      await service.enqueue([
+        { ...tx, clientMessageId: 'w-1' },
+        { ...tx, clientMessageId: 'w-2' },
+        otp('w-otp'),
+      ]);
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'sent' WHERE client_message_id = 'w-2'`,
+      );
+      expect(await service.countWaiting('default')).toBe(1);
+      expect(await service.countWaiting('otp')).toBe(1);
+    });
+
     it('2026-12-19 BE-14: DLR dagi haqiqiy bo‘lak soni (Eskiz sms_count) narxni to‘g‘rilaydi', async () => {
       await service.enqueue([{ ...tx, clientMessageId: 'parts-1' }]);
       const [claimed] = await service.claimDue(10);

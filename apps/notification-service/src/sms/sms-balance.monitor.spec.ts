@@ -21,7 +21,7 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
   let otpAdapter: { provider: string; getBalance: jest.Mock } | null;
   let dispatched: Array<Record<string, any>>;
   let inbox: { dispatch: jest.Mock };
-  let outbox: { dlrHealth: jest.Mock };
+  let outbox: { dlrHealth: jest.Mock; countWaiting: jest.Mock };
 
   const make = () => {
     const config = { get: (key: string) => env[key] };
@@ -53,6 +53,7 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
     otpAdapter = null;
     outbox = {
       dlrHealth: jest.fn().mockResolvedValue({ accepted: 0, reported: 0 }),
+      countWaiting: jest.fn().mockResolvedValue(0),
     };
     dispatched = [];
     inbox = {
@@ -172,12 +173,30 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       expect(dispatched[0].body).toContain('Incorrect email or password');
     });
 
-    it('asosiy akkaunt kiritilmagan → sms.account_error; OTP akkaunti yo‘qligi — ogohlantirilmaydi', async () => {
+    it('akkaunt kiritilmagan, lekin navbat bo‘sh (prod: SMS yoqiq, akkaunt yo‘q) — jim', async () => {
       adapter = null as never;
+      expect(await make().check(now)).toBe('ok');
+      expect(outbox.countWaiting).toHaveBeenCalledWith('default');
+      expect(outbox.countWaiting).toHaveBeenCalledWith('otp');
+      expect(inbox.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('akkaunt kiritilmagan va SMS navbatda kutyapti → sms.account_error (OTP ham)', async () => {
+      adapter = null as never;
+      outbox.countWaiting.mockImplementation((profile: string) =>
+        Promise.resolve(profile === 'otp' ? 2 : 5),
+      );
       expect(await make().check(now)).toBe('alerted');
       expect(dispatched.map((dto) => dto.type)).toEqual(['sms.account_error']);
-      expect(dispatched[0].body).toContain('asosiy: akkaunt kiritilmagan');
-      expect(dispatched[0].data).toMatchObject({ profiles: ['default'] });
+      expect(dispatched[0].body).toContain(
+        'asosiy: akkaunt kiritilmagan, 5 ta SMS navbatda',
+      );
+      expect(dispatched[0].body).toContain(
+        'OTP: akkaunt kiritilmagan, 2 ta SMS navbatda',
+      );
+      expect(dispatched[0].data).toMatchObject({
+        profiles: ['default', 'otp'],
+      });
     });
 
     it('vaqtinchalik xato (5xx/tarmoq) — ogohlantirish yo‘q, keyingi soatda yana', async () => {

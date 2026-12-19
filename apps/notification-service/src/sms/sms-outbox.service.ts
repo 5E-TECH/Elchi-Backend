@@ -729,6 +729,17 @@ export class SmsOutboxService {
     };
   }
 
+  /** Shu akkaunt (sender_profile) orqali hali yuborilmagan SMS soni. */
+  async countWaiting(profile: SmsSenderProfile): Promise<number> {
+    const rows: Array<{ n: unknown }> = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS "n"
+         FROM "notification_schema"."sms_outbox"
+        WHERE "sender_profile" = $1 AND "status" IN ('pending', 'processing')`,
+      [profile],
+    );
+    return Number(rows[0]?.n ?? 0);
+  }
+
   /**
    * (2026-12-19 BE-8) Yetkazish hisobotlari (DLR) kelyaptimi: oxirgi 24 soatda
    * (2 soatdan eski) provayder qabul qilgan qatorlar va ulardan DLR kelganlari.

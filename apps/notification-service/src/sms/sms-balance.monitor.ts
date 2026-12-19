@@ -41,9 +41,9 @@ const money = (value: number) => value.toLocaleString('uz-UZ');
  * - `sms.balance_low` (8auPBa1O #7) — akkaunt balansi `SMS_BALANCE_ALERT_THRESHOLD`
  *   dan past. 2026-12-19 (BE-9): ikkala akkaunt (asosiy va OTP), ilgari faqat asosiy.
  * - `sms.account_error` (BE-9) — akkauntga ulanib bo'lmadi (login/parol, ruxsat)
- *   yoki asosiy akkaunt kiritilmagan: navbatdagi SMS'lar kutib turibdi. Ilgari
- *   bu xato faqat logda qolardi. OTP akkaunti yo'qligi ogohlantirilmaydi —
- *   OTP ataylab o'chiq bo'lishi mumkin.
+ *   yoki akkaunt kiritilmagan-u, shu akkaunt orqali SMS navbatda kutib turibdi.
+ *   Ilgari bu xato faqat logda qolardi. Akkaunt yo'q va navbat bo'sh — jim
+ *   (SMS hali ishga tushirilmagan yoki OTP ataylab o'chiq).
  * - `sms.dlr_missing` (BE-8) — oxirgi sutkada provayder SMS'larni qabul qilgan,
  *   lekin birortasiga yetkazish hisoboti kelmagan (webhook manzili/tokeni).
  */
@@ -80,8 +80,15 @@ export class SmsBalanceMonitor implements OnModuleInit {
     for (const profile of SMS_SENDER_PROFILES) {
       const adapter = await this.registry.resolve(profile);
       if (!adapter) {
-        if (profile === 'default') {
-          broken.push({ profile, reason: 'akkaunt kiritilmagan' });
+        // Akkaunt kiritilmagani — faqat shu akkaunt orqali SMS KUTIB turgan
+        // bo'lsa muammo. Prod'da SMS_ENABLED yoqiq, lekin akkaunt hali yo'q va
+        // hech narsa navbatga tushmaydi — har kuni bo'sh CRITICAL yubormaylik.
+        const waiting = await this.outbox.countWaiting(profile);
+        if (waiting > 0) {
+          broken.push({
+            profile,
+            reason: `akkaunt kiritilmagan, ${waiting} ta SMS navbatda`,
+          });
         }
         continue;
       }
