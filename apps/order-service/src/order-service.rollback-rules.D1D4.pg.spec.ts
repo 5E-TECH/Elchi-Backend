@@ -21,6 +21,7 @@ import { OrderSettlementCarry } from './entities/order-settlement-carry.entity';
 import { OrderSettlementBranchMarketCarry } from './entities/order-settlement-branch-market-carry.entity';
 import { OrderExtraCostApproval } from './entities/order-extra-cost-approval.entity';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
+import { signedRollbackMoney } from './lifecycle/rollback-credit-note';
 import { REMITTED_CREDIT_ROW_MESSAGE } from './lifecycle/rollback-eligibility';
 import { OrderSettlementService } from './settlement/order-settlement.service';
 import { HandoverStatusService } from './settlement/handover-status.service';
@@ -840,7 +841,7 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
 
         const res = await allowedRollback(actor, '7001', 'rb-s2');
         expect(res.message).toContain(
-          `Kuryer filialga topshirgan ${COURIER_SHARE} so'm uning keyingi topshirig'iga hisoblanadi`,
+          `Kuryer filialga topshirgan ${signedRollbackMoney(COURIER_SHARE)} uning keyingi topshirig'iga hisoblanadi`,
         );
         expect(await snapshot()).toEqual({
           main: 0,
@@ -1213,8 +1214,12 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
         branch: await balance(BRANCH, Cashbox_type.BRANCH),
       };
       const res = await allowedRollback(SUPERADMIN, '7001', 'rb-ms');
-      expect(res.message).toContain(`Filialga ${COURIER_SHARE} so'm`);
-      expect(res.message).toContain(`Market ${MARKET_SHARE} so'm`);
+      expect(res.message).toContain(
+        `Filialga ${signedRollbackMoney(COURIER_SHARE)}`,
+      );
+      expect(res.message).toContain(
+        `Market ${signedRollbackMoney(MARKET_SHARE)}`,
+      );
       // Naqd ko'chmaydi (HQ va filial kassasi joyida).
       expect(await balance('0', Cashbox_type.MAIN)).toBe(cashBefore.main);
       expect(await balance(BRANCH, Cashbox_type.BRANCH)).toBe(
@@ -1399,9 +1404,11 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       const mainBefore = await balance('0', Cashbox_type.MAIN);
       const res = await allowedRollback(SUPERADMIN, '7001', 'rb-hq');
       expect(res.message).toContain(
-        `Kuryer bosh ofisga topshirgan ${COURIER_SHARE} so'm uning keyingi topshirig'iga hisoblanadi`,
+        `Kuryer bosh ofisga topshirgan ${signedRollbackMoney(COURIER_SHARE)} uning keyingi topshirig'iga hisoblanadi`,
       );
-      expect(res.message).toContain(`Market ${MARKET_SHARE} so'm`);
+      expect(res.message).toContain(
+        `Market ${signedRollbackMoney(MARKET_SHARE)}`,
+      );
       expect(res.message).not.toContain('Filialga');
       expect(await orderStatus('7001')).toBe(Order_status.WAITING);
       // SA PAID → WAITING: marketga qarz va sotuv snapshoti ham tozalanadi
