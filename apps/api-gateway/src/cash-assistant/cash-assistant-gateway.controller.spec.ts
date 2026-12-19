@@ -154,6 +154,10 @@ function make(handlers: {
 const calls = (mock: jest.Mock, cmd: string) =>
   (mock.mock.calls as Array<[Pattern, any]>).filter(([p]) => p.cmd === cmd);
 
+/** Faqat nom bo'yicha qidiruvlar (butun ro'yxat — `search` siz — emas). */
+const searches = (mock: jest.Mock, cmd: string) =>
+  calls(mock, cmd).filter(([, payload]) => payload.query.search);
+
 // JPEG: SOI + APP1(EXIF, GPS) + SOS + EOI.
 const jpeg = () => {
   const exif = Buffer.from('Exif\0\0GPS 41.31N');
@@ -302,7 +306,7 @@ describe('CashAssistantGatewayController — parse', () => {
     });
     // Kontragent qidiruvi — faqat o'qish (market, kuryer, filial).
     expect(
-      calls(identity.send, 'identity.market.find_all')[0][1].query,
+      searches(identity.send, 'identity.market.find_all')[0][1].query,
     ).toMatchObject({ search: 'Baraka MChJ' });
     expect(calls(identity.send, 'identity.courier.find_all')).not.toHaveLength(
       0,
@@ -449,10 +453,10 @@ describe('CashAssistantGatewayController — parse', () => {
     );
     expect(r2.data.proposal.operation).toBe('courier_receive');
     expect(r2.data.counterparty_match).toBeNull();
-    expect(calls(own.identity.send, 'identity.market.find_all')).toHaveLength(
-      0,
-    );
-    expect(calls(own.branch.send, 'branch.find_all')).toHaveLength(0);
+    expect(
+      searches(own.identity.send, 'identity.market.find_all'),
+    ).toHaveLength(0);
+    expect(searches(own.branch.send, 'branch.find_all')).toHaveLength(0);
   });
 
   it('⭐ chek rasmi: sha256 (EXIF tozalangan), summa farqi, kartamiz mos → card_id to`ldiriladi; kuryer nomzodlari qoldiq bilan', async () => {
@@ -522,7 +526,7 @@ describe('CashAssistantGatewayController — parse', () => {
       { type: 'courier', id: '56', name: 'Jasur Karimov', balance: null },
     ]);
     // «kuryer» so'zi qidiruvdan olib tashlanadi; ≤ 5.
-    expect(calls(identity.send, 'identity.courier.find_all')[0][1]).toEqual({
+    expect(searches(identity.send, 'identity.courier.find_all')[0][1]).toEqual({
       query: { search: 'Jasur', page: 1, limit: 5 },
     });
     expect(calls(finance.send, 'finance.cashbox.find_by_users')[0][1]).toEqual({
@@ -568,7 +572,7 @@ describe('CashAssistantGatewayController — parse', () => {
       { type: 'market', id: '8', name: 'Alion', balance: null },
     ]);
     expect(
-      calls(market.identity.send, 'identity.market.find_all')[0][1].query,
+      searches(market.identity.send, 'identity.market.find_all')[0][1].query,
     ).toMatchObject({ search: 'Alion' });
 
     const branch = make({
@@ -591,12 +595,14 @@ describe('CashAssistantGatewayController — parse', () => {
     expect(r2.data.candidates).toEqual([
       { type: 'branch', id: '3', name: 'Chilonzor', balance: null },
     ]);
-    expect(calls(branch.branch.send, 'branch.find_all')[0][1].query).toEqual({
-      search: 'Chilonzor',
-      page: 1,
-      limit: 5,
-      status: 'active',
-    });
+    expect(searches(branch.branch.send, 'branch.find_all')[0][1].query).toEqual(
+      {
+        search: 'Chilonzor',
+        page: 1,
+        limit: 5,
+        status: 'active',
+      },
+    );
   });
 
   it('nomzod topilmasa — uzun so`z bilan ikkinchi urinish; qidiruv xatosi — bo`sh ro`yxat', async () => {
@@ -1357,8 +1363,17 @@ describe('yaqin nom — kirill / harf xatosi (staging 2026-12-18)', () => {
       operation: 'expense',
       match: { kind: 'other_type', operation: 'expense', types: ['courier'] },
     });
-    // o'z turida yaqin — izohsiz
-    expect(r('market_payment', [], ['market']).match).toBeNull();
+    // (ega 2026-12-19) o'z turida yaqin — «… deb tushunildi» izohi
+    expect(r('market_payment', [], ['market'])).toEqual({
+      operation: 'market_payment',
+      match: {
+        kind: 'guessed',
+        operation: 'market_payment',
+        types: ['market'],
+        near: true,
+      },
+    });
+    expect(r('market_payment', ['market']).match).toBeNull();
     // hech narsa — avvalgidek not_found
     expect(r('expense', [], []).match).toEqual({
       kind: 'not_found',
@@ -1744,8 +1759,10 @@ describe('ovozli buyruq — transcribe (ega 2026-12-18)', () => {
       requester: { id: '7', roles: ['admin'] },
     });
     expect(typeof payload.deadline_at).toBe('number');
-    // Kassa / finance'ga hech narsa ketmaydi.
-    expect(t.finance.send).not.toHaveBeenCalled();
+    // Kassaga hech narsa yozilmaydi — faqat karta nomlari o'qiladi.
+    expect(
+      (t.finance.send.mock.calls as Array<[Pattern, any]>).map(([p]) => p.cmd),
+    ).toEqual(['finance.cashbox.cards.list']);
   });
 
   it('`audio/ogg; codecs=opus` ham qabul qilinadi', async () => {
@@ -1891,7 +1908,8 @@ describe('qaysi karta (ega 2026-12-19) — parse', () => {
     });
     expect(data.card_match).toBeNull();
     expect(data.counterparty_match).toBeNull();
-    expect(identity.send).not.toHaveBeenCalled();
+    expect(searches(identity.send, 'identity.market.find_all')).toEqual([]);
+    expect(searches(identity.send, 'identity.courier.find_all')).toEqual([]);
   });
 
   it('⭐ «Kamoladan 500 ming oldim» — kuryer ham, karta ham bor → name_conflict', async () => {
@@ -1946,5 +1964,241 @@ describe('qaysi karta (ega 2026-12-19) — parse', () => {
       name_conflict: null,
       card_match: null,
     });
+  });
+});
+
+describe('ovozdan buzilgan nom (ega 2026-12-19): «youme» → «yumii», «yumee»', () => {
+  const markets = [
+    { id: '31', name: 'YOUME' },
+    { id: '32', name: 'Barakashop' },
+    { id: '33', name: 'Yomon narx' },
+    { id: '34', name: 'eBaazar' },
+  ];
+  const couriers = [
+    { id: '51', name: 'Fatxulla' },
+    { id: '52', name: 'Umida' },
+  ];
+  const branches = [{ id: '3', name: "Farg'ona" }];
+  /** Baza qidiruvi — oddiy qism-satr (haqiqiysi kabi). */
+  const list = (rows: Array<{ id: string; name: string }>) => (p: any) => ({
+    data: {
+      items: p.query.search
+        ? rows.filter((row) =>
+            row.name.toLowerCase().includes(p.query.search.toLowerCase()),
+          )
+        : rows,
+    },
+  });
+  const setup = (ai: Handler, over: Parameters<typeof make>[0] = {}) =>
+    make({
+      ai,
+      identity: {
+        'identity.market.find_all': list(markets),
+        'identity.courier.find_all': list(couriers),
+      },
+      branch: { 'branch.find_all': list(branches) },
+      ...over,
+    });
+  const aiSays = (over: Record<string, unknown>) => () =>
+    okProposal({
+      operation: 'market_payment',
+      amount: 110_000,
+      category_id: null,
+      comment: null,
+      ...over,
+    });
+
+  it.each(['yumii', 'yumee', 'yu mi', 'youmi', 'Юми'])(
+    '⭐ «%s» — AI ro`yxatdan tanlamasa ham kod YOUME ni topadi',
+    async (heard) => {
+      const { controller } = setup(aiSays({ counterparty_name: heard }));
+      const { data }: any = await controller.parse(
+        { user },
+        { text: `${heard} degan firmadan 110 ming ayir` },
+        undefined,
+      );
+      const solid = data.candidates.filter((c: any) => !c.weak);
+      expect(solid).toEqual([
+        { type: 'market', id: '31', name: 'YOUME', balance: null },
+      ]);
+      expect(data.counterparty_match).toEqual({
+        kind: 'guessed',
+        operation: 'market_payment',
+        types: ['market'],
+        near: true,
+      });
+    },
+  );
+
+  it('⭐ AI «firma» uchun xarajat desa ham — market topilgani uchun marketga to`lov', async () => {
+    const { controller } = setup(
+      aiSays({ operation: 'expense', counterparty_name: 'yumii' }),
+    );
+    const { data }: any = await controller.parse(
+      { user },
+      { text: 'yumii firmaga 110 ming berdim' },
+      undefined,
+    );
+    expect(data.proposal.operation).toBe('market_payment');
+    expect(data.counterparty_match).toMatchObject({
+      kind: 'switched',
+      near: true,
+    });
+  });
+
+  it('⭐ AI ga faqat o`xshash nomlar boradi (tur, id, nom); telefon va boshqa maydon yo`q', async () => {
+    const { controller, ai } = setup(aiSays({ counterparty_name: 'yumii' }), {
+      identity: {
+        'identity.market.find_all': () => ({
+          data: {
+            items: markets.map((m) => ({
+              ...m,
+              phone_number: '+998901112233',
+            })),
+          },
+        }),
+        'identity.courier.find_all': list(couriers),
+      },
+    });
+    await controller.parse(
+      { user },
+      { text: 'yumii degan firmadan 110 ming ayir' },
+      undefined,
+    );
+    const payload = (ai!.send.mock.calls as Array<[Pattern, any]>)[0][1];
+    expect(payload.names[0]).toEqual({
+      type: 'market',
+      id: '31',
+      name: 'YOUME',
+    });
+    expect(payload.names.map((n: any) => n.name)).not.toContain('Fatxulla');
+    expect(JSON.stringify(payload.names)).not.toContain('998');
+  });
+
+  it('⭐ AI ro`yxatdan tanlagani birinchi; talaffuzi uzoq bo`lsa — faqat taklif (`weak`)', async () => {
+    const pick = { type: 'market', id: '31', name: 'YOUME' };
+    const near = setup(
+      aiSays({ counterparty_name: 'jumi', counterparty_ref: pick }),
+    );
+    const a: any = await near.controller.parse(
+      { user },
+      { text: 'jumiga 110 ming' },
+      undefined,
+    );
+    expect(a.data.candidates[0]).toEqual({
+      type: 'market',
+      id: '31',
+      name: 'YOUME',
+      balance: null,
+    });
+
+    const far = setup(
+      aiSays({ counterparty_name: 'Samandar', counterparty_ref: pick }),
+    );
+    const b: any = await far.controller.parse(
+      { user },
+      { text: 'Samandarga 110 ming' },
+      undefined,
+    );
+    expect(b.data.candidates[0]).toMatchObject({ id: '31', weak: true });
+    expect(b.data.counterparty_match).toBeNull();
+  });
+
+  it('⭐ aniq yozilgan nom AI tanlovidan ustun', async () => {
+    const { controller } = setup(
+      aiSays({
+        counterparty_name: 'Barakashop',
+        counterparty_ref: { type: 'market', id: '31', name: 'YOUME' },
+      }),
+    );
+    const { data }: any = await controller.parse(
+      { user },
+      { text: 'Barakashopga 110 ming' },
+      undefined,
+    );
+    expect(data.candidates.filter((c: any) => !c.weak)).toEqual([
+      { type: 'market', id: '32', name: 'Barakashop', balance: null },
+    ]);
+    expect(data.counterparty_match).toBeNull();
+  });
+
+  it('talaffuzi bir xil ikki market — bot tanlamaydi (ikkalasi ishonchli, admin tanlaydi)', async () => {
+    const { controller } = setup(aiSays({ counterparty_name: 'yumii' }), {
+      identity: {
+        'identity.market.find_all': list([
+          ...markets,
+          { id: '35', name: 'Yumee' },
+        ]),
+        'identity.courier.find_all': list(couriers),
+      },
+    });
+    const { data }: any = await controller.parse(
+      { user },
+      { text: 'yumii ga 110 ming' },
+      undefined,
+    );
+    expect(
+      data.candidates.filter((c: any) => !c.weak).map((c: any) => c.id),
+    ).toEqual(expect.arrayContaining(['31', '35']));
+  });
+
+  it('kuryer va filial nomi ham: «fathulladan», «fargana»', async () => {
+    const courier = setup(
+      aiSays({ operation: 'courier_receive', counterparty_name: 'fathulla' }),
+    );
+    const a: any = await courier.controller.parse(
+      { user },
+      { text: 'fathulladan 500 ming oldim' },
+      undefined,
+    );
+    expect(a.data.candidates[0]).toMatchObject({ id: '51', name: 'Fatxulla' });
+    expect(a.data.candidates[0].weak).toBeUndefined();
+
+    const branch = setup(
+      aiSays({ operation: 'courier_receive', counterparty_name: 'fargana' }),
+    );
+    const b: any = await branch.controller.parse(
+      { user },
+      { text: 'farganadan 500 ming oldim' },
+      undefined,
+    );
+    expect(b.data.proposal.operation).toBe('branch_receive');
+    expect(b.data.candidates[0]).toMatchObject({ type: 'branch', id: '3' });
+  });
+
+  it('⭐ ovoz: market, filial, kuryer, karta nomlari provayderga boradi; ro`yxat 1 daqiqa qayta so`ralmaydi', async () => {
+    const t = setup(() => ({ ok: true, text: 'YOUME ga 110 ming' }));
+    const send = () =>
+      t.controller.transcribe(
+        { user },
+        {
+          buffer: Buffer.concat([Buffer.from('OggS'), Buffer.alloc(2_000, 3)]),
+          mimetype: 'audio/ogg',
+          size: 2_004,
+        },
+      );
+    await send();
+    await send();
+    const payload = (t.ai!.send.mock.calls as Array<[Pattern, any]>)[0][1];
+    expect(payload.keyterms).toEqual(
+      expect.arrayContaining(['YOUME', 'Fatxulla', "Farg'ona", 'Humo']),
+    );
+    expect(calls(t.identity.send, 'identity.market.find_all')).toHaveLength(1);
+  });
+
+  it('⭐ ro`yxat xizmati ishlamasa — ovoz ham, matn ham baribir ishlaydi', async () => {
+    const t = setup(aiSays({ counterparty_name: 'yumii' }), {
+      identity: {},
+      branch: {},
+    });
+    const { data }: any = await t.controller.parse(
+      { user },
+      { text: 'yumii ga 110 ming' },
+      undefined,
+    );
+    expect(data.proposal.operation).toBe('market_payment');
+    expect(data.candidates).toEqual([]);
+    const payload = (t.ai!.send.mock.calls as Array<[Pattern, any]>)[0][1];
+    expect(payload.names).toEqual([]);
   });
 });

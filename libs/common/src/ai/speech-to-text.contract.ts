@@ -50,9 +50,44 @@ export function normalizeSpeechMime(value: unknown): SpeechAudioMime | null {
     : null;
 }
 
+/** Nomlar ro'yxati chegarasi (provayder: ≤ 1000 ta, har biri ≤ 50 belgi, ≤ 5 so'z). */
+export const SPEECH_KEYTERMS_MAX = 500;
+export const SPEECH_KEYTERM_MAX_CHARS = 50;
+const SPEECH_KEYTERM_MAX_WORDS = 5;
+
+/**
+ * Nomlar → provayder `keyterms`: taqiqlangan belgilar va raqamli so'zlar
+ * olinadi (raqam so'zga yoyilib chegaradan oshadi), takrorlar tashlanadi,
+ * tartib saqlanadi (muhimlari oldinda).
+ */
+export function normalizeKeyterms(values: readonly unknown[]): string[] {
+  const out = new Map<string, string>();
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const term = value
+      .replace(/[^\p{L}\p{N}'ʻʼ‘’.&-]+/gu, ' ')
+      .split(' ')
+      .filter((word) => /\p{L}/u.test(word) && !/\p{N}/u.test(word))
+      .slice(0, SPEECH_KEYTERM_MAX_WORDS)
+      .join(' ')
+      .slice(0, SPEECH_KEYTERM_MAX_CHARS)
+      .trim();
+    const key = term.toLowerCase();
+    if (term.length < 2 || out.has(key)) continue;
+    out.set(key, term);
+    if (out.size >= SPEECH_KEYTERMS_MAX) break;
+  }
+  return [...out.values()];
+}
+
 export interface AiSpeechTranscribeRequest {
   audio_base64: string;
   mime: string;
+  /**
+   * (ega 2026-12-19) Ovozda uchrashi mumkin nomlar (market, filial, kuryer,
+   * karta) — provayder ularni to'g'ri yozadi («yumii» emas, «YOUME»).
+   */
+  keyterms?: string[];
   requester?: AiRequester;
   trace_id?: string | null;
   /** Epoch ms — eskirgan xabar provayderga bormaydi (`runAiHandler`). */
