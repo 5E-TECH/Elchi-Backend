@@ -321,11 +321,17 @@ function setup(
     create: jest.fn((payload: Row) => ({ ...payload })),
     save: jest.fn((entity: Row) => {
       const id = asText(entity.id) ?? String(nextPostId++);
-      const saved = { createdAt: new Date(), ...entity, id };
+      // TypeORM kabi: qisman obyekt mavjud qatorga qo'shiladi.
+      const saved = { createdAt: new Date(), ...posts.get(id), ...entity, id };
       posts.set(id, saved);
       Object.assign(entity, { id });
       return Promise.resolve({ ...saved });
     }),
+    manager: {
+      transaction: jest.fn((run: (manager: unknown) => unknown) =>
+        run({ query: jest.fn().mockResolvedValue([]) }),
+      ),
+    },
     remove: jest.fn((entity: Row) => {
       posts.delete(String(entity.id));
       return Promise.resolve(entity);
@@ -655,6 +661,7 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
       moved_order_ids: ['101', '102'],
       moved_orders_count: 2,
       skipped_order_ids: [],
+      failed: [],
       post_deleted: false,
     });
     expect(ctx.posts.get('900')).toMatchObject({
@@ -1079,7 +1086,7 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
     none.expectNothingWritten();
   });
 
-  it('⭐ yozuv yarmida yiqilsa — yozilgan buyurtma post_id / holati qaytariladi, yangi kuryer pochtasi o‘chiriladi, NEW pochtaga tegilmaydi', async () => {
+  it('⭐ yozuv yarmida yiqilsa — berilgani kuryerda va uning pochtasida qoladi, qolgani NEW pochtada, sababi javobda', async () => {
     const ctx = setup({
       posts: basePosts(),
       orders: baseOrders(),
@@ -1087,25 +1094,26 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
       failOrderUpdateAt: 2,
     });
 
-    const error = await rpcError(
-      dispatch(ctx, {
-        post_id: '500',
-        courier_id: '93',
-        order_ids: ['101', '102'],
-      }),
-    );
-
-    expect(error.statusCode).toBe(409);
-    expect(ctx.orders.get('101')).toMatchObject({
-      courier_id: null,
-      status: Order_status.RECEIVED,
+    const result: any = await dispatch(ctx, {
       post_id: '500',
+      courier_id: '93',
+      order_ids: ['101', '102'],
+    });
+
+    // 2026-12-19: ilgari pochta o'chirilar, 101 esa «yo'lda» holatida yo'q
+    // pochtaga bog'lanib qolardi.
+    expect(result.data).toMatchObject({
+      moved_order_ids: ['101'],
+      failed: [{ order_id: '102' }],
+      post_deleted: false,
+    });
+    expect(ctx.orders.get('101')).toMatchObject({
+      courier_id: '93',
+      status: Order_status.ON_THE_ROAD,
+      post_id: '900',
     });
     expect(ctx.orders.get('102')).toMatchObject({ post_id: '500' });
-    expect(ctx.posts.has('900')).toBe(false);
-    expect(ctx.posts.get('500')).toMatchObject({ order_quantity: 3 });
-    expect(ctx.counterReleases).toEqual([]);
-    expect(ctx.activityLog.log).not.toHaveBeenCalled();
+    expect(ctx.posts.get('900')).toMatchObject({ order_quantity: 1 });
   });
 
   it.each([

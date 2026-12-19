@@ -2,10 +2,15 @@ import {
   type ArgumentsHost,
   BadRequestException,
   ForbiddenException,
+  GatewayTimeoutException,
   HttpStatus,
 } from '@nestjs/common';
 import { TimeoutError } from 'rxjs';
-import { AllExceptionsFilter } from './all-exceptions.filter';
+import {
+  AllExceptionsFilter,
+  UPSTREAM_TIMEOUT_READ_MESSAGE,
+  UPSTREAM_TIMEOUT_WRITE_MESSAGE,
+} from './all-exceptions.filter';
 import {
   SESSION_TOO_NEW,
   publicErrorData,
@@ -16,13 +21,14 @@ jest.mock('../sentry/sentry.helper', () => ({
   captureException: jest.fn(),
 }));
 
-function makeHost() {
+function makeHost(method = 'GET') {
   const json = jest.fn();
   const status = jest.fn().mockReturnValue({ json });
   const response = { status };
   const host: any = {
     switchToHttp: () => ({
       getResponse: () => response,
+      getRequest: () => ({ method }),
     }),
   };
   return { host, status, json };
@@ -63,7 +69,35 @@ describe('AllExceptionsFilter', () => {
     expect(status).toHaveBeenCalledWith(HttpStatus.GATEWAY_TIMEOUT);
     const body = json.mock.calls[0][0];
     expect(body.statusCode).toBe(504);
-    expect(body.message).toMatch(/timeout/i);
+    expect(body.message).toBe(UPSTREAM_TIMEOUT_READ_MESSAGE);
+    expect(body.data).toEqual({ reason: 'upstream_timeout' });
+  });
+
+  it('504: yozuvda «qayta bosmang», controller umumiy texnik matni ham almashadi', () => {
+    for (const exception of [
+      new TimeoutError(),
+      new GatewayTimeoutException(
+        'Logistika xizmati vaqtida javob bermadi (timeout)',
+      ),
+    ]) {
+      const { host, json } = makeHost('POST');
+      filter.catch(exception, host);
+      expect(json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statusCode: 504,
+          message: UPSTREAM_TIMEOUT_WRITE_MESSAGE,
+          data: { reason: 'upstream_timeout' },
+        }),
+      );
+    }
+  });
+
+  it("504: o'z maslahati bor matnga tegilmaydi", () => {
+    const own =
+      'Xizmat vaqtida javob bermadi (timeout) — ayni Idempotency-Key bilan qayta urining';
+    const { host, json } = makeHost('POST');
+    filter.catch(new GatewayTimeoutException(own), host);
+    expect(json.mock.calls[0][0].message).toBe(own);
   });
 
   it('preserves an HttpException status (does not mislabel as 504)', () => {

@@ -628,11 +628,65 @@ export class ReassignPostRequestDto {
   courierId!: string;
 }
 
+/** Musbat butun son (bigint) satri — "0", "-1", "1.5", "abc" rad etiladi. */
+const POSITIVE_ID_STRING = /^[1-9]\d{0,18}$/;
+
+const ORDER_ID_MESSAGE = "Buyurtma raqami noto'g'ri";
+
 export class ReceivePostRequestDto {
   @ApiProperty({ type: [String], example: ['1', '2'] })
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Buyurtmalar tanlanmagan' })
   @IsString({ each: true })
+  @Matches(POSITIVE_ID_STRING, { each: true, message: ORDER_ID_MESSAGE })
   order_ids!: string[];
+}
+
+/** `POST post/cancel/receive/:id` tanasi. */
+export class ReceiveCanceledPostRequestDto extends ReceivePostRequestDto {
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['3'],
+    description:
+      "Filial: kuryerga qaytariladigan buyurtmalar — faqat shular qaytadi, belgilanmagan qolganlari pochtada kutadi (pochta ochiq). Berilmasa — avvalgi qoida (belgilanmaganlarning hammasi kuryerga qaytadi). Bosh ofisda e'tiborga olinmaydi",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  @Matches(POSITIVE_ID_STRING, { each: true, message: ORDER_ID_MESSAGE })
+  return_order_ids?: string[];
+}
+
+/** Bitta jo'natishdagi eng ko'p buyurtma (tanlab jo'natishda). */
+export const CANCELED_SEND_MAX_ORDERS = 1000;
+
+/**
+ * `POST post/cancel` tanasi: tanlangan buyurtmalar (`order_ids`) yoki
+ * jo'natuvchi qo'lidagi barcha bekor buyurtmalar (`all: true`, 2026-12-19).
+ */
+export class SendCanceledOrdersRequestDto {
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['1', '2'],
+    description: "Tanlangan buyurtmalar. `all: true` bo'lsa — shart emas",
+  })
+  @ValidateIf((dto: SendCanceledOrdersRequestDto) => dto.all !== true)
+  @IsNotEmpty({ message: 'Buyurtmalar tanlanmagan' })
+  @IsArray()
+  @ArrayMaxSize(CANCELED_SEND_MAX_ORDERS, {
+    message: `Bir martada ko'pi bilan ${CANCELED_SEND_MAX_ORDERS} ta buyurtma jo'natiladi`,
+  })
+  @IsString({ each: true })
+  @Matches(POSITIVE_ID_STRING, { each: true, message: ORDER_ID_MESSAGE })
+  order_ids?: string[];
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      "Hammasini jo'natish: kuryer — qo'lidagi barcha bekor buyurtmalar (o'z filialiga), filial menejeri — filialda turgan barcha bekor buyurtmalar (Bosh ofisga). `order_ids` e'tiborga olinmaydi",
+  })
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
 }
 
 /**
@@ -650,6 +704,18 @@ export class ReceivePostScanRequestDto extends ReceivePostRequestDto {
   @IsOptional()
   @IsBoolean()
   scan?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['3'],
+    description:
+      "«Kelmagan» buyurtmalar: faqat shularga qaytarish so'rovi qo'yiladi, belgilanmagan qolganlariga tegilmaydi (pochta ochiq qoladi). Bo'sh massiv — hech biri «kelmagan» emas. Berilmasa — avvalgi qoida (belgilanmaganlarning hammasi «kelmagan»)",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  @Matches(POSITIVE_ID_STRING, { each: true, message: ORDER_ID_MESSAGE })
+  not_arrived_order_ids?: string[];
 }
 
 export class ReceivePostFailureDto {
@@ -725,8 +791,9 @@ export class ReceivePostResponseDto {
 
 export class ReturnRequestsActionRequestDto {
   @ApiProperty({ type: [String], example: ['1', '2'] })
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Buyurtmalar tanlanmagan' })
   @IsString({ each: true })
+  @Matches(POSITIVE_ID_STRING, { each: true, message: ORDER_ID_MESSAGE })
   order_ids!: string[];
 }
 
@@ -736,9 +803,6 @@ export class PostIdRequestDto {
   @IsNumberString()
   postId!: string;
 }
-
-/** Musbat butun son (bigint) satri — "0", "-1", "1.5", "abc" rad etiladi. */
-const POSITIVE_ID_STRING = /^[1-9]\d{0,18}$/;
 
 /** JSON son kelsa satrga keltiriladi (`7` → `"7"`), qolgani o'zgarmaydi. */
 const toIdString = ({ value }: { value: unknown }): unknown =>

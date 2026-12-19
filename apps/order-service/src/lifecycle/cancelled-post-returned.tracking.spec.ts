@@ -1,6 +1,7 @@
 import { of } from 'rxjs';
 import { Order_status } from '@app/common';
 import {
+  CANCELED_SEND_CONFLICT_REASON,
   CANCELLED_POST_RETURNED_TRACKING_ACTION,
   OrderLifecycleService,
 } from './order-lifecycle.service';
@@ -206,5 +207,81 @@ describe('cancelled_post_returned — HQ bekor buyurtmani filialga qaytardi', ()
     ).toBe(
       'Bosh ofis bekor qilingan buyurtmani Samarqand (ID: 10) filialiga qaytardi',
     );
+  });
+});
+
+describe('canceled_send_guard — bekorni pochtaga solish faqat o‘qilgan holatda', () => {
+  const atBranch = () => ({
+    id: '702',
+    status: Order_status.CANCELLED,
+    canceled_post_id: null,
+    branch_id: '10',
+    holder_type: 'BRANCH',
+    holder_branch_id: '10',
+    holder_courier_id: null,
+    courier_id: null,
+  });
+  const sendDto = {
+    status: Order_status.CANCELLED_SENT,
+    branch_id: '1',
+    courier_id: null,
+    assigned_at: null,
+    canceled_post_id: '88',
+  };
+  const sendRequester = {
+    id: '8',
+    roles: ['manager'],
+    note: 'Branch canceled post sent to HQ',
+    canceled_send_guard: {
+      status: Order_status.CANCELLED,
+      canceled_post_id: null,
+      holder_type: 'BRANCH',
+      holder_courier_id: null,
+      holder_branch_id: '10',
+    },
+  };
+  const send = async (
+    order: Record<string, unknown>,
+    locked?: Record<string, unknown>,
+  ) => {
+    const { service, manager } = makeService(order, '1', locked);
+    try {
+      await service.updateFull('702', sendDto, sendRequester, manager);
+      return null;
+    } catch (err: any) {
+      return err?.getError?.() as { statusCode: number; reason: string };
+    }
+  };
+
+  it('holat o‘zgarmagan — yoziladi', async () => {
+    const order = atBranch();
+    expect(await send(order)).toBeNull();
+    expect(order).toMatchObject({
+      status: Order_status.CANCELLED_SENT,
+      canceled_post_id: '88',
+    });
+  });
+
+  it.each([
+    [
+      'HQ skan bilan qabul qilgan',
+      { holder_type: 'HQ', holder_branch_id: null },
+    ],
+    [
+      'hamkasbi boshqa pochtaga solgan',
+      { status: Order_status.CANCELLED_SENT, canceled_post_id: '90' },
+    ],
+    ['qayta ochilgan', { status: Order_status.WAITING }],
+  ])('⭐ 409 (qulf ostida ham) — %s', async (_label, extra) => {
+    const changed = { ...atBranch(), ...extra };
+    for (const result of [
+      await send({ ...changed }),
+      await send(atBranch(), changed),
+    ]) {
+      expect(result).toMatchObject({
+        statusCode: 409,
+        reason: CANCELED_SEND_CONFLICT_REASON,
+      });
+    }
   });
 });

@@ -295,6 +295,12 @@ function setup(
       return Promise.resolve({ ...saved });
     }),
     createQueryBuilder: jest.fn(() => qb),
+    // `receivePost` qulfi (`withBulkLock`): tranzaksiya + advisory qulf.
+    manager: {
+      transaction: jest.fn((run: (manager: unknown) => unknown) =>
+        run({ query: jest.fn().mockResolvedValue([]) }),
+      ),
+    },
   };
 
   const districtRepo = {

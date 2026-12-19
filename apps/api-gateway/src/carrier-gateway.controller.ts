@@ -1317,7 +1317,13 @@ export class CarrierGatewayController {
       ? text(alreadySent[0].canceled_post_id)
       : '';
     if (toSend.length) {
-      const res = await this.send<{ data?: { post_id?: unknown } }>(
+      const res = await this.send<{
+        data?: {
+          post_id?: unknown;
+          skipped?: Array<{ order_id?: unknown }>;
+          failed?: Array<{ order_id?: unknown }>;
+        };
+      }>(
         this.logisticsClient,
         { cmd: 'logistics.post.cancel.create' },
         {
@@ -1330,6 +1336,19 @@ export class CarrierGatewayController {
       this.logger.log(
         `carrier ${req.carrier.id} returned ${toSend.length} cancelled order(s) → post ${postId}`,
       );
+      // Ommaviy jo'natish qisman ham o'tadi (2026-12-19): bir qismi
+      // qo'shilmagan bo'lsa «tayyor» deyilmaydi — so'rov takrori xavfsiz.
+      const missing = [
+        ...(res?.data?.skipped ?? []),
+        ...(res?.data?.failed ?? []),
+      ]
+        .map((row) => text(row?.order_id))
+        .filter(Boolean);
+      if (missing.length) {
+        throw this.temporarilyUnavailable(
+          `Ba'zi posilkalar qaytarish pochtasiga qo'shilmadi: ${missing.join(', ')}`,
+        );
+      }
     }
 
     return successRes(

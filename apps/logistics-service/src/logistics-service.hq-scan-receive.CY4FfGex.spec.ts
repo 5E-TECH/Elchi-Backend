@@ -259,6 +259,11 @@ describe('CY4FfGex — hqScanReceiveCanceledOrder', () => {
         return Promise.resolve(undefined);
       }),
       delete: jest.fn(() => Promise.resolve(undefined)),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
     };
     const activityLog = {
       log: jest.fn().mockResolvedValue(undefined),

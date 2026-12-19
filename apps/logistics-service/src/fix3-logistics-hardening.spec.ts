@@ -85,6 +85,11 @@ describe('FIX3 CODE-11 — assignOrdersToCourier qo‘shimcha to‘siqlar', () =
       save: jest.fn((entity: Row) =>
         Promise.resolve({ ...entity, id: entity.id ?? 'p-new' }),
       ),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       remove: jest.fn().mockResolvedValue(undefined),
     };
     const service = new LogisticsServiceService(
@@ -599,7 +604,7 @@ describe('FIX3 CODE-10 — qaytarish so‘rovlari bo‘laklab parallel yangilana
     expect(ctx.maxInFlight()).toBeLessThanOrEqual(5);
   });
 
-  it('rad etish: 6-buyurtma yiqilsa — asl xato qaytadi, log yozilmaydi', async () => {
+  it('rad etish: 6-buyurtma yiqilsa — asl xato qaytadi, bajarilganlari jurnalda', async () => {
     const ctx = setup({ ids: sevenIds, failIds: ['106'] });
 
     await expectRpc(
@@ -607,6 +612,11 @@ describe('FIX3 CODE-10 — qaytarish so‘rovlari bo‘laklab parallel yangilana
       502,
       'Order #106 update failed',
     );
-    expect(ctx.activityLog.log).not.toHaveBeenCalled();
+    expect(ctx.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'logistics.return_reject',
+        metadata: expect.objectContaining({ order_count: 6 }) as unknown,
+      }),
+    );
   });
 });

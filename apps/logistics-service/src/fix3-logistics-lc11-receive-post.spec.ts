@@ -61,6 +61,12 @@ describe('FIX3 LC-11 — receivePost yo‘lda qolgan buyurtma bo‘lsa pochtani 
     const postRepo = {
       findOne: jest.fn().mockResolvedValue(post),
       save: jest.fn((entity: Row) => Promise.resolve({ ...entity })),
+      // `receivePost` qulfi (`withBulkLock`): tranzaksiya + advisory qulf.
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
     };
     const activityLog = { log: jest.fn().mockResolvedValue(undefined) };
     const service = new LogisticsServiceService(
