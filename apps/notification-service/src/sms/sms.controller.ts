@@ -26,6 +26,10 @@ import { SmsGateService } from './sms-gate.service';
 import { SmsOtpService } from './sms-otp.service';
 import type { SendOtpInput } from './sms-otp.service';
 import { SmsTempPasswordService } from './sms-temp-password.service';
+import {
+  SmsUndeliveredService,
+  type SmsUndeliveredQuery,
+} from './sms-undelivered.service';
 import type { SendTempPasswordInput } from './sms-temp-password.service';
 import { SmsOutboxService, smsReportRange } from './sms-outbox.service';
 import { SmsProviderAccountsService } from './sms-provider-accounts.service';
@@ -75,6 +79,7 @@ export class SmsController {
     private readonly dlr: SmsDlrService,
     private readonly otp: SmsOtpService,
     private readonly tempPassword: SmsTempPasswordService,
+    private readonly undelivered: SmsUndeliveredService,
   ) {}
 
   private run<T>(context: RmqContext, work: () => Promise<T> | T) {
@@ -168,6 +173,26 @@ export class SmsController {
       if (!range) throw new Error("from/to noto'g'ri");
       return this.outbox.costReport(range.from, range.to);
     });
+  }
+
+  /** (2026-12-19 BE-10) Yetkazilmagan SMS'lar — sabab, qidiruv, sahifalash. */
+  @MessagePattern({ cmd: 'notification.sms.undelivered.list' })
+  listUndelivered(
+    @Payload() data: SmsUndeliveredQuery,
+    @Ctx() context: RmqContext,
+  ) {
+    return this.run(context, () => this.undelivered.list(data ?? {}));
+  }
+
+  /** (BE-10) Bitta yiqilgan SMS'ni qayta yuborish (xavfsiz holatlarda). */
+  @MessagePattern({ cmd: 'notification.sms.undelivered.retry' })
+  retryUndelivered(
+    @Payload() data: { id?: string; actor_id?: string | null },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.run(context, () =>
+      this.undelivered.retry(String(data?.id ?? ''), data?.actor_id ?? null),
+    );
   }
 
   @MessagePattern({ cmd: 'notification.sms.accounts.list' })
