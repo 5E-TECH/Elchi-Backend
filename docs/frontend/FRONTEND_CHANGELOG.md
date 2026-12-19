@@ -23,6 +23,19 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — Market kassasida `data.user` va qaytarish xabarida ajratilgan summa
+
+🟢 info · api-gateway, order-service · Migratsiya / env yo'q. Orqaga mos.
+
+- `GET /finance/cashbox/user/:id?cashbox_type=markets` (superadmin / admin) javobiga `data.user`
+  qo'shildi: `{ id, name, phone_number, role, status }` — kuryer kassasidagi bilan AYNI shakl.
+  Identity javob bermasa — `null`. Marketning o'z kassasi va menejer ko'rinishi o'zgarmadi.
+  Ilgari sahifa havola yoki F5 bilan ochilsa, market nomi o'rnida «Foydalanuvchi» chiqardi.
+- `POST /orders/rollback/:id` xabaridagi kredit summalari ajratib yoziladi: `100000 so'm` → `100 000 so'm`
+  (kuryer, filial, market qismlari). Matnning qolgan qismi o'zgarmadi.
+
+→ Frontendda ish yo'q: `cashDetail` nomni `data.user` dan o'zi oladi, xabar matni o'zgarishsiz chiqadi.
+
 ### 2026-12-19 — «Filialdan bosh ofisga o'tkazma»: «Qaytarish» va «Summani tahrirlash» (ega)
 
 Deploy: **finance-service**, **api-gateway**, order-service (faqat izoh) + **migratsiya 1716000000297** (yangi
