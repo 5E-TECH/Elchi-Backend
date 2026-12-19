@@ -48,6 +48,7 @@ import {
   RevokeSmsConsentDto,
   SmsCampaignDto,
   SmsReportQueryDto,
+  SmsUndeliveredQueryDto,
   UpsertSmsAccountDto,
   UpsertSmsTemplateDto,
 } from './dto/sms.swagger.dto';
@@ -128,6 +129,32 @@ export class SmsGatewayController {
   })
   report(@Query() query: SmsReportQueryDto) {
     return this.send('notification.sms.report', { ...query });
+  }
+
+  /**
+   * (2026-12-19 BE-10) Yetkazilmagan SMS'lar: sabab kodi (`reason`), qayta
+   * yuborsa bo'ladimi (`retryable`). OTP/parol matni hech qachon qaytmaydi.
+   */
+  @Get('undelivered')
+  @ApiOperation({
+    summary:
+      "Yetkazilmagan SMS'lar (sukut 7 kun): sabab, raqam bo'yicha qidiruv, qayta yuborish mumkinmi",
+  })
+  undelivered(@Query() query: SmsUndeliveredQueryDto) {
+    return this.send('notification.sms.undelivered.list', { ...query });
+  }
+
+  @Post('undelivered/:id/retry')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      "Yiqilgan SMS'ni qayta yuborish — bir marta; OTP/parol, bekor qilingan, roziliksiz va 3 kundan eski — 409",
+  })
+  retryUndelivered(@Param('id') id: string, @Req() req: AuthedRequest) {
+    return this.send('notification.sms.undelivered.retry', {
+      id,
+      actor_id: req.user?.sub ?? null,
+    });
   }
 
   @Get('accounts')

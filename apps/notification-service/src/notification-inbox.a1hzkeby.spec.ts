@@ -425,6 +425,21 @@ describe('A1HzKEby #5 / #2 / #13 — audit, markAllRead, group_key NULL eski qat
     expect(res.data.updated).toBe(7);
   });
 
+  it('2026-12-19 FE-19: markAllRead(category) — faqat shu kategoriya; noto‘g‘ri kategoriya — 400, UPDATE yo‘q', async () => {
+    const h = makeHarness();
+    await h.service.markAllRead('42', 'order');
+    expect(h.repo.update.mock.calls[0][0]).toEqual({
+      recipient_id: '42',
+      isDeleted: false,
+      is_read: false,
+      category: 'order',
+    });
+    await expect(h.service.markAllRead('42', 'orders')).rejects.toMatchObject({
+      error: expect.objectContaining({ statusCode: 400 }),
+    });
+    expect(h.repo.update).toHaveBeenCalledTimes(1);
+  });
+
   it('group_key NULL eski qator ro‘yxat va filtrlarda ko‘rinadi; yangi dispatch unga tegmaydi', async () => {
     const h = makeHarness();
     h.store.set('900', {

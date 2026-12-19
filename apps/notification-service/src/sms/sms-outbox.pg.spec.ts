@@ -14,6 +14,7 @@ import {
   SmsOutboxService,
 } from './sms-outbox.service';
 import { SmsOutboxScheduler } from './sms-outbox.scheduler';
+import { SmsUndeliveredService } from './sms-undelivered.service';
 
 /**
  * 3fRbyadQ / 8auPBa1O — HAQIQIY Postgres'da (faqat lokal test bazasi):
@@ -714,6 +715,74 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
         accepted: 2,
         reported: 1,
       });
+    });
+
+    it('2026-12-19 BE-10: yetkazilmaganlar ro‘yxati — sabab, qidiruv, OTP matni yashirin; qayta yuborish bir marta', async () => {
+      const undelivered = new SmsUndeliveredService(db, service);
+      await service.enqueue([
+        { ...tx, clientMessageId: 'u-dlr', to: '+998901112233' },
+        { ...tx, clientMessageId: 'u-cancel', to: '+998907776655' },
+        otp('u-otp'),
+        { ...tx, clientMessageId: 'u-ok' },
+      ]);
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'failed', last_error = 'DLR: REJECTED', sent_at = NOW() WHERE client_message_id = 'u-dlr'`,
+      );
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'failed', last_error = 'cancelled: campaign cancelled' WHERE client_message_id = 'u-cancel'`,
+      );
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'failed', last_error = 'Eskiz 500' WHERE client_message_id = 'u-otp'`,
+      );
+      const all = await undelivered.list({});
+      expect(all.meta.total).toBe(3);
+      const byReason = Object.fromEntries(
+        all.items.map((item) => [item.reason, item]),
+      );
+      expect(byReason.not_delivered).toMatchObject({
+        retryable: true,
+        text: 'Buyurtma yetkazildi',
+      });
+      expect(byReason.cancelled).toMatchObject({
+        retryable: false,
+        not_retryable_reason: 'reason',
+      });
+      const otpItem = all.items.find(
+        (item) => item.message_class === 'security',
+      );
+      expect(otpItem).toMatchObject({
+        text: null,
+        retryable: false,
+        not_retryable_reason: 'security',
+      });
+
+      const found = await undelivered.list({ search: '90 777-66' });
+      expect(found.items.map((item) => item.reason)).toEqual(['cancelled']);
+
+      const dlrId = byReason.not_delivered.id;
+      const retried = await undelivered.retry(dlrId, '1');
+      expect(retried.retried_from).toBe(dlrId);
+      const [copy] = await db.query(
+        `SELECT status, text, client_message_id FROM notification_schema.sms_outbox WHERE id = $1`,
+        [retried.id],
+      );
+      expect(copy).toMatchObject({
+        status: 'pending',
+        text: 'Buyurtma yetkazildi',
+        client_message_id: `retry:${dlrId}`,
+      });
+      const conflict = (promise: Promise<unknown>) =>
+        expect(promise).rejects.toMatchObject({
+          error: expect.objectContaining({ statusCode: 409 }),
+        });
+      await conflict(undelivered.retry(dlrId, '1'));
+      const after = await undelivered.list({});
+      expect(after.items.find((item) => item.id === dlrId)).toMatchObject({
+        retried_id: retried.id,
+        retryable: false,
+      });
+      await conflict(undelivered.retry(byReason.cancelled.id, '1'));
+      await conflict(undelivered.retry(otpItem!.id, '1'));
     });
 
     it('countWaiting — faqat shu akkaunt orqali hali yuborilmaganlar', async () => {

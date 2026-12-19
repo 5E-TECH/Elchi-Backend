@@ -278,11 +278,11 @@ export class NotificationServiceController {
 
   @MessagePattern({ cmd: 'notification.inbox.mark_all_read' })
   markAllRead(
-    @Payload() data: { recipient_id: string },
+    @Payload() data: { recipient_id: string; category?: string },
     @Ctx() context: RmqContext,
   ) {
     return this.executeAndAck(context, () =>
-      this.inboxService.markAllRead(data.recipient_id),
+      this.inboxService.markAllRead(data.recipient_id, data.category),
     );
   }
 
