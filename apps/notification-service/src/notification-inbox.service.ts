@@ -1853,11 +1853,15 @@ export class NotificationInboxService {
     };
   }
 
-  /** `GET /notifications/types` (Eh8y21Ha) — kod katalogi, DB emas. */
+  /**
+   * `GET /notifications/types` (Eh8y21Ha) — kod katalogi, DB emas.
+   * `planned` turlar (hali hech kim yubormaydi) qaytarilmaydi — sozlamalarda
+   * kelmaydigan xabar ko'rinmasin (2026-12-19 audit BE-13).
+   */
   listTypes() {
     return successRes(
       {
-        items: NOTIFICATION_TYPES,
+        items: NOTIFICATION_TYPES.filter((type) => !type.planned),
         free_prefix: FREE_NOTIFICATION_TYPE_PREFIX,
         categories: Object.values(NotificationCategory),
       },

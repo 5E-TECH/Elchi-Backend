@@ -286,6 +286,108 @@ describe('9D1Gl9MS — SmsDispatchService promo (kampaniya partiyasi)', () => {
     expect(res).toMatchObject({ sms: 0, sms_status: 'blocked' });
   });
 
+  it('2026-12-19 BE-4: «Xabar yuborish» → mijozga SMS (promo so‘ralmasa ham) — DOIM promo, roziliksiz ketmaydi', async () => {
+    const consentRepo = {
+      find: jest.fn().mockResolvedValue(consentRows('+998901111111')),
+    };
+    const res = await make(consentRepo).queueForNotifications(
+      [row('1', '42'), row('2', '43')],
+      manager,
+    );
+    expect(consentRepo.find).toHaveBeenCalled();
+    expect(outbox.enqueue).toHaveBeenCalledTimes(1);
+    expect(outbox.enqueue.mock.calls[0][0]).toEqual([
+      expect.objectContaining({
+        to: '+998901111111',
+        messageClass: 'promo',
+        customerId: '42',
+      }),
+    ]);
+    expect(patches).toEqual(
+      expect.arrayContaining([
+        { ids: ['2'], patch: { sms: 'skipped', sms_reason: 'no_consent' } },
+      ]),
+    );
+    expect(res).toEqual({ sms: 1, sms_status: 'partial', sms_skipped: 1 });
+  });
+
+  it('2026-12-19 BE-4: xodim + mijoz aralash — xodimga transactional, mijozga promo (ikki alohida navbat)', async () => {
+    const consentRepo = {
+      find: jest.fn().mockResolvedValue(consentRows('+998902222222')),
+    };
+    const res = await make(consentRepo).queueForNotifications(
+      [row('1', '42', 'courier'), row('2', '43')],
+      manager,
+    );
+    expect(outbox.enqueue).toHaveBeenCalledTimes(2);
+    expect(outbox.enqueue.mock.calls[0][0]).toEqual([
+      expect.objectContaining({
+        notificationId: '1',
+        messageClass: 'transactional',
+        customerId: null,
+      }),
+    ]);
+    expect(outbox.enqueue.mock.calls[1][0]).toEqual([
+      expect.objectContaining({
+        notificationId: '2',
+        messageClass: 'promo',
+        customerId: '43',
+      }),
+    ]);
+    expect(res).toEqual({ sms: 2, sms_status: 'queued' });
+  });
+
+  it('2026-12-19 BE-4: bekor havolasi sozlanmagan — faqat mijoz (reklama) qismi to‘xtaydi, xodim SMS’i ketadi', async () => {
+    outbox.enqueue
+      .mockImplementationOnce((items: unknown[]) =>
+        Promise.resolve({
+          queued: items.map((_, i) => ({ id: String(i) })),
+          skipped: [],
+          estimated_cost: 0,
+        }),
+      )
+      .mockRejectedValueOnce(
+        new SmsBlockedError(
+          'opt_out_not_configured',
+          'Bekor qilish havolasi sozlanmagan',
+        ),
+      );
+    const res = await make({
+      find: jest.fn().mockResolvedValue(consentRows('+998902222222')),
+    }).queueForNotifications(
+      [row('1', '42', 'courier'), row('2', '43')],
+      manager,
+    );
+    expect(patches).toEqual(
+      expect.arrayContaining([
+        { ids: ['1'], patch: { sms: 'queued' } },
+        {
+          ids: ['2'],
+          patch: { sms: 'blocked', sms_reason: 'opt_out_not_configured' },
+        },
+      ]),
+    );
+    expect(res).toEqual({ sms: 1, sms_status: 'partial', sms_skipped: 1 });
+  });
+
+  it('2026-12-19 BE-12: SMS matnidan emoji va «oʻ» belgisi tozalanadi', async () => {
+    await make({ find: jest.fn() }).queueForNotifications(
+      [
+        {
+          id: '1',
+          recipient_id: '42',
+          recipient_role: 'courier',
+          title: '💳 AI balansi to\u02BBldirildi',
+          body: '«Qo\u02BBshildi» — 50 000 so\u2018m',
+        } as never,
+      ],
+      manager,
+    );
+    expect(outbox.enqueue.mock.calls[0][0][0].text).toBe(
+      `AI balansi to'ldirildi: "Qo'shildi" - 50 000 so'm`,
+    );
+  });
+
   it('oddiy dispatch (tizim hodisasi) — avvalgidek transactional', async () => {
     await make({ find: jest.fn() }).queueForNotifications(
       [row('1', '42', 'courier')],

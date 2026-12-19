@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { rmqSend } from '@app/common';
+import { NotificationCategory, rmqSend } from '@app/common';
 import { Notification } from '../entities/notification.entity';
 import { SmsConfigService } from './sms-config.service';
 import { SmsConsentService } from './sms-consent.service';
@@ -10,6 +10,7 @@ import { SmsBlockedError } from './sms-gate.service';
 import { SmsDuplicateError, SmsOutboxService } from './sms-outbox.service';
 import { SmsProviderRegistry } from './sms-provider.registry';
 import { normalizeSmsPhone } from './sms-phone.util';
+import { plainSmsText } from './sms-segments.util';
 
 /**
  * `no_provider` (uFmUS86e) — SMS o'chirilgan (SMS_ENABLED=false) yoki provayder
@@ -17,11 +18,7 @@ import { normalizeSmsPhone } from './sms-phone.util';
  * shunday ko'rinadi (sabab `sms_reason` da).
  */
 export type SmsChannelStatus =
-  | 'queued'
-  | 'partial'
-  | 'skipped'
-  | 'blocked'
-  | 'no_provider';
+  'queued' | 'partial' | 'skipped' | 'blocked' | 'no_provider';
 
 export interface SmsChannelResult {
   sms: number;
@@ -39,12 +36,22 @@ export interface UserContact {
   telegram_id?: string | null;
 }
 
-/** SMS'ga sig'adigan qisqa matn — sarlavha + tana. */
-const smsText = (row: Notification) =>
-  [row.title, row.body]
-    .filter((part) => part && part.trim())
-    .join(': ')
-    .slice(0, 640);
+/**
+ * SMS'ga sig'adigan qisqa matn — sarlavha + tana.
+ * (2026-12-19 audit BE-12) Bildirishnoma → SMS matni: emoji va tipografik
+ * belgilar tozalanadi (aks holda butun xabar UCS-2 — 70 belgi/bo'lak), uzunlik
+ * 3 ta GSM-7 bo'lagi (459 belgi) bilan cheklanadi. Ilgari 640 belgi UCS-2 da
+ * 10 bo'lakka yetardi.
+ */
+export const SMS_NOTIFICATION_MAX_CHARS = 459;
+export const smsText = (row: Notification) => {
+  const text = plainSmsText(
+    [row.title, row.body].filter((part) => part && part.trim()).join(': '),
+  );
+  return text.length <= SMS_NOTIFICATION_MAX_CHARS
+    ? text
+    : `${text.slice(0, SMS_NOTIFICATION_MAX_CHARS - 3).trimEnd()}...`;
+};
 
 /**
  * Umumiy dispatch → SMS kanali (3fRbyadQ #6/#7) va CRITICAL push eskalatsiyasi
@@ -98,7 +105,6 @@ export class SmsDispatchService {
     manager: EntityManager,
     options: { messageClass?: 'promo' } = {},
   ): Promise<SmsChannelResult> {
-    const promo = options.messageClass === 'promo';
     const ids = rows.map((row) => row.id);
     if (!this.config.enabled) {
       await this.patch(manager, ids, {
@@ -144,51 +150,112 @@ export class SmsDispatchService {
       };
     }
 
+    // (2026-12-19 audit BE-4) Reklama sinfi QATOR bo'yicha: mijozga (segment
+    // bo'yicha qo'lda yuborilgan xabar) yoki `marketing` kategoriyasidagi SMS
+    // DOIM reklama — rozilik, bekor qilish havolasi va 18:00–09:00 taqiqi
+    // bilan. Ilgari bu faqat kampaniya partiyasida edi: «Xabar yuborish»
+    // formasidan `include_customers` + SMS mijozlarga roziliksiz ketardi.
+    const forcedPromo = options.messageClass === 'promo';
+    const isPromo = (row: Notification) =>
+      forcedPromo ||
+      row.recipient_role === 'customer' ||
+      row.category === NotificationCategory.MARKETING;
+    const promoRows = withPhone.filter(isPromo);
+    const transactionalRows = withPhone.filter((row) => !isPromo(row));
+
     // (9D1Gl9MS) Reklama: roziligi yo'qlar — `skipped/no_consent` (butun
     // partiya yiqilmaydi); qolganlari darvozadan (enqueue o'zi ham qayta
     // tekshiradi — fail-closed). Mijoz roziligi customer_id bo'yicha ham.
-    let sendable = withPhone;
+    let sendablePromo: Notification[] = [];
     let noConsent: string[] = [];
-    if (promo) {
-      if (!this.consent) {
-        await this.patch(
-          manager,
-          withPhone.map((row) => row.id),
-          { sms: 'blocked', sms_reason: 'no_consent' },
+    if (promoRows.length) {
+      if (this.consent) {
+        const { allowed } = await this.consent.partition(
+          promoRows.map((row) => ({
+            phone: contacts.get(String(row.recipient_id))?.phone_number ?? '',
+            customer_id:
+              row.recipient_role === 'customer'
+                ? String(row.recipient_id)
+                : null,
+            row,
+          })),
         );
-        return { sms: 0, sms_status: 'blocked', sms_reason: 'no_consent' };
-      }
-      const { allowed } = await this.consent.partition(
-        withPhone.map((row) => ({
-          phone: contacts.get(String(row.recipient_id))?.phone_number ?? '',
-          customer_id:
-            row.recipient_role === 'customer' ? String(row.recipient_id) : null,
-          row,
-        })),
-      );
-      const allowedIds = new Set(allowed.map((item) => item.row.id));
-      sendable = withPhone.filter((row) => allowedIds.has(row.id));
-      noConsent = withPhone
-        .filter((row) => !allowedIds.has(row.id))
-        .map((row) => row.id);
-      await this.patch(manager, noConsent, {
-        sms: 'skipped',
-        sms_reason: 'no_consent',
-      });
-      if (!sendable.length) {
-        return {
-          sms: 0,
-          sms_status: 'skipped',
+        const allowedIds = new Set(allowed.map((item) => item.row.id));
+        sendablePromo = promoRows.filter((row) => allowedIds.has(row.id));
+        noConsent = promoRows
+          .filter((row) => !allowedIds.has(row.id))
+          .map((row) => row.id);
+        await this.patch(manager, noConsent, {
+          sms: 'skipped',
           sms_reason: 'no_consent',
-          sms_skipped: rows.length,
-        };
+        });
+      } else {
+        // Rozilik servisi yo'q — reklama FAIL-CLOSED (avvalgidek `blocked`).
+        noConsent = promoRows.map((row) => row.id);
+        await this.patch(manager, noConsent, {
+          sms: 'blocked',
+          sms_reason: 'no_consent',
+        });
       }
     }
-    const skippedCount = withoutPhone.length + noConsent.length;
 
+    const groups: Array<{ rows: Notification[]; promo: boolean }> = [
+      { rows: transactionalRows, promo: false },
+      { rows: sendablePromo, promo: true },
+    ].filter((group) => group.rows.length > 0);
+
+    let queued = 0;
+    let skipped = withoutPhone.length + noConsent.length;
+    let failure: { status: SmsChannelStatus; reason: string } | null = null;
+    for (const group of groups) {
+      const outcome = await this.enqueueGroup(
+        group.rows,
+        group.promo,
+        contacts,
+        manager,
+      );
+      queued += outcome.queued;
+      if (outcome.status !== 'queued') {
+        skipped += group.rows.length;
+        failure ??= { status: outcome.status, reason: outcome.reason ?? '' };
+      }
+    }
+
+    if (queued === 0) {
+      if (failure) {
+        return {
+          sms: 0,
+          sms_status: failure.status,
+          sms_reason: failure.reason,
+        };
+      }
+      if (promoRows.length && !this.consent) {
+        return { sms: 0, sms_status: 'blocked', sms_reason: 'no_consent' };
+      }
+      return {
+        sms: 0,
+        sms_status: 'skipped',
+        sms_reason: noConsent.length ? 'no_consent' : 'no_phone',
+        sms_skipped: rows.length,
+      };
+    }
+    return {
+      sms: queued,
+      sms_status: skipped ? 'partial' : 'queued',
+      ...(skipped ? { sms_skipped: skipped } : {}),
+    };
+  }
+
+  /** Bitta sinf (xizmat yoki reklama) qatorlarini navbatga qo'yadi. */
+  private async enqueueGroup(
+    rows: Notification[],
+    promo: boolean,
+    contacts: Map<string, UserContact>,
+    manager: EntityManager,
+  ): Promise<{ queued: number; status: SmsChannelStatus; reason?: string }> {
     try {
       const result = await this.outbox.enqueue(
-        sendable.map((row) => ({
+        rows.map((row) => ({
           to: contacts.get(String(row.recipient_id))?.phone_number ?? '',
           customerId:
             promo && row.recipient_role === 'customer'
@@ -203,28 +270,21 @@ export class SmsDispatchService {
       );
       await this.patch(
         manager,
-        sendable.map((row) => row.id),
+        rows.map((row) => row.id),
         { sms: 'queued' },
       );
-      return {
-        sms: result.queued.length,
-        sms_status: skippedCount ? 'partial' : 'queued',
-        ...(skippedCount ? { sms_skipped: skippedCount } : {}),
-      };
+      return { queued: result.queued.length, status: 'queued' };
     } catch (error) {
       if (error instanceof SmsBlockedError) {
         await this.patch(
           manager,
-          sendable.map((row) => row.id),
-          {
-            sms: 'blocked',
-            sms_reason: error.reason,
-          },
+          rows.map((row) => row.id),
+          { sms: 'blocked', sms_reason: error.reason },
         );
-        return { sms: 0, sms_status: 'blocked', sms_reason: error.reason };
+        return { queued: 0, status: 'blocked', reason: error.reason };
       }
       if (error instanceof SmsDuplicateError) {
-        return { sms: 0, sms_status: 'skipped', sms_reason: 'duplicate' };
+        return { queued: 0, status: 'skipped', reason: 'duplicate' };
       }
       throw error;
     }
