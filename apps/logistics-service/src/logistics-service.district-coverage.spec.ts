@@ -571,6 +571,11 @@ describe('assignOrdersToCourier — tuman qamrovi to‘sig‘i', () => {
       save: jest.fn((entity: Row) =>
         Promise.resolve({ ...entity, id: entity.id ?? 'p-new' }),
       ),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       remove: jest.fn().mockResolvedValue(undefined),
     };
     const service = new LogisticsServiceService(

@@ -1937,6 +1937,11 @@ describe('assertOrdersServedByBranch — imtiyozli buyurtma eski filial kuryerig
         Promise.resolve({ ...entity, id: entity.id ?? 'p-new' }),
       ),
       remove: jest.fn().mockResolvedValue(undefined),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
     };
     const service = new LogisticsServiceService(
       postRepo as any,

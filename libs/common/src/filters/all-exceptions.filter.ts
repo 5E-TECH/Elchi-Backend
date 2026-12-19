@@ -6,7 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { captureException } from '../sentry/sentry.helper';
 import { requestContext } from '../context/request-context';
 import { publicErrorData, publicErrorFields } from './public-error-fields';
@@ -18,6 +18,18 @@ import { publicErrorData, publicErrorFields } from './public-error-fields';
 const NEST_DEFAULT_MESSAGES: Readonly<Record<string, string>> = {
   'Forbidden resource': "Bu amal uchun ruxsat yo'q",
 };
+
+/**
+ * Quyi servis javobi kechikkani (504) — 2026-12-19. Ilgari «Yuqori oqim xizmati
+ * vaqtida javob bermadi (timeout)» edi: xodim nima qilishni bilmay qayta bosar,
+ * server esa birinchisini davom ettirayotgan bo'lardi.
+ */
+export const UPSTREAM_TIMEOUT_READ_MESSAGE =
+  "Ma'lumot vaqtida kelmadi — qayta urinib ko'ring";
+export const UPSTREAM_TIMEOUT_WRITE_MESSAGE =
+  "Javob kechikdi. Amal serverda davom etayotgan bo'lishi mumkin — qayta bosmang, ro'yxatni yangilab tekshiring";
+/** Controller'lardagi umumiy texnik matn; o'z maslahati borlariga tegilmaydi. */
+const GENERIC_TIMEOUT_TEXT = /vaqtida javob bermadi(?: \(timeout\))?$/;
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -98,8 +110,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     }
 
-    if (isUpstreamTimeout) {
-      message = 'Yuqori oqim xizmati vaqtida javob bermadi (timeout)';
+    const isTimeout = status === (HttpStatus.GATEWAY_TIMEOUT as number);
+    if (
+      isUpstreamTimeout ||
+      (isTimeout && GENERIC_TIMEOUT_TEXT.test(message))
+    ) {
+      const method = ctx.getRequest<Request | undefined>()?.method;
+      message =
+        method === 'GET' || method === 'HEAD'
+          ? UPSTREAM_TIMEOUT_READ_MESSAGE
+          : UPSTREAM_TIMEOUT_WRITE_MESSAGE;
     }
     message = NEST_DEFAULT_MESSAGES[message] ?? message;
 
@@ -114,11 +134,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // servisning RPC xato obyekti (`{ statusCode, message, data }` — oddiy
     // obyekt, `Error` emas: kutubxona xatolari ichiga qaralmaydi).
     const data =
-      exception instanceof HttpException
+      (exception instanceof HttpException
         ? publicErrorData(exception.getResponse())
         : isRpcErrorPayload(exception)
           ? publicErrorData(exception)
-          : undefined;
+          : undefined) ??
+      (isTimeout ? { reason: 'upstream_timeout' } : undefined);
 
     const traceId = requestContext.get()?.traceId;
 

@@ -231,8 +231,11 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
     "Siz faqat o'z filialingiz kuryerlarining qaytarish so'rovlarini ko'rib chiqa olasiz";
   const BRANCH_COURIER_FOR_HQ_MESSAGE =
     "Bu buyurtma filial kuryerida — qaytarish so'rovini shu filial menejeri ko'rib chiqadi";
-  const NONE_PENDING_MESSAGE =
-    "Tanlangan buyurtmalarda ko'rib chiqilmagan qaytarish so'rovi topilmadi";
+  /** 2026-12-19: ikkinchi bosish / eskirgan tanlov xato emas (avval 404 / 409). */
+  const ALREADY_PROCESSED = {
+    statusCode: 200,
+    data: { order_ids: [], already_processed: true },
+  };
 
   describe('ro‘yxat', () => {
     const listRows = [
@@ -518,8 +521,11 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
         ],
       });
 
-      await expectRpcError(
-        service.approveReturnRequests({ order_ids: ['101', '102'] }, manager10),
+      expect(
+        await service.approveReturnRequests(
+          { order_ids: ['101', '102'] },
+          manager10,
+        ),
         403,
         FOREIGN_BRANCH_MESSAGE,
       );
@@ -707,7 +713,7 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       expect(updateCalls()).toHaveLength(0);
     });
 
-    it('A5: kutilayotgan so‘rov yo‘q (belgisiz / sotilgan / kuryersiz) — 404', async () => {
+    it('A5: kutilayotgan so‘rov yo‘q (belgisiz / sotilgan / kuryersiz) — 200 `already_processed`, hech narsa yozilmaydi', async () => {
       const { service, updateCalls } = setup({
         orders: [
           flagged({
@@ -736,9 +742,7 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
           { order_ids: ['101', '102', '103'] },
           manager10,
         ),
-        404,
-        NONE_PENDING_MESSAGE,
-      );
+      ).toMatchObject(ALREADY_PROCESSED);
       expect(updateCalls()).toHaveLength(0);
     });
 
@@ -771,8 +775,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
     it('A6: bo‘sh order_ids — 400', async () => {
       const { service } = setup();
 
-      await expectRpcError(
-        service.approveReturnRequests({ order_ids: [] }, manager10),
+      expect(
+        await service.approveReturnRequests({ order_ids: [] }, manager10),
         400,
         "Qaytarish so'rovi uchun buyurtma tanlanmagan",
       );
@@ -1042,16 +1046,14 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       expect(updateCalls()).toHaveLength(0);
     });
 
-    it('R3: kutilayotgan so‘rov yo‘q — 404', async () => {
+    it('R3: kutilayotgan so‘rov yo‘q (ikkinchi bosish) — 200 `already_processed`', async () => {
       const { service } = setup({
         orders: [flagged({ ...leftover, return_requested: false })],
       });
 
       await expectRpcError(
         service.rejectReturnRequests({ order_ids: ['101'] }, manager10),
-        404,
-        NONE_PENDING_MESSAGE,
-      );
+      ).toMatchObject(ALREADY_PROCESSED);
     });
   });
 
@@ -1167,11 +1169,12 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
         orders: [marketReturn],
         posts: [transferPost],
       });
-      await expectRpcError(
-        approving.service.approveReturnRequests({ order_ids: ['303'] }, admin),
-        404,
-        NONE_PENDING_MESSAGE,
-      );
+      expect(
+        await approving.service.approveReturnRequests(
+          { order_ids: ['303'] },
+          admin,
+        ),
+      ).toMatchObject(ALREADY_PROCESSED);
       expect(approving.updateCalls()).toHaveLength(0);
     });
 
@@ -1320,8 +1323,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       });
       postRepo.findOne.mockRejectedValueOnce(new Error('connection reset'));
 
-      await expectRpcError(
-        service.approveReturnRequests({ order_ids: ['301'] }, admin),
+      expect(
+        await service.approveReturnRequests({ order_ids: ['301'] }, admin),
         503,
       );
       expect(updateCalls()).toHaveLength(0);
@@ -1364,7 +1367,7 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       expect(postUpdateQb.execute).not.toHaveBeenCalled();
     });
 
-    it('T6: belgisiz o‘tkazma buyurtmasi — HQ doirasida, lekin kutilayotgan so‘rov yo‘q (404)', async () => {
+    it('T6: belgisiz o‘tkazma buyurtmasi — HQ doirasida, lekin kutilayotgan so‘rov yo‘q (200 `already_processed`)', async () => {
       const { service, updateCalls } = setup({
         orders: [transferRequest({ return_requested: false })],
         posts: [transferPost],
@@ -1372,9 +1375,7 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
 
       await expectRpcError(
         service.approveReturnRequests({ order_ids: ['301'] }, admin),
-        404,
-        NONE_PENDING_MESSAGE,
-      );
+      ).toMatchObject(ALREADY_PROCESSED);
       expect(updateCalls()).toHaveLength(0);
     });
 
@@ -1433,7 +1434,7 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       );
     });
 
-    it('T8b: hammasi eskirgan — 409, hech narsa hisoblanmaydi', async () => {
+    it('T8b: hammasi eskirgan — 200 `already_processed`, hech narsa hisoblanmaydi', async () => {
       const { service, postUpdateQb, activityLog } = setup({
         orders: [transferRequest()],
         posts: [transferPost],
@@ -1441,10 +1442,9 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
         updateErrors: { '301': staleConflict() },
       });
 
-      await expectRpcError(
-        service.approveReturnRequests({ order_ids: ['301'] }, admin),
-        409,
-      );
+      expect(
+        await service.approveReturnRequests({ order_ids: ['301'] }, admin),
+      ).toMatchObject(ALREADY_PROCESSED);
       expect(postUpdateQb.execute).not.toHaveBeenCalled();
       expect(activityLog.log).not.toHaveBeenCalled();
     });
@@ -1465,7 +1465,7 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       );
     });
 
-    it('T9: rad etishda eskirgan — o‘tkazib yuboriladi; hammasi eskirgan — 409', async () => {
+    it('T9: rad etishda eskirgan — o‘tkazib yuboriladi; hammasi eskirgan — `already_processed`', async () => {
       const mixed = setup({
         orders: [transferRequest(), transferRequest({ id: '302' })],
         posts: [transferPost],
@@ -1487,10 +1487,12 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
         posts: [transferPost],
         updateErrors: { '301': staleConflict() },
       });
-      await expectRpcError(
-        allStale.service.rejectReturnRequests({ order_ids: ['301'] }, admin),
-        409,
-      );
+      expect(
+        await allStale.service.rejectReturnRequests(
+          { order_ids: ['301'] },
+          admin,
+        ),
+      ).toMatchObject(ALREADY_PROCESSED);
       expect(allStale.activityLog.log).not.toHaveBeenCalled();
     });
   });

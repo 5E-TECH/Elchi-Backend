@@ -111,6 +111,11 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
           id: String((entity.id as string | number | undefined) ?? 'p-new'),
         }),
       ),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       remove: jest.fn(() => Promise.resolve(undefined)),
     };
 
@@ -222,6 +227,95 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
     );
     expect(result.data.post_created).toBe(true);
     expect(result.data.post_id).toBe('p-new');
+  });
+
+  it('⭐ bittasi yozilmasa — qolganlari kuryerda qoladi, pochta o‘chirilmaydi, sababi javobda', async () => {
+    const { service, orderClient, postRepo, ordersMap } = setup({
+      openPost: null,
+    });
+    const original = orderClient.send.getMockImplementation()!;
+    orderClient.send.mockImplementation((pattern, payload) => {
+      if (pattern.cmd === 'order.update' && String(payload.id) === '102') {
+        throw new RpcException({
+          statusCode: 409,
+          message: 'x',
+          reason: 'courier_scan_conflict',
+        });
+      }
+      return original(pattern, payload);
+    });
+
+    const result: any = await service.assignOrdersToCourier(
+      { id: '77', roles: ['branch'] },
+      { order_ids: ['101', '102'], courier_id: '44' },
+    );
+
+    expect(result.data).toMatchObject({
+      assigned_count: 1,
+      assigned_order_ids: ['101'],
+      already_assigned_order_ids: [],
+      failed: [
+        {
+          order_id: '102',
+          reason: 'changed',
+          message: expect.stringContaining("ro'yxatni yangilang") as unknown,
+        },
+      ],
+    });
+    expect(postRepo.remove).not.toHaveBeenCalled();
+    expect(ordersMap.get('101')).toMatchObject({
+      status: Order_status.ON_THE_ROAD,
+      courier_id: '44',
+      post_id: 'p-new',
+    });
+    expect(postRepo.save).toHaveBeenLastCalledWith({
+      id: 'p-new',
+      order_quantity: 1,
+      post_total_price: 100000,
+    });
+  });
+
+  it('⭐ qayta bosish — 200, hech narsa qayta yozilmaydi', async () => {
+    const { service, orderClient } = setup();
+    const dto = { order_ids: ['101', '102'], courier_id: '44' };
+    const manager = { id: '77', roles: ['branch'] };
+
+    await service.assignOrdersToCourier(manager, dto);
+    const updates = () =>
+      orderClient.send.mock.calls.filter(
+        ([pattern]: [{ cmd: string }]) => pattern.cmd === 'order.update',
+      ).length;
+    const before = updates();
+    const again: any = await service.assignOrdersToCourier(manager, dto);
+
+    expect(again.data).toMatchObject({
+      assigned_count: 0,
+      already_assigned_order_ids: ['101', '102'],
+      failed: [],
+      post_id: 'p-open',
+    });
+    expect(updates()).toBe(before);
+  });
+
+  it('boshqa kuryerdagi yo‘ldagi buyurtma — avvalgidek 400', async () => {
+    const { service } = setup({
+      orders: [
+        {
+          id: '101',
+          branch_id: '10',
+          status: Order_status.ON_THE_ROAD,
+          courier_id: '45',
+        },
+      ],
+    });
+    await expectRpcStatus(
+      service.assignOrdersToCourier(
+        { id: '77', roles: ['branch'] },
+        { order_ids: ['101'], courier_id: '44' },
+      ),
+      400,
+      'holati mos emas',
+    );
   });
 
   it('fails when orders are from mixed branches (no order update)', async () => {

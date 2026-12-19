@@ -73,6 +73,7 @@ import {
   MergeDistrictRequestDto,
   ReassignPostRequestDto,
   PostIdRequestDto,
+  ReceiveCanceledPostRequestDto,
   ReceivePostRequestDto,
   SendCanceledOrdersRequestDto,
   ReceivePostResponseDto,
@@ -242,7 +243,7 @@ export const POST_EXPORT_TIMEOUT_MS = 15000;
  * qaytarish). 8 s yetmasdi: prod'da (2026-12-19) 50 ta buyurtma jo'natilganda
  * xodim 504 ko'rgan, ish esa orqada tugagan. Cloudflare chegarasi — 100 s.
  */
-const CANCELED_POST_WRITE_TIMEOUT_MS = 60_000;
+const POST_BULK_WRITE_TIMEOUT_MS = 60_000;
 const CANCELED_SEND_TIMEOUT_MESSAGE =
   "Javob kechikdi. Jo'natish davom etayotgan bo'lishi mumkin — bir daqiqadan keyin ro'yxatni yangilang, qolganini qayta jo'nating";
 
@@ -741,12 +742,25 @@ export class LogisticsGatewayController {
     RoleEnum.REGISTRATOR,
   )
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'List rejected posts' })
-  getRejectedPosts(@Req() req?: { user?: JwtUser }) {
+  @ApiOperation({
+    summary: 'List rejected posts',
+    description:
+      "`direction=incoming` (sukut) — menga kelgan ochiq bekor pochtalar; `outgoing` — filialim Bosh ofisga jo'natganlari: ochiqlari va oxirgi 14 kunda qabul qilinganlari (`canceled` | `canceled_received`). Qatorda `sender`, `destination_branch`, `returned_from_post_id`.",
+  })
+  @ApiQuery({
+    name: 'direction',
+    required: false,
+    enum: ['incoming', 'outgoing'],
+  })
+  getRejectedPosts(
+    @Query('direction') direction?: string,
+    @Req() req?: { user?: JwtUser },
+  ) {
     return this.logisticsClient
       .send(
         { cmd: 'logistics.post.rejected' },
         {
+          direction: direction === 'outgoing' ? 'outgoing' : 'incoming',
           requester: {
             id: req?.user?.sub,
             roles: req?.user?.roles ?? [],
@@ -824,12 +838,23 @@ export class LogisticsGatewayController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleEnum.COURIER)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Courier rejected posts' })
-  getRejectedPostsForCourier(@Req() req: { user: JwtUser }) {
+  @ApiOperation({
+    summary: 'Courier rejected posts',
+    description:
+      "Kuryer jo'natgan ochiq bekor pochtalar. `with_received=true` — filial oxirgi 14 kunda qabul qilganlari ham (`canceled_received`).",
+  })
+  @ApiQuery({ name: 'with_received', required: false, type: Boolean })
+  getRejectedPostsForCourier(
+    @Req() req: { user: JwtUser },
+    @Query('with_received') withReceived?: string,
+  ) {
     return this.logisticsClient
       .send(
         { cmd: 'logistics.post.rejected_for_courier' },
-        { requester: { id: req.user.sub, roles: req.user.roles ?? [] } },
+        {
+          with_received: String(withReceived) === 'true',
+          requester: { id: req.user.sub, roles: req.user.roles ?? [] },
+        },
       )
       .pipe(timeout(8000));
   }
@@ -1383,7 +1408,8 @@ export class LogisticsGatewayController {
     description:
       "anKpzwxk: HQ → filial o'tkazma pochtasini (`courier_id: '0'`) FAQAT manzil filial MENEJERI qabul qiladi; manzil filialning registratori, BRANCH akkaunti yoki kuryeri — 403 `data.reason = post_receive_manager_only` (`details.post_id`). Boshqa filial (HQ menejeri ham) — kodsiz va ma'lumotsiz umumiy 403 «Siz bu branch pochtasini qabul qila olmaysiz» (manzil filial oshkor qilinmaydi). SUPERADMIN/ADMIN qabul qila oladi (activity log `logistics.post_receive_override`). Kuryer pochtalari (haqiqiy `courier_id`) o'zgarmagan.\n\n" +
       "Skaner bilan qabul (2026-11-07) — `scan: true`: faqat `order_ids` (odatda bitta skanlangan buyurtma) qabul qilinadi, pochtadagi qolgan yo'ldagilarga TEGILMAYDI (qaytarish so'rovi qo'yilmaydi). Ruxsat qoidalari yuqoridagidek. Bir pochtaning skanlari serverda ketma-ket bajariladi. Pochtada yo'q buyurtma — 400 «Bu buyurtma shu pochtada emas» (`data.reason = order_not_in_post`, `details: { order_id, post_id }`); yo'lda emas (sotilgan, bekor, yopilgan ...) — 400 «Buyurtma yo'lda emas — qabul qilib bo'lmaydi» (`order_not_receivable`, `details: { order_id, status }`); allaqachon «kutilmoqda» — 200, `already_received_order_ids` da (xato emas, pochta holatidan qat'i nazar). Javobda qo'shimcha: `received_order_ids`, `already_received_order_ids`, `not_received_order_ids`, `remaining_count` (pochtada hamon yo'ldagilar; `null` — qayta tekshiruv yiqildi), `post_status` (`sent` | `received`). Yo'ldagi qolmasa pochta `received` bo'ladi.\n\n" +
-      "`scan` siz (eski qoida): tanlanganlar qabul qilinadi, tanlanmagan yo'ldagilar qaytarish so'roviga o'tadi. Sotilgan / to'langan / bekor / yopilgan buyurtma tanlansa — «kutilmoqda» ga qaytarilmaydi (`failures` da).",
+      "`scan` siz (eski qoida): tanlanganlar qabul qilinadi, tanlanmagan yo'ldagilar qaytarish so'roviga o'tadi. Sotilgan / to'langan / bekor / yopilgan buyurtma tanlansa — «kutilmoqda» ga qaytarilmaydi (`failures` da).\n\n" +
+      '`not_arrived_order_ids` (2026-12-19) berilsa — faqat shular «kelmagan», belgilanmagan qolganlariga tegilmaydi va pochta ochiq qoladi. Javobda `not_received_order_ids`, `already_received` (qayta bosilgan — 200), `post_status`, `remaining_count`. Boshqa xodim shu payt qabul qilyapti — 409 `post_receive_busy`.',
   })
   @ApiParam({ name: 'id', description: 'Post ID (id)' })
   @ApiBody({ type: ReceivePostScanRequestDto })
@@ -1407,7 +1433,7 @@ export class LogisticsGatewayController {
         },
       )
       .pipe(
-        timeout(8000),
+        timeout(POST_BULK_WRITE_TIMEOUT_MS),
         // kH2zZsz3 (tekshiruv #4): javob `data` si — qabul qilingan buyurtma
         // qatorlari (logistics `order.find_by_id` dan XOM). Kuryerga
         // GET /orders/:id bilan AYNI rol proyeksiyasi.
@@ -1475,7 +1501,7 @@ export class LogisticsGatewayController {
           branch_id: req.user.branch_id ?? null,
         },
       },
-      CANCELED_POST_WRITE_TIMEOUT_MS,
+      POST_BULK_WRITE_TIMEOUT_MS,
       CANCELED_SEND_TIMEOUT_MESSAGE,
     );
   }
@@ -1489,12 +1515,16 @@ export class LogisticsGatewayController {
     RoleEnum.SUPERADMIN,
   )
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Receive canceled post (branch manager or HQ)' })
+  @ApiOperation({
+    summary: 'Receive canceled post (branch manager or HQ)',
+    description:
+      '`order_ids` qabul qilinadi. Filialda `return_order_ids` — kuryerga qaytariladiganlari, qolgani pochtada kutadi. Javob: `order_ids`, `already_received_order_ids`, `failed` [{order_id, reason, message}], `returned_order_ids`, `remaining_order_ids`, `post_status`, `post_closed`. Qayta bosish — 200; boshqa xodim shu payt qabul qilyapti — 409 `canceled_post_busy`.',
+  })
   @ApiParam({ name: 'id', description: 'Post ID (id)' })
-  @ApiBody({ type: ReceivePostRequestDto })
+  @ApiBody({ type: ReceiveCanceledPostRequestDto })
   receiveCanceledPost(
     @Param('id') id: string,
-    @Body() dto: ReceivePostRequestDto,
+    @Body() dto: ReceiveCanceledPostRequestDto,
     @Req() req: { user: JwtUser },
   ) {
     return this.sendLogisticsWithTimeout(
@@ -1508,6 +1538,7 @@ export class LogisticsGatewayController {
           branch_id: req.user.branch_id ?? null,
         },
       },
+      POST_BULK_WRITE_TIMEOUT_MS,
     );
   }
 
@@ -1664,6 +1695,7 @@ export class LogisticsGatewayController {
           branch_id: req.user.branch_id ?? null,
         },
       },
+      POST_BULK_WRITE_TIMEOUT_MS,
     );
   }
 
@@ -1718,7 +1750,7 @@ export class LogisticsGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      "Approve return requests: courier rows go back to the custody stock — branch scope (manager/registrator): `waiting` in the branch stock, no courier, no post (re-assign via /dispatch); HQ scope (SA/admin/HQ registrator, 2026-12-12): `received` in the service region's new post (Yangi pochtalar), ready to send to a courier again (a row whose region can't be resolved stays `waiting`, no post). HQ→branch transfer rows (HQ scope) go back to HQ as received in the region's new post, ready to dispatch again. Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were. 2026-12-04: courier rows are `waiting` with the courier — a row the courier sold / cancelled meanwhile is skipped (never taken back, money untouched)",
+      "Approve return requests: courier rows go back to the custody stock — branch scope (manager/registrator): `waiting` in the branch stock, no courier, no post (re-assign via /dispatch); HQ scope (SA/admin/HQ registrator, 2026-12-12): `received` in the service region's new post (Yangi pochtalar), ready to send to a courier again (a row whose region can't be resolved stays `waiting`, no post). HQ→branch transfer rows (HQ scope) go back to HQ as received in the region's new post, ready to dispatch again. Rows changed meanwhile are skipped (skipped_order_ids); 200 with already_processed: true if all were (2026-12-19). 2026-12-04: courier rows are `waiting` with the courier — a row the courier sold / cancelled meanwhile is skipped (never taken back, money untouched)",
   })
   @ApiBody({ type: ReturnRequestsActionRequestDto })
   approveReturnRequests(
@@ -1735,6 +1767,7 @@ export class LogisticsGatewayController {
           branch_id: req.user.branch_id ?? null,
         },
       },
+      POST_BULK_WRITE_TIMEOUT_MS,
     );
   }
 
@@ -1749,7 +1782,7 @@ export class LogisticsGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Reject return requests: courier rows stay with the courier (2026-12-04: as `waiting` — the courier can sell/cancel them), transfer rows stay in the transfer post (same scope as approve). Rows changed meanwhile are skipped (skipped_order_ids); 409 if all were',
+      'Reject return requests: courier rows stay with the courier (2026-12-04: as `waiting` — the courier can sell/cancel them), transfer rows stay in the transfer post (same scope as approve). Rows changed meanwhile are skipped (skipped_order_ids); 200 with already_processed: true if all were (2026-12-19)',
   })
   @ApiBody({ type: ReturnRequestsActionRequestDto })
   rejectReturnRequests(
@@ -1766,6 +1799,7 @@ export class LogisticsGatewayController {
           branch_id: req.user.branch_id ?? null,
         },
       },
+      POST_BULK_WRITE_TIMEOUT_MS,
     );
   }
 

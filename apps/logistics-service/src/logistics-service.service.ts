@@ -646,6 +646,15 @@ const CANCELED_SEND_UPDATE_CONCURRENCY = 8;
  */
 const CANCELED_SEND_LOCK_PREFIX = 'canceled_send:';
 const CANCELED_SEND_AUDIT_IDS = 1000;
+
+/** Kuryerga berish: bitta kuryerga ikki xodim bir vaqtda bersa — navbat bilan. */
+const COURIER_ASSIGN_LOCK_PREFIX = 'courier_assign:';
+const COURIER_ASSIGN_AUDIT_IDS = 1000;
+const COURIER_ASSIGN_CONCURRENCY = 8;
+export const COURIER_ASSIGN_BUSY_MESSAGE =
+  "Shu kuryerga buyurtma berilyapti — tugashini kuting, so'ng ro'yxatni yangilang";
+const ORDER_CHANGED_MESSAGE =
+  "Buyurtma shu orada o'zgardi (boshqa xodim berdi yoki qabul qildi) — ro'yxatni yangilang";
 /**
  * Ommaviy amalda kutish: jarayon ichidagi navbat va DB qulfi (boshqa nusxa
  * ushlab turgan bo'lsa) — birga gateway `POST_BULK_TIMEOUT_MS` (60 s) dan oldin
@@ -729,6 +738,15 @@ interface CanceledSendFlow {
   messages: { sent: string; alreadySent: string; nothing: string };
   auditMetadata: Record<string, unknown>;
   responseExtras?: Record<string, unknown>;
+}
+
+/** `moveOrdersToCourierDailyPost` natijasi. */
+interface CourierMoveResult {
+  targetPost: Post;
+  createdNewPost: boolean;
+  moved: OrderRow[];
+  already: OrderRow[];
+  failed: CanceledSendIssue[];
 }
 
 interface CanceledSendOutcome {
@@ -8034,9 +8052,7 @@ export class LogisticsServiceService implements OnModuleInit {
       .filter((order) => !isPending(order))
       .map((order) => String(order.id));
     if (!eligibleOrders.length) {
-      this.notFound(
-        "Tanlangan buyurtmalarda ko'rib chiqilmagan qaytarish so'rovi topilmadi",
-      );
+      return this.returnRequestsAlreadyProcessed(skippedOrderIds);
     }
     // HQ NEW pochtalari — filial o'tkazmasi va HQ kuryeri buyurtmalari uchun,
     // yozuvlardan OLDIN (xato bo'lsa hech narsa yozilmaydi).
@@ -8185,9 +8201,7 @@ export class LogisticsServiceService implements OnModuleInit {
     }
 
     if (!approvedOrderIds.length && !updateError && staleCount) {
-      this.conflict(
-        "Tanlangan buyurtmalar shu orada qabul qilingan yoki ko'rib chiqilgan — sahifani yangilang",
-      );
+      return this.returnRequestsAlreadyProcessed(skippedOrderIds);
     }
 
     if (approvedOrderIds.length) {
@@ -8262,20 +8276,18 @@ export class LogisticsServiceService implements OnModuleInit {
       .filter((order) => !isPending(order))
       .map((order) => String(order.id));
     if (!eligibleOrders.length) {
-      this.notFound(
-        "Tanlangan buyurtmalarda ko'rib chiqilmagan qaytarish so'rovi topilmadi",
-      );
+      return this.returnRequestsAlreadyProcessed(skippedOrderIds);
     }
 
     const rejectedOrderIds: string[] = [];
     // CODE-10 — tasdiqlash bilan bir xil: bo'laklab parallel; birinchi xato
-    // shu bo'lakdan keyin qaytadi (avvalgidek log yozilmaydi). Yozuv shartli
+    // shu bo'lakdan keyin qaytadi (bajarilganlari jurnalda). Yozuv shartli
     // (`return_request_review`): shu orada qabul qilingan / ko'rib chiqilgan
     // buyurtma o'tkazib yuboriladi.
-    let staleCount = 0;
+    let updateError: RpcException | null = null;
     for (
       let start = 0;
-      start < eligibleOrders.length;
+      start < eligibleOrders.length && !updateError;
       start += RETURN_REQUEST_UPDATE_CONCURRENCY
     ) {
       const chunk = eligibleOrders.slice(
@@ -8309,35 +8321,28 @@ export class LogisticsServiceService implements OnModuleInit {
           result.reason,
           RETURN_REQUEST_REVIEW_CONFLICT_REASON,
         );
-      const failedIndex = results.findIndex(
-        (result) => result.status === 'rejected' && !isStale(result),
-      );
-      if (failedIndex >= 0) {
-        const reason = (results[failedIndex] as PromiseRejectedResult)
-          .reason as unknown;
-        throw reason instanceof RpcException
-          ? reason
-          : new RpcException(
-              errorRes(
-                `Buyurtma #${String(chunk[failedIndex].id)} yangilanmadi`,
-                502,
-              ),
-            );
-      }
-      chunk.forEach((order, index) => {
-        if (isStale(results[index])) {
-          skippedOrderIds.push(String(order.id));
-          staleCount += 1;
-        } else {
+      for (const [index, order] of chunk.entries()) {
+        const result = results[index];
+        if (result.status === 'fulfilled') {
           rejectedOrderIds.push(String(order.id));
+        } else if (isStale(result)) {
+          skippedOrderIds.push(String(order.id));
+        } else {
+          // Tasdiqlash bilan bir xil: shu bo'lakdan keyin to'xtaymiz, lekin
+          // bajarilganlari jurnalga yoziladi, xato oxirida qaytadi.
+          updateError ??=
+            result.reason instanceof RpcException
+              ? result.reason
+              : new RpcException(
+                  errorRes(`Buyurtma #${String(order.id)} yangilanmadi`, 502),
+                );
         }
-      });
+      }
     }
 
-    if (!rejectedOrderIds.length && staleCount) {
-      this.conflict(
-        "Tanlangan buyurtmalar shu orada qabul qilingan yoki ko'rib chiqilgan — sahifani yangilang",
-      );
+    if (!rejectedOrderIds.length) {
+      if (updateError) throw updateError;
+      return this.returnRequestsAlreadyProcessed(skippedOrderIds);
     }
 
     await this.activityLog.log({
@@ -8352,6 +8357,10 @@ export class LogisticsServiceService implements OnModuleInit {
       },
     });
 
+    if (updateError) {
+      throw updateError;
+    }
+
     return successRes(
       {
         rejected: rejectedOrderIds.length,
@@ -8360,6 +8369,26 @@ export class LogisticsServiceService implements OnModuleInit {
       },
       200,
       "Qaytarish so'rovlari rad etildi — buyurtmalar joyida qoldi (kuryerda yoki filial pochtasida)",
+    );
+  }
+
+  /**
+   * Tanlanganlarning hammasi avval ko'rib chiqilgan (ikki marta bosish, 504
+   * dan keyin qayta bosish) yoki shu orada qabul qilingan / sotilgan — hech
+   * narsa yozilmadi. 2026-12-19 gacha bu 404 / 409 edi: odam birinchi bosishi
+   * o'tganini bilmay, xato ko'rardi.
+   */
+  private returnRequestsAlreadyProcessed(skippedOrderIds: string[]) {
+    return successRes(
+      {
+        approved: 0,
+        rejected: 0,
+        order_ids: [],
+        skipped_order_ids: skippedOrderIds,
+        already_processed: true,
+      },
+      200,
+      "Bu so'rovlar allaqachon ko'rib chiqilgan yoki buyurtma holati o'zgargan",
     );
   }
 
@@ -9745,7 +9774,13 @@ export class LogisticsServiceService implements OnModuleInit {
     orderIds: string[],
     staffBranchId: string | null,
     branchScopeOf: (order: OrderRow) => string,
-  ): Promise<{ orders: OrderRow[]; otherBranch?: Record<string, unknown> }> {
+    courierId: string,
+  ): Promise<{
+    orders: OrderRow[];
+    /** Aynan shu kuryerga allaqachon berilganlar — qayta bosish xato emas. */
+    alreadyAssigned: OrderRow[];
+    otherBranch?: Record<string, unknown>;
+  }> {
     const rows = await Promise.all(
       orderIds.map(async (id) => {
         try {
@@ -9758,20 +9793,29 @@ export class LogisticsServiceService implements OnModuleInit {
     );
 
     const blocked: Array<{ id: string; status: string }> = [];
+    const alreadyAssigned: OrderRow[] = [];
     rows.forEach((order, index) => {
       if (!order) {
         blocked.push({ id: orderIds[index], status: 'deleted' });
       } else if (staffBranchId && branchScopeOf(order) !== staffBranchId) {
         blocked.push({ id: orderIds[index], status: 'other_branch' });
       } else if (
+        order.status === Order_status.ON_THE_ROAD &&
+        String(order.courier_id ?? '').trim() === courierId
+      ) {
+        alreadyAssigned.push(order);
+      } else if (
         !COURIER_ASSIGNABLE_STATUSES.includes(order.status as Order_status)
       ) {
         blocked.push({ id: orderIds[index], status: String(order.status) });
       }
     });
-    const orders = rows.filter((order): order is OrderRow => order !== null);
+    const orders = rows.filter(
+      (order): order is OrderRow =>
+        order !== null && !alreadyAssigned.includes(order),
+    );
     if (!blocked.length) {
-      return { orders };
+      return { orders, alreadyAssigned };
     }
 
     const listed = blocked.slice(0, NOT_ASSIGNABLE_IDS_LIMIT);
@@ -9799,7 +9843,7 @@ export class LogisticsServiceService implements OnModuleInit {
     if (deleted.length) {
       this.notFound(`${label(deleted)} topilmadi`, data);
     }
-    return { orders, otherBranch: data };
+    return { orders, alreadyAssigned, otherBranch: data };
   }
 
   async assignOrdersToCourier(
@@ -9844,16 +9888,21 @@ export class LogisticsServiceService implements OnModuleInit {
       requesterRoles.includes(Roles.ADMIN);
 
     let orders: OrderRow[] | null = null;
+    let alreadyAssigned: OrderRow[] = [];
     let otherBranch: Record<string, unknown> | undefined;
     let scopeBranchId: string;
     // Tuman qamrovi uchun doira filiali qatori (menejer — biriktiruv javobidan).
     let scopeBranchRow: BranchCoverageRow | null = null;
     if (isSystemPrivileged) {
-      ({ orders } = await this.loadCourierAssignableOrders(
+      ({ orders, alreadyAssigned } = await this.loadCourierAssignableOrders(
         orderIds,
         null,
         resolveOrderBranchScope,
+        courierId,
       ));
+      if (!orders.length) {
+        return this.courierAssignedResponse(courierId, { alreadyAssigned });
+      }
       scopeBranchId = resolveOrderBranchScope(orders[0]);
       if (!scopeBranchId) {
         this.badRequest('Order(lar) filialga biriktirilmagan');
@@ -9912,11 +9961,16 @@ export class LogisticsServiceService implements OnModuleInit {
     }
 
     if (!orders) {
-      ({ orders, otherBranch } = await this.loadCourierAssignableOrders(
-        orderIds,
-        scopeBranchId,
-        resolveOrderBranchScope,
-      ));
+      ({ orders, alreadyAssigned, otherBranch } =
+        await this.loadCourierAssignableOrders(
+          orderIds,
+          scopeBranchId,
+          resolveOrderBranchScope,
+          courierId,
+        ));
+      if (!orders.length) {
+        return this.courierAssignedResponse(courierId, { alreadyAssigned });
+      }
     }
 
     const firstBranchId = resolveOrderBranchScope(orders[0]);
@@ -9994,49 +10048,73 @@ export class LogisticsServiceService implements OnModuleInit {
       this.badRequest("Kuryer faol emas — unga buyurtma biriktirib bo'lmaydi");
     }
 
-    const { targetPost, createdNewPost } =
-      await this.moveOrdersToCourierDailyPost({
-        orders,
-        courierId,
-        requester,
-        requesterId,
-        newPostRegionId: orders[0]?.region_id
-          ? String(orders[0].region_id)
-          : null,
-        notes: {
-          received: 'Bulk assign oldidan NEW -> RECEIVED',
-          assigned: 'Manager tomonidan ommaviy courier biriktirish',
-          rollback: 'Bulk assign rollback',
-        },
-      });
-
-    await this.activityLog.log({
-      // The post is the single mutated aggregate here; the assigned orders live
-      // in metadata. entity_id is a Post id, so entity_type must be 'Post'.
-      entity_type: 'Post',
-      entity_id: String(targetPost.id),
-      action: ActivityAction.ASSIGN,
-      ...this.auditActor(requester),
-      metadata: {
-        courier_id: courierId,
-        order_count: orderIds.length,
-        order_ids: orderIds.slice(0, 10),
-        branch_id: scopeBranchId,
-        post_id: String(targetPost.id),
-        post_created: createdNewPost,
+    const move = await this.moveOrdersToCourierDailyPost({
+      orders,
+      courierId,
+      requester,
+      requesterId,
+      newPostRegionId: orders[0]?.region_id
+        ? String(orders[0].region_id)
+        : null,
+      notes: {
+        received: 'Bulk assign oldidan NEW -> RECEIVED',
+        assigned: 'Manager tomonidan ommaviy courier biriktirish',
       },
     });
+    const movedIds = move.moved.map((order) => String(order.id));
 
+    if (movedIds.length) {
+      await this.activityLog.log({
+        // The post is the single mutated aggregate here; the assigned orders live
+        // in metadata. entity_id is a Post id, so entity_type must be 'Post'.
+        entity_type: 'Post',
+        entity_id: String(move.targetPost.id),
+        action: ActivityAction.ASSIGN,
+        ...this.auditActor(requester),
+        metadata: {
+          courier_id: courierId,
+          order_count: movedIds.length,
+          order_ids: movedIds.slice(0, COURIER_ASSIGN_AUDIT_IDS),
+          branch_id: scopeBranchId,
+          post_id: String(move.targetPost.id),
+          post_created: move.createdNewPost,
+          ...(move.failed.length ? { failed_count: move.failed.length } : {}),
+        },
+      });
+    }
+
+    return this.courierAssignedResponse(courierId, {
+      move,
+      alreadyAssigned: [...alreadyAssigned, ...move.already],
+    });
+  }
+
+  /** `assignOrdersToCourier` javobi: hozir berilgani, avval berilgani, berilmagani. */
+  private courierAssignedResponse(
+    courierId: string,
+    result: { move?: CourierMoveResult; alreadyAssigned: OrderRow[] },
+  ) {
+    const { move, alreadyAssigned } = result;
+    const assignedIds = (move?.moved ?? []).map((order) => String(order.id));
+    const alreadyIds = alreadyAssigned.map((order) => String(order.id));
+    const failed = move?.failed ?? [];
     return successRes(
       {
-        order_ids: orderIds,
+        order_ids: [...assignedIds, ...alreadyIds],
         courier_id: courierId,
-        post_id: targetPost.id,
-        post_created: createdNewPost,
-        assigned_count: orderIds.length,
+        post_id: move?.targetPost.id ?? alreadyAssigned[0]?.post_id ?? null,
+        post_created: move?.createdNewPost ?? false,
+        assigned_count: assignedIds.length,
+        assigned_order_ids: assignedIds,
+        already_assigned_order_ids: alreadyIds,
+        failed,
       },
       200,
-      'Orderlar courierga biriktirildi',
+      failed.length
+        ? `${assignedIds.length} ta buyurtma kuryerga berildi, ${failed.length} tasi berilmadi`
+        : assignedIds.length
+          ? 'Buyurtmalar kuryerga berildi'
+          : 'Bu buyurtmalar shu kuryerga allaqachon berilgan',
     );
   }
 
@@ -10049,10 +10127,14 @@ export class LogisticsServiceService implements OnModuleInit {
    *    (SENT) pochta qayta ishlatiladi, yo'q bo'lsa `newPostRegionId` bilan
    *    yangisi yaratiladi;
    *  - har buyurtma: NEW → RECEIVED (faqat NEW bo'lsa), keyin kuryer,
-   *    `assigned_at`, ON_THE_ROAD va kuryer pochtasi;
-   *  - pochta hisoblagichlari;
-   *  - xatoda — yozilgan buyurtmalar avvalgi holatiga qaytariladi (best
-   *    effort) va shu chaqiruvda yaratilgan pochta o'chiriladi; xato yuqoriga.
+   *    `assigned_at`, ON_THE_ROAD va kuryer pochtasi (`COURIER_ASSIGN_CONCURRENCY`
+   *    tadan parallel, o'qilgan holatga shartli — `courier_scan_guard`);
+   *  - pochta hisoblagichlari — AYNAN o'tganlari bo'yicha;
+   *  - bittasi yozilmasa — o'tganlari kuryerda qoladi, qolgani `failed` da
+   *    sababi bilan. Ilgari «orqaga qaytarish» urinilardi, lekin holat
+   *    mashinasi `on the road → received` ga yo'l qo'ymaydi: pochta o'chib,
+   *    buyurtmalar yo'q pochtaga bog'lanib qolardi (2026-12-19).
+   *  Hech biri o'tmasa — xato yuqoriga (yangi ochilgan bo'sh pochta o'chadi).
    */
   private async moveOrdersToCourierDailyPost(input: {
     orders: readonly OrderRow[];
@@ -10060,9 +10142,25 @@ export class LogisticsServiceService implements OnModuleInit {
     requester: RequesterContext;
     requesterId: string;
     newPostRegionId: string | null;
-    notes: { received: string; assigned: string; rollback: string };
-  }): Promise<{ targetPost: Post; createdNewPost: boolean }> {
-    const { orders, courierId, requester, requesterId, notes } = input;
+    notes: { received: string; assigned: string };
+  }): Promise<CourierMoveResult> {
+    return this.withBulkLock(
+      `${COURIER_ASSIGN_LOCK_PREFIX}${input.courierId}`,
+      { message: COURIER_ASSIGN_BUSY_MESSAGE, reason: 'courier_assign_busy' },
+      () => this.moveOrdersToCourierInBulk(input),
+    );
+  }
+
+  private async moveOrdersToCourierInBulk(input: {
+    orders: readonly OrderRow[];
+    courierId: string;
+    requester: RequesterContext;
+    requesterId: string;
+    newPostRegionId: string | null;
+    notes: { received: string; assigned: string };
+  }): Promise<CourierMoveResult> {
+    const { courierId, requester, requesterId, notes } = input;
+    const orders = [...input.orders];
 
     // Har kun — kuryerning alohida pochtasi (ish kuni, xhiXv3w3): kechagi ochiq
     // pochtaga (yetkazilmay qolganlari bilan) bugungi buyurtma qo'shilmaydi.
@@ -10087,104 +10185,119 @@ export class LogisticsServiceService implements OnModuleInit {
           status: Post_status.SENT,
         }),
       );
-      void this.syncPostToSearch(targetPost);
     }
+    const postId = String(targetPost.id);
+    const roles = requester.roles ?? [Roles.BRANCH];
 
-    const updatedOrderSnapshots: Array<{
-      id: string;
-      previous: {
-        courier_id: string | null;
-        assigned_at: string | Date | null;
-        status: Order_status | undefined;
-        post_id: string | null;
-      };
-    }> = [];
-
-    let affectedCount = 0;
-    let affectedTotal = 0;
-
-    try {
-      for (const order of orders) {
-        const orderId = String(order.id);
-        const previous = {
-          courier_id: order.courier_id ?? null,
-          assigned_at: order.assigned_at ?? null,
-          status: order.status,
+    const results = await this.runInPool(
+      orders,
+      COURIER_ASSIGN_CONCURRENCY,
+      async (order) => {
+        const guardOf = (status: string | null) => ({
+          status,
           post_id: order.post_id ?? null,
-        };
-
-        if (order.status === Order_status.NEW) {
+          courier_id: order.courier_id ?? null,
+        });
+        let status: string | null = order.status ?? null;
+        if (status === String(Order_status.NEW)) {
           await this.updateOrder(
-            orderId,
+            String(order.id),
             { status: Order_status.RECEIVED },
             {
               id: requesterId,
-              roles: requester.roles ?? [Roles.BRANCH],
+              roles,
               note: notes.received,
+              courier_scan_guard: guardOf(status),
             },
           );
+          status = Order_status.RECEIVED;
         }
-
         await this.updateOrder(
-          orderId,
+          String(order.id),
           {
             courier_id: courierId,
             assigned_at: new Date().toISOString(),
             status: Order_status.ON_THE_ROAD,
-            post_id: targetPost.id,
+            post_id: postId,
           },
           {
             id: requesterId,
-            roles: requester.roles ?? [Roles.BRANCH],
+            roles,
             note: notes.assigned,
+            courier_scan_guard: guardOf(status),
           },
         );
-
-        updatedOrderSnapshots.push({ id: orderId, previous });
-        affectedCount += 1;
-        affectedTotal += Number(order.total_price ?? 0);
-      }
-
-      targetPost.order_quantity =
-        Number(targetPost.order_quantity ?? 0) + affectedCount;
-      targetPost.post_total_price =
-        Number(targetPost.post_total_price ?? 0) + affectedTotal;
-      const savedPost = await this.postRepo.save(targetPost);
-      void this.syncPostToSearch(savedPost);
-    } catch (error) {
-      for (const snapshot of updatedOrderSnapshots) {
-        try {
-          await this.updateOrder(
-            snapshot.id,
-            {
-              courier_id: snapshot.previous.courier_id,
-              assigned_at: snapshot.previous.assigned_at,
-              status: snapshot.previous.status,
-              post_id: snapshot.previous.post_id,
-            },
-            {
-              id: requesterId,
-              roles: requester.roles ?? [Roles.BRANCH],
-              note: notes.rollback,
-            },
-          );
-        } catch {
-          // best effort rollback
-        }
-      }
-
-      if (createdNewPost && targetPost?.id) {
-        try {
-          await this.postRepo.remove(targetPost);
-        } catch {
-          // ignore cleanup failures
-        }
-      }
-
-      throw error;
+      },
+    );
+    const writes = await this.resolveBulkWrites(
+      orders,
+      results,
+      (row) =>
+        row.status === Order_status.ON_THE_ROAD &&
+        String(row.courier_id ?? '').trim() === courierId,
+    );
+    // Javobi kechikkani — shu chaqiruvniki; 409 olgani (`already`) — parallel
+    // bosishniki: hisobi o'sha chaqiruvda qo'shilgan.
+    const moved = writes.done;
+    if (writes.failed.length) {
+      this.logger.warn(
+        `courier assign ${courierId}: ${writes.failed.length}/${orders.length} ta buyurtma berilmadi. Sample: ${writes.failed
+          .slice(0, 3)
+          .map((row) => `${row.order_id}:${row.message}`)
+          .join(' | ')}`,
+      );
     }
 
-    return { targetPost, createdNewPost };
+    if (!moved.length) {
+      if (
+        createdNewPost &&
+        results.every(
+          (result) =>
+            result.status === 'rejected' &&
+            this.isDefiniteOrderRejection(result.reason),
+        )
+      ) {
+        // Aniq rad — hech narsa yozilmagan. Timeout / 5xx da pochta qoladi:
+        // kechikkan yozuv shunga tushadi.
+        await this.postRepo
+          .remove(targetPost)
+          .catch((error: unknown) =>
+            this.logger.warn(
+              `empty courier post ${postId} cleanup failed: ${(error as Error)?.message ?? String(error)}`,
+            ),
+          );
+      }
+      if (!writes.already.length) {
+        throw writes.firstError as Error;
+      }
+      return {
+        targetPost,
+        createdNewPost: false,
+        moved,
+        already: writes.already,
+        failed: writes.failed,
+      };
+    }
+
+    targetPost.order_quantity =
+      Number(targetPost.order_quantity ?? 0) + moved.length;
+    targetPost.post_total_price =
+      Number(targetPost.post_total_price ?? 0) + sumOrderTotals(moved);
+    // Faqat son va summa: holat ustuniga eski nusxadan yozilmaydi.
+    await this.postRepo.save({
+      id: targetPost.id,
+      order_quantity: targetPost.order_quantity,
+      post_total_price: targetPost.post_total_price,
+    });
+    void this.syncPostToSearch(targetPost);
+
+    return {
+      targetPost,
+      createdNewPost,
+      moved,
+      already: writes.already,
+      failed: writes.failed,
+    };
   }
 
   /**
@@ -10701,7 +10814,7 @@ export class LogisticsServiceService implements OnModuleInit {
     }
 
     // h) Yozuv — `assignOrdersToCourier` bilan BITTA kod.
-    const { targetPost, createdNewPost } =
+    const { targetPost, createdNewPost, moved, already, failed } =
       await this.moveOrdersToCourierDailyPost({
         orders,
         courierId,
@@ -10711,16 +10824,15 @@ export class LogisticsServiceService implements OnModuleInit {
         notes: {
           received: `Pochta #${postId} bosh ofis kuryeriga berish oldidan NEW -> RECEIVED`,
           assigned: `Pochta #${postId} bosh ofis kuryeriga berildi`,
-          rollback: `Pochta #${postId} bosh ofis kuryeriga berish bekor qilindi (rollback)`,
         },
       });
-    const movedIds = orders.map((order) => String(order.id));
+    const movedIds = [...moved, ...already].map((order) => String(order.id));
 
     // i) NEW pochta hisoblagichlari va bo'sh pochta (LC-02 kabi: xatosi
     // so'rovni buzmaydi — buyurtmalar allaqachon kuryerda).
     let postDeleted = false;
     try {
-      for (const order of orders) {
+      for (const order of moved) {
         await this.releaseOrderFromNewRegionPost(order);
       }
       const remaining = await this.findOrders({
@@ -10765,10 +10877,13 @@ export class LogisticsServiceService implements OnModuleInit {
         moved_order_ids: movedIds,
         moved_orders_count: movedIds.length,
         skipped_order_ids: skippedIds,
+        failed,
         post_deleted: postDeleted,
       },
       200,
-      'Pochta buyurtmalari kuryerga berildi',
+      failed.length
+        ? `${movedIds.length} ta buyurtma kuryerga berildi, ${failed.length} tasi berilmadi`
+        : 'Pochta buyurtmalari kuryerga berildi',
     );
   }
 
@@ -11692,12 +11807,16 @@ export class LogisticsServiceService implements OnModuleInit {
       }
       failed.push({
         order_id: String(order.id),
-        reason: ['canceled_post_conflict', 'canceled_send_conflict'].some(
-          (reason) => this.isOrderGuardConflict(error, reason),
-        )
+        reason: [
+          'canceled_post_conflict',
+          'canceled_send_conflict',
+          'courier_scan_conflict',
+        ].some((reason) => this.isOrderGuardConflict(error, reason))
           ? 'changed'
           : 'update_failed',
-        message: this.rpcErrorMessage(error),
+        message: this.isOrderGuardConflict(error, 'courier_scan_conflict')
+          ? ORDER_CHANGED_MESSAGE
+          : this.rpcErrorMessage(error),
       });
     }
     return {
