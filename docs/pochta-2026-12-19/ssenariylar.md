@@ -6,6 +6,28 @@ P1 — pochta o'zgarganda, P2 — kengroq tekshiruvda.
 
 Natija belgisi: `—` hali sinalmagan, `✅` o'tdi, `❌` xato (izohda), `⚠️` qisman.
 
+## Sinov tartibi (staging)
+
+Avval production xatosiga to'g'ridan-to'g'ri tegishlilari, har bosqich oldingisining
+ma'lumotini ishlatadi:
+
+1. **Kuryer → filial:** P03, P04 (telefon), P06 (qayta bosish), P07, P09 (sekin internet).
+2. **Kuryerda rad etilgan pochta ko'rinishi:** P15, P16, keyin P17 va P18.
+3. **Filial qabul qiladi:** P19, P20.
+4. **Filial → Bosh ofis (Navoiy hodisasi):** P29, P31 (telefon), P32 (150+), P33 (qayta bosish), P34, P36.
+5. **Bosh ofis qabul qiladi:** P42, P43, P44.
+6. **Yangi pochta:** P54, P55.
+7. Qolgan P1, keyin P2.
+
+Biror P0 yiqilsa — to'xtab tuzatiladi, reliz tavsiya qilinmaydi.
+
+**Kerakli hisoblar (hammasi TEST):** filial kuryeri (2 ta: biri P60 uchun), filial
+menejeri (ikki filialdan), filial registratori, Bosh ofis registratori, Bosh ofis
+kuryeri, admin, logist, market, superadmin.
+
+**Ma'lumot:** ~600 ta sinov buyurtmasi API orqali yaratiladi (oddiy xodim qo'lda
+bunchasini qila olmaydi); bekor qilish, jo'natish va qabul qilish — faqat ekranda.
+
 ## Jadval
 
 | № | Daraja | Kim | Holat | Natija |
