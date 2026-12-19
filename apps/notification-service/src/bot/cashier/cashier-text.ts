@@ -144,7 +144,46 @@ export interface CashierProposal {
   salary_hint?: boolean;
   /** «Kamola» — karta yoki kuryer ekani hal bo'ldi (tugma yoki qo'lda tuzatish). */
   name_checked?: boolean;
+  /** Admin nomni almashtirgan bo'lsa — bot dastlab o'qigan nom («» — yo'q edi). */
+  read_name?: string;
+  /** Admin o'zi yozgan izoh. */
+  manual_comment?: string;
+  /** Admin qo'lda o'zgartirganlari — davom xabarida yo'qolmasin. */
+  picked?: CashierPicked;
 }
+
+export type CashierPickKey =
+  | 'operation'
+  | 'method'
+  | 'convert_direction'
+  | 'category_id'
+  | 'card_id'
+  | 'from_card_id'
+  | 'to_card_id'
+  | 'counterparty'
+  | 'market';
+
+/** `from` — bot o'qigani (nom bo'lsa — o'qilgan nom), `to` — admin tanlagani. */
+export interface CashierPick {
+  from: string | null;
+  to: string | CashierRef;
+  type?: CashierCounterpartyType;
+  /** Kartada: o'sha paytdagi ehtimoliy kartalar (o'qilgani o'zgarganini bilish uchun). */
+  hint?: string;
+}
+export type CashierPicked = Partial<Record<CashierPickKey, CashierPick>>;
+
+/** Yopilgan kartadan davom xabariga o'tadigan qo'lda tanlovlar. */
+export type CashierCarry = Pick<
+  CashierProposal,
+  | 'picked'
+  | 'manual_amount'
+  | 'amount_choice'
+  | 'name_checked'
+  | 'read_name'
+  | 'manual_comment'
+  | 'counterparty_query'
+> & { conflict_name: string | null };
 
 /**
  * (2026-12-08) Maosh bot orqali to'lanmaydi: finance `salary` kategoriyali
@@ -1307,6 +1346,24 @@ export function looksLikeNewOperation(text: string): boolean {
   return AMOUNT_IN_TEXT_RE.test(text) || text.includes('\n');
 }
 
+/**
+ * (2026-12-19) Aniq tuzatish: «yo'q, 3 mln edi», «xato, Barakashopga»,
+ * «to'g'risi naqd». Faqat xabar BOSHIDA — «kartadan emas, naqd 500 ming
+ * berdim» yangi amal bo'lishi mumkin, u ochiq kartani yopib yubormasin.
+ */
+const SMALL_TALK_RE =
+  /^(?:\P{L}*|(?:ok\p{L}*|ha|xa|rahmat|raxmat|xo['ʻ’‘`]?p|mayli|bo['ʻ’‘`]?ldi|zo['ʻ’‘`]?r|bekor|kerak\s*emas|рахмат|ҳа|хўп|бўлди|бекор|керак\s*эмас|спасибо|да|не\s*надо)(?=$|[^\p{L}'ʻ’‘`]).*)$/isu;
+/** «rahmat», «ok», «bekor», 👍 — tuzatish emas (AI chaqirilmaydi). */
+export const isSmallTalk = (text: string): boolean =>
+  !/\d/.test(text) && SMALL_TALK_RE.test(text.trim());
+
+const CORRECTION_RE =
+  /^\s*(?:yo['ʻ’‘`]?q|xato|adashdim|adashibman|to['ʻ’‘`]?g['ʻ’‘`]?ri(?:si|la\p{L}*)|tuzat\p{L}*|йўқ|йук|нет|хато|ошибка|исправь)(?=[^\p{L}'ʻ’‘`])[^\p{L}\d]*(.*)$/isu;
+export function isCorrection(text: string): boolean {
+  const rest = CORRECTION_RE.exec(text)?.[1]?.trim() ?? '';
+  return /[\p{L}\d]{2}|\d/u.test(rest) && !isSmallTalk(rest);
+}
+
 /** Gateway javobidan qisqa server matni (xato kartasi uchun). */
 export function serverMessage(body: unknown): string {
   const message = (body as { message?: unknown } | null)?.message;
@@ -1671,4 +1728,188 @@ export function withOperation(
     counterparty: keepWho ? p.counterparty : picked ? refOf(picked) : null,
     market: methodsFor(operation).includes('card_to_market') ? p.market : null,
   };
+}
+
+const PICK_KEYS: readonly CashierPickKey[] = [
+  'operation',
+  'method',
+  'convert_direction',
+  'category_id',
+  'card_id',
+  'from_card_id',
+  'to_card_id',
+  'counterparty',
+  'market',
+];
+const SLOT_BY_KEY: Partial<Record<CashierPickKey, CashierCardSlot>> = {
+  card_id: 'card',
+  from_card_id: 'from_card',
+  to_card_id: 'to_card',
+};
+
+/** Bot o'qigan qiymat: kontragent / marketda — matndagi nom. */
+const readingOf = (p: CashierProposal, key: CashierPickKey): string | null => {
+  if (key === 'counterparty') {
+    return normName(p.read_name ?? p.counterparty_query ?? '');
+  }
+  if (key === 'market') return normName(p.market_query ?? '');
+  return p[key];
+};
+const cardHint = (
+  parse: Pick<CashierParse, 'card_match'>,
+  key: CashierPickKey,
+): string => {
+  const slot = SLOT_BY_KEY[key];
+  return slot ? (parse.card_match?.[slot]?.card_ids ?? []).join(',') : '';
+};
+
+/** Admin tugma yoki yozuv bilan nimani o'zgartirganini eslab qoladi. */
+export function recordPicks(
+  prev: CashierProposal,
+  next: CashierProposal,
+  parse: Pick<CashierParse, 'card_match'>,
+): CashierProposal {
+  const picked: CashierPicked = { ...(prev.picked ?? {}) };
+  const idOf = (v: string | CashierRef | null) =>
+    v && typeof v === 'object' ? v.id : v;
+  for (const key of PICK_KEYS) {
+    const to = next[key];
+    if (!to || idOf(prev[key]) === idOf(to)) continue;
+    const type =
+      key === 'counterparty' ? COUNTERPARTY_TYPE[next.operation] : undefined;
+    picked[key] = {
+      from: picked[key] ? picked[key].from : readingOf(prev, key),
+      to,
+      ...(type ? { type } : {}),
+      ...(SLOT_BY_KEY[key] ? { hint: cardHint(parse, key) } : {}),
+    };
+  }
+  const renamed =
+    prev.read_name === undefined &&
+    normName(prev.counterparty_query ?? '') !==
+      normName(next.counterparty_query ?? '');
+  return {
+    ...next,
+    ...(Object.keys(picked).length ? { picked } : {}),
+    ...(renamed ? { read_name: prev.counterparty_query ?? '' } : {}),
+  };
+}
+
+/** Yopilayotgan kartadan olib o'tiladigan tanlovlar (yo'q bo'lsa `null`). */
+export function carryOf(
+  p: CashierProposal | null,
+  parse: Pick<CashierParse, 'name_conflict'> | null,
+): CashierCarry | null {
+  if (!p) return null;
+  if (
+    !p.picked &&
+    !p.name_checked &&
+    p.read_name === undefined &&
+    !p.manual_comment &&
+    p.manual_amount === null &&
+    p.amount_choice === null
+  ) {
+    return null;
+  }
+  return {
+    ...(p.picked ? { picked: p.picked } : {}),
+    ...(p.name_checked ? { name_checked: true } : {}),
+    ...(p.read_name === undefined ? {} : { read_name: p.read_name }),
+    ...(p.manual_comment ? { manual_comment: p.manual_comment } : {}),
+    counterparty_query: p.counterparty_query,
+    manual_amount: p.manual_amount,
+    amount_choice: p.amount_choice,
+    conflict_name: parse?.name_conflict?.name ?? null,
+  };
+}
+
+const METHOD_IN_TEXT_RE =
+  /(naqd|нақд|накд|налич|cash|kart|карт|click|clik|klik|клик|payme|пейми|humo|xumo|хумо|uzcard|узкард|plastik|пластик)/iu;
+
+/**
+ * (2026-12-19) Davom xabari («yo'q, Barakashopga») qayta tahlil qilinadi va
+ * tugma bilan tanlanganlar (karta, summa, kategoriya, kim…) yo'qolardi.
+ * Tanlov faqat bot o'sha maydonni YANA AVVALGIDEK o'qigan bo'lsa qaytariladi —
+ * tuzatish xabari uni o'zgartirgan yoki tilga olgan bo'lsa, xabar ustun.
+ */
+export function applyCarry(
+  fresh: CashierProposal,
+  carry: CashierCarry,
+  parse: CashierParse,
+  /** Faqat tuzatish xabari (oldingi matnsiz). */
+  ownText: string,
+): CashierProposal {
+  const picked = carry.picked ?? {};
+  let p = { ...fresh };
+  const still = (key: CashierPickKey) => {
+    const pick = picked[key];
+    return pick && readingOf(fresh, key) === pick.from ? pick : null;
+  };
+  const sameName =
+    !parse.name_conflict ||
+    normName(parse.name_conflict.name) === normName(carry.conflict_name ?? '');
+  if (carry.name_checked && sameName) p.name_checked = true;
+  if (
+    carry.read_name !== undefined &&
+    normName(p.counterparty_query ?? '') === normName(carry.read_name)
+  ) {
+    p = {
+      ...p,
+      counterparty: null,
+      counterparty_query: carry.counterparty_query,
+      read_name: carry.read_name,
+    };
+  }
+  const op = still('operation');
+  if (op) p = withOperation(p, op.to as CashierOperation, parse.candidates);
+  const own = ownText.toLowerCase();
+  const saysCard = parse.cards.some((card) =>
+    normName(card.name)
+      .split(' ')
+      .some((word) => word.length >= 3 && normName(own).includes(word)),
+  );
+  if (!METHOD_IN_TEXT_RE.test(own) && !saysCard) {
+    const method = still('method')?.to as CashierMethod | undefined;
+    if (method && methodsFor(p.operation).includes(method)) p.method = method;
+    for (const key of ['card_id', 'from_card_id', 'to_card_id'] as const) {
+      const pick = still(key);
+      if (
+        pick &&
+        pick.hint === cardHint(parse, key) &&
+        parse.cards.some((card) => card.id === pick.to)
+      ) {
+        p[key] = pick.to as string;
+      }
+    }
+  }
+  const direction = still('convert_direction');
+  if (direction) {
+    p.convert_direction = direction.to as CashIntentConvertDirection;
+  }
+  const category = still('category_id');
+  if (
+    category &&
+    pickableCategories(parse.categories).some((c) => c.id === category.to)
+  ) {
+    p.category_id = category.to as string;
+  }
+  const who = still('counterparty');
+  if (who && who.type === COUNTERPARTY_TYPE[p.operation]) {
+    p.counterparty = who.to as CashierRef;
+  }
+  const market = still('market');
+  if (market && p.method === 'card_to_market') {
+    p.market = market.to as CashierRef;
+  }
+  // Qo'lda kiritilgan summa o'z kuchida — tuzatishda yangi summa aytilmasa.
+  if (!AMOUNT_IN_TEXT_RE.test(own)) {
+    p.manual_amount = carry.manual_amount;
+    p.amount_choice = carry.amount_choice;
+  }
+  // Qo'lda yozilgan izoh — tuzatish izoh haqida bo'lmasa, o'zgarmaydi.
+  if (carry.manual_comment && !/izoh|изоҳ|коммент/iu.test(own)) {
+    p.comment = carry.manual_comment;
+    p.manual_comment = carry.manual_comment;
+  }
+  return Object.keys(picked).length ? { ...p, picked } : p;
 }

@@ -278,11 +278,19 @@ Kalitni qo'yish: qiymat ekranga chiqmaydi va tarixga yozilmaydi. Prod qatorlari 
 cd /opt/elchi-staging
 SECF=.env.staging.ai-secrets
 DC="docker compose --env-file .env.staging -f docker-compose.prod.yml -f docker-compose.staging.yml"
-read -rs -p 'ElevenLabs kaliti: ' K && echo
-T=$(mktemp) && { grep -v '^ELEVENLABS_API_KEY=' "$SECF" 2>/dev/null; printf 'ELEVENLABS_API_KEY=%s\n' "$K"; } > "$T" \
-  && install -m 0600 "$T" "$SECF" && rm -f "$T"; unset K
-$DC up -d --no-deps --no-build --force-recreate ai-service
+if [ -e "$SECF" ] && ! { [ -r "$SECF" ] && [ -w "$SECF" ]; }; then
+  echo "XATO: $SECF ni o'qish/yozish huquqi yo'q — fayl egasi bilan kiring (hech narsa o'zgarmadi)"
+else
+  read -rs -p 'ElevenLabs kaliti: ' K && echo
+  T=$(mktemp) && { if [ -e "$SECF" ]; then sed '/^ELEVENLABS_API_KEY=/d' "$SECF"; fi; printf 'ELEVENLABS_API_KEY=%s\n' "$K"; } > "$T" \
+    && { [ -e "$SECF" ] || install -m 0600 /dev/null "$SECF"; } && cat "$T" > "$SECF" \
+    && $DC up -d --no-deps --no-build --force-recreate ai-service
+  rm -f "$T"; unset K
+fi
 ```
+
+Huquq tekshiruvi shart: boshqa foydalanuvchi faylni o'qiy olmasa, eski kalitlar (Claude kaliti
+ham) jimgina o'chib ketishi mumkin. `cat >` fayl egasi va ruxsatini (600) o'zgartirmaydi.
 
 Tekshirish: botga «Baraka MChJ ga ijara ikki million naqd» deb ovozli xabar yuboring. Kartada
 `🎙 Eshitildi: «…»` qatori chiqishi kerak. ai-service logida `stt_ok model=scribe_v2 lang=…` bo'ladi.
