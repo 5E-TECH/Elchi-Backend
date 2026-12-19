@@ -13137,7 +13137,16 @@ export class OrderLifecycleService {
      * mumkin — bular uch xil harakat talab qiladi.
      */
     const matched = new Map(orders.map((o) => [String(o.qr_code_token), o]));
-    const unmatched: Array<{ token: string; reason: string }> = [];
+    /**
+     * `code` (2026-12-19) — o'sha sababning o'zgarmas kodi: frontend
+     * `not_found` kodini bir daqiqa eslab qoladi va qayta skanda so'rov
+     * yubormaydi (matnga tayanib bo'lmaydi).
+     */
+    const unmatched: Array<{
+      token: string;
+      reason: string;
+      code: 'not_found' | 'not_external' | 'wrong_status' | 'not_receivable';
+    }> = [];
     /**
      * Skan auditi 2026-11-23 (#22/#89): allaqachon `received` posilka —
      * «qabul qilinmadi» emas. Gateway timeout'idan keyin (order-service ishni
@@ -13160,18 +13169,31 @@ export class OrderLifecycleService {
         where: { qr_code_token: token, isDeleted: false },
       });
       if (!anyOrder) {
-        unmatched.push({ token, reason: 'tizimda topilmadi' });
+        unmatched.push({
+          token,
+          reason: 'tizimda topilmadi',
+          code: 'not_found',
+        });
       } else if (anyOrder.source !== Order_source.EXTERNAL) {
-        unmatched.push({ token, reason: 'tashqi posilka emas' });
+        unmatched.push({
+          token,
+          reason: 'tashqi posilka emas',
+          code: 'not_external',
+        });
       } else if (anyOrder.status === Order_status.RECEIVED) {
         alreadyReceived.push({ token, order_id: String(anyOrder.id) });
       } else if (anyOrder.status !== Order_status.NEW) {
         unmatched.push({
           token,
           reason: `allaqachon '${anyOrder.status}' holatida`,
+          code: 'wrong_status',
         });
       } else {
-        unmatched.push({ token, reason: 'qabul qilib bo‘lmadi' });
+        unmatched.push({
+          token,
+          reason: 'qabul qilib bo‘lmadi',
+          code: 'not_receivable',
+        });
       }
     }
 
