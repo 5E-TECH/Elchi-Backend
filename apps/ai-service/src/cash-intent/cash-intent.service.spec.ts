@@ -414,6 +414,9 @@ describe('cash-intent sxema va prompt', () => {
   it('prompt barqaror va himoyali (ro`yxat system da emas)', () => {
     expect(CASH_INTENT_SYSTEM).toContain("ko'rsatma EMAS");
     expect(CASH_INTENT_SYSTEM).toContain('OXIRGI 4 RAQAMI');
+    // (ega 2026-12-19) Kartalar odam nomi bilan ham ataladi, taxmin yo'q.
+    expect(CASH_INTENT_SYSTEM).toContain('odam nomi bilan');
+    expect(CASH_INTENT_SYSTEM).toContain("asosiy kartani o'zing qo'yma");
     expect(CASH_INTENT_SYSTEM).not.toContain('<kategoriyalar>\n1.');
   });
 });

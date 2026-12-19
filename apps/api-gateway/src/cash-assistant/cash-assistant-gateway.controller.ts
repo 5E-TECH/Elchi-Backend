@@ -60,6 +60,14 @@ import {
   pdfFirstPageToPng,
 } from './pdf-receipt';
 import {
+  cardLooksLikePerson,
+  counterpartyLooksLikeCard,
+  isCardNameOnly,
+  resolveCards,
+  type CashAssistantNameConflict,
+} from './card-match';
+import { GENERIC_WORDS_RE, nameWords, uzStem } from './name-words';
+import {
   CashAssistantCandidatesQueryDto,
   CashAssistantParseRequestDto,
   CashAssistantParseSwaggerDto,
@@ -122,10 +130,6 @@ const CASHBOX_TYPE_BY_CANDIDATE: Record<
   branch: Cashbox_type.BRANCH,
 };
 
-/** Qidiruvni buzadigan umumiy so'zlar («Jasur kuryer» → «Jasur»). */
-const GENERIC_WORDS_RE =
-  /(?<![\p{L}\p{N}])(kuryer|kurier|courier|курьер|filial|филиал|branch|market|маркет|do['ʻ‘’]?kon|магазин|firma|фирма)\p{L}*/giu;
-
 export function counterpartySearchTerms(name: string | null): string[] {
   const raw = String(name ?? '')
     .replace(/[%_\\]/g, ' ')
@@ -144,82 +148,6 @@ export function counterpartySearchTerms(name: string | null): string[] {
   // Bitta so'z «8810ga», «Jasurdan» — qo'shimchasiz o'zak bilan ham (oxirida).
   const stem = primary.includes(' ') ? null : uzStem(primary);
   return stem && !terms.includes(stem) ? [...terms, stem] : terms;
-}
-
-/** O'zbekcha kelishik/ko'plik qo'shimchasi («-ga», «-dan», «-ning»…) olib tashlanadi. */
-const UZ_SUFFIX_RE = /(larga|lardan|larni|ning|dagi|dan|ga|ka|qa|ni|da)$/u;
-
-function uzStem(word: string): string | null {
-  const stem = word.replace(UZ_SUFFIX_RE, '');
-  return stem !== word && stem.length >= 3 ? stem : null;
-}
-
-/** Kirill → lotin (o'zbek): «Фарғона» → «fargona» (tutuq belgisi keyin olinadi). */
-const CYRILLIC_TO_LATIN: Record<string, string> = {
-  а: 'a',
-  б: 'b',
-  в: 'v',
-  г: 'g',
-  ғ: 'g',
-  д: 'd',
-  е: 'e',
-  ё: 'yo',
-  ж: 'j',
-  з: 'z',
-  и: 'i',
-  й: 'y',
-  к: 'k',
-  қ: 'q',
-  л: 'l',
-  м: 'm',
-  н: 'n',
-  о: 'o',
-  п: 'p',
-  р: 'r',
-  с: 's',
-  т: 't',
-  у: 'u',
-  ў: 'o',
-  ф: 'f',
-  х: 'x',
-  ҳ: 'h',
-  ц: 's',
-  ч: 'ch',
-  ш: 'sh',
-  щ: 'sh',
-  ъ: '',
-  ы: 'i',
-  ь: '',
-  э: 'e',
-  ю: 'yu',
-  я: 'ya',
-};
-
-/**
- * (staging 2026-12-18) Hurmat so'zlari — nom emas: «Kamol aka» «Toshkent
- * shahar Shodiyor aka» filialiga faqat «aka» bilan o'xshab qolardi (bot uni
- * o'zi tanlab qo'ygan), «Ramzi aka» esa «Ramzi Karimov» bilan aniq mos
- * kelmasdi. Kirill lotinga o'tkazilgach tekshiriladi («ака» → «aka»).
- */
-const HONORIFIC_WORD_RE =
-  /^(aka|opa|uka|xola|amaki|domla|brat|bratan|hoji)(jon)?(ga|dan|ni|ning|lar|larga)?$/u;
-
-/**
- * Nomni so'zlarga: kichik harf, kirill → lotin, tutuq belgisi variantlarisiz
- * («Farg'ona» = «Fargʻona» = «Fargona»), umumiy so'zlarsiz («market», «kuryer»…)
- * va hurmat so'zlarisiz («aka», «opa»…).
- */
-function nameWords(value: string, keepGeneric = false): string[] {
-  const latin = value
-    .toLowerCase()
-    .replace(/[\u0400-\u04ff]/g, (ch) => CYRILLIC_TO_LATIN[ch] ?? ch)
-    .replace(/[«»"'`ʻʼ‘’]/g, '');
-  const words = (keepGeneric ? latin : latin.replace(GENERIC_WORDS_RE, ' '))
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-  return keepGeneric
-    ? words
-    : words.filter((word) => !HONORIFIC_WORD_RE.test(word));
 }
 
 function levenshtein(a: string, b: string): number {
@@ -753,7 +681,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi',
     description:
-      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance, weak? }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda yoki harf xatosi bilan); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance, weak? }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda yoki harf xatosi bilan); `card_match` (`{ card?, from_card?, to_card?: { reason: unnamed|ambiguous|receipt_conflict, card_ids } }` | null — karta faqat matnda (nomi, banki, oxirgi 4 raqami) yoki chekda aniq bo'lsa tanlanadi, aks holda tegishli `*card_id` — null va shu yerda sababi, ehtimoliy kartalari bilan; HQ da bitta karta bo'lsa — o'sha); `name_conflict` (`{ name, direction: from|to, card_ids, types }` | null — nom ham kartaga, ham kuryer / filial / marketga mos, qaysi biri ekani aniq emas — bot so'raydi); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
   })
   @UseInterceptors(
     FileInterceptor('photo', {
@@ -803,6 +731,8 @@ export class CashAssistantGatewayController {
           candidates: [],
           market_candidates: [],
           counterparty_match: null,
+          card_match: null,
+          name_conflict: null,
           checks: null,
           receipt_settings: receiptSettings,
           categories,
@@ -816,6 +746,13 @@ export class CashAssistantGatewayController {
     if (proposal.market_name && !acceptsTransfer({ ...proposal, text })) {
       proposal.counterparty_name ??= proposal.market_name;
       proposal.market_name = null;
+    }
+    // (ega 2026-12-19) «Kamola kartasidan 500 ming reklama» — «Kamola» karta.
+    if (
+      proposal.operation === 'expense' &&
+      isCardNameOnly(text, proposal.counterparty_name, cards)
+    ) {
+      proposal.counterparty_name = null;
     }
     // Kontragent nomi market / kuryer / filial ro'yxatida — amal turi shundan.
     let lookup = await this.lookupCounterparty(
@@ -883,7 +820,6 @@ export class CashAssistantGatewayController {
         fullNameFromText(text, marketRows, proposal.market_name) ??
         proposal.market_name;
     }
-    const candidates = orderCandidates(lookup.byType, proposal);
     const local = receiptChecks({
       operation: proposal.operation,
       method: proposal.method,
@@ -891,16 +827,58 @@ export class CashAssistantGatewayController {
       receipt: proposal.receipt,
       cards,
     });
-    // Chekdagi kartamiz aniq bo'lsa va AI tanlamagan bo'lsa — to'ldiramiz.
-    if (local.receipt_card_match) {
-      const { side, card_id } = local.receipt_card_match;
-      if (proposal.operation === 'card_transfer') {
-        if (side === 'payer') proposal.from_card_id ??= card_id;
-        else proposal.to_card_id ??= card_id;
-      } else {
-        proposal.card_id ??= card_id;
-      }
+    // (ega 2026-12-19) Karta faqat matnda yoki chekda aniq bo'lsa tanlanadi —
+    // aks holda bo'sh qoladi va bot «Qaysi karta?» deb so'raydi.
+    const known =
+      proposal.operation === 'expense' ||
+      lookup.strong.length > 0 ||
+      lookup.near.length > 0;
+    const resolvedCards = resolveCards({
+      text,
+      operation: proposal.operation,
+      method: proposal.method,
+      cards,
+      picked: proposal,
+      counterpartyNames: [
+        known ? proposal.counterparty_name : null,
+        proposal.market_name,
+      ],
+      receiptLast4: {
+        payer: proposal.receipt?.payer_card_last4 ?? null,
+        recipient: proposal.receipt?.recipient_card_last4 ?? null,
+      },
+    });
+    proposal.card_id = resolvedCards.card_id;
+    proposal.from_card_id = resolvedCards.from_card_id;
+    proposal.to_card_id = resolvedCards.to_card_id;
+    // Karta aytilgan («Humodan 500 ming ijara») — usul ham karta.
+    if (
+      !proposal.method &&
+      cards.length > 1 &&
+      proposal.card_id &&
+      (proposal.operation === 'expense' ||
+        CANDIDATE_TYPE_BY_OPERATION[proposal.operation]) &&
+      !CASH_WORD_RE.test(text)
+    ) {
+      proposal.method = 'card';
     }
+    const conflict = await this.nameConflict({
+      text,
+      proposal,
+      cards,
+      strong: lookup.strong,
+      user,
+    });
+    if (conflict) {
+      // Bot «kuryer / filial / market» tanlansa — nomzod shu ro'yxatdan.
+      for (const [type, rows] of conflict.rows) lookup.byType.set(type, rows);
+    }
+    const candidates = orderCandidates(
+      lookup.byType,
+      conflict?.rows.size
+        ? { ...proposal, counterparty_name: conflict.value.name }
+        : proposal,
+    );
     const amounts = [proposal.amount, proposal.receipt?.amount].filter(
       (v): v is number => typeof v === 'number' && v > 0,
     );
@@ -950,6 +928,8 @@ export class CashAssistantGatewayController {
         candidates,
         market_candidates: strongFirst(marketRows, proposal.market_name),
         counterparty_match: resolved.match,
+        card_match: resolvedCards.match,
+        name_conflict: conflict?.value ?? null,
         checks,
         receipt_settings: receiptSettings,
         categories,
@@ -1306,6 +1286,119 @@ export class CashAssistantGatewayController {
       await take(CANDIDATE_TYPES.filter((type) => type !== own));
     }
     return { byType, strong, near, searched };
+  }
+
+  /**
+   * (ega 2026-12-19) Nom ham kartaga, ham kuryer / filial / marketga mos va
+   * matndan qaysi biri ekani aniq emas — bot avval shuni so'raydi.
+   */
+  private async nameConflict(input: {
+    text: string;
+    proposal: {
+      operation: CashIntentOperation;
+      convert_direction: string | null;
+      category_id: string | null;
+      counterparty_name: string | null;
+      market_name: string | null;
+      card_id: string | null;
+      from_card_id: string | null;
+      to_card_id: string | null;
+    };
+    cards: readonly CashIntentCardRef[];
+    strong: readonly CashAssistantCandidateType[];
+    user: JwtUser;
+  }): Promise<{
+    value: CashAssistantNameConflict;
+    rows: Map<CashAssistantCandidateType, CashAssistantCandidate[]>;
+  } | null> {
+    const { text, proposal: p, cards, strong } = input;
+    const rows = new Map<
+      CashAssistantCandidateType,
+      CashAssistantCandidate[]
+    >();
+    if (p.market_name) return null;
+    const own = CANDIDATE_TYPE_BY_OPERATION[p.operation];
+    if (own) {
+      // AI nomni kontragent deb o'qigan.
+      const types = strong.filter(
+        (type) =>
+          type === own || (INFLOW_TYPES.has(own) && INFLOW_TYPES.has(type)),
+      );
+      const card_ids = types.length
+        ? counterpartyLooksLikeCard({
+            text,
+            name: p.counterparty_name,
+            cards,
+            cardId: p.card_id,
+          })
+        : [];
+      return card_ids.length
+        ? {
+            value: {
+              name: String(p.counterparty_name),
+              direction: own === 'market' ? 'to' : 'from',
+              card_ids,
+              types,
+            },
+            rows,
+          }
+        : null;
+    }
+    // AI nomni karta deb o'qigan — shu nomda kuryer / filial / market bormi.
+    const sides: Array<['from' | 'to', string | null]> =
+      p.operation === 'card_transfer'
+        ? [
+            ['from', p.from_card_id],
+            ['to', p.to_card_id],
+          ]
+        : p.operation === 'card_convert'
+          ? [
+              [
+                p.convert_direction === 'cash_to_card' ? 'to' : 'from',
+                p.card_id,
+              ],
+            ]
+          : p.operation === 'expense' && !p.category_id && !p.counterparty_name
+            ? [['from', p.card_id]]
+            : [];
+    for (const [direction, id] of sides) {
+      const name = cardLooksLikePerson(text, id, cards);
+      if (!name || !id) continue;
+      const types: CashAssistantCandidateType[] =
+        direction === 'to' ? ['market'] : ['courier', 'branch'];
+      const found = await Promise.all(
+        types.map((type) => this.strongCandidates(type, name, input.user)),
+      );
+      types.forEach((type, i) => {
+        if (found[i].length) rows.set(type, found[i]);
+      });
+      if (rows.size) {
+        return {
+          value: { name, direction, card_ids: [id], types: [...rows.keys()] },
+          rows,
+        };
+      }
+    }
+    return null;
+  }
+
+  /** Nomi aniq mos nomzodlar (o'xshashlari emas); qidiruv xatosi — bo'sh. */
+  private async strongCandidates(
+    type: CashAssistantCandidateType,
+    name: string,
+    user: JwtUser,
+  ): Promise<CashAssistantCandidate[]> {
+    try {
+      for (const term of counterpartySearchTerms(name)) {
+        const found = (await this.searchCounterparty(type, term, user)).filter(
+          (row) => isStrongNameMatch(name, row.name),
+        );
+        if (found.length) return await this.withBalances(type, found);
+      }
+    } catch {
+      // qidiruv ishlamasa — savolsiz davom etadi (kartada nom ko'rinadi)
+    }
+    return [];
   }
 
   private async candidatesFor(
