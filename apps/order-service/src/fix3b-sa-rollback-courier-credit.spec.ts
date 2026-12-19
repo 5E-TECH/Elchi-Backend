@@ -34,6 +34,7 @@ import {
   Where_deliver,
 } from '@app/common';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
+import { signedRollbackMoney } from './lifecycle/rollback-credit-note';
 import { OrderSettlementService } from './settlement/order-settlement.service';
 import { Order, OrderHolderType } from './entities/order.entity';
 import { OrderSettlement } from './entities/order-settlement.entity';
@@ -567,7 +568,7 @@ describe('⭐ fix3b M6 — SA rollback → qayta sotuv → keyingi FIFO: daftar 
       'rb-1',
     )) as { message: string };
     expect(res.message).toContain(
-      `Kuryer filialga topshirgan ${cA} so'm uning keyingi topshirig'iga hisoblanadi`,
+      `Kuryer filialga topshirgan ${signedRollbackMoney(cA)} uning keyingi topshirig'iga hisoblanadi`,
     );
     expect(w.state.orders['7001']).toMatchObject({
       status: Order_status.WAITING,
@@ -921,7 +922,7 @@ describe('fix3b M6 / D1 (2026-11-19) — kuryer yopiq, menejer (huquqi bilan) su
     )) as { message: string };
 
     expect(res.message).toContain(
-      "Kuryer filialga topshirgan 140000 so'm uning keyingi topshirig'iga hisoblanadi",
+      "Kuryer filialga topshirgan 140 000 so'm uning keyingi topshirig'iga hisoblanadi",
     );
     expect(w.rowOf('7001')).toMatchObject({ isDeleted: true });
     expect(w.carry('courier_to_branch', COURIER_ID)).toBe(140000);

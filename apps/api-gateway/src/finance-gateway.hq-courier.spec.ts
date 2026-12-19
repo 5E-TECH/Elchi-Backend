@@ -1713,7 +1713,7 @@ describe('C3 — GET cashbox/user/:id?cashbox_type=couriers', () => {
     expect(env.orderClient.send).not.toHaveBeenCalled();
   });
 
-  it('superadmin boshqa kassa turi (markets) → qo`shimcha maydonlar yo`q', async () => {
+  it('superadmin boshqa kassa turi (markets) → kuryer maydonlari yo`q, faqat `user`', async () => {
     const env = detailEnv();
 
     const response: any = await env.controller.findCashboxByUser(
@@ -1724,7 +1724,8 @@ describe('C3 — GET cashbox/user/:id?cashbox_type=couriers', () => {
 
     expect(response.data).not.toHaveProperty('can_receive');
     expect(response.data).not.toHaveProperty('receive_check_failed');
-    expect(response.data).not.toHaveProperty('user');
+    // 2026-12-19: market nomi — `user` endi market kassasida ham bor.
+    expect(response.data.user).toMatchObject({ id: '201' });
     // Kuryer tekshiruvi yo'q; order-service'dan faqat HQ «Marketga to'lov»
     // kartasining summalari (2026-12-10) so'raladi.
     expect(cmdsOf(env.orderClient)).toEqual(['order.analytics.market_amounts']);

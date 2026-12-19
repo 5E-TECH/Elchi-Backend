@@ -40,12 +40,25 @@ describe('HQ «Marketga to`lov» kartasi — sale_amounts', () => {
       order?: () => unknown;
       branchFails?: boolean;
       identityRoles?: string[];
+      identityFails?: boolean;
     } = {},
   ) => {
     const finance = { send: jest.fn(() => of(financeReply())) };
     const identity = {
       send: jest.fn(() =>
-        of({ data: { id: '14', roles: opts.identityRoles ?? ['market'] } }),
+        opts.identityFails
+          ? throwError(() => new Error('identity down'))
+          : of({
+              data: {
+                id: '14',
+                name: 'Test Market',
+                phone_number: '+998900000014',
+                role: 'market',
+                status: 'active',
+                password: 'hash',
+                roles: opts.identityRoles ?? ['market'],
+              },
+            }),
       ),
     };
     const branch = {
@@ -156,6 +169,38 @@ describe('HQ «Marketga to`lov» kartasi — sale_amounts', () => {
     });
   });
 
+  it.each([[['superadmin']], [['admin']]])(
+    '%j: data.user — market nomi va telefoni (havola / F5 bilan ochilganda ham)',
+    async (roles) => {
+      const { controller } = make();
+      const response = await controller.findCashboxByUser(
+        '14',
+        { cashbox_type: 'markets' } as never,
+        user(roles),
+      );
+      // Faqat qisqa ma'lumot — identity qatori to'liq chiqmaydi.
+      expect(response.data.user).toEqual({
+        id: '14',
+        name: 'Test Market',
+        phone_number: '+998900000014',
+        role: 'market',
+        status: 'active',
+      });
+    },
+  );
+
+  it('identity javob bermasa — user: null, kassa va summalar qaytadi', async () => {
+    const { controller } = make({ identityFails: true });
+    const response = await controller.findCashboxByUser(
+      '14',
+      { cashbox_type: 'markets' } as never,
+      user(['superadmin']),
+    );
+    expect(response.data.user).toBeNull();
+    expect(response.data.cashbox.balance).toBe(66_111);
+    expect(response.data.sale_amounts).toMatchObject({ sold_net: 66_111 });
+  });
+
   it('order-service javob bermasa — sale_amounts: null, kassa javobi qaytadi', async () => {
     const { controller } = make({
       order: () => throwError(() => new Error('order down')),
@@ -197,5 +242,6 @@ describe('HQ «Marketga to`lov» kartasi — sale_amounts', () => {
     );
     expect(amountCalls(marketView.order)).toHaveLength(0);
     expect(marketResponse.data).not.toHaveProperty('sale_amounts');
+    expect(marketResponse.data).not.toHaveProperty('user');
   });
 });
