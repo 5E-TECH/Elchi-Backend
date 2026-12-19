@@ -75,10 +75,16 @@ export class PlayMobileAdapter implements SmsPort {
       );
     });
     if (!response.ok) {
+      // (BE-5) 401/403 — login/ruxsat (hisob xatosi): xabar yiqilmaydi.
+      const account = response.status === 401 || response.status === 403;
+      const retryable =
+        account || response.status >= 500 || response.status === 429;
       throw new SmsProviderError(
         `Play Mobile: HTTP ${response.status}`,
-        response.status >= 500 || response.status === 429,
+        retryable,
         response.status,
+        undefined,
+        account ? 'account' : retryable ? 'transient' : 'message',
       );
     }
     return { providerMessageId: messageId, acceptedAt: new Date() };

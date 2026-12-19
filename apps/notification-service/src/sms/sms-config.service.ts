@@ -92,6 +92,14 @@ export class SmsConfigService {
     return this.config.get<string>('SMS_CRON_EXPR') || '*/15 * * * * *';
   }
 
+  /**
+   * (BE-16) OTP kodi amal qilish muddati — identity'dagi `OTP_TTL_SECONDS`
+   * bilan bir kalit (sukut 300 s). Muddati o'tgan OTP SMS yuborilmaydi.
+   */
+  get otpTtlMs(): number {
+    return (optionalNumber(this.config.get('OTP_TTL_SECONDS')) ?? 300) * 1000;
+  }
+
   get batchSize(): number {
     return optionalNumber(this.config.get('SMS_BATCH_SIZE')) || 50;
   }
