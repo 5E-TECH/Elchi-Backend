@@ -2018,6 +2018,7 @@ export class LogisticsServiceService implements OnModuleInit {
        * kuryerda bo'lsin (qulf ostida, aks holda 409 `courier_scan_conflict`).
        */
       courier_scan_guard?: {
+        holder_courier_id?: string | null;
         status: string | null;
         post_id: string | null;
         courier_id: string | null;
@@ -2246,7 +2247,11 @@ export class LogisticsServiceService implements OnModuleInit {
       if (error instanceof RpcException) {
         throw error;
       }
-      this.forbidden("Courier filialini aniqlab bo'lmadi");
+      const statusCode = downstreamStatusCode(error) ?? 0;
+      if (statusCode >= 400 && statusCode < 500) {
+        this.forbidden("Courier filialini aniqlab bo'lmadi");
+      }
+      this.branchLookupUnavailable();
     }
   }
 
@@ -2756,9 +2761,25 @@ export class LogisticsServiceService implements OnModuleInit {
       );
 
       return (response?.data ?? null) as BranchAssignmentRow | null;
-    } catch {
-      return null;
+    } catch (error) {
+      // 4xx — biriktiruv yo'q; javob kelmasa — 503: ilgari bu ham «filialga
+      // biriktirilmagan» 403 bo'lib chiqar, odam qayta urinmasdi.
+      const statusCode = downstreamStatusCode(error) ?? 0;
+      if (statusCode >= 400 && statusCode < 500) {
+        return null;
+      }
+      this.branchLookupUnavailable();
     }
+  }
+
+  private branchLookupUnavailable(): never {
+    throw new RpcException(
+      errorRes(
+        "Filial ma'lumoti olinmadi — birozdan so'ng qayta urinib ko'ring",
+        503,
+        { reason: 'branch_lookup_unavailable' },
+      ),
+    );
   }
 
   private async findBranchUsersByBranchId(
@@ -3822,32 +3843,47 @@ export class LogisticsServiceService implements OnModuleInit {
     const normalizedBranchId = String(branchId ?? '').trim();
     if (!normalizedBranchId) return;
 
-    const candidatePosts = await this.postRepo.find({
+    const sentPosts = await this.postRepo.find({
       where: {
         status: Post_status.SENT,
       },
+      order: { createdAt: 'DESC' },
       take: 100,
+    });
+    const candidatePosts = sentPosts.filter((post) => {
+      const courierId = String(post.courier_id ?? '').trim();
+      return (
+        (!courierId || courierId === '0') &&
+        String(post.branch_id ?? '').trim() !== normalizedBranchId
+      );
     });
     if (!candidatePosts.length) return;
 
+    // Bitta yengil so'rov: ilgari har ochilishda har bir begona o'tkazmaga
+    // alohida to'liq ro'yxat o'qilardi (30+ ketma-ket so'rov).
+    const orders = await this.findOrders({
+      post_ids: candidatePosts.map((post) => String(post.id)),
+      fetch_all: true,
+      light: true,
+    });
+    const scopesByPost = new Map<string, Set<string>>();
+    for (const order of orders) {
+      const postId = String(order.post_id ?? '');
+      const scope = this.getOrderBranchScope(order);
+      if (!scope) continue;
+      const scopes = scopesByPost.get(postId) ?? new Set<string>();
+      scopes.add(scope);
+      scopesByPost.set(postId, scopes);
+    }
     for (const post of candidatePosts) {
-      const courierId = String(post.courier_id ?? '').trim();
-      if (courierId && courierId !== '0') continue;
-      if (String(post.branch_id ?? '').trim() === normalizedBranchId) continue;
-
-      const orders = await this.findOrders({
-        post_id: String(post.id),
-        fetch_all: true,
-        limit: 1000,
-      });
-      const branchIds = new Set(
-        orders.map((order) => this.getOrderBranchScope(order)).filter(Boolean),
-      );
-
-      if (branchIds.size === 1 && branchIds.has(normalizedBranchId)) {
+      const scopes = scopesByPost.get(String(post.id));
+      if (scopes?.size === 1 && scopes.has(normalizedBranchId)) {
         post.branch_id = normalizedBranchId;
-        const saved = await this.postRepo.save(post);
-        void this.syncPostToSearch(saved);
+        await this.postRepo.save({
+          id: post.id,
+          branch_id: normalizedBranchId,
+        });
+        void this.syncPostToSearch(post);
       }
     }
   }
@@ -4975,6 +5011,25 @@ export class LogisticsServiceService implements OnModuleInit {
       this.notFound('Pochta topilmadi');
     }
 
+    // Buyurtmasi bor pochta o'chirilmaydi: ular yo'q pochtaga bog'lanib, hech
+    // bir ro'yxatda ko'rinmay qolardi. Tekshirib bo'lmasa ham — o'chirilmaydi.
+    const attached = await this.countAttachedOrders(String(post.id));
+    if (attached === null) {
+      throw new RpcException(
+        errorRes(
+          "Pochtadagi buyurtmalarni tekshirib bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+          503,
+          { reason: 'post_orders_unavailable' },
+        ),
+      );
+    }
+    if (attached > 0) {
+      this.conflict(
+        `Pochtada ${attached} ta buyurtma bor — avval ularni boshqa pochtaga o'tkazing`,
+        rejectionData('post_not_empty', { count: String(attached) }),
+      );
+    }
+
     const deletedSnapshot = {
       courier_id: post.courier_id,
       status: post.status,
@@ -4998,6 +5053,59 @@ export class LogisticsServiceService implements OnModuleInit {
     });
 
     return successRes({ id }, 200, 'Post deleted');
+  }
+
+  /** Pochtaga bog'langan (oddiy va bekor) buyurtmalar soni; `null` — bilib bo'lmadi. */
+  private async countAttachedOrders(postId: string): Promise<number | null> {
+    const [regular, canceled] = await Promise.all([
+      this.findPostTotals('post', [postId]),
+      this.findPostTotals('canceled', [postId]),
+    ]);
+    if (!regular || !canceled) {
+      return null;
+    }
+    return (
+      (regular.get(postId)?.count ?? 0) + (canceled.get(postId)?.count ?? 0)
+    );
+  }
+
+  /**
+   * HQ → filial jo'natmasida yozilmay qolgan buyurtmalar: `receiveOrdersIntoPosts`
+   * ularni manzil pochtasiga oldindan sanab qo'ygan edi. Hisob kamayadi; hech
+   * bir buyurtma tushmagan (bo'sh) pochta o'chadi.
+   */
+  async releaseUnassignedOrders(
+    postId: string,
+    count: number,
+    totalPrice: number,
+  ) {
+    const released = Math.max(0, Math.trunc(Number(count) || 0));
+    const total = Math.max(0, Number(totalPrice) || 0);
+    if (released) {
+      await this.postRepo
+        .createQueryBuilder()
+        .update(Post)
+        .set({
+          order_quantity: () => `GREATEST(order_quantity - ${released}, 0)`,
+          post_total_price: () => `GREATEST(post_total_price - ${total}, 0)`,
+        })
+        .where('id = :id', { id: String(postId) })
+        .execute();
+    }
+    const post = await this.postRepo.findOne({ where: { id: String(postId) } });
+    if (!post) {
+      return successRes({ post_id: String(postId), post_deleted: true });
+    }
+    const empty =
+      Number(post.order_quantity ?? 0) === 0 &&
+      (await this.countAttachedOrders(String(post.id))) === 0;
+    if (empty) {
+      await this.postRepo.remove(post);
+      void this.removePostFromSearch({ ...post, id: String(postId) });
+    } else {
+      void this.syncPostToSearch(post);
+    }
+    return successRes({ post_id: String(postId), post_deleted: empty });
   }
 
   /**
@@ -10197,6 +10305,7 @@ export class LogisticsServiceService implements OnModuleInit {
           status,
           post_id: order.post_id ?? null,
           courier_id: order.courier_id ?? null,
+          holder_courier_id: order.holder_courier_id ?? null,
         });
         let status: string | null = order.status ?? null;
         if (status === String(Order_status.NEW)) {

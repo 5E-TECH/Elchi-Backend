@@ -65,7 +65,7 @@ describe('bekor buyurtmalarni ommaviy jo‘natish', () => {
     };
     const query = jest.fn((sql: string) =>
       options.lockError && sql.includes('pg_advisory_xact_lock')
-        ? Promise.reject(options.lockError)
+        ? Promise.reject(options.lockError as Error)
         : Promise.resolve([]),
     );
     const postRepo = {
@@ -422,14 +422,14 @@ describe('bekor buyurtmalarni ommaviy jo‘natish', () => {
     const original = ctx.orderClient.send.getMockImplementation()!;
     ctx.orderClient.send.mockImplementation((pattern, payload) =>
       pattern.cmd === 'order.update' && payload.id === '2'
-        ? (throwError(
+        ? throwError(
             () =>
               new RpcException({
                 statusCode: 409,
                 message: "Buyurtma #2 shu orada o'zgardi",
                 reason: 'canceled_send_conflict',
               }),
-          ) as never)
+          )
         : original(pattern, payload),
     );
 

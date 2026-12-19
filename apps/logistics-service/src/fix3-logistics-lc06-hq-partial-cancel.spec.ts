@@ -826,7 +826,7 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
       );
     });
 
-    it('jo‘natuvchini aniqlab bo‘lmasa — avvalgi xatti-harakat (kuryerga)', async () => {
+    it('⭐ branch-service javob bermadi — 503, hech narsa yozilmaydi (menejer pochtasi kuryerga yozilib ketmasin)', async () => {
       const ctx = setup({
         sourcePost: {
           id: '55',
@@ -839,13 +839,13 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
         sender: 'error',
       });
 
-      await ctx.service.receiveCanceledPost(manager10, '55', {
-        order_ids: ['101'],
-      });
-
-      expect(ctx.updateOf('102')[0].dto).toEqual(
-        expect.objectContaining({ branch_id: '10', courier_id: '7' }),
-      );
+      await expect(
+        ctx.service.receiveCanceledPost(manager10, '55', {
+          order_ids: ['101'],
+        }),
+      ).rejects.toMatchObject({ error: { statusCode: 503 } });
+      expect(ctx.updateOf('101')).toEqual([]);
+      expect(ctx.updateOf('102')).toEqual([]);
     });
   });
 });

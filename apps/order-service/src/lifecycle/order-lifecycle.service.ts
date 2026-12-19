@@ -18422,18 +18422,23 @@ export class OrderLifecycleService {
       status?: string | null;
       post_id?: string | null;
       courier_id?: string | null;
+      /** Berilmasa — `courier_id` bilan bir xil kutiladi. */
+      holder_courier_id?: string | null;
     } | null,
   ): void {
     if (!guard) return;
     const expectedStatus = String(guard.status ?? '').trim();
     const expectedPostId = String(guard.post_id ?? '').trim();
     const expectedCourierId = String(guard.courier_id ?? '').trim();
+    const expectedHolderId = String(
+      guard.holder_courier_id ?? expectedCourierId,
+    ).trim();
     const holderCourierId = String(order.holder_courier_id ?? '').trim();
     if (
       (expectedStatus && String(order.status) !== expectedStatus) ||
       String(order.post_id ?? '').trim() !== expectedPostId ||
       String(order.courier_id ?? '').trim() !== expectedCourierId ||
-      (holderCourierId && holderCourierId !== expectedCourierId)
+      (holderCourierId && holderCourierId !== expectedHolderId)
     ) {
       throw new RpcException({
         statusCode: 409,
@@ -18603,6 +18608,7 @@ export class OrderLifecycleService {
        * 409 `courier_scan_conflict`).
        */
       courier_scan_guard?: {
+        holder_courier_id?: string | null;
         status?: string | null;
         post_id?: string | null;
         courier_id?: string | null;

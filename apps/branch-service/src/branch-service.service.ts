@@ -178,6 +178,8 @@ const DISPATCH_MESSAGE_ORDER_ID_LIMIT = 20;
  * buyurtma ishora qiladimi, qayta so'raladi (`order.find_all`, post_id).
  */
 const DISPATCH_POST_RECHECK_TIMEOUT_MS = 5000;
+/** HQ → filial jo'natmasi: bir vaqtdagi buyurtma yozuvlari. */
+const DISPATCH_WRITE_CONCURRENCY = 8;
 
 /**
  * Tuman ↔ filial qamrovi — jo'natiladigan buyurtmalar tumanlari
@@ -4198,9 +4200,36 @@ export class BranchServiceService implements OnModuleInit {
     const postOrderIdSet = new Set(
       orders.map((order) => this.canonicalId(order?.id)),
     );
-    const missingSelectedIds = selectedOrderIds.filter(
-      (id) => !postOrderIdSet.has(id),
+    const absentIds = selectedOrderIds.filter((id) => !postOrderIdSet.has(id));
+    // Qayta bosish (oldingi jo'natma yarmida uzilgan yoki javobi kechikkan):
+    // shu filialga allaqachon yo'lga chiqqanlari xato emas.
+    const alreadySentIds = absentIds.length
+      ? await this.findOrdersOnTheWayToBranch(absentIds, destinationBranchId)
+      : [];
+    const missingSelectedIds = absentIds.filter(
+      (id) => !alreadySentIds.includes(id),
     );
+    if (
+      alreadySentIds.length &&
+      alreadySentIds.length === selectedOrderIds.length
+    ) {
+      return successRes(
+        {
+          source_branch_id: sourceBranchId,
+          destination_branch_id: destinationBranchId,
+          post_id: postId,
+          selected_order_ids: selectedOrderIds,
+          moved_orders_count: 0,
+          moved_order_ids: [],
+          already_sent_order_ids: alreadySentIds,
+          failed: [],
+          post_deleted: false,
+          destination_post_ids: [],
+        },
+        200,
+        "Bu buyurtmalar shu filialga allaqachon jo'natilgan",
+      );
+    }
     if (missingSelectedIds.length) {
       throw new RpcException(
         errorRes(
@@ -4415,25 +4444,83 @@ export class BranchServiceService implements OnModuleInit {
         .filter(([orderId, postId]) => Boolean(orderId) && Boolean(postId)),
     );
 
-    for (const orderId of eligibleOrderIds) {
-      const destinationPostId = assignmentMap.get(orderId) ?? null;
-      await this.sendOrderCommand('order.update', {
-        id: orderId,
-        dto: {
-          branch_id: destinationBranchId,
-          holder_type: 'BRANCH',
-          holder_branch_id: destinationBranchId,
-          holder_courier_id: null,
-          post_id: destinationPostId,
-          current_batch_id: null,
-          status: Order_status.ON_THE_ROAD,
-        },
-        requester: {
-          id: requesterId,
-          roles: requester?.roles ?? [],
-          note,
-        },
-      });
+    // 8 tadan parallel; bittasi yozilmasa qolganlari davom etadi. Ilgari
+    // birinchi xatoda to'xtar edi: bir qismi ketgan, pochtadagi son shishgan,
+    // jurnal yozilmagan bo'lardi (2026-12-19).
+    const orderById = new Map(
+      eligibleOrders.map((order) => [this.canonicalId(order?.id), order]),
+    );
+    const failed: Array<{ order_id: string; message: string }> = [];
+    let firstError: unknown;
+    const moveOne = async (orderId: string) => {
+      const order = orderById.get(orderId);
+      try {
+        await this.sendOrderCommand('order.update', {
+          id: orderId,
+          dto: {
+            branch_id: destinationBranchId,
+            holder_type: 'BRANCH',
+            holder_branch_id: destinationBranchId,
+            holder_courier_id: null,
+            post_id: assignmentMap.get(orderId) ?? null,
+            current_batch_id: null,
+            status: Order_status.ON_THE_ROAD,
+          },
+          requester: {
+            id: requesterId,
+            roles: requester?.roles ?? [],
+            note,
+            // Ikki xodim bir vaqtda jo'natsa — faqat birinchisi yozadi.
+            courier_scan_guard: {
+              status: String((order?.status ?? '') as string),
+              post_id: String((order?.post_id ?? postId) as string),
+              courier_id: null,
+            },
+          },
+        });
+      } catch (error) {
+        firstError ??= error;
+        failed.push({
+          order_id: orderId,
+          message:
+            this.extractRpcError(error)?.message ??
+            ORDER_SERVICE_UNAVAILABLE_MESSAGE,
+        });
+      }
+    };
+    for (
+      let start = 0;
+      start < eligibleOrderIds.length;
+      start += DISPATCH_WRITE_CONCURRENCY
+    ) {
+      await Promise.all(
+        eligibleOrderIds
+          .slice(start, start + DISPATCH_WRITE_CONCURRENCY)
+          .map(moveOne),
+      );
+    }
+
+    if (failed.length) {
+      // Javobi kechikkan, lekin yozilganlari — ketgan hisoblanadi.
+      const applied = new Set(
+        await this.findOrdersOnTheWayToBranch(
+          failed.map((row) => row.order_id),
+          destinationBranchId,
+        ),
+      );
+      const stillFailed = failed.filter((row) => !applied.has(row.order_id));
+      failed.splice(0, failed.length, ...stillFailed);
+      await this.releaseUnsentOrders(
+        stillFailed.map((row) => ({
+          postId: assignmentMap.get(row.order_id) ?? '',
+          total: Number(orderById.get(row.order_id)?.total_price ?? 0),
+        })),
+      );
+    }
+    const failedIdSet = new Set(failed.map((row) => row.order_id));
+    const movedOrderIds = eligibleOrderIds.filter((id) => !failedIdSet.has(id));
+    if (!movedOrderIds.length) {
+      throw firstError;
     }
 
     // LC-02: buyurtmalar bittalab ko'chayotgan soniyalarda HQ qabuli (POST
@@ -4443,11 +4530,23 @@ export class BranchServiceService implements OnModuleInit {
     // jo'natib ham bo'lmaydi). Shuning uchun pochta FAQAT unga hech qanday
     // buyurtma ishora qilmay qolganda o'chiriladi; tekshirib bo'lmasa — qoladi
     // (bo'sh NEW pochta zararsiz: keyingi qabul unga tushadi).
-    const shouldDeletePost =
-      eligibleOrderIds.length === orders.length &&
+    let shouldDeletePost =
+      movedOrderIds.length === orders.length &&
       (await this.isPostFreeOfOrders(postId));
     if (shouldDeletePost) {
-      await this.sendLogisticsCommand('logistics.post.delete', { id: postId });
+      try {
+        await this.sendLogisticsCommand('logistics.post.delete', {
+          id: postId,
+        });
+      } catch (error) {
+        // Buyurtmalar ketgan — bo'sh pochta qolgani jo'natmani xato qilmaydi.
+        shouldDeletePost = false;
+        this.logger.warn(
+          `dispatch: bo'sh pochta #${postId} o'chirilmadi: ${
+            this.extractRpcError(error)?.message ?? String(error)
+          }`,
+        );
+      }
     }
 
     await this.activityLog.log({
@@ -4457,8 +4556,9 @@ export class BranchServiceService implements OnModuleInit {
       metadata: {
         source_branch_id: sourceBranchId,
         destination_branch_id: destinationBranchId,
-        order_count: eligibleOrderIds.length,
-        order_ids: eligibleOrderIds.slice(0, 20),
+        order_count: movedOrderIds.length,
+        order_ids: movedOrderIds.slice(0, 20),
+        ...(failed.length ? { failed_count: failed.length } : {}),
         post_deleted: shouldDeletePost,
       },
       ...this.auditActor(requester),
@@ -4470,23 +4570,98 @@ export class BranchServiceService implements OnModuleInit {
         destination_branch_id: destinationBranchId,
         post_id: postId,
         selected_order_ids: selectedOrderIds,
-        moved_orders_count: eligibleOrderIds.length,
-        moved_order_ids: eligibleOrderIds,
+        moved_orders_count: movedOrderIds.length,
+        moved_order_ids: movedOrderIds,
+        already_sent_order_ids: alreadySentIds,
+        failed,
         post_deleted: shouldDeletePost,
         // Ega 2026-12-11 (pochta cheki, A): buyurtmalar tushgan manzil
         // pochta(lar)i — gateway ularni chek ma'lumoti bilan qaytaradi
         // (`destination_posts`), FE «Pochta cheki»ni darhol chiqaradi.
         destination_post_ids: [
           ...new Set(
-            eligibleOrderIds
+            movedOrderIds
               .map((orderId) => assignmentMap.get(orderId) ?? '')
               .filter(Boolean),
           ),
         ],
       },
       200,
-      'Post HQ dan branchga muvaffaqiyatli dispatch qilindi',
+      failed.length
+        ? `${movedOrderIds.length} ta buyurtma filialga jo'natildi, ${failed.length} tasi jo'natilmadi`
+        : 'Post HQ dan branchga muvaffaqiyatli dispatch qilindi',
     );
+  }
+
+  /** Berilganlardan shu filialga allaqachon yo'lga chiqqanlari (id'lar). */
+  private async findOrdersOnTheWayToBranch(
+    orderIds: string[],
+    branchId: string,
+  ): Promise<string[]> {
+    const found: string[] = [];
+    for (
+      let start = 0;
+      start < orderIds.length;
+      start += DISPATCH_WRITE_CONCURRENCY
+    ) {
+      await Promise.all(
+        orderIds
+          .slice(start, start + DISPATCH_WRITE_CONCURRENCY)
+          .map(async (id) => {
+            try {
+              const response = await this.sendOrderCommand<{
+                data?: Record<string, unknown>;
+              } | null>('order.find_by_id', { id });
+              const order = (response?.data ?? response ?? {}) as Record<
+                string,
+                unknown
+              >;
+              if (
+                order.status === Order_status.ON_THE_ROAD &&
+                this.canonicalId(order.holder_branch_id) === branchId &&
+                !this.hasCourierRef(order.courier_id)
+              ) {
+                found.push(id);
+              }
+            } catch {
+              // Topilmadi / javob yo'q — «ketgan» deb bo'lmaydi.
+            }
+          }),
+      );
+    }
+    return found;
+  }
+
+  /**
+   * Jo'natilmay qolganlar manzil pochtasiga oldindan sanalgan edi — hisob
+   * kamaytiriladi, bo'sh qolgan pochta o'chadi. Xatosi jo'natmani buzmaydi.
+   */
+  private async releaseUnsentOrders(
+    rows: Array<{ postId: string; total: number }>,
+  ): Promise<void> {
+    const byPost = new Map<string, { count: number; total: number }>();
+    for (const row of rows) {
+      if (!row.postId) continue;
+      const entry = byPost.get(row.postId) ?? { count: 0, total: 0 };
+      entry.count += 1;
+      entry.total += row.total;
+      byPost.set(row.postId, entry);
+    }
+    for (const [postId, { count, total }] of byPost) {
+      try {
+        await this.sendLogisticsCommand('logistics.post.release_unassigned', {
+          post_id: postId,
+          count,
+          total_price: total,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `dispatch: pochta #${postId} hisobi tuzatilmadi: ${
+            this.extractRpcError(error)?.message ?? String(error)
+          }`,
+        );
+      }
+    }
   }
 
   /**

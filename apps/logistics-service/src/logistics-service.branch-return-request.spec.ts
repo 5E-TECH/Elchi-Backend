@@ -812,7 +812,7 @@ describe('filial «kelmagan» → qisman qabul → HQ tasdig‘i (oqim)', () => 
     });
   });
 
-  it('poyga: filial qabul qilgandan keyin eski surat bilan HQ tasdig‘i — yozilmaydi, 409', async () => {
+  it('poyga: filial qabul qilgandan keyin eski surat bilan HQ tasdig‘i — yozilmaydi, `already_processed`', async () => {
     const flagged = {
       id: '101',
       status: Order_status.ON_THE_ROAD,
@@ -833,16 +833,16 @@ describe('filial «kelmagan» → qisman qabul → HQ tasdig‘i (oqim)', () => 
       return_requested: false,
     });
 
-    try {
-      await service.approveReturnRequests({ order_ids: ['101'] }, admin);
-      throw new Error('Expected RpcException');
-    } catch (error) {
-      expect(error).toBeInstanceOf(RpcException);
-      expect(
-        ((error as RpcException).getError() as { statusCode?: number })
-          .statusCode,
-      ).toBe(409);
-    }
+    expect(
+      await service.approveReturnRequests({ order_ids: ['101'] }, admin),
+    ).toMatchObject({
+      statusCode: 200,
+      data: {
+        approved: 0,
+        skipped_order_ids: ['101'],
+        already_processed: true,
+      },
+    });
     expect(orders.get('101')).toMatchObject({
       status: Order_status.WAITING,
       branch_id: '10',

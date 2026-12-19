@@ -289,6 +289,21 @@ export class LogisticsServiceController {
     );
   }
 
+  @MessagePattern({ cmd: 'logistics.post.release_unassigned' })
+  releaseUnassignedOrders(
+    @Payload()
+    data: { post_id: string; count: number; total_price: number },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.logisticsService.releaseUnassignedOrders(
+        data.post_id,
+        data.count,
+        data.total_price,
+      ),
+    );
+  }
+
   @MessagePattern({ cmd: 'logistics.post.reassign_branch' })
   reassignPostBranch(
     @Payload()

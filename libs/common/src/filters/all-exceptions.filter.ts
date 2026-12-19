@@ -110,7 +110,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     }
 
-    const isTimeout = status === (HttpStatus.GATEWAY_TIMEOUT as number);
+    const isTimeout = status === Number(HttpStatus.GATEWAY_TIMEOUT);
     if (
       isUpstreamTimeout ||
       (isTimeout && GENERIC_TIMEOUT_TEXT.test(message))

@@ -444,6 +444,34 @@ describe('OrderServiceService filters', () => {
     expect(market.truncated).toBe(true);
   });
 
+  it("kuryer «Bekor» tabi: filial / Bosh ofis qo'lidagi qoldiq sanalmaydi («Jami 1 ta» bo'sh ro'yxat ustida)", async () => {
+    const { service, qb } = setup();
+
+    await service.findAll({
+      status: ['cancelled'],
+      courier_ids: ['77'],
+      holder_courier_ids: ['77'],
+      courier_scope: 'any',
+      courier_cancelled_tab: true,
+    });
+
+    const sqls: string[] = [];
+    const nested: Record<string, jest.Mock> = {};
+    for (const method of ['where', 'orWhere', 'andWhere']) {
+      nested[method] = jest.fn((sql: unknown) => {
+        sqls.push(String(sql));
+        return nested;
+      });
+    }
+    for (const [value] of qb.andWhere.mock.calls as Array<[any]>) {
+      value?.whereFactory?.(nested);
+    }
+    expect(sqls.some((sql) => sql.includes("holder_type = 'COURIER'"))).toBe(
+      true,
+    );
+    expect(sqls.some((sql) => sql.includes('parent_order_id'))).toBe(false);
+  });
+
   it('uses one OR scope for courier, holder and post history with stable paging', async () => {
     const { service, qb } = setup();
 

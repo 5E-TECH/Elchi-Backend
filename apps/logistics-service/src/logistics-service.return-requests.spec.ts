@@ -521,11 +521,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
         ],
       });
 
-      expect(
-        await service.approveReturnRequests(
-          { order_ids: ['101', '102'] },
-          manager10,
-        ),
+      await expectRpcError(
+        service.approveReturnRequests({ order_ids: ['101', '102'] }, manager10),
         403,
         FOREIGN_BRANCH_MESSAGE,
       );
@@ -737,8 +734,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
         ],
       });
 
-      await expectRpcError(
-        service.approveReturnRequests(
+      expect(
+        await service.approveReturnRequests(
           { order_ids: ['101', '102', '103'] },
           manager10,
         ),
@@ -775,8 +772,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
     it('A6: bo‘sh order_ids — 400', async () => {
       const { service } = setup();
 
-      expect(
-        await service.approveReturnRequests({ order_ids: [] }, manager10),
+      await expectRpcError(
+        service.approveReturnRequests({ order_ids: [] }, manager10),
         400,
         "Qaytarish so'rovi uchun buyurtma tanlanmagan",
       );
@@ -1051,8 +1048,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
         orders: [flagged({ ...leftover, return_requested: false })],
       });
 
-      await expectRpcError(
-        service.rejectReturnRequests({ order_ids: ['101'] }, manager10),
+      expect(
+        await service.rejectReturnRequests({ order_ids: ['101'] }, manager10),
       ).toMatchObject(ALREADY_PROCESSED);
     });
   });
@@ -1323,8 +1320,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
       });
       postRepo.findOne.mockRejectedValueOnce(new Error('connection reset'));
 
-      expect(
-        await service.approveReturnRequests({ order_ids: ['301'] }, admin),
+      await expectRpcError(
+        service.approveReturnRequests({ order_ids: ['301'] }, admin),
         503,
       );
       expect(updateCalls()).toHaveLength(0);
@@ -1373,8 +1370,8 @@ describe('LogisticsServiceService — qaytarish so‘rovlari', () => {
         posts: [transferPost],
       });
 
-      await expectRpcError(
-        service.approveReturnRequests({ order_ids: ['301'] }, admin),
+      expect(
+        await service.approveReturnRequests({ order_ids: ['301'] }, admin),
       ).toMatchObject(ALREADY_PROCESSED);
       expect(updateCalls()).toHaveLength(0);
     });

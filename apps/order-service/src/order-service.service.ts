@@ -2008,11 +2008,6 @@ export class OrderServiceService {
                   courier_ids: normalizedCourierIds,
                   holder_courier_ids: normalizedHolderCourierIds,
                 },
-              )
-              .orWhere(
-                `order.holder_type IN ('BRANCH', 'HQ')
-                  AND order.parent_order_id IS NOT NULL
-                  AND order.canceled_post_id IS NULL`,
               );
           }),
         );
