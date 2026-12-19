@@ -1206,6 +1206,10 @@ export class OrderServiceController {
    * Ega 2026-12-18: «Tezkor amal» yakuni — menejer kuryer nomidan sotgan
    * buyurtmalar bo'yicha har kuryerga BITTA jamlangan xabar (ilova + shaxsiy
    * Telegram). Gateway `POST /orders/bulk/sell` dan so'raydi; fail-open.
+   *
+   * 2026-12-19: boshqa handlerlar kabi `executeAndAck` — aks holda RMQ xabari
+   * unacked qoladi (`noAck=false`, prefetch 20): order_queue iste'molchisi
+   * to'lib qolib, 30 daqiqada broker kanalni `consumer_timeout` bilan uzadi.
    */
   @MessagePattern({ cmd: 'order.sold_for_courier.notify' })
   notifySoldForCourier(
@@ -1215,8 +1219,11 @@ export class OrderServiceController {
       dedupe_key: string;
       notices: Array<{ order_id: string; courier_id: string; amount: number }>;
     },
+    @Ctx() context: RmqContext,
   ) {
-    return this.lifecycleService.notifySoldForCourierBatch(data);
+    return this.executeAndAck(context, () =>
+      this.lifecycleService.notifySoldForCourierBatch(data),
+    );
   }
 
   /**
