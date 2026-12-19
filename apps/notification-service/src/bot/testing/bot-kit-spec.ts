@@ -679,14 +679,17 @@ export function makeCashierDraftsStore(now: () => number = Date.now) {
       // (ega 2026-12-18) Davom xabari: shu chatdagi ochiq kartalar (yangisi
       // avval, ≤ 2). «created_at < $5» — kiritilish tartibi bo'yicha.
       if (/make_interval\(mins/.test(sql)) {
-        const [chatId, actorId, id, mins] = params as [
+        const [chatId, actorId, id, mins, , statuses] = params as [
           string,
           string,
           string,
           number,
+          Date,
+          string[],
         ];
         const order = [...rows.keys()];
-        const before = order.indexOf(id);
+        // Qoralama hali ochilmagan (handler tekshiruvi) — hammasi oldingi.
+        const before = order.includes(id) ? order.indexOf(id) : order.length;
         return Promise.resolve(
           [...rows.values()]
             .filter(
@@ -696,11 +699,11 @@ export function makeCashierDraftsStore(now: () => number = Date.now) {
                 order.indexOf(r.id) < before &&
                 String(r.chat_id) === String(chatId) &&
                 String(r.actor_user_id) === String(actorId) &&
-                r.status === 'preview' &&
+                statuses.includes(r.status) &&
                 new Date(r.created_at).getTime() > now() - mins * 60_000,
             )
             .reverse()
-            .slice(0, 2)
+            .slice(0, 20)
             .map(copy),
         );
       }

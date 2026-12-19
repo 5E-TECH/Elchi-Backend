@@ -39,17 +39,22 @@ import {
   OPERATION_BY_TYPE,
   OPERATION_LABELS,
   type CashierCandidate,
+  type CashierCarry,
   type CashierCounterpartyType,
   type CashierMethod,
   type CashierOperation,
   type CashierParse,
   type CashierProposal,
+  applyCarry,
   autoPick,
   buildComment,
   buildOperationRequest,
   candidatesOf,
+  carryOf,
   effectiveAmount,
   formatSum,
+  isCorrection,
+  isSmallTalk,
   isSalaryRejection,
   methodsFor,
   missingFields,
@@ -61,6 +66,7 @@ import {
   proposalFromParse,
   receiptKindFor,
   receiptRequired,
+  recordPicks,
   refOf,
   looksLikeNewOperation,
   cancelledBanner,
@@ -148,7 +154,7 @@ export const CASHIER_SEARCH_FAILED_TEXT =
   "⚠️ Qidirib bo'lmadi — birozdan so'ng qayta yozing.";
 /** /start dagi qisqa ko'rsatma (faqat yoqilgan adminga). */
 export const CASHIER_HINT_TEXT =
-  '💼 <b>Kassir yordamchisi:</b> kimga qancha naqd berganingizni yozing (masalan «Baraka MChJ ga ijara 2 mln naqd») yoki karta o‘tkazmasi chekini rasm qilib «kimdan kimga» izohi bilan yuboring — bot tushunib, tasdiqlashga ko‘rsatadi. Kassaga faqat ✅ Tasdiqlash dan keyin yoziladi.';
+  '💼 <b>Kassir yordamchisi:</b> kimga qancha naqd berganingizni yozing (masalan «Baraka MChJ ga ijara 2 mln naqd») yoki karta o‘tkazmasi chekini rasm qilib «kimdan kimga» izohi bilan yuboring. 🎙 Ovozli xabar bilan ham aytsa bo‘ladi. Bot tushunib, tasdiqlashga ko‘rsatadi. Kassaga faqat ✅ Tasdiqlash dan keyin yoziladi.';
 
 /** Tahrir kiritishi (summa / izoh / nom) shuncha kutiladi. */
 export const CASHIER_INPUT_TTL_MS = 15 * 60_000;
@@ -263,9 +269,23 @@ export const CASHIER_FOLLOW_UP_WINDOW_MIN = 15;
 export const CASHIER_MERGED_TEXT =
   '↪️ Keyingi xabaringiz bilan birlashtirildi — yangi karta pastda.';
 
+/** Oldingi xabar hali o'qilayotgan bo'lsa — davom xabari shuncha kutadi. */
+export const CASHIER_PREVIOUS_WAIT_MS = 25_000;
+export const CASHIER_CORRECT_DONE_TEXT =
+  "⚠️ Oldingi amal kassaga yozib bo'lingan — uni bu yerdan tuzatib bo'lmaydi. Xato bo'lsa, kassa tarixidan (web) tuzating. Yangi amal bo'lsa — uni to'liq qayta yozing.";
+export const CASHIER_CORRECT_MANY_TEXT =
+  "🤔 Bir nechta ochiq karta bor. Qaysi birini tuzatish kerak bo'lsa, o'sha kartaga javob (Reply) qilib yozing.";
+
 /** Kassa amaliga o'xshaydi: raqam, summa so'zi yoki pul fe'li (salom-xabarga AI chaqirilmaydi). */
 export const looksLikeCash = (text: string): boolean =>
   /\d/.test(text) || CASH_AMOUNT_WORD_RE.test(text) || CASH_VERB_RE.test(text);
+
+const NO_DRAFT_ID = '00000000-0000-0000-0000-000000000000';
+
+/** `messageId` — shu karta yoki uni ochgan admin xabari. */
+const isCardMessage = (row: TelegramCashierDraft, messageId: number) =>
+  Number(row.message_id) === messageId ||
+  Number(row.input?.message_id) === messageId;
 
 const COUNTERPARTY_PATH: Record<CashierCounterpartyType, string> = {
   market: 'market',
@@ -308,6 +328,8 @@ export class CashierService implements OnModuleDestroy {
   private readonly inflight = new Set<Promise<void>>();
   private ticking = false;
   private stopped = false;
+  /** Oldingi xabar tayyormi — tekshirish oralig'i (testda qisqartiriladi). */
+  previousPollMs = 1_000;
 
   constructor(
     @InjectRepository(TelegramCashierDraft)
@@ -358,13 +380,23 @@ export class CashierService implements OnModuleDestroy {
     // xabar / chek yuborilsa — qaysi karta qaysi xabarniki, chalkashmaydi).
     const sourceId = Number(ctx.update?.message?.message_id);
     const source = Number.isInteger(sourceId) && sourceId > 0 ? sourceId : null;
+    const replyTo = Number(
+      ctx.update?.message?.reply_to_message?.message_id ?? 0,
+    );
+    const origin: TelegramCashierDraftInput = {
+      ...input,
+      ...(source ? { message_id: source } : {}),
+      ...(Number.isInteger(replyTo) && replyTo > 0
+        ? { reply_to: replyTo }
+        : {}),
+    };
     try {
       await this.drafts.insert({
         id,
         chat_id: ctx.chatId,
         actor_user_id: actorUserId,
         status: 'parsing',
-        input: source ? { ...input, message_id: source } : input,
+        input: origin,
       } as never);
     } catch (error) {
       if (isUniqueViolation(error)) return;
@@ -661,7 +693,16 @@ export class CashierService implements OnModuleDestroy {
     if (!saved?.affected) return false;
     draft.input = input;
     // Salom / savol — Claude chaqirilmaydi (matn yo'li bilan bir xil qoida).
-    if (!looksLikeCash(transcript)) {
+    if (
+      !looksLikeCash(transcript) &&
+      !(await this.correctsCard({
+        chatId: draft.chat_id,
+        actorId: draft.actor_user_id,
+        text: transcript,
+        replyTo: input.reply_to,
+        draft,
+      }))
+    ) {
       if (await this.finish(draft, { status: 'cancelled' })) {
         await this.show(
           ctx,
@@ -675,51 +716,130 @@ export class CashierService implements OnModuleDestroy {
     return true;
   }
 
+  /** Shu chatdagi so'nggi ochiq va yozilgan kartalar (yangisi avval). */
+  private async recentCards(q: {
+    chatId: string;
+    actorId: string;
+    draft?: TelegramCashierDraft;
+    status?: 'parsing';
+  }): Promise<TelegramCashierDraft[]> {
+    return rowsOf<TelegramCashierDraft>(
+      await this.drafts.query(
+        `SELECT * FROM "notification_schema"."telegram_cashier_drafts"
+          WHERE "chat_id" = $1 AND "actor_user_id" = $2 AND "id" <> $3
+            AND "status" = ANY($6::text[]) AND "expires_at" > now()
+            AND "created_at" > now() - make_interval(mins => $4)
+            AND "created_at" < $5
+          ORDER BY "created_at" DESC
+          LIMIT 20`,
+        [
+          q.chatId,
+          q.actorId,
+          q.draft?.id ?? NO_DRAFT_ID,
+          CASHIER_FOLLOW_UP_WINDOW_MIN,
+          q.draft?.created_at ?? new Date(),
+          q.status ? [q.status] : ['preview', 'done'],
+        ],
+      ),
+    );
+  }
+
+  /** Ikki xabar ketma-ket tez kelsa — oldingisi karta bo'lguncha kutiladi. */
+  private async waitForPrevious(draft: TelegramCashierDraft): Promise<void> {
+    const until = Date.now() + CASHIER_PREVIOUS_WAIT_MS;
+    while (!this.stopped && Date.now() < until) {
+      const busy = await this.recentCards({
+        chatId: draft.chat_id,
+        actorId: draft.actor_user_id,
+        draft,
+        status: 'parsing',
+      });
+      if (!busy.length) return;
+      await new Promise((resolve) => setTimeout(resolve, this.previousPollMs));
+    }
+  }
+
+  /**
+   * Pul so'zi yo'q matn («yo'q, Barakashopga») tuzatishmi: «yo'q / xato…»
+   * bilan boshlangan yoki kassir kartasiga javob — va yaqinda karta bor.
+   */
+  async correctsCard(q: {
+    chatId: string;
+    actorId: string;
+    text: string;
+    replyTo?: number;
+    draft?: TelegramCashierDraft;
+  }): Promise<boolean> {
+    const corrects = isCorrection(q.text);
+    if (!corrects && (!q.replyTo || isSmallTalk(q.text))) return false;
+    if (q.draft) await this.waitForPrevious(q.draft);
+    const recent = await this.recentCards(q);
+    return q.replyTo
+      ? recent.some((row) => isCardMessage(row, q.replyTo!))
+      : recent.length > 0;
+  }
+
   /**
    * (ega 2026-12-18) Davom xabari: summasiz matn / ovoz va shu chatda
    * {@link CASHIER_FOLLOW_UP_WINDOW_MIN} daqiqa ichida bitta ochiq karta —
    * oldingi karta yopiladi («birlashtirildi»), uning matni (va cheki) shu
    * qoralamaga o'tadi. Oldingi karta tasdiqlanayotgan / yopilgan bo'lsa —
    * birlashtirilmaydi (ikki marta yozilish xavfi yo'q).
+   * (2026-12-19) «yo'q, 3 mln edi» yoki kartaga javob (reply) — summali bo'lsa
+   * ham tuzatish; u kassaga yozilgan (`'done'`) yoki qaysi karta ekani
+   * noaniq (`'many'`) bo'lsa — yangi karta emas, tushuntirish.
    */
   private async followUpContext(
     ctx: BotContext,
     draft: TelegramCashierDraft,
-  ): Promise<TelegramCashierDraftInput['follow_up']> {
+  ): Promise<TelegramCashierDraftInput['follow_up'] | 'done' | 'many'> {
     const input = draft.input ?? {};
     if (input.follow_up) return input.follow_up;
     const own = str(input.text).trim();
-    if (!own || input.file || input.album || hasAmountHint(own)) return null;
-    const rows = rowsOf<TelegramCashierDraft>(
-      await this.drafts.query(
-        `SELECT * FROM "notification_schema"."telegram_cashier_drafts"
-          WHERE "chat_id" = $1 AND "actor_user_id" = $2 AND "id" <> $3
-            AND "status" = 'preview' AND "expires_at" > now()
-            AND "created_at" > now() - make_interval(mins => $4)
-            AND "created_at" < $5
-          ORDER BY "created_at" DESC
-          LIMIT 2`,
-        [
-          draft.chat_id,
-          draft.actor_user_id,
-          draft.id,
-          CASHIER_FOLLOW_UP_WINDOW_MIN,
-          draft.created_at,
-        ],
-      ),
-    );
+    if (!own || input.file || input.album) return null;
+    const corrects = isCorrection(own);
+    if (hasAmountHint(own) && !corrects && !input.reply_to) return null;
+    await this.waitForPrevious(draft);
+    const recent = await this.recentCards({
+      chatId: draft.chat_id,
+      actorId: draft.actor_user_id,
+      draft,
+    });
+    const replied = input.reply_to
+      ? recent.find((row) => isCardMessage(row, input.reply_to!))
+      : undefined;
+    // Summali javob («yo'q» siz) — faqat OCHIQ kartaga bo'lsa tuzatish.
+    if (
+      hasAmountHint(own) &&
+      !corrects &&
+      (!replied || replied.status === 'done')
+    ) {
+      return null;
+    }
+    if (replied?.status === 'done') return 'done';
+    if (corrects && !replied && recent[0]?.status === 'done') return 'done';
+    const open = recent.filter((row) => row.status === 'preview');
+    const target = replied ?? (open.length === 1 ? open[0] : null);
+    if (corrects && !target && open.length) return 'many';
     // Bir nechta ochiq karta — qaysi biriga tegishli noma'lum: alohida karta.
     // Yozilgani noma'lum (tasdiq javobi kelmagan) yoki cheki yuklangan karta
     // — tegilmaydi (ikki marta yozilish / takroriy chek xavfi).
-    if (rows.length !== 1 || this.locked(rows[0]) || rows[0].receipt_id) {
-      return null;
-    }
-    const prevText = str(rows[0].input?.text).trim();
-    const prevFile = rows[0].input?.file?.file_id ? rows[0].input.file : null;
+    if (!target || this.locked(target) || target.receipt_id) return null;
+    const prevText = str(target.input?.text).trim();
+    const prevFile = target.input?.file?.file_id ? target.input.file : null;
     if (!prevText && !prevFile) return null;
-    const closed = await this.claim(rows[0].id, ['preview'], 'cancelled');
+    const closed = await this.claim(target.id, ['preview'], 'cancelled');
     if (!closed) return null;
-    const followUp = { of: closed.id, text: prevText, file: prevFile };
+    const carry = carryOf(
+      closed.proposal ? this.proposalOf(closed) : null,
+      closed.parse ? this.parseOf(closed) : null,
+    );
+    const followUp = {
+      of: closed.id,
+      text: prevText,
+      file: prevFile,
+      ...(carry ? { carry } : {}),
+    };
     const next: TelegramCashierDraftInput = {
       ...input,
       follow_up: followUp,
@@ -757,6 +877,18 @@ export class CashierService implements OnModuleDestroy {
     const form = new FormData();
     const own = str(draft.input?.text).trim();
     const followUp = await this.followUpContext(ctx, draft);
+    if (followUp === 'done' || followUp === 'many') {
+      if (await this.finish(draft, { status: 'cancelled' })) {
+        const heard = draft.input?.transcript;
+        await this.show(
+          ctx,
+          draft,
+          `${heard ? `${heardLine(heard)}\n\n` : ''}${followUp === 'done' ? CASHIER_CORRECT_DONE_TEXT : CASHIER_CORRECT_MANY_TEXT}`,
+          [],
+        );
+      }
+      return;
+    }
     // Oldingi xabar + «Tuzatish: …» — AI keyingisini ustun deb oladi.
     const text =
       followUp?.text && own
@@ -840,7 +972,10 @@ export class CashierService implements OnModuleDestroy {
       );
       return;
     }
-    const proposal = proposalFromParse(data, parse);
+    const fresh = proposalFromParse(data, parse);
+    const proposal = followUp?.carry
+      ? applyCarry(fresh, followUp.carry as CashierCarry, parse, own)
+      : fresh;
     // Hech narsa tushunilmadi (amal ham, summa ham, chek ham yo'q) — karta emas, ko'rsatma.
     if (
       proposal.operation === 'unknown' &&
@@ -1557,7 +1692,11 @@ export class CashierService implements OnModuleDestroy {
         break;
       }
       case 'comment':
-        next = { ...p, comment: value.slice(0, 200) || null };
+        next = {
+          ...p,
+          comment: value.slice(0, 200) || null,
+          manual_comment: value.slice(0, 200),
+        };
         break;
       case 'firm':
         next = { ...p, counterparty_query: value.slice(0, 80) || null };
@@ -1736,8 +1875,13 @@ export class CashierService implements OnModuleDestroy {
   private async saveAndShow(
     ctx: BotContext,
     draft: TelegramCashierDraft,
-    proposal: CashierProposal,
+    next: CashierProposal,
   ): Promise<void> {
+    const proposal = recordPicks(
+      this.proposalOf(draft),
+      next,
+      this.parseOf(draft),
+    );
     const res = await this.drafts.update(
       { id: draft.id, status: 'preview' },
       { proposal: proposal as never, updated_at: new Date() },

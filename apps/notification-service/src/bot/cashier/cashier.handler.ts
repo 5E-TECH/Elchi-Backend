@@ -79,7 +79,19 @@ export class CashierHandler implements BotMessageHandler {
     // «✍️ Summani yozish» va h.k. dan keyin kutilgan matn — AI emas.
     if (await this.cashier.handleInput(ctx, actor.user_id, text)) return true;
     // Salom / savol — AI chaqirilmaydi (pul va vaqt), odatdagi javob.
-    if (!looksLikeCash(text)) return false;
+    // «Yo'q, Barakashopga» / kartaga javob — pul so'zisiz ham tuzatish.
+    const replyTo = ctx.update.message?.reply_to_message?.message_id;
+    if (
+      !looksLikeCash(text) &&
+      !(await this.cashier.correctsCard({
+        chatId: ctx.chatId,
+        actorId: actor.user_id,
+        text,
+        replyTo,
+      }))
+    ) {
+      return false;
+    }
     if (text.length > CASH_INTENT_TEXT_MAX_CHARS) {
       await ctx.reply(CASHIER_TEXT_TOO_LONG_TEXT);
       return true;
