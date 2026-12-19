@@ -293,6 +293,7 @@ const NO_ROLES_WHITELIST: readonly string[] = [
   'GET /product/health',
   'GET /search/health',
   'POST /client-errors',
+  'POST /client-errors/network',
   'POST /csp-report',
 ];
 
