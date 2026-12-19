@@ -26,6 +26,13 @@ import {
 } from '@app/common';
 
 /**
+ * (2026-12-19 tekshiruv FE-8) Qo'lda yuboriladigan bildirishnoma havolasi — faqat ilova ichidagi yo'l:
+ * `/` bilan boshlanadi, keyin `/` yoki `\` emas (protokolsiz begona sayt), bo'shliqsiz. Frontend
+ * `toInAppLink` bilan bir xil qoida.
+ */
+export const IN_APP_LINK = /^\/(?![/\\])\S*$/;
+
+/**
  * (WIsb9Ytq) `scheduled_at` — ISO + ANIQ zona: brauzer mahalliy vaqti
  * zonasiz yuborilsa serverda boshqa zona deb o'qilardi (taqiq oynasi 5 soat
  * siljiydi). notification-service ham shuni tekshiradi (RMQ yo'li).
@@ -286,10 +293,23 @@ export class CreateNotificationCampaignRequestDto extends AudienceTargetFieldsDt
   @IsObject()
   data?: Record<string, unknown>;
 
-  @ApiPropertyOptional({ example: '/tariffs' })
+  @ApiPropertyOptional({
+    example: '/tariffs',
+    description:
+      "Faqat ilova ichidagi yo'l: `/` bilan boshlanadi, `//` yoki `/\\` emas, bo'shliqsiz (qo'ng'iroqcha va quti boshqasini ochmaydi).",
+  })
+  // Bo'sh satr — havolasiz (avvalgidek 400 emas).
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  )
   @IsOptional()
   @IsString()
   @MaxLength(512)
+  // (2026-12-19 tekshiruv FE-8) `https://…` yoki `orders/1` — 404 yoki begona sayt. Ichki
+  // servislar notification-service DTO'si orqali yuboradi — ular bu qoidaga tushmaydi.
+  @Matches(IN_APP_LINK, {
+    message: "Havola ilova ichidagi yo'l bo'lsin, masalan /orders",
+  })
   link?: string;
 
   @ApiPropertyOptional({

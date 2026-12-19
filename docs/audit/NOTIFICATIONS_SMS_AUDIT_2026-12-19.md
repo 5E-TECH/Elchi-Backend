@@ -48,7 +48,7 @@ PR'lar (pastdagi tartib).
 | BE-25 | past | Bir nechta SMS env kalitlari `.env.example` da yo'q edi. | **PR-1** |
 | BE-26 | past | Eskiz `send()` har 2xx ni qabul deb hisoblaydi; adapter real akkauntda sinalmagan; Play Mobile — skelet. | reja (Eskiz akkaunti bilan sinov) |
 | BE-27 | past | Telegram DM «sending» qatori ishchi o'lsa tiklanmaydi. | reja |
-| BE-28 | past | FE `SmsStatus` da OTP kvota maydonlari yo'q. | reja (PR-4) |
+| BE-28 | past | FE `SmsStatus` da OTP kvota maydonlari yo'q. | **PR-5** (Elchi-Frontend#580: OTP va reklama kvotasi kartada) |
 
 ## Frontend
 
@@ -61,13 +61,13 @@ PR'lar (pastdagi tartib).
 | FE-5 | yuqori | «Reklama» kategoriyasi formada bor, lekin backend uni hamma uchun o'chiq ko'radi. | **PR-3** (#1004 sukut + FE izohi; /inbox da «Sozlamalar») |
 | FE-6 | yuqori | SMS yuborishning uch yo'li, uch xil qoida; uch xil tarix. | qisman **PR-2** (bitta bo'lim); qoidalar — PR-5 |
 | FE-7 | o'rta | Quti nomi rol va ekranga qarab har xil. | **PR-2** (Elchi-Frontend#575: hamma rolda «Bildirishnomalar», qutida yuborish tugmalari yo'q) |
-| FE-8 | o'rta | Bildirishnoma havolasi tekshirilmaydi; quti qatori haqiqiy havola emas. | reja (PR-5) |
-| FE-9 | o'rta | Quti sahifasi oxirgi element o'chirilganda bo'sh qoladi. | reja (PR-5) |
+| FE-8 | o'rta | Bildirishnoma havolasi tekshirilmaydi; quti qatori haqiqiy havola emas. | **PR-5** (Elchi-Frontend#580: bitta `toInAppLink`, quti qatori haqiqiy havola, formada `/…`; BE gateway `IN_APP_LINK` — dispatch va kampaniya) |
+| FE-9 | o'rta | Quti sahifasi oxirgi element o'chirilganda bo'sh qoladi. | **PR-5** (Elchi-Frontend#580) |
 | FE-10 | o'rta | SMS sahifasida orqaga havola yo'q; «Yuborilganlar» va yuborish sahifasi qutiga qaytaradi. | **PR-2** (Elchi-Frontend#575: orqaga havola o'rniga bo'lim tablari) |
-| FE-11 | o'rta | «Qayta yuborish» bo'sh forma ochadi. | reja (PR-5) |
-| FE-12 | o'rta | Formada texnik «Guruh kaliti» majburiy maydon. | reja (PR-5) |
-| FE-13 | o'rta | Telegram guruhlarida market qidiruvi va «Nofaol» filtri yo'q. | reja (PR-5; API'da `market_id`, `is_active` filtri bor) |
-| FE-14…23 | past | Nofaol market nomi, telefonda tugmalar, kesh yangilanmasligi, sahifalash, xato holatida «Qayta urinish», sonlar filtrga mos emas, kod nomlari va h.k. | reja (PR-5) |
+| FE-11 | o'rta | «Qayta yuborish» bo'sh forma ochadi. | **PR-5** (Elchi-Frontend#580: forma router state bilan to'ldiriladi) |
+| FE-12 | o'rta | Formada texnik «Guruh kaliti» majburiy maydon. | **PR-5** (Elchi-Frontend#580: maydon yo'q, kalit takrorlanmas) |
+| FE-13 | o'rta | Telegram guruhlarida market qidiruvi va «Nofaol» filtri yo'q. | **PR-5** (Elchi-Frontend#580: market va «Faol/Nofaol» filtri) |
+| FE-14…23 | past | Nofaol market nomi, telefonda tugmalar, kesh yangilanmasligi, sahifalash, xato holatida «Qayta urinish», sonlar filtrga mos emas, kod nomlari va h.k. | qisman **PR-5** (Elchi-Frontend#580: FE-14, 16, 18, 19 sonlari, 20, 21; FE-15 — PR-2). Qoldi: FE-17 (SMS kampaniya tarixi sahifalash — BE), FE-19 «Barchasini o'qilgan» kategoriya bo'yicha (BE `read-all`), FE-22/23 (refaktor) |
 
 ## Tuzatish tartibi
 
