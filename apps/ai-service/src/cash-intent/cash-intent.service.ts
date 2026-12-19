@@ -56,7 +56,7 @@ export const CASH_INTENT_SYSTEM = [
   '- unknown — kassa amali emas yoki tushunarsiz.',
   "amount — admin MATNIDA aytilgan summa, so'mda, son: «2 mln» = 2000000, «1,5 mln» = 1500000, «500 ming» / «500k» = 500000, «yarim million» = 500000, «1 500 000» = 1500000. Matnda summa yo'q bo'lsa null (chek summasi alohida — receipt_amount).",
   "method: cash — naqd (matnda «naqd», «naqd pul», «наличка» bo'lsa — albatta cash); card — karta / o'tkazma / Click / Payme (chek rasmi odatda karta); card_to_market — kuryer yoki filial pulni to'g'ridan-to'g'ri market kartasiga o'tkazgan. Aytilmagan bo'lsa null.",
-  "category_choice — <kategoriyalar> ro'yxatidagi TARTIB RAQAMI (faqat expense uchun), mos kelmasa null. Admin nimaga ishlatganini oddiy gap bilan yozadi — MA'NOSI bo'yicha tanla: «ujin», «tushlik», «obed», «kechki ovqat», «choy-non», «suv» — ovqatlanish; «benzin», «gaz quydirdim», «moyka», «balon» — avtomobil; «skotch», «paket», «quti» — qadoqlash; «internet», «telefon puli» — aloqa; «ruchka», «qog'oz», «printer bo'yog'i» — ofis.",
+  "category_name — <kategoriyalar> ro'yxatidagi mos kategoriya NOMI, ro'yxatdan AYNAN ko'chirilgan (faqat expense uchun); category_choice — o'sha qatorning TARTIB RAQAMI. Ro'yxatda ma'nosi mos kategoriya YO'Q bo'lsa (masalan, ovqatga sarflangan, lekin ovqatlanish kategoriyasi ro'yxatda yo'q) — category_name bo'sh satr, category_choice null: boshqa ma'nodagisini yoki birinchisini OLMA, admin o'zi tanlaydi. Admin nimaga ishlatganini oddiy gap bilan yozadi — MA'NOSI bo'yicha tanla: «ujin», «tushlik», «obed», «kechki ovqat», «choy-non», «suv» — ovqatlanish; «benzin», «gaz quydirdim», «moyka», «balon» — avtomobil; «skotch», «paket», «quti» — qadoqlash; «internet», «telefon puli» — aloqa; «ruchka», «qog'oz», «printer bo'yog'i» — ofis.",
   "«magazin», «do'kon», «bozor», «oshxona», «kafe», «zapravka», «dorixona» — pul berilgan joyning UMUMIY nomi: «ujin uchun 100 ming magazinga berdim» — expense (ovqatlanish), comment «ujin», counterparty_name bo'sh satr. Bu MARKET emas. Faqat atoqli nomi aytilsa yoz («Korzinka» → «Korzinka»).",
   "Xodim: «Shaxriyorga 200 ming oyligidan berdim», «Shaxriyorga 100 ming avans», «Shaxriyor 100 ming oldi» — salary_payment, counterparty_name = «Shaxriyor», comment = «oyligidan» / «avans» (aytilmagan bo'lsa bo'sh satr), category_choice null. «X oldi» — X BIZDAN oldi (pul chiqdi); «X dan oldim», «X berdi», «X topshirdi» — BIZ oldik (courier_receive / branch_receive). Aytilgan odam <nomlar> da xodim bo'lsa, unga pul berilgan va nimagaligi aytilmagan bo'lsa — salary_payment.",
   "Xodimga biror ISH yoki XARID uchun pul berilgan bo'lsa («Shaxriyorga benzinga 100 ming berdim», «Shaxriyorga skotch olishga 50 ming») — bu uning haqi emas: expense, kategoriya va comment — o'sha maqsad, counterparty_name = «Shaxriyor».",
@@ -100,6 +100,9 @@ export const CASH_INTENT_SCHEMA: Record<string, unknown> = Object.freeze({
       type: 'string',
       enum: [...CASH_INTENT_CONVERT_DIRECTIONS],
     }),
+    // Nom raqamdan OLDIN: model avval ro'yxatdan qidiradi, kod ikkisini
+    // solishtiradi (`pickCategory`).
+    category_name: text(),
     category_choice: nullable({ type: 'integer' }),
     card_choice: nullable({ type: 'integer' }),
     from_card_choice: nullable({ type: 'integer' }),
@@ -126,6 +129,7 @@ export const CASH_INTENT_SCHEMA: Record<string, unknown> = Object.freeze({
     'amount',
     'method',
     'convert_direction',
+    'category_name',
     'category_choice',
     'card_choice',
     'from_card_choice',
@@ -257,6 +261,35 @@ export function pickByChoice<T extends { id: string }>(
 function rowByChoice<T>(list: readonly T[], choice: unknown): T | null {
   if (typeof choice !== 'number' || !Number.isInteger(choice)) return null;
   return choice >= 1 && choice <= list.length ? list[choice - 1] : null;
+}
+
+/** Kategoriya nomi solishtirish uchun: kichik harf, tutuq belgisi va tinishsiz. */
+const categoryKey = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[ʻʼ’‘'`]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/**
+ * Kategoriya — model yozgan NOM bo'yicha; raqamning o'ziga ishonilmaydi.
+ * (staging 2026-12-20) «ujin uchun … berdim»: «Ovqatlanish» ro'yxatdan
+ * o'chirilgan edi, model mos yo'q deyish o'rniga 1-qatorni («Yoqilg'i»)
+ * berdi. Nom ro'yxatda bo'lmasa — `null`, bot kategoriyani so'raydi.
+ */
+export function pickCategory(
+  list: readonly CashIntentCategoryRef[],
+  choice: unknown,
+  name: unknown,
+): string | null {
+  // Nom maydoni umuman kelmagan (eski javob) — raqam bo'yicha.
+  if (typeof name !== 'string') return pickByChoice(list, choice);
+  const key = categoryKey(name);
+  if (!key) return null;
+  const chosen = rowByChoice(list, choice);
+  if (chosen && categoryKey(chosen.name) === key) return chosen.id;
+  const same = list.filter((row) => categoryKey(row.name) === key);
+  return same.length === 1 ? same[0].id : null;
 }
 
 /** Ro'yxatlar va admin matni — `userText` (system emas: kesh barqaror qolsin). */
@@ -411,7 +444,11 @@ export function sanitizeCashIntent(
       CASH_INTENT_CONVERT_DIRECTIONS,
       data.convert_direction,
     ),
-    category_id: pickByChoice(ctx.categories, data.category_choice),
+    category_id: pickCategory(
+      ctx.categories,
+      data.category_choice,
+      data.category_name,
+    ),
     card_id: pickByChoice(ctx.cards, data.card_choice),
     from_card_id: pickByChoice(ctx.cards, data.from_card_choice),
     to_card_id: pickByChoice(ctx.cards, data.to_card_choice),
