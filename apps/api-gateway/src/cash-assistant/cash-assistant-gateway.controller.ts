@@ -435,7 +435,8 @@ const OUTFLOW_OPERATIONS: ReadonlySet<CashIntentOperation> = new Set([
  * (ega 2026-12-17) Kontragent nomi ro'yxatlarda qayerda topilgani — bot
  * kartada izoh beradi. `operation` — yakuniy amal (admin amalni o'zgartirsa
  * izoh ko'rinmaydi).
- *   - `switched` — nom shu turda topildi, amal shunga o'zgardi;
+ *   - `switched` — nom shu turda topildi, amal shunga o'zgardi (maoshda —
+ *     AI o'zi tanlagan, lekin matnda «oylik» / «avans» yo'q bo'lsa ham);
  *   - `other_type` — nom boshqa turda bor, amal o'zgarmadi (yo'nalish yoki
  *     kategoriya boshqa) — admin «Tuzatish» bilan o'zgartiradi;
  *   - `ambiguous` — bir nechta turda bor;
@@ -505,6 +506,17 @@ export function resolveCounterpartyOperation(input: {
   }
   const own = CANDIDATE_TYPE_BY_OPERATION[operation];
   if (own && strong.includes(own)) {
+    // (staging 2026-12-20) «X ga 1000 so'm berdim»: AI darrov «maosh» dedi,
+    // lekin oylik / avans so'zi yo'q — bu taxmin, kartada sababi aytilsin.
+    if (operation === 'salary_payment' && !salary && exact.length) {
+      return {
+        operation,
+        match:
+          strong.length > 1
+            ? { kind: 'ambiguous', operation, types: strong }
+            : { kind: 'switched', operation, types: ['staff'] },
+      };
+    }
     return {
       operation,
       match: exact.length
@@ -869,7 +881,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi',
     description:
-      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | salary_payment | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch|staff, id, name, balance, weak? }`; `staff` — maoshini bosh ofis to'laydigan xodim, uning `balance` i — maosh hisobi: musbat — unga qarzimiz, manfiy — avans; yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found|guessed, operation, types, near? }` | null — kontragent nomi market / kuryer / filial / xodim ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda, harf xatosi yoki talaffuzi bo'yicha («yumii» → «YOUME»); `guessed` — amal to'g'ri, nom shunday taxmin qilindi. Nomzodlardan aniq g'olib bo'lsa, qolganlari `weak`); `card_match` (`{ card?, from_card?, to_card?: { reason: unnamed|ambiguous|receipt_conflict, card_ids } }` | null — karta faqat matnda (nomi, banki, oxirgi 4 raqami) yoki chekda aniq bo'lsa tanlanadi, aks holda tegishli `*card_id` — null va shu yerda sababi, ehtimoliy kartalari bilan; HQ da bitta karta bo'lsa — o'sha); `name_conflict` (`{ name, direction: from|to, card_ids, types }` | null — nom ham kartaga, ham kuryer / filial / market / xodimga mos, qaysi biri ekani aniq emas — bot so'raydi); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | salary_payment | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch|staff, id, name, balance, weak? }`; `staff` — maoshini bosh ofis to'laydigan xodim, uning `balance` i — maosh hisobi: musbat — unga qarzimiz, manfiy — avans; yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found|guessed, operation, types, near? }` | null — kontragent nomi market / kuryer / filial / xodim ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi (yoki `salary_payment`, matnda «oylik» / «avans» so'zi yo'q), pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda, harf xatosi yoki talaffuzi bo'yicha («yumii» → «YOUME»); `guessed` — amal to'g'ri, nom shunday taxmin qilindi. Nomzodlardan aniq g'olib bo'lsa, qolganlari `weak`); `card_match` (`{ card?, from_card?, to_card?: { reason: unnamed|ambiguous|receipt_conflict, card_ids } }` | null — karta faqat matnda (nomi, banki, oxirgi 4 raqami) yoki chekda aniq bo'lsa tanlanadi, aks holda tegishli `*card_id` — null va shu yerda sababi, ehtimoliy kartalari bilan; HQ da bitta karta bo'lsa — o'sha); `name_conflict` (`{ name, direction: from|to, card_ids, types }` | null — nom ham kartaga, ham kuryer / filial / market / xodimga mos, qaysi biri ekani aniq emas — bot so'raydi); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
   })
   @UseInterceptors(
     FileInterceptor('photo', {

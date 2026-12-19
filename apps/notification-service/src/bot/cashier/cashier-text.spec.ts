@@ -691,6 +691,38 @@ describe('kontragent nomi ro‘yxatda (ega 2026-12-17)', () => {
     expect(counterpartyNote(base(), undefined)).toBeNull();
   });
 
+  it('⭐ (staging 2026-12-20) «paket ro`yxatchiga 1000 so`m berdim» → maosh: «Maoshidan bo`lmasa…» izohi', () => {
+    const data = {
+      proposal: {
+        operation: 'salary_payment',
+        amount: 1_000,
+        method: 'cash',
+        counterparty_name: 'paket ro`yxatchi',
+      },
+      candidates: [
+        { type: 'staff', id: '573', name: 'TEST Ro`yxatchi', balance: 0 },
+      ],
+      counterparty_match: {
+        kind: 'switched',
+        operation: 'salary_payment',
+        types: ['staff'],
+      },
+    };
+    const parsed = parseFromResponse(data);
+    const p = proposalFromParse(data, parsed);
+    expect(p.counterparty?.id).toBe('573');
+    const html = renderPreview({ proposal: p, parse: parsed, hasPhoto: false });
+    expect(html).toContain("ro'yxatida topildi");
+    expect(html).toContain("Maoshidan bo'lmasa — ✏️ Tuzatish → 🔀 Amal turi.");
+    // Admin amalni o'zgartirsa — izoh yo'q.
+    expect(
+      counterpartyNote(
+        { ...p, operation: 'expense' },
+        parsed.counterparty_match,
+      ),
+    ).toBeNull();
+  });
+
   it('⭐ yaqin nom (staging 2026-12-18): «Эбазар» → eBaazar — «nomni tekshiring», «topildi» emas', () => {
     const data = {
       proposal: {
