@@ -60,6 +60,17 @@ describe('Pochta ommaviy amallari — gateway shartnomasi', () => {
     ).toEqual([true, false, false]);
   });
 
+  it('GET /post/cancel/unsent-count: so‘rovchi bilan uzatiladi', async () => {
+    const { controller, send } = setup();
+    await controller.getUnsentCanceledCount({
+      user: { sub: '8', roles: ['manager'], branch_id: '10' },
+    });
+    expect(send).toHaveBeenCalledWith(
+      { cmd: 'logistics.post.cancel.unsent_count' },
+      { requester: { id: '8', roles: ['manager'], branch_id: '10' } },
+    );
+  });
+
   it("tana: yangi maydonlar ixtiyoriy, bo'sh massiv mumkin, begona maydon va xato raqam — 400", () => {
     expect(errorsOf(ReceivePostScanRequestDto, { order_ids: ['1'] })).toEqual(
       [],

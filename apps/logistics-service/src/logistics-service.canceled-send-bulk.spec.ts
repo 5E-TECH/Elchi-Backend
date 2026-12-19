@@ -335,6 +335,37 @@ describe('bekor buyurtmalarni ommaviy jo‘natish', () => {
     });
   });
 
+  it('⭐ «Hammasini …» soni aynan jo‘natiladiganlarga teng (boshqa filialda turgani va partiyadagisi sanalmaydi)', async () => {
+    const orders = [
+      atBranch(1),
+      atBranch(2, { total_price: 3000 }),
+      withCourier(3),
+      // Shu filialda yaratilgan, lekin boshqa filialda turibdi.
+      atBranch(4, {
+        branch_id: '20',
+        holder_branch_id: '20',
+        home_branch_id: '10',
+      }),
+      atBranch(5, { current_batch_id: '9' }),
+    ];
+    const ctx = setup({ orders });
+
+    const counted: any = await ctx.service.countUnsentCanceledOrders(manager);
+    expect(counted.data).toEqual({ count: 2, total_price: 4000 });
+
+    const sent: any = await ctx.service.createCanceledPost(manager, {
+      all: true,
+    });
+    expect(sent.data.sent_count).toBe(2);
+    const rest: any = await ctx.service.countUnsentCanceledOrders(manager);
+    expect(rest.data.count).toBe(0);
+
+    const mine = setup({ orders: [withCourier(1), atBranch(2)] });
+    const courierCount: any =
+      await mine.service.countUnsentCanceledOrders(courier);
+    expect(courierCount.data.count).toBe(1);
+  });
+
   it('⭐ all: kuryer — faqat o‘z qo‘lidagilar; hech narsa qolmasa xato emas', async () => {
     const ctx = setup({
       orders: [withCourier(1), withCourier(2, { holder_courier_id: '99' })],

@@ -718,6 +718,31 @@ describe('bekor pochtalar ro‘yxati', () => {
     expect(error.statusCode).toBe(403);
   });
 
+  it('⭐ eski pochta (filiali yozilmagan), qabul qilingan: jo‘natgan filial xodimi ochadi, begona — 403', async () => {
+    const ctx = setup({
+      posts: [
+        toHq({
+          source_branch_id: null,
+          status: Post_status.CANCELED_RECEIVED,
+        }),
+      ],
+      orders: [],
+    });
+    const viewer = (branchId: string) => ({
+      id: '12',
+      roles: ['registrator'],
+      branch_id: branchId,
+    });
+
+    await expect(
+      ctx.service.getPostOrders('77', viewer('10'), { view: 'all' }),
+    ).resolves.toMatchObject({ statusCode: 200 });
+    const error = await rejection(
+      ctx.service.getPostOrders('77', viewer('20'), { view: 'current' }),
+    );
+    expect(error.statusCode).toBe(403);
+  });
+
   it('⭐ kuryer — faqat o‘z pochtasi: shu filialning boshqa kuryeri pochtasi 403', async () => {
     const ctx = setup({ posts: [courierPost()], orders: [order('1')] });
 
