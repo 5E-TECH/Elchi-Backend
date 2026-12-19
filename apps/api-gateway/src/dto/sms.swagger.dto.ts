@@ -341,3 +341,52 @@ export class SmsReportQueryDto {
   @IsISO8601()
   to?: string;
 }
+
+/** (2026-12-19 BE-10) `GET /notifications/sms/undelivered` — yetkazilmagan SMS'lar. */
+export class SmsUndeliveredQueryDto {
+  @ApiPropertyOptional({
+    example: '2026-12-12T00:00:00+05:00',
+    description: 'Sukut: `to` dan 7 kun oldin',
+  })
+  @IsOptional()
+  @IsISO8601()
+  from?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-12-19T23:59:59+05:00',
+    description: 'Sukut: hozir',
+  })
+  @IsOptional()
+  @IsISO8601()
+  to?: string;
+
+  @ApiPropertyOptional({
+    example: '901234567',
+    description:
+      "Telefon raqami bo'yicha (kamida 4 raqam; boshqa belgilar e'tiborsiz)",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  search?: string;
+
+  @ApiPropertyOptional({ enum: ['transactional', 'promo', 'security'] })
+  @IsOptional()
+  @IsIn(['transactional', 'promo', 'security'])
+  message_class?: 'transactional' | 'promo' | 'security';
+
+  @ApiPropertyOptional({ example: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ example: 20, description: 'Ko‘pi 100' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}

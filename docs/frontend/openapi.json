@@ -15499,6 +15499,126 @@
         ]
       }
     },
+    "/notifications/sms/undelivered": {
+      "get": {
+        "operationId": "SmsGatewayController_undelivered",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "description": "Sukut: `to` dan 7 kun oldin",
+            "schema": {
+              "example": "2026-12-12T00:00:00+05:00",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "description": "Sukut: hozir",
+            "schema": {
+              "example": "2026-12-19T23:59:59+05:00",
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Telefon raqami bo'yicha (kamida 4 raqam; boshqa belgilar e'tiborsiz)",
+            "schema": {
+              "example": "901234567",
+              "type": "string"
+            }
+          },
+          {
+            "name": "message_class",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transactional",
+                "promo",
+                "security"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Ko‘pi 100",
+            "schema": {
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Yetkazilmagan SMS'lar (sukut 7 kun): sabab, raqam bo'yicha qidiruv, qayta yuborish mumkinmi",
+        "tags": [
+          "SMS"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/notifications/sms/undelivered/{id}/retry": {
+      "post": {
+        "operationId": "SmsGatewayController_retryUndelivered",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Yiqilgan SMS'ni qayta yuborish — bir marta; OTP/parol, bekor qilingan, roziliksiz va 3 kundan eski — 409",
+        "tags": [
+          "SMS"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
     "/notifications/sms/accounts": {
       "get": {
         "operationId": "SmsGatewayController_accounts",

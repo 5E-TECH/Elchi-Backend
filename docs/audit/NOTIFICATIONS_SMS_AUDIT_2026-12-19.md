@@ -30,7 +30,7 @@ PR'lar (pastdagi tartib).
 | BE-7 | o'rta | Xizmat va reklama SMS bitta kunlik kvotada; kvota yiqilgan qatorlarni ham sanaydi. | **PR-4d** (#1009: reklama — umumiy kvota ichida `SMS_PROMO_DAILY_CAP`, sukut yarmi; yetmagan yiqilganlar sanalmaydi) |
 | BE-8 | o'rta | DLR kelmasa qator abadiy «sent»; zaxira so'rovi yo'q. | qisman **PR-4b** (#1006: sutkada DLR kelmasa `sms.dlr_missing`, hisobotda `no_report`); provayderdan so'rash — Eskiz akkaunti bilan (BE-26) |
 | BE-9 | o'rta | Balans monitori faqat `default` akkaunt, faqat `admin` ga, xatolar faqat logda. | **PR-4b** (#1006: asosiy + OTP akkaunt, superadmin + admin, `sms.account_error`) |
-| BE-10 | o'rta | Yetkazilmagan SMS ro'yxati, qidiruv va qayta yuborish yo'q. | reja (PR-4) |
+| BE-10 | o'rta | Yetkazilmagan SMS ro'yxati, qidiruv va qayta yuborish yo'q. | **PR-6** (BE: `GET /sms/undelivered`, `POST …/:id/retry` — sabab, qidiruv, xavfsiz qayta yuborish; FE tabi — alohida) |
 | BE-11 | o'rta | Obunadan chiqish havolasida telefon raqami; oddiy `GET` obunadan chiqaradi (skaner ham). | **PR-4c** (havolada raqam shifrlangan; ochish — tasdiq sahifasi, chiqish — tugma/POST) |
 | BE-12 | o'rta | `ʻ ʼ ‘ ’ « »` va emoji butun SMS'ni UCS-2 ga o'tkazadi; bildirishnoma SMS'i 640 belgigacha. | **PR-1** (tinish belgilari GSM-7 ga, emoji olib tashlanadi, 459 belgi) |
 | BE-13 | o'rta | Katalogdagi 11 tur hech qachon yuborilmaydi, lekin `/notifications/types` da ko'rinadi. | **PR-1** (`planned` bayrog'i, ro'yxatdan yashirildi) |
