@@ -182,7 +182,7 @@ describe("receiveExternalByScan — token qo'riqchisi", () => {
     })) as {
       data: {
         received: number;
-        unmatched: Array<{ token: string; reason: string }>;
+        unmatched: Array<{ token: string; reason: string; code: string }>;
         already_received: Array<{ token: string; order_id: string }>;
       };
     };
@@ -193,6 +193,11 @@ describe("receiveExternalByScan — token qo'riqchisi", () => {
     );
     expect(byToken['ichki']).toMatch(/tashqi posilka emas/);
     expect(byToken['yoq']).toMatch(/topilmadi/);
+    // Sabab kodi (2026-12-19) — frontend `not_found` ni qayta so'ramaydi.
+    expect(res.data.unmatched.map((u) => [u.token, u.code])).toEqual([
+      ['ichki', 'not_external'],
+      ['yoq', 'not_found'],
+    ]);
     // Skan auditi #22/#89: allaqachon qabul qilingan — «qabul qilinmadi» emas,
     // alohida ro'yxatda (timeout'dan keyingi qayta bosish «0 qabul» demasin).
     expect(byToken['allaqachon']).toBeUndefined();

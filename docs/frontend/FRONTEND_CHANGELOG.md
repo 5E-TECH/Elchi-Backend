@@ -45,6 +45,20 @@ umumiy («Pul teskari yo'nalishda qaytadi»; qayerdan → qayerga yo'q); yangi f
   → **Frontendda:** 🔧 `branch_payment` / `branch` uchun «Filial kassasi → Bosh ofis» matnlari (uz/ru/en); tugmalar
   ikkala oyoqdan.
 
+### 2026-12-19 — Skaner: biriktirib bo'lmaydigan buyurtmalar ro'yxati va `unmatched[].code`
+
+Deploy: **logistics-service**, **order-service** (tartib ahamiyatsiz), gateway — faqat hujjat. Migratsiya/env yo'q.
+Orqaga mos.
+
+- ✏️ `POST /orders/assign-to-courier` — sotilgan / yopilgan / topilmagan buyurtmalar HAMMASI bitta javobda:
+  `data.reason = "orders_not_assignable"`, `data.details.order_ids` va shu tartibda `data.details.statuses` (buyurtma
+  holati, `deleted` yoki `other_branch`; ≤ 50). Holat kodi 400; faqat topilmaganlar bo'lsa 404, faqat begona
+  filialniki bo'lsa avvalgidek 403/400. Holat endi filial tekshiruvidan OLDIN qaraladi.
+  → Frontend: jo'natish savati shu buyurtmalarni o'zi chiqaradi va sababini aytadi.
+- ✏️ `POST /orders/external/receive-by-scan` — `unmatched[]` da `code`: `not_found` | `not_external` |
+  `wrong_status` | `not_receivable` (`reason` matni o'zgarmadi).
+  → Frontend: `not_found` kodi bir daqiqa eslab qolinadi, qayta skan so'rov yubormaydi.
+
 ### 2026-12-19 — Tarmoq uzilishlari jurnali (sekin internet rejasi, 0-qadam)
 
 Deploy: **api-gateway**. Migratsiya/env yo'q. Orqaga mos.
