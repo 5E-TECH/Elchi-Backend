@@ -297,6 +297,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     it('3fRbyadQ TC6: reklama + tranzaksion BIRGA umumiy kvotani to‘ldiradi → keyingi reklama ham, tranzaksion ham FAIL-CLOSED (DB’da qator yo‘q); OTP o‘z kvotasi bilan ketadi', async () => {
       env.SMS_DAILY_CAP = '3';
       env.SMS_OTP_DAILY_CAP = '1';
+      // Reklama ichki chegarasi bu testda umumiy kvotaga teng (BE-7 alohida testda).
+      env.SMS_PROMO_DAILY_CAP = '3';
       await service.enqueue([promo('p-1'), { ...tx, clientMessageId: 'g-1' }]);
       await service.enqueue([promo('p-2')]);
       for (const next of [promo('p-3'), { ...tx, clientMessageId: 'g-2' }]) {
@@ -317,6 +319,34 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       expect(stored.map((row) => row.client_message_id).sort()).toEqual(
         ['g-1', 'otp-1', 'p-1', 'p-2'].sort(),
       );
+    });
+
+    it('2026-12-19 BE-7: reklama umumiy kvotaning yarmidan oshmaydi; buyurtma SMS’i o‘tadi; yetmagan yiqilganlar sanalmaydi', async () => {
+      env.SMS_DAILY_CAP = '4';
+      delete env.SMS_PROMO_DAILY_CAP;
+      await service.enqueue([promo('bp-1'), promo('bp-2')]);
+      await expect(service.enqueue([promo('bp-3')])).rejects.toMatchObject({
+        reason: 'daily_cap_exceeded',
+        details: { stream: 'promo', cap: 2, used: 2 },
+      });
+      // Xizmat SMS'lari uchun joy qolgan.
+      await service.enqueue([{ ...tx, clientMessageId: 'bt-1' }]);
+      await service.enqueue([{ ...tx, clientMessageId: 'bt-2' }]);
+      await expect(
+        service.enqueue([{ ...tx, clientMessageId: 'bt-3' }]),
+      ).rejects.toMatchObject({ details: { stream: 'general', used: 4 } });
+      // Provayderga yetmay yiqilgan (bekor qilingan) qator kvotani bo'shatadi.
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'failed', last_error = 'cancelled: campaign cancelled' WHERE client_message_id = 'bp-2'`,
+      );
+      await service.enqueue([{ ...tx, clientMessageId: 'bt-4' }]);
+      // Provayder qabul qilib keyin rad etgani — sanaladi (pul ketgan).
+      await db.query(
+        `UPDATE notification_schema.sms_outbox SET status = 'failed', sent_at = NOW() WHERE client_message_id = 'bt-1'`,
+      );
+      await expect(
+        service.enqueue([{ ...tx, clientMessageId: 'bt-5' }]),
+      ).rejects.toMatchObject({ details: { stream: 'general', used: 4 } });
     });
 
     it('sVByLMnt TC8: tunda (Toshkent 02:00) OTP va tranzaksion SHU tikda yuboriladi, reklama 09:00 gacha navbatda (tashlanmaydi)', async () => {

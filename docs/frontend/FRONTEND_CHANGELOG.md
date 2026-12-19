@@ -23,6 +23,16 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — SMS holati: reklama kvotasi
+
+Deploy: **notification-service**. Migratsiya yo'q; env ixtiyoriy `SMS_PROMO_DAILY_CAP`.
+
+- ✏️ `GET /notifications/sms/status` — yangi maydonlar `promo_used_today`, `promo_daily_cap` (reklama umumiy
+  `daily_cap` ichida, sukut — yarmi). `used_today` / `otp_used_today` / `promo_used_today` endi provayderga
+  yetmay yiqilgan SMS'larni sanamaydi. → Frontend: SMS sahifasidagi kvota kartasida OTP va reklama
+  kvotasini ko'rsatish (BE-28, `otp_used_today`/`otp_daily_cap` hozir ham ko'rsatilmaydi).
+- ✏️ Reklama yuborishda `daily_cap_exceeded` endi `details.stream: 'promo'` bilan ham kelishi mumkin.
+
 ### 2026-12-19 — SMS xarajat hisoboti: faqat yuborilganlar puli; yangi ogohlantirishlar
 
 Deploy: **notification-service**. Migratsiya, env yo'q.
