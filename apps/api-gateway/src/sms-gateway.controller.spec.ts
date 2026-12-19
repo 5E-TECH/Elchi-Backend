@@ -19,6 +19,7 @@ describe('SMS gateway routes', () => {
   let app: INestApplication;
   const send = jest.fn();
   const integrationSend = jest.fn();
+  let roles: string[] = ['superadmin'];
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -37,7 +38,7 @@ describe('SMS gateway routes', () => {
         canActivate: (ctx: ExecutionContext) => {
           ctx.switchToHttp().getRequest<{ user?: unknown }>().user = {
             sub: '1',
-            roles: ['superadmin'],
+            roles,
           };
           return true;
         },
@@ -61,6 +62,7 @@ describe('SMS gateway routes', () => {
   });
 
   beforeEach(() => {
+    roles = ['superadmin'];
     send.mockReset().mockReturnValue(of({ ok: true }));
     integrationSend.mockReset().mockReturnValue(of({ ok: true }));
   });
@@ -83,13 +85,88 @@ describe('SMS gateway routes', () => {
     expect(integrationSend).not.toHaveBeenCalled();
   });
 
-  it('opt-out link answers with a small page; an invalid token gets 404', async () => {
-    const ok = await request(http()).get('/sms/stop/998901111111.abc');
+  it('2026-12-19 BE-11: havolani OCHISH obunadan chiqarmaydi — tekshiradi va tugmali sahifa', async () => {
+    const page = await request(http()).get('/sms/stop/AbCdEfGhIjKlMnOpQrStUv');
+    expect(page.status).toBe(200);
+    expect(send).toHaveBeenCalledWith(
+      { cmd: 'notification.sms.opt_out' },
+      { token: 'AbCdEfGhIjKlMnOpQrStUv', dry_run: true },
+    );
+    expect(page.text).toContain(
+      '<form method="post" action="/sms/stop/AbCdEfGhIjKlMnOpQrStUv">',
+    );
+    expect(page.text).toContain('Obunani bekor qilish');
+    expect(page.text).not.toContain('Obuna bekor qilindi');
+    expect(page.text).toContain('noindex');
+  });
+
+  it('BE-11: tugma (POST) — obunadan chiqaradi; noto‘g‘ri token — 404', async () => {
+    const ok = await request(http()).post('/sms/stop/AbCdEfGhIjKlMnOpQrStUv');
     expect(ok.status).toBe(200);
+    expect(send).toHaveBeenCalledWith(
+      { cmd: 'notification.sms.opt_out' },
+      { token: 'AbCdEfGhIjKlMnOpQrStUv', dry_run: false },
+    );
     expect(ok.text).toContain('Obuna bekor qilindi');
     send.mockReturnValue(throwError(() => ({ statusCode: 404 })));
-    const bad = await request(http()).get('/sms/stop/bad');
-    expect(bad.status).toBe(404);
+    const badGet = await request(http()).get('/sms/stop/bad');
+    expect(badGet.status).toBe(404);
+    expect(badGet.text).not.toContain('<form');
+    const badPost = await request(http()).post('/sms/stop/bad');
+    expect(badPost.status).toBe(404);
+  });
+
+  it('BE-11: token sahifaga HTML sifatida tushmaydi (action URL kodlangan)', async () => {
+    const page = await request(http()).get(
+      `/sms/stop/${encodeURIComponent('"><script>x</script>')}`,
+    );
+    expect(page.text).not.toContain('<script>x</script>');
+  });
+
+  it('2026-12-19 BE-21: tizim shablonlari (otp.login, user.temp_password, security) — admin 403, superadmin o‘tadi', async () => {
+    roles = ['admin'];
+    for (const body of [
+      {
+        code: 'otp.login',
+        message_class: 'security',
+        lang: 'uz',
+        text: 'Kod: {{code}}',
+      },
+      {
+        code: 'user.temp_password',
+        message_class: 'transactional',
+        lang: 'uz',
+        text: 'Parol',
+      },
+      { code: 'my.new', message_class: 'security', lang: 'uz', text: 'x' },
+    ]) {
+      await request(http())
+        .post('/notifications/sms/templates')
+        .send(body)
+        .expect(403);
+    }
+    expect(send).not.toHaveBeenCalled();
+    // Oddiy shablon — admin ham o'zgartiradi.
+    await request(http())
+      .post('/notifications/sms/templates')
+      .send({
+        code: 'order.sold',
+        message_class: 'transactional',
+        lang: 'uz',
+        text: 'x',
+      })
+      .expect(201);
+    roles = ['superadmin'];
+    await request(http())
+      .post('/notifications/sms/templates')
+      .send({
+        code: 'otp.login',
+        message_class: 'security',
+        lang: 'uz',
+        text: 'Kod: {{code}}',
+      })
+      .expect(201);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('campaign send forwards the Idempotency-Key and the requester', async () => {

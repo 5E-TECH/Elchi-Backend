@@ -15,7 +15,10 @@ import {
 import { SmsCampaignService } from './sms-campaign.service';
 import type { CampaignInput } from './sms-campaign.service';
 import { SmsConfigService } from './sms-config.service';
-import { SmsConsentService } from './sms-consent.service';
+import {
+  SmsConsentLockedError,
+  SmsConsentService,
+} from './sms-consent.service';
 import type { GrantConsentInput } from './sms-consent.service';
 import { SmsDlrService } from './sms-dlr.service';
 import type { SmsDlrInput } from './sms-dlr.service';
@@ -275,8 +278,15 @@ export class SmsController {
   @MessagePattern({ cmd: 'notification.sms.consent.grant' })
   grantConsent(@Payload() data: GrantConsentInput, @Ctx() context: RmqContext) {
     return this.run(context, async () => {
-      const row = await this.consent.grant(data);
-      return { id: row.id, phone: row.phone, granted_at: row.granted_at };
+      try {
+        const row = await this.consent.grant(data);
+        return { id: row.id, phone: row.phone, granted_at: row.granted_at };
+      } catch (error) {
+        if (error instanceof SmsConsentLockedError) {
+          throw new RpcException({ statusCode: 409, message: error.message });
+        }
+        throw error;
+      }
     });
   }
 
@@ -292,7 +302,10 @@ export class SmsController {
 
   /** SMS'dagi bekor qilish havolasi (public) — token sir bilan tekshiriladi. */
   @MessagePattern({ cmd: 'notification.sms.opt_out' })
-  optOut(@Payload() data: { token?: string }, @Ctx() context: RmqContext) {
+  optOut(
+    @Payload() data: { token?: string; dry_run?: boolean },
+    @Ctx() context: RmqContext,
+  ) {
     return this.run(context, async () => {
       const phone = this.consent.verifyOptOutToken(String(data?.token ?? ''));
       if (!phone)
@@ -300,7 +313,11 @@ export class SmsController {
           statusCode: 404,
           message: "Havola noto'g'ri yoki eskirgan",
         });
-      await this.consent.revoke(phone);
+      // (2026-12-19 BE-11) Havolani OCHISH (GET) faqat tekshiradi — messenjer
+      // oldindan ko'rishi yoki antivirus skaneri mijozni obunadan chiqarmasin.
+      // Chiqish — sahifadagi tugma (POST).
+      if (data?.dry_run === true) return { valid: true };
+      await this.consent.selfOptOut(phone);
       return { unsubscribed: true };
     });
   }

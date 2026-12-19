@@ -1,4 +1,8 @@
-import { SmsConsentService } from './sms-consent.service';
+import { createHmac } from 'crypto';
+import {
+  SmsConsentLockedError,
+  SmsConsentService,
+} from './sms-consent.service';
 import { SmsConfigService } from './sms-config.service';
 
 const SECRET = 'a3f9c1e7b2d4085f6e9a1c3b5d7f0e2a4c6b8d0f';
@@ -7,6 +11,7 @@ const DAY = 24 * 60 * 60 * 1000;
 describe('SmsConsentService', () => {
   let repo: {
     find: jest.Mock;
+    findOne: jest.Mock;
     update: jest.Mock;
     save: jest.Mock;
     create: jest.Mock;
@@ -37,6 +42,7 @@ describe('SmsConsentService', () => {
   beforeEach(() => {
     repo = {
       find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn().mockResolvedValue(null),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
       save: jest.fn((v) => Promise.resolve(v)),
       create: jest.fn((v) => v),
@@ -129,14 +135,108 @@ describe('SmsConsentService', () => {
     const service = make();
     const text = service.appendOptOut('Chegirma 20%', '+998901111111');
     expect(text).toMatch(
-      /^Chegirma 20%\nRad etish: https:\/\/api\.elchipochta\.uz\/sms\/stop\/998901111111\./,
+      /^Chegirma 20%\nRad etish: https:\/\/api\.elchipochta\.uz\/sms\/stop\/[A-Za-z0-9_-]{22}$/,
     );
     const token = text!.split('/').pop()!;
     expect(service.verifyOptOutToken(token)).toBe('+998901111111');
-    expect(
-      service.verifyOptOutToken(token.replace('998901111111', '998902222222')),
-    ).toBeNull();
+    // Bitta belgi o'zgarsa — boshqa blok, belgi mos kelmaydi.
+    const flipped = `${token[0] === 'A' ? 'B' : 'A'}${token.slice(1)}`;
+    expect(service.verifyOptOutToken(flipped)).toBeNull();
     expect(service.verifyOptOutToken(`${token}x`)).toBeNull();
+    expect(service.verifyOptOutToken('')).toBeNull();
+  });
+
+  it('2026-12-19 BE-11: havolada telefon raqami OCHIQ yo‘q; boshqa sir bilan token o‘tmaydi', () => {
+    const token = make().optOutToken('+998901111111');
+    expect(token).toHaveLength(22);
+    expect(token).not.toMatch(/\d{7,}/);
+    expect(token).not.toContain('998901111111');
+    // Har raqamga — o'z tokeni; deterministik.
+    expect(make().optOutToken('+998902222222')).not.toBe(token);
+    expect(make().optOutToken('998901111111')).toBe(token);
+    expect(
+      make({ SMS_DLR_SECRET: 'boshqa-sir-0123456789abcdef' }).verifyOptOutToken(
+        token,
+      ),
+    ).toBeNull();
+  });
+
+  it('BE-11: avval yuborilgan eski (v1 `<raqam>.<mac>`) havolalar ishlashda davom etadi', () => {
+    const mac = createHmac('sha256', SECRET)
+      .update('opt-out:998901111111')
+      .digest('base64url')
+      .slice(0, 16);
+    const service = make();
+    expect(service.verifyOptOutToken(`998901111111.${mac}`)).toBe(
+      '+998901111111',
+    );
+    expect(service.verifyOptOutToken(`998902222222.${mac}`)).toBeNull();
+  });
+
+  describe('2026-12-19 BE-20: mijozning o‘zi chiqishi', () => {
+    it('selfOptOut — faol rozilik bekor + belgi-qator (granted=false, veb-forma)', async () => {
+      await make().selfOptOut('998901111111', now);
+      expect(repo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ phone: '+998901111111', channel: 'sms' }),
+        { revoked_at: now },
+      );
+      expect(repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phone: '+998901111111',
+          granted: false,
+          source: 'veb-forma',
+          granted_at: now,
+          revoked_at: now,
+          evidence: { kind: 'self_opt_out', via: 'sms_link' },
+        }),
+      );
+    });
+
+    it('belgi-qator eng so‘nggi bo‘lsa reklama BLOKLANADI', async () => {
+      const blocked = await check([
+        row({
+          granted: false,
+          granted_at: now,
+          revoked_at: now,
+          evidence: { kind: 'self_opt_out' },
+        }),
+        row({ granted_at: new Date(now.getTime() - 2 * DAY) }),
+      ]);
+      expect(blocked.blocked).toHaveLength(1);
+    });
+
+    it('o‘zi chiqqan raqamga operator/buyurtma/shartnoma rozilik bera olmaydi (409)', async () => {
+      repo.findOne.mockResolvedValue(
+        row({
+          granted: false,
+          granted_at: now,
+          revoked_at: now,
+          evidence: { kind: 'self_opt_out' },
+        }),
+      );
+      for (const source of ['operator', 'buyurtma', 'shartnoma']) {
+        await expect(
+          make().grant({ phone: '+998901111111', source }, now),
+        ).rejects.toBeInstanceOf(SmsConsentLockedError);
+      }
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it('mijozning o‘zi (veb-forma) qayta yoqa oladi', async () => {
+      repo.findOne.mockResolvedValue(
+        row({ granted: false, evidence: { kind: 'self_opt_out' } }),
+      );
+      await make().grant({ phone: '+998901111111', source: 'veb-forma' }, now);
+      expect(repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ granted: true, source: 'veb-forma' }),
+      );
+    });
+
+    it('oddiy bekor (operator revoke) qulf emas — operator qayta rozilik bera oladi', async () => {
+      repo.findOne.mockResolvedValue(row({ revoked_at: now }));
+      await make().grant({ phone: '+998901111111', source: 'operator' }, now);
+      expect(repo.save).toHaveBeenCalled();
+    });
   });
 
   it('opt-out not configured → null (caller blocks promo)', () => {
