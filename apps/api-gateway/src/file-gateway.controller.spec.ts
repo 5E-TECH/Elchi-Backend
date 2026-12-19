@@ -230,7 +230,7 @@ describe('FileGatewayController object-level access control', () => {
 
       expect(fileClient.send).toHaveBeenCalledWith(
         { cmd: 'file.read' },
-        { key: 'proof-1-abc.png' },
+        expect.objectContaining({ key: 'proof-1-abc.png' }),
       );
       expect(res.send).toHaveBeenCalledWith(PNG);
       expect(headers['content-type']).toBe('image/png');
@@ -311,7 +311,7 @@ describe('FileGatewayController object-level access control', () => {
 
       expect(fileClient.send).toHaveBeenCalledWith(
         { cmd: 'file.read' },
-        { key: 'proof-5-x.png' },
+        expect.objectContaining({ key: 'proof-5-x.png' }),
       );
       expect(res.send).toHaveBeenCalledWith(PNG);
     });

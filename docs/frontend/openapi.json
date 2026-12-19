@@ -22507,6 +22507,228 @@
         ]
       }
     },
+    "/files/uploads": {
+      "post": {
+        "description": "rasm ≤ 10 MB, video (mp4/mov/webm) ≤ 80 MB. Javobdagi `chunk_size` bo'yicha bo'linadi (oxirgi bo'lak kichikroq), so'ng har bo'lak `POST files/uploads/:id/chunks/:index` ga (0 dan). Fayl `proof` papkasiga tushadi (rollar `POST files/upload` dagidek). Seans 24 soat yashaydi.",
+        "operationId": "FileUploadsGatewayController_start",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartFileUploadRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "`{ data: { upload_id, chunk_size, total_chunks } }`"
+          },
+          "403": {
+            "description": "Rolga ruxsat yo'q"
+          },
+          "413": {
+            "description": "rasm ≤ 10 MB, video (mp4/mov/webm) ≤ 80 MB"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Katta isbot faylini bo'laklab yuklashni boshlash",
+        "tags": [
+          "File"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "courier"
+        ]
+      }
+    },
+    "/files/uploads/{id}/chunks/{index}": {
+      "post": {
+        "description": "Hajmi aynan `chunk_size` (oxirgisi — qolgani), aks holda 400. Birinchi bo'lakda fayl turi haqiqiy mazmuni bilan solishtiriladi.",
+        "operationId": "FileUploadsGatewayController_putChunk",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "chunk": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "chunk"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "`{ data: { index } }`"
+          },
+          "404": {
+            "description": "Seans yo‘q, eskirgan yoki begona"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bitta bo'lak (takror yuborish xavfsiz)",
+        "tags": [
+          "File"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "courier"
+        ]
+      }
+    },
+    "/files/uploads/{id}": {
+      "get": {
+        "operationId": "FileUploadsGatewayController_status",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ data: { upload_id, chunk_size, total_chunks, received: number[], key } }` — `key` faqat yig'ilgan faylda"
+          },
+          "404": {
+            "description": "Seans yo‘q, eskirgan yoki begona"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Qaysi bo'laklar yetib kelgan (davom ettirish)",
+        "tags": [
+          "File"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "courier"
+        ]
+      },
+      "delete": {
+        "operationId": "FileUploadsGatewayController_abort",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ data: { upload_id } }`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Yuklashni bekor qilish (yig'ilgan fayl o'chmaydi)",
+        "tags": [
+          "File"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "courier"
+        ]
+      }
+    },
+    "/files/uploads/{id}/complete": {
+      "post": {
+        "description": "Javobdagi `key` — `proofFileKeys` uchun. Video shundan keyin fonda siqiladi (720p), kalit o‘zgarmaydi.",
+        "operationId": "FileUploadsGatewayController_complete",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "`{ data: { key, mime_type, size } }`"
+          },
+          "404": {
+            "description": "Seans yo‘q, eskirgan yoki begona"
+          },
+          "409": {
+            "description": "Hamma bo'lak yetib kelmagan — `GET` bilan tekshiring"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bo'laklarni yig'ish (takror chaqirish xavfsiz)",
+        "tags": [
+          "File"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "manager",
+          "courier"
+        ]
+      }
+    },
     "/scan/{token}": {
       "get": {
         "description": "Prefiks bo'yicha: `BTB-`/`BTR-` → paket (`type: batch`), `POST-` (logistics haqiqiy shakli) / `PST-` → pochta (`type: post`), qolgani → buyurtma (404 bo'lsa tashqi qop). j8hdXE1o: paketni jo'natuvchi YOKI qabul qiluvchi filial xodimi ko'radi (`GET /transfer-batches/:id` bilan bir xil). dwJX3NjT: paket javobida qo'shimcha `source_branch` / `destination_branch` `{id, name}`, `region` `{id, name}` va `items[].order` — buyurtma xulosasi `{id, order_number, status, total_price, region, district, customer {name, phone_number}}` (xulosa xizmati javob bermasa `null`). X4RzXk1H: pochta — faqat superadmin/admin/branch/manager/registrator/courier (boshqalar 403) va `GET /post/orders/:id` doirasi (filial xodimi — o'z filiali, kuryer — o'z pochtasi); javob `GET /post/scan/:id` bilan bir xil: pochta qatori + `region`, `courier`, `orders[]`. T7 (QPq2C1co): har buyurtma qatorida `problem_contacts: [{name, phone, source: 'logist'|'support'}]` («Muammo bo'lsa», ≤ 2); `operator_phone`, `secondary_operator_phone`, `market.phone_number` menejer/filial/kuryerga YO'Q. anKpzwxk: buyurtma tokeni — `GET /orders/qr-code/:token` bilan AYNI filial doirasi: filial xodimi yoki HQ bo'lmagan filial kuryeri o'z filialida bo'lmagan buyurtmaga 403 «Bu buyurtma sizning filialingizda emas» (`data.reason` `order_not_in_your_branch`), filialga biriktirilmagan — 403 `branch_not_assigned`, ma'lumotsiz; filialni aniqlab bo'lmasa (filial xizmati xatosi / timeout) — 503 `branch_scope_unavailable`. Sm3LZ6EN: tashqi qop javobida `batch` `{external_batch_token, size, received_count, pending_count, scanned_count}` (`scanned_count` — qabulni kutayotganlari, hech narsa qabul qilinmagan); son `GET /orders/external` `meta.batches` bilan bir xil doirada, doirada a'zo bo'lmasa `batch: null`. Market faqat o'z a'zolarini ko'radi, begona qop — 404. Keldi = `received_count + pending_count`.",
@@ -43436,6 +43658,35 @@
         },
         "required": [
           "content"
+        ]
+      },
+      "StartFileUploadRequestDto": {
+        "type": "object",
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "example": "isbot.mp4"
+          },
+          "mime_type": {
+            "type": "string",
+            "enum": [
+              "video/mp4",
+              "video/quicktime",
+              "video/webm",
+              "image/jpeg",
+              "image/png"
+            ]
+          },
+          "size": {
+            "type": "number",
+            "description": "Fayl hajmi, bayt",
+            "example": 41943040
+          }
+        },
+        "required": [
+          "file_name",
+          "mime_type",
+          "size"
         ]
       },
       "ScanMarketCancelledHandoverQrDto": {

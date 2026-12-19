@@ -25,7 +25,10 @@ import { GenerateQrDto } from './dto/generate-qr.dto';
 import { UploadFileDto } from './dto/upload-file.dto';
 import { GetFileUrlDto } from './dto/get-file-url.dto';
 import { DeleteFileDto } from './dto/delete-file.dto';
+import { ReadFileDto } from './dto/read-file.dto';
 import { FileOwnershipService } from './file-ownership.service';
+import { createObjectStorage } from './object-storage';
+import { VideoTranscodeService, isVideoMime } from './video-transcode.service';
 
 type UploadResult = {
   key: string;
@@ -35,6 +38,9 @@ type UploadResult = {
   size: number;
   url: string;
 };
+
+/** Bitta `file.read` bo'lagi (base64 bilan ~11 MB xabar). */
+const READ_RANGE_MAX_BYTES = 8 * 1024 * 1024;
 
 @Injectable()
 export class FileServiceService implements OnModuleInit {
@@ -57,29 +63,16 @@ export class FileServiceService implements OnModuleInit {
     'video/quicktime',
     'video/webm',
   ]);
-  private readonly videoMime = new Set<string>([
-    'video/mp4',
-    'video/quicktime',
-    'video/webm',
-  ]);
   private readonly s3: S3Client;
 
   constructor(
     private readonly configService: ConfigService,
     private readonly ownership: FileOwnershipService,
+    private readonly transcodes: VideoTranscodeService,
   ) {
-    const endpointHost =
-      this.configService.getOrThrow<string>('MINIO_ENDPOINT');
-    const port = Number(this.configService.get<string>('MINIO_PORT') ?? 9000);
-    const useSsl =
-      String(this.configService.get<string>('MINIO_USE_SSL') ?? 'false') ===
-      'true';
-    const accessKeyId =
-      this.configService.getOrThrow<string>('MINIO_ACCESS_KEY');
-    const secretAccessKey =
-      this.configService.getOrThrow<string>('MINIO_SECRET_KEY');
-    this.bucket =
-      this.configService.get<string>('MINIO_BUCKET') ?? 'elchi-files';
+    const storage = createObjectStorage(configService);
+    this.s3 = storage.s3;
+    this.bucket = storage.bucket;
     const maxMb = Number(
       this.configService.get<string>('FILE_MAX_SIZE_MB') ?? 10,
     );
@@ -97,14 +90,6 @@ export class FileServiceService implements OnModuleInit {
         this.configService.get<string>('FILE_SIGNED_URL_MAX_EXPIRES') ?? 86_400,
       ),
     );
-
-    const endpoint = `${useSsl ? 'https' : 'http'}://${endpointHost}:${port}`;
-    this.s3 = new S3Client({
-      region: 'us-east-1',
-      endpoint,
-      forcePathStyle: true,
-      credentials: { accessKeyId, secretAccessKey },
-    });
   }
 
   async onModuleInit() {
@@ -182,7 +167,7 @@ export class FileServiceService implements OnModuleInit {
     }
 
     // Video proof files are allowed a larger ceiling than images/documents.
-    const limit = this.videoMime.has(mimeType)
+    const limit = isVideoMime(mimeType)
       ? this.maxVideoSizeBytes
       : this.maxSizeBytes;
     if (size > limit) {
@@ -360,6 +345,7 @@ export class FileServiceService implements OnModuleInit {
         mimeType,
         size: result.size,
       });
+      if (isVideoMime(mimeType)) await this.transcodes.enqueue(result.key);
 
       return this.successRes(result, 201, 'File uploaded');
     } catch (error) {
@@ -454,10 +440,17 @@ export class FileServiceService implements OnModuleInit {
     }
   }
 
-  async read(data: { key: string }) {
+  /**
+   * `length` siz — butun fayl (Telegram, AI, kichik rasmlar). `length` bilan —
+   * shu bo'lagi: 80 MB video xotiraga to'liq olinmaydi. `etag` — birinchi
+   * bo'lakniki: orada fayl almashsa (video siqildi) 409, ikki xil faylning
+   * bo'laklari aralashmaydi.
+   */
+  async read(data: ReadFileDto) {
     try {
       const key = String(data?.key ?? '').trim();
       if (!key) throw new BadRequestException('key majburiy');
+      if (data.length) return await this.readRange(key, data);
 
       const response = await this.s3.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: key }),
@@ -491,6 +484,46 @@ export class FileServiceService implements OnModuleInit {
     } catch (error) {
       this.toRpcError(error);
     }
+  }
+
+  private async readRange(key: string, data: ReadFileDto) {
+    const offset = Math.max(0, Math.trunc(Number(data.offset) || 0));
+    const length = Math.min(
+      READ_RANGE_MAX_BYTES,
+      Math.max(1, Math.trunc(Number(data.length) || 0)),
+    );
+    const response = await this.s3
+      .send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Range: `bytes=${offset}-${offset + length - 1}`,
+          IfMatch: data.etag,
+        }),
+      )
+      .catch((error: { $metadata?: { httpStatusCode?: number } }) => {
+        if (error?.$metadata?.httpStatusCode === 412) {
+          throw new RpcException({
+            statusCode: 409,
+            message: 'Fayl yangilandi — qaytadan oching',
+          });
+        }
+        throw error;
+      });
+    const bytes = await response.Body!.transformToByteArray();
+    return this.successRes(
+      {
+        key,
+        bucket: this.bucket,
+        mime_type: String(response.ContentType ?? 'application/octet-stream'),
+        body_base64: Buffer.from(bytes).toString('base64'),
+        // `bytes 0-4194303/83886080`
+        total_size: Number(response.ContentRange?.split('/')[1]),
+        etag: response.ETag,
+      },
+      200,
+      'File read',
+    );
   }
 
   async remove(data: DeleteFileDto) {

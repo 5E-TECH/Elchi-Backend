@@ -2,9 +2,11 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
@@ -70,4 +72,30 @@ export class GeneratePdfRequestDto {
   @IsOptional()
   @IsString()
   folder?: string;
+}
+
+export class StartFileUploadRequestDto {
+  @ApiProperty({ example: 'isbot.mp4' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  file_name!: string;
+
+  @ApiProperty({
+    enum: [
+      'video/mp4',
+      'video/quicktime',
+      'video/webm',
+      'image/jpeg',
+      'image/png',
+    ],
+  })
+  @IsString()
+  @IsNotEmpty()
+  mime_type!: string;
+
+  @ApiProperty({ description: 'Fayl hajmi, bayt', example: 41943040 })
+  @IsInt()
+  @Min(1)
+  size!: number;
 }

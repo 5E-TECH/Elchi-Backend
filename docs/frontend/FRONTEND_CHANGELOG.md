@@ -23,6 +23,23 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-20 — Katta isbot fayllari: bo'laklab yuklash, video serverda siqiladi (ega: «BeePost'dagidek»)
+
+Deploy: **migration-runner** (299), **file-service** (image'ga ffmpeg), **api-gateway**, **notification-service**. Env yo'q.
+Orqaga mos: `POST /files/upload` o'zgarmagan (rasm 10 MB, video 20 MB).
+
+- 🆕 [gateway] `POST /files/uploads` `{file_name, mime_type, size}` → `{data: {upload_id, chunk_size, total_chunks}}`.
+  Video (mp4/mov/webm) 80 MB gacha, rasm 10 MB gacha; oshsa 413. Rollar: superadmin, admin, menejer, kuryer.
+- 🆕 [gateway] `POST /files/uploads/:id/chunks/:index` (multipart `chunk`) — hajmi aynan `chunk_size`, oxirgisi qolgani.
+  Takror yuborish xavfsiz. 600 so'rov/daqiqa.
+- 🆕 [gateway] `GET /files/uploads/:id` → `received: number[]` — uzilishdan keyin faqat qolganini yuborish uchun.
+- 🆕 [gateway] `POST /files/uploads/:id/complete` → `{data: {key, mime_type, size}}`; `key` — `proofFileKeys` uchun.
+  Bo'lak yetishmasa 409, takror chaqirish xavfsiz. `DELETE /files/uploads/:id` — bekor qilish.
+- 404 — seans eskirgan (24 soat) yoki begona: yuklash boshidan boshlanadi.
+- 🟢 [file] Yuklangan har video fonda 720p mp4 ga siqiladi, kaliti o'zgarmaydi (`.mov` kalitida ham mp4 bo'lishi mumkin).
+- 🟢 [gateway] `GET /files/:key/content` 4 MB dan katta faylni oqim bilan beradi; javob shakli o'zgarmagan.
+  → **Frontendda:** 5 tagacha fayl, 2 MB dan kattasi bo'laklab, yuklanish foizi.
+
 ### 2026-12-19 — AI yordamchi va Telegram kassir yordamchisi: bitta kalit (ega)
 
 Deploy: **api-gateway**, **notification-service** (bot matnlari). Migratsiya/env yo'q.
