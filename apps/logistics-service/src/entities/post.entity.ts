@@ -48,6 +48,13 @@ export class Post extends BaseEntity {
   @Column({ type: 'bigint', nullable: true })
   returned_from_post_id!: string | null;
 
+  /**
+   * Bekor pochtada qabul qilinmay jo'natuvchiga qaytgan buyurtmalar (ega
+   * 2026-12-20) — pochta yopilgach ham ko'rinadi. Migratsiya 1716000000300.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  unreceived_orders!: Array<{ order_id: string; at: string }> | null;
+
   @ManyToOne(() => Region, { nullable: true })
   @JoinColumn({ name: 'region_id' })
   region!: Region | null;

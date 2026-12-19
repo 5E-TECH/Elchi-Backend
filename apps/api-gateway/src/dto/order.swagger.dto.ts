@@ -1607,6 +1607,22 @@ export class OrderReceiptFieldsDto {
   returned_to_warehouse_at?: string | null;
 
   @ApiPropertyOptional({
+    type: Object,
+    nullable: true,
+    example: {
+      at: '2026-12-20T09:30:00.000Z',
+      post_id: '201',
+      holder_type: 'COURIER',
+      by_hq: true,
+      by_branch_id: '1',
+      by_branch_name: null,
+    },
+    description:
+      "Ega 2026-12-20: buyurtma bekor pochtada qabul qilinmadi va jo'natuvchiga qaytdi — qachon, qaysi pochtada, kim olmagan. Qayta jo'natilsa yoki holati o'zgarsa `null`. Faqat `status = cancelled` va `holder_type` mos bo'lganda ko'rsatiladi.",
+  })
+  cancel_unreceived?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({
     example: 'Operator Ali',
     nullable: true,
     type: String,

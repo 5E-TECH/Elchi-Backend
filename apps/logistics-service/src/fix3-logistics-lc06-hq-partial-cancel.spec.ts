@@ -8,7 +8,11 @@ import { LogisticsServiceService } from './logistics-service.service';
  * pochtada kutadi. Jo'natuvchi filialga qaytarish — alohida «Filialga
  * qaytarish» (`returnCanceledOrdersToSender`), faqat tanlanganlar. Pochta
  * hammasi qabul qilinganda yoki qaytarilganda yopiladi. Filial qabuli
- * (kuryer → filial) avvalgidek: qolgani jo'natuvchiga qaytadi.
+ * (kuryer → filial): qolgani jo'natuvchining bekor ro'yxatiga qaytadi.
+ *
+ * Ega 2026-12-20: HQ ham qolganini «qabul qilinmadi» deb jo'natuvchiga
+ * qaytara oladi — `return_order_ids` bilan
+ * (`logistics-service.canceled-receive-bulk.spec.ts`).
  *
  * Haqiqiy holat (jo'natilgandan KEYIN): createCanceledPostToHq / HQ kuryeri
  * createCanceledPost buyurtmaga allaqachon branch_id = HQ yozadi, updateFull
@@ -239,6 +243,7 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
         already_received_order_ids: [],
         failed: [],
         returned_order_ids: [],
+        returned_to: null,
         remaining_order_ids: ['102'],
         requeued_post_ids: [],
         grouped_post_ids: ['77'],
@@ -759,7 +764,7 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
     });
   });
 
-  describe('filial qabuli (o‘zgarmagan + menejer pochtasi)', () => {
+  describe('filial qabuli (kuryer va menejer pochtasi)', () => {
     const branchOrders = (): Row[] => [
       {
         id: '101',
@@ -778,7 +783,7 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
     ];
     const manager10 = { id: '8', roles: ['manager'], branch_id: '10' };
 
-    it('kuryer pochtasi: qolgani avvalgidek kuryerga qaytadi', async () => {
+    it('⭐ kuryer pochtasi: qolgani kuryerning oddiy bekorlariga qaytadi, yangi pochta ochilmaydi', async () => {
       const ctx = setup({
         sourcePost: {
           id: '55',
@@ -796,15 +801,16 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
       });
 
       expect(ctx.updateOf('102')[0].dto).toEqual({
-        status: Order_status.CANCELLED_SENT,
+        status: Order_status.CANCELLED,
         branch_id: '10',
         courier_id: '7',
         assigned_at: null,
-        canceled_post_id: '88',
+        canceled_post_id: null,
       });
+      expect(ctx.posts.has('88')).toBe(false);
     });
 
-    it('HQ dan qaytgan MENEJER pochtasi qisman qabul qilinsa — menejer id si kuryer bo‘lib yozilmaydi', async () => {
+    it('⭐ HQ dan qaytgan MENEJER pochtasi qisman qabul qilinsa — qolgani pochtada kutadi (jo‘natuvchi ham shu filial)', async () => {
       const ctx = setup({
         sourcePost: {
           id: '55',
@@ -817,13 +823,17 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
         sender: { branch_id: '10', role: 'MANAGER' },
       });
 
-      await ctx.service.receiveCanceledPost(manager10, '55', {
+      const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
         order_ids: ['101'],
       });
 
-      expect(ctx.updateOf('102')[0].dto).toEqual(
-        expect.objectContaining({ branch_id: '10', courier_id: null }),
-      );
+      expect(ctx.updateOf('102')).toHaveLength(0);
+      expect(res.data).toMatchObject({
+        order_ids: ['101'],
+        returned_order_ids: [],
+        remaining_order_ids: ['102'],
+        post_closed: false,
+      });
     });
 
     it('⭐ branch-service javob bermadi — 503, hech narsa yozilmaydi (menejer pochtasi kuryerga yozilib ketmasin)', async () => {

@@ -674,6 +674,7 @@ const CREATE_LIFECYCLE_FIELDS = [
   'return_reason',
   'sold_at',
   'canceled_post_id',
+  'cancel_unreceived',
   'holder_type',
   'holder_branch_id',
   'holder_courier_id',
