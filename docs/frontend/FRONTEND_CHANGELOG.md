@@ -23,6 +23,27 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-19 — «Filialdan bosh ofisga o'tkazma»: «Qaytarish» va «Summani tahrirlash» (ega)
+
+Deploy: **finance-service**, **api-gateway**, order-service (faqat izoh) + **migratsiya 1716000000297** (yangi
+`payment_kind`, eski juftlarni bog'lash; env yo'q).
+⚠️ Frontend shu PR bilan birga yoki OLDIN chiqsin: eski frontend noma'lum turni «Kuryer → …» deb noto'g'ri yozadi.
+
+- ✏️ [finance] Oddiy `branch_to_main` (naqd va `click`) endi T6 qamrovida: `GET /finance/history/:id` →
+  `correctable` (oldin `null`): `transfer.kind: 'branch_payment'`, `transfer.variant: 'branch'`, `edit_allowed: true`,
+  `receiver` — pul QAYTADIGAN filial kassasi `{ cashbox_type: 'branch', branch_id, name }`, `courier` va `market` —
+  `null`. Ikkala oyoqdan (filial chiqimi, asosiy kassa kirimi) ham.
+- ✏️ [finance] `POST /finance/history/:id/reverse` va `…/correct-amount` shu turda ham ishlaydi. Filial +X, asosiy kassa −X
+  (`click` da pul tushgan karta ham); filialning bosh ofisga qarzi tiklanadi. Tahrirda 409 `AMOUNT_EXCEEDS` + `max` —
+  filial kassasidagi pul + X. Asosiy kassada / kartada pul yetmasa — 409 `INSUFFICIENT_BALANCE` + `required`.
+- 🆕 `correction.payment_kind` va `finance.payment.corrected` realtime hodisasida yangi qiymat `branch_payment` (hodisa
+  filial menejerlariga ham, asosiy kassa xodimlariga ham boradi).
+- ⚠️ Migratsiya bog'lay olmagan eski yozuv — `allowed: false`, `code: 'LEGACY_UNLINKED'`.
+- ✏️ `GET /finance/history/:id` → `source_branch` teskari qatorda (`payment_reversal`) ham keladi.
+- ✏️ Menejer hisob-kitobidagi `hq_ga_tollangan` qaytarilgan / tahrirlangan asl to'lovni sanamaydi.
+  → **Frontendda:** 🔧 `branch_payment` / `branch` uchun «Filial kassasi → Bosh ofis» matnlari (uz/ru/en); tugmalar
+  ikkala oyoqdan.
+
 ### 2026-12-19 — Tarmoq uzilishlari jurnali (sekin internet rejasi, 0-qadam)
 
 Deploy: **api-gateway**. Migratsiya/env yo'q. Orqaga mos.

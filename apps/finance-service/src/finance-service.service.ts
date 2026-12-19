@@ -194,7 +194,6 @@ import {
   buildTransferView,
   classifyTransfer,
   evaluateCorrectable,
-  isBranchTransferType,
   isCorrectableType,
   loadTransferLegs,
   readWindowSetting,
@@ -300,6 +299,29 @@ export interface MarketPaymentInput {
    * market «kassa qarzga ishlaydi» chegarasi menejerga qo'llanmaydi.
    */
   branch_share?: number;
+}
+
+/** `paymentFromBranchToMain` / `applyBranchToMainInTx` kirishi. */
+export interface BranchToMainInput {
+  branch_id: string;
+  amount: number;
+  payment_method: PaymentMethod;
+  payment_date?: string;
+  comment?: string;
+  created_by?: string;
+  // Per-request idempotency token from the gateway. (Audit P0-3.)
+  dedup_epoch?: string;
+  // (3PE0B03q) "O'tkazma manbasi" — faqat audit.
+  transfer_source_user_id?: string;
+  // 3PE0B03q — CLICK pul MAIN kassaning qaysi nomli kartasiga tushdi.
+  card_id?: string;
+  // Zv3MLn0a — CLICK pul FILIAL kassasining qaysi kartasidan chiqdi.
+  branch_card_id?: string;
+  /** T3 — gateway: `{ kind: 'branch_to_hq' }`. */
+  receipt_policy?: { kind?: unknown };
+  receipt_id?: unknown;
+  /** (2026-11-11) «Marketga o'tkazma» — faqat `click_to_market` bilan. */
+  market_id?: string;
 }
 
 /** (8OYPuz7J) Smena qatori + ochgan / yopgan xodim ismi (identity'dan). */
@@ -1800,6 +1822,49 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /**
+   * (2026-12-19) Teskari qatorlardan filial → HQ o'tkazmasini (`branch_to_main`)
+   * qaytarganlari. Ularning `source_user_id` si — FILIAL id si: foydalanuvchi
+   * deb o'qilsa raqami mos kelgan BEGONA odam ismi «Qayerdan» bo'lib chiqardi.
+   * Teskari qator yo'q — so'rov ham yo'q. Xato — hammasi filialniki deb
+   * hisoblanadi: ism chiqmagani begona ism chiqqanidan yaxshi.
+   */
+  private async branchReversalIds(
+    histories: CashboxHistory[],
+  ): Promise<Set<string>> {
+    const reversals = histories.filter(
+      (row) =>
+        row?.source_type === Source_type.PAYMENT_REVERSAL &&
+        row.reverses_history_id,
+    );
+    if (!reversals.length) return new Set();
+    try {
+      const originals = await this.historyRepo.find({
+        where: {
+          id: In([
+            ...new Set(reversals.map((row) => String(row.reverses_history_id))),
+          ]),
+        },
+        select: ['id', 'source_type'],
+      });
+      const branchIds = new Set(
+        originals
+          .filter((row) => row.source_type === Source_type.BRANCH_TO_MAIN)
+          .map((row) => String(row.id)),
+      );
+      return new Set(
+        reversals
+          .filter((row) => branchIds.has(String(row.reverses_history_id)))
+          .map((row) => String(row.id)),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `teskari qatorlar manbasi o'qilmadi: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return new Set(reversals.map((row) => String(row.id)));
+    }
+  }
+
   private async enrichHistoryWithUsers<T extends CashboxHistory>(
     histories: T[],
     // (vf4513Zn) `getCashboxByUserId` kvitansiya javobini allaqachon
@@ -1814,9 +1879,14 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
     const userBackedSources = new Set<Source_type>([
       Source_type.COURIER_PAYMENT,
       Source_type.MARKET_PAYMENT,
-      // T6: teskari qatorning `source_user_id` si — asl oyoqniki (kuryer / market).
+      // T6: teskari qatorning `source_user_id` si — asl oyoqniki (kuryer /
+      // market; filial → HQ qaytarilganda esa FILIAL id si — pastda chiqariladi).
       Source_type.PAYMENT_REVERSAL,
     ]);
+    const branchReversals = await this.branchReversalIds(histories);
+    const isUserSource = (history: CashboxHistory) =>
+      userBackedSources.has(history.source_type) &&
+      !branchReversals.has(String(history.id));
     /**
      * Kassa egasi FOYDALANUVCHI bo'lgan turlar (audit CODE-08). BRANCH
      * kassasining `user_id` si — FILIAL id si, MAIN niki — '0'. Ilgari ular
@@ -1831,10 +1901,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       if (history?.created_by) {
         ids.push(String(history.created_by));
       }
-      if (
-        history?.source_user_id &&
-        userBackedSources.has(history.source_type)
-      ) {
+      if (history?.source_user_id && isUserSource(history)) {
         ids.push(String(history.source_user_id));
       }
       if (history?.cashbox?.user_id && isUserOwnedCashbox(history.cashbox)) {
@@ -1878,8 +1945,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           ? (usersMap.get(String(history.created_by)) ?? null)
           : null;
       const sourceUser =
-        history.source_user_id != null &&
-        userBackedSources.has(history.source_type)
+        history.source_user_id != null && isUserSource(history)
           ? (usersMap.get(String(history.source_user_id)) ?? null)
           : null;
 
@@ -3611,8 +3677,8 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * (2026-11-14, Dilshod) Tarix tafsilotidagi «Qayerdan» va karta:
-   *  - `source_branch` `{ id, name }` — `branch_to_main` qatorida pulni
-   *    topshirgan filial (`source_user_id` — filial id si). Ilgari tafsilot
+   *  - `source_branch` `{ id, name }` — `branch_to_main` qatorida (va uning
+   *    teskari qatorida) pulni topshirgan filial (`source_user_id` — filial id si). Ilgari tafsilot
    *    uni bermasdi va oyna yozuvni kiritgan xodimni «Qayerdan» deb ko'rsatardi;
    *  - `transfer_source_user` — o'tkazma manbasi (3PE0B03q, faqat karta
    *    to'lovida yoziladi), `PublicUserSummary`;
@@ -3628,8 +3694,10 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
     card: HistoryDetailCard | null;
   }> {
     const branchId =
-      history.source_type === Source_type.BRANCH_TO_MAIN &&
-      history.source_user_id != null
+      history.source_user_id != null &&
+      (history.source_type === Source_type.BRANCH_TO_MAIN ||
+        // (2026-12-19) Qaytarilgan o'tkazmaning teskari qatori ham.
+        (await this.branchReversalIds([history])).has(String(history.id)))
         ? String(history.source_user_id)
         : null;
     const transferUserId =
@@ -3820,10 +3888,8 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
    */
   private async correctableBlock(history: HistoryWithCashbox) {
     try {
-      const branchTransfer = isBranchTransferType(history.source_type);
       if (
         !isCorrectableType(history.source_type) &&
-        !branchTransfer &&
         history.source_type !== Source_type.PAYMENT_REVERSAL
       ) {
         return null;
@@ -3834,11 +3900,6 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         history,
         { windowDays: window_days },
       );
-      // (2026-11-26) `branch_to_main` — faqat C («Filialdan marketga
-      // o'tkazma») shakli; oddiy filial → HQ topshirig'ida blok yo'q (avvalgidek).
-      if (branchTransfer && !verdict.shape) {
-        return null;
-      }
       const [rootHistoryId, transfer] = await Promise.all([
         resolveRootHistoryId(this.dataSource.manager, history, verdict.root),
         this.correctableTransfer(verdict.shape),
@@ -6969,27 +7030,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
     return String(raw);
   }
 
-  async paymentFromBranchToMain(data: {
-    branch_id: string;
-    amount: number;
-    payment_method: PaymentMethod;
-    payment_date?: string;
-    comment?: string;
-    created_by?: string;
-    // Per-request idempotency token from the gateway. (Audit P0-3.)
-    dedup_epoch?: string;
-    // (3PE0B03q) "O'tkazma manbasi" — faqat audit.
-    transfer_source_user_id?: string;
-    // 3PE0B03q — CLICK pul MAIN kassaning qaysi nomli kartasiga tushdi.
-    card_id?: string;
-    // Zv3MLn0a — CLICK pul FILIAL kassasining qaysi kartasidan chiqdi.
-    branch_card_id?: string;
-    /** T3 — gateway: `{ kind: 'branch_to_hq' }`. */
-    receipt_policy?: { kind?: unknown };
-    receipt_id?: unknown;
-    /** (2026-11-11) «Marketga o'tkazma» — faqat `click_to_market` bilan. */
-    market_id?: string;
-  }) {
+  async paymentFromBranchToMain(data: BranchToMainInput) {
     // (2026-11-11, Dilshod) «Marketga o'tkazma»: filial pulni HQ'ga bermay,
     // to'g'ridan-to'g'ri marketga o'tkazgan — alohida yo'l (izoh o'sha yerda).
     if (data?.payment_method === PaymentMethod.CLICK_TO_MARKET) {
@@ -7018,35 +7059,20 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           "market_id faqat «Marketga o'tkazma» (click_to_market) usulida beriladi",
         );
       }
-      const transferSourceUserId = this.resolveTransferSourceUserId(data);
-
-      const branchCashbox = await queryRunner.manager.findOne(Cashbox, {
-        where: { user_id: data.branch_id, cashbox_type: Cashbox_type.BRANCH },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!branchCashbox)
-        throw new NotFoundException('Filial kassasi topilmadi');
-
-      // Idempotency: under the branch-cashbox lock, bail out if already applied.
-      const dedupKey = String(data.dedup_epoch ?? '').trim();
-      const paymentSourceId = dedupKey ? String(data.branch_id) : null;
-      if (
-        await this.isDuplicateTransfer(queryRunner.manager, {
-          cashbox_id: String(branchCashbox.id),
-          source_type: Source_type.BRANCH_TO_MAIN,
-          source_id: String(data.branch_id),
-          operation_type: Operation_type.EXPENSE,
-          dedup_epoch: dedupKey,
-        })
-      ) {
+      const applied = await this.applyBranchToMainInTx(
+        queryRunner.manager,
+        data,
+        { branchDebtEnabled },
+      );
+      if (applied.idempotent) {
         // T3 — takror: asl to'lovning cheki (filial EXPENSE oyog'i orqali).
         let replayReceipt: LinkedReceiptRef | null | undefined;
         if (receiptRequest && this.receipts) {
           const leg = await this.findDedupLeg(queryRunner.manager, {
-            cashbox_id: String(branchCashbox.id),
+            cashbox_id: String(applied.branchCashbox.id),
             source_type: Source_type.BRANCH_TO_MAIN,
             source_id: String(data.branch_id),
-            dedup_epoch: dedupKey,
+            dedup_epoch: String(data.dedup_epoch ?? '').trim(),
           });
           replayReceipt = leg
             ? await this.receipts.findForReplay(queryRunner.manager, {
@@ -7064,118 +7090,14 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           "To'lov allaqachon qabul qilingan (takroriy so'rov)",
         );
       }
-
-      // (2026-11-07, Dilshod) HQ filial pulini filial smenasi YOPIQ bo'lsa
-      // ham qabul qiladi — filial smenasi bu yo'lda endi SHART EMAS (avval
-      // R6 `all` qamrovida 400 BRANCH_SHIFT_REQUIRED edi). Filial smenasi
-      // OCHIQ bo'lsa qatori baribir FOR SHARE bilan o'qiladi: shu payt
-      // yopilayotgan `closeShift` (FOR UPDATE) bu chiqim commit bo'lishini
-      // kutadi — chiqim smena hisobotidan tashqarida qolmaydi. Smena yopiq
-      // bo'lsa chiqim ikki smena orasiga tushadi (kassa tarixida bor;
-      // keyingi smenaning boshlang'ich qoldig'i qo'lda sanab kiritiladi).
-      await this.findOpenShiftForCashbox(
-        queryRunner.manager,
-        String(data.branch_id),
-        'pessimistic_read',
-      );
-      // (QTCUUgjA) Pul HQ (MAIN) kassasiga tushadi — u yerda ochiq smena
-      // avvalgidek shart (darvoza yoqilgan bo'lsa).
-      await this.requireOpenShift(queryRunner.manager, {
-        user_id: FinanceServiceService.MAIN_CASHBOX_USER_ID,
-        cashbox_type: Cashbox_type.MAIN,
-      });
-
-      let mainCashbox = await queryRunner.manager.findOne(Cashbox, {
-        where: {
-          user_id: FinanceServiceService.MAIN_CASHBOX_USER_ID,
-          cashbox_type: Cashbox_type.MAIN,
-        },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!mainCashbox) {
-        mainCashbox = await queryRunner.manager.save(
-          queryRunner.manager.create(Cashbox, {
-            user_id: FinanceServiceService.MAIN_CASHBOX_USER_ID,
-            cashbox_type: Cashbox_type.MAIN,
-            balance: 0,
-            balance_cash: 0,
-            balance_card: 0,
-          }),
-        );
-      }
-
-      // (2026-11-11) «Kassa qarzga ishlaydi» yoqilgan filial: HQ kassadagidan
-      // ortiq qabul qila oladi — filial kassasi (naqd yoki Asosiy karta)
-      // manfiyga tushadi. Ortig'i `enqueueSettlementAdvance` da `branch_to_hq`
-      // qoldig'i bo'lib qoladi: filial qarzi manfiy = HQ filialga qarzdor,
-      // keyingi sotuvlar uni o'zi yopadi. Nomli karta baribir qat'iy
-      // (haqiqiy karta qoldig'idan ortiq chiqmaydi).
-      this.updateBalancesByMethod(
+      const {
         branchCashbox,
-        Number(data.amount),
-        Operation_type.EXPENSE,
-        data.payment_method ?? PaymentMethod.CASH,
-        branchDebtEnabled,
-      );
-      // 63HO6cBU — filial oyog'i JAMIdan yechiladi; filial kartasi yo'q,
-      // eski FE `branch_card_id` yuborsa e'tiborsiz qoladi.
-      await queryRunner.manager.save(branchCashbox);
-
-      const branchHistory = queryRunner.manager.create(CashboxHistory, {
-        operation_type: Operation_type.EXPENSE,
-        cashbox_id: branchCashbox.id,
-        card_id: null,
-        source_type: Source_type.BRANCH_TO_MAIN,
-        source_id: paymentSourceId,
-        dedup_epoch: dedupKey,
-        amount: Number(data.amount),
-        balance_after: branchCashbox.balance,
-        balance_cash_after: branchCashbox.balance_cash,
-        balance_card_after: branchCashbox.balance_card,
-        payment_method: data.payment_method ?? PaymentMethod.CASH,
-        comment: data.comment ?? null,
-        created_by: data.created_by ?? null,
-        source_user_id: data.branch_id,
-        transfer_source_user_id: transferSourceUserId,
-        payment_date: this.parseDate(data.payment_date ?? null) ?? null,
-      });
-      await queryRunner.manager.save(branchHistory);
-
-      this.updateBalancesByMethod(
         mainCashbox,
-        Number(data.amount),
-        Operation_type.INCOME,
-        data.payment_method ?? PaymentMethod.CASH,
-      );
-      const mainCardId = await applyCashboxCardSelection(
-        queryRunner.manager,
-        mainCashbox,
-        {
-          card_id: data.card_id ?? null,
-          operation: Operation_type.INCOME,
-          amount: Number(data.amount),
-          payment_method: data.payment_method ?? PaymentMethod.CASH,
-        },
-      );
-      await queryRunner.manager.save(mainCashbox);
-
-      const mainHistory = queryRunner.manager.create(CashboxHistory, {
-        operation_type: Operation_type.INCOME,
-        cashbox_id: mainCashbox.id,
-        card_id: mainCardId,
-        source_type: Source_type.BRANCH_TO_MAIN,
-        amount: Number(data.amount),
-        balance_after: mainCashbox.balance,
-        balance_cash_after: mainCashbox.balance_cash,
-        balance_card_after: mainCashbox.balance_card,
-        payment_method: data.payment_method ?? PaymentMethod.CASH,
-        comment: data.comment ?? null,
-        created_by: data.created_by ?? null,
-        source_user_id: data.branch_id,
-        transfer_source_user_id: transferSourceUserId,
-        payment_date: this.parseDate(data.payment_date ?? null) ?? null,
-      });
-      await queryRunner.manager.save(mainHistory);
+        branchHistory,
+        mainHistory,
+        mainCardId,
+        advancePayload,
+      } = applied;
 
       // T3 — chek: MAIN INCOME + filial EXPENSE (ikkalasi qo'lda — shu yerda).
       // Faqat `click` da; naqd + chek → 400. Xato — butun to'lov rollback.
@@ -7189,22 +7111,10 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
               counter_history_id: String(branchHistory.id),
               entered_amount: Number(data.amount),
               payment_method: String(data.payment_method ?? PaymentMethod.CASH),
-              card_id: mainCardId ? String(mainCardId) : null,
+              card_id: mainCardId,
               branch_id: String(data.branch_id),
             })
           : undefined;
-
-      // Advance the per-order FIFO settlement ledger (branch → HQ) in the SAME
-      // transaction as the cashbox move (Faza 2a). Reliable outbox delivery to
-      // order-service replaces the old best-effort gateway bridge.
-      const advancePayload = await this.enqueueSettlementAdvance(
-        queryRunner.manager,
-        'branch_to_hq',
-        String(data.branch_id),
-        Number(data.amount),
-        data.created_by,
-        dedupKey,
-      );
 
       await queryRunner.commitTransaction();
       // Immediate best-effort publish to close the outbox-poll lag (Faza 2c).
@@ -7253,6 +7163,202 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Oddiy «Filialdan bosh ofisga o'tkazma» ning pul qismi (naqd / `click`) —
+   * chaqiruvchi tranzaksiyasida: filial −X, MAIN +X (karta bilan), daftar
+   * `branch_to_hq` siljishi. `paymentFromBranchToMain` va T6 tahriri
+   * (`PaymentCorrectionService`) SHU kodni ishlatadi — ikki nusxa yo'q.
+   *
+   * `transfer_id` (2026-12-19, ega): ikkala oyoqqa bitta kalit — to'lov
+   * «Qaytarish» / «Summani tahrirlash» bilan tuzatiladi. Eski yozuvlar —
+   * migratsiya 297.
+   *
+   * `skipShiftGate` — T6: smena shart emas (ochiq smenani tuzatish servisi
+   * o'zi FOR SHARE bilan ushlaydi).
+   */
+  async applyBranchToMainInTx(
+    manager: EntityManager,
+    data: BranchToMainInput,
+    opts: {
+      /** «Kassa qarzga ishlaydi» — qulflardan OLDIN o'qilgan. */
+      branchDebtEnabled: boolean;
+      transferId?: string;
+      skipShiftGate?: boolean;
+    },
+  ): Promise<
+    | { idempotent: true; branchCashbox: Cashbox }
+    | {
+        idempotent: false;
+        transferId: string;
+        branchCashbox: Cashbox;
+        mainCashbox: Cashbox;
+        branchHistory: CashboxHistory;
+        mainHistory: CashboxHistory;
+        mainCardId: string | null;
+        advancePayload: Record<string, unknown>;
+      }
+  > {
+    const transferSourceUserId = this.resolveTransferSourceUserId(data);
+
+    const branchCashbox = await manager.findOne(Cashbox, {
+      where: { user_id: data.branch_id, cashbox_type: Cashbox_type.BRANCH },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!branchCashbox) throw new NotFoundException('Filial kassasi topilmadi');
+
+    // Idempotency: under the branch-cashbox lock, bail out if already applied.
+    const dedupKey = String(data.dedup_epoch ?? '').trim();
+    const paymentSourceId = dedupKey ? String(data.branch_id) : null;
+    if (
+      await this.isDuplicateTransfer(manager, {
+        cashbox_id: String(branchCashbox.id),
+        source_type: Source_type.BRANCH_TO_MAIN,
+        source_id: String(data.branch_id),
+        operation_type: Operation_type.EXPENSE,
+        dedup_epoch: dedupKey,
+      })
+    ) {
+      return { idempotent: true, branchCashbox };
+    }
+
+    if (!opts.skipShiftGate) {
+      // (2026-11-07, Dilshod) HQ filial pulini filial smenasi YOPIQ bo'lsa
+      // ham qabul qiladi — filial smenasi bu yo'lda endi SHART EMAS (avval
+      // R6 `all` qamrovida 400 BRANCH_SHIFT_REQUIRED edi). Filial smenasi
+      // OCHIQ bo'lsa qatori baribir FOR SHARE bilan o'qiladi: shu payt
+      // yopilayotgan `closeShift` (FOR UPDATE) bu chiqim commit bo'lishini
+      // kutadi — chiqim smena hisobotidan tashqarida qolmaydi. Smena yopiq
+      // bo'lsa chiqim ikki smena orasiga tushadi (kassa tarixida bor;
+      // keyingi smenaning boshlang'ich qoldig'i qo'lda sanab kiritiladi).
+      await this.findOpenShiftForCashbox(
+        manager,
+        String(data.branch_id),
+        'pessimistic_read',
+      );
+      // (QTCUUgjA) Pul HQ (MAIN) kassasiga tushadi — u yerda ochiq smena
+      // avvalgidek shart (darvoza yoqilgan bo'lsa).
+      await this.requireOpenShift(manager, {
+        user_id: FinanceServiceService.MAIN_CASHBOX_USER_ID,
+        cashbox_type: Cashbox_type.MAIN,
+      });
+    }
+
+    let mainCashbox = await manager.findOne(Cashbox, {
+      where: {
+        user_id: FinanceServiceService.MAIN_CASHBOX_USER_ID,
+        cashbox_type: Cashbox_type.MAIN,
+      },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!mainCashbox) {
+      mainCashbox = await manager.save(
+        manager.create(Cashbox, {
+          user_id: FinanceServiceService.MAIN_CASHBOX_USER_ID,
+          cashbox_type: Cashbox_type.MAIN,
+          balance: 0,
+          balance_cash: 0,
+          balance_card: 0,
+        }),
+      );
+    }
+
+    const transferId = opts.transferId ?? randomUUID();
+
+    // (2026-11-11) «Kassa qarzga ishlaydi» yoqilgan filial: HQ kassadagidan
+    // ortiq qabul qila oladi — filial kassasi (naqd yoki Asosiy karta)
+    // manfiyga tushadi. Ortig'i `enqueueSettlementAdvance` da `branch_to_hq`
+    // qoldig'i bo'lib qoladi: filial qarzi manfiy = HQ filialga qarzdor,
+    // keyingi sotuvlar uni o'zi yopadi. Nomli karta baribir qat'iy
+    // (haqiqiy karta qoldig'idan ortiq chiqmaydi).
+    this.updateBalancesByMethod(
+      branchCashbox,
+      Number(data.amount),
+      Operation_type.EXPENSE,
+      data.payment_method ?? PaymentMethod.CASH,
+      opts.branchDebtEnabled,
+    );
+    // 63HO6cBU — filial oyog'i JAMIdan yechiladi; filial kartasi yo'q,
+    // eski FE `branch_card_id` yuborsa e'tiborsiz qoladi.
+    await manager.save(branchCashbox);
+
+    const branchHistory = manager.create(CashboxHistory, {
+      operation_type: Operation_type.EXPENSE,
+      cashbox_id: branchCashbox.id,
+      card_id: null,
+      source_type: Source_type.BRANCH_TO_MAIN,
+      source_id: paymentSourceId,
+      dedup_epoch: dedupKey,
+      transfer_id: transferId,
+      amount: Number(data.amount),
+      balance_after: branchCashbox.balance,
+      balance_cash_after: branchCashbox.balance_cash,
+      balance_card_after: branchCashbox.balance_card,
+      payment_method: data.payment_method ?? PaymentMethod.CASH,
+      comment: data.comment ?? null,
+      created_by: data.created_by ?? null,
+      source_user_id: data.branch_id,
+      transfer_source_user_id: transferSourceUserId,
+      payment_date: this.parseDate(data.payment_date ?? null) ?? null,
+    });
+    await manager.save(branchHistory);
+
+    this.updateBalancesByMethod(
+      mainCashbox,
+      Number(data.amount),
+      Operation_type.INCOME,
+      data.payment_method ?? PaymentMethod.CASH,
+    );
+    const mainCardId = await applyCashboxCardSelection(manager, mainCashbox, {
+      card_id: data.card_id ?? null,
+      operation: Operation_type.INCOME,
+      amount: Number(data.amount),
+      payment_method: data.payment_method ?? PaymentMethod.CASH,
+    });
+    await manager.save(mainCashbox);
+
+    const mainHistory = manager.create(CashboxHistory, {
+      operation_type: Operation_type.INCOME,
+      cashbox_id: mainCashbox.id,
+      card_id: mainCardId,
+      source_type: Source_type.BRANCH_TO_MAIN,
+      transfer_id: transferId,
+      amount: Number(data.amount),
+      balance_after: mainCashbox.balance,
+      balance_cash_after: mainCashbox.balance_cash,
+      balance_card_after: mainCashbox.balance_card,
+      payment_method: data.payment_method ?? PaymentMethod.CASH,
+      comment: data.comment ?? null,
+      created_by: data.created_by ?? null,
+      source_user_id: data.branch_id,
+      transfer_source_user_id: transferSourceUserId,
+      payment_date: this.parseDate(data.payment_date ?? null) ?? null,
+    });
+    await manager.save(mainHistory);
+
+    // Advance the per-order FIFO settlement ledger (branch → HQ) in the SAME
+    // transaction as the cashbox move (Faza 2a). Reliable outbox delivery to
+    // order-service replaces the old best-effort gateway bridge.
+    const advancePayload = await this.enqueueSettlementAdvance(
+      manager,
+      'branch_to_hq',
+      String(data.branch_id),
+      Number(data.amount),
+      data.created_by,
+      dedupKey,
+    );
+
+    return {
+      idempotent: false,
+      transferId,
+      branchCashbox,
+      mainCashbox,
+      branchHistory,
+      mainHistory,
+      mainCardId: mainCardId ? String(mainCardId) : null,
+      advancePayload,
+    };
+  }
+
+  /**
    * (2026-11-11, Dilshod) «Marketga o'tkazma» FILIALDAN: HQ (superadmin /
    * admin) filial menejeridan pul qabul qilayotganda — filial pulni HQ'ga
    * bermay, HQ nomidan to'g'ridan-to'g'ri marketga o'tkazgan. Gateway
@@ -7295,9 +7401,7 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
    * to'rt oyoqqa teskari qator, daftar `hq_to_market` → `branch_to_hq`
    * orqaga; summa tahriri — 409 `NOT_CORRECTABLE` / `reverse_only`.
    */
-  private async paymentFromBranchToMarket(
-    data: Parameters<FinanceServiceService['paymentFromBranchToMain']>[0],
-  ) {
+  private async paymentFromBranchToMarket(data: BranchToMainInput) {
     const branchDebtEnabled = await this.isBranchCashboxDebtEnabled(
       String(data.branch_id ?? ''),
     );

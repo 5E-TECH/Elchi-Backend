@@ -238,6 +238,30 @@ describe('B5 — asosiy kassa hisoboti', () => {
     expect(value(ws.getCell('H15'))).toBe('Mos kelmadi: farq 10');
   });
 
+  it('⭐ (2026-12-19) qaytarilgan filial o`tkazmasi: teskari chiqimda ham filial nomi; boshqa to`lovning qaytarilishida — id si teng filial nomi chiqmaydi', async () => {
+    const reversal = (id: number, related: string) =>
+      row(id, {
+        ...MAIN,
+        operation_type: 'expense',
+        source_type: 'payment_reversal',
+        source_user: null,
+        source_user_id: '5',
+        amount: 10,
+        correction: {
+          role: 'reversal',
+          action: 'reverse',
+          related_history_id: '1',
+          related: { id: '1', source_type: related },
+        },
+      });
+    const branchNameCount = async (related: string) =>
+      texts(await build({ items: [reversal(1, related)] })).filter(
+        (text) => text === 'Andijon filiali',
+      ).length;
+    expect(await branchNameCount('branch_to_main')).toBe(1);
+    expect(await branchNameCount('market_payment')).toBe(0);
+  });
+
   it('marketga o`tkazma — «Boshqa» ustuni va izohi; qoldiq o`zgarmaydi', async () => {
     const rows = [
       ...mainRows(),

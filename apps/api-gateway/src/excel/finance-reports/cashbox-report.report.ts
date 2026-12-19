@@ -109,7 +109,13 @@ const counterparty = (
   branchNames: ReadonlyMap<string, string>,
 ): string => {
   if (row.sourceUserName) return row.sourceUserName;
-  if (kind === 'main' && row.source === 'branch_to_main') {
+  if (
+    kind === 'main' &&
+    (row.source === 'branch_to_main' ||
+      // (2026-12-19) Qaytarilgan filial o'tkazmasining teskari qatori ham.
+      (row.correction?.role === 'reversal' &&
+        row.correction.relatedSource === 'branch_to_main'))
+  ) {
     // `source_user_id` bu turda — FILIAL id si.
     const branch = branchNames.get(row.sourceUserId);
     if (branch) return branch;

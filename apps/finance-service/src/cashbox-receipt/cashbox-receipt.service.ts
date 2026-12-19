@@ -917,7 +917,9 @@ export class CashboxReceiptService {
     const counter = newLegs.find(
       (leg) =>
         leg.operation_type === Operation_type.EXPENSE &&
-        leg.cashbox?.cashbox_type === Cashbox_type.FOR_COURIER,
+        // Pulni bergan tomon: kuryer yoki (2026-12-19) filial kassasi.
+        (leg.cashbox?.cashbox_type === Cashbox_type.FOR_COURIER ||
+          leg.cashbox?.cashbox_type === Cashbox_type.BRANCH),
     );
     const update: Partial<CashboxReceipt> = {
       history_id: String(main.id),

@@ -8,6 +8,8 @@ export type PaymentCorrectionAction =
 export const PAYMENT_CORRECTION_KINDS = [
   'courier_payment',
   'market_payment',
+  // (2026-12-19, migratsiya 297) oddiy «Filialdan bosh ofisga o'tkazma».
+  'branch_payment',
 ] as const;
 export type PaymentCorrectionKind = (typeof PAYMENT_CORRECTION_KINDS)[number];
 
@@ -72,11 +74,17 @@ export class PaymentCorrection extends BaseEntity {
   @Column({ type: 'varchar', length: 32 })
   payment_method!: string;
 
-  /** Kuryer (kuryer to'lovi) yoki market (marketga to'lov) user id si. */
+  /**
+   * Kuryer (kuryer to'lovi) yoki market (marketga to'lov) user id si;
+   * `branch_payment` da — FILIAL id si (foydalanuvchi emas).
+   */
   @Column({ type: 'bigint' })
   counterparty_user_id!: string;
 
-  /** Pul qabul qilgan / bergan MAIN yoki BRANCH kassa. */
+  /**
+   * Pul qabul qilgan / bergan MAIN yoki BRANCH kassa (`branch_payment` da —
+   * pul qaytadigan filial kassasi).
+   */
   @Column({ type: 'bigint' })
   receiver_cashbox_id!: string;
 

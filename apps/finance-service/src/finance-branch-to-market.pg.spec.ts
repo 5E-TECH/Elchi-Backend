@@ -1047,7 +1047,8 @@ describePg('Filialdan marketga o`tkazma — haqiqiy Postgres', () => {
     });
   });
 
-  it('T6: oddiy filial → bosh ofis topshirig`i (naqd) — tuzatish bloki yo`q, qaytarib bo`lmaydi', async () => {
+  it('T6 (2026-12-19, ega): oddiy filial → bosh ofis (naqd) — tuzatish bloki bor, qaytariladi', async () => {
+    const before = await box(BRANCH, Cashbox_type.BRANCH);
     await service.paymentFromBranchToMain({
       branch_id: BRANCH,
       amount: 100_000,
@@ -1061,21 +1062,19 @@ describePg('Filialdan marketga o`tkazma — haqiqiy Postgres', () => {
       const detail: any = await service.findHistoryById(leg.id, {
         include_correctable: true,
       });
-      expect(detail.data.correctable).toBeNull();
-      expect(
-        await errorBody(
-          corrections.reverse({
-            history_id: leg.id,
-            reason: "Xato kiritilgan to'lov",
-            idempotency_key: randomUUID(),
-            ...SA,
-          }),
-        ),
-      ).toMatchObject({
-        statusCode: 409,
-        code: 'NOT_CORRECTABLE',
-        reason: 'unsupported_type',
+      expect(detail.data.correctable).toMatchObject({
+        allowed: true,
+        edit_allowed: true,
+        transfer: { kind: 'branch_payment', variant: 'branch' },
       });
     }
+    const res: any = await corrections.reverse({
+      history_id: rows[0].id,
+      reason: "Xato kiritilgan to'lov",
+      idempotency_key: randomUUID(),
+      ...SA,
+    });
+    expect(res.statusCode).toBe(201);
+    expect(await box(BRANCH, Cashbox_type.BRANCH)).toEqual(before);
   });
 });
