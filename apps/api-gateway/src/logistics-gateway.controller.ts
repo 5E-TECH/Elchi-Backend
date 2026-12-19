@@ -74,7 +74,6 @@ import {
   ReassignPostRequestDto,
   PostIdRequestDto,
   ReceiveCanceledPostRequestDto,
-  ReceivePostRequestDto,
   SendCanceledOrdersRequestDto,
   ReceivePostResponseDto,
   ReceivePostScanRequestDto,
@@ -769,6 +768,28 @@ export class LogisticsGatewayController {
         },
       )
       .pipe(timeout(8000));
+  }
+
+  @Get('post/cancel/unsent-count')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.COURIER, RoleEnum.MANAGER)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: "Jo'natilmagan bekor buyurtmalar soni (kuryer / filial menejeri)",
+    description:
+      "`data: { count, total_price }` — `POST /post/cancel { all: true }` hozir jo'natadigan buyurtmalar (xuddi shu qoida bilan sanaladi). «Hammasini jo'natish — N ta» tugmasi uchun.",
+  })
+  getUnsentCanceledCount(@Req() req: { user: JwtUser }) {
+    return this.sendLogisticsWithTimeout(
+      { cmd: 'logistics.post.cancel.unsent_count' },
+      {
+        requester: {
+          id: req.user.sub,
+          roles: req.user.roles ?? [],
+          branch_id: req.user.branch_id ?? null,
+        },
+      },
+    );
   }
 
   @Get('post/on-the-road')

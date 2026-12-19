@@ -28,6 +28,13 @@ Hech biri yaramasa — 400/403, `data.reason` (bitta sabab bo'lsa o'sha, aks hol
 `nothing_eligible`) va `data.details.skipped`.
 Oldingi jo'natish tugamagan — 409 `data.reason = canceled_send_busy`.
 
+### `GET /post/cancel/unsent-count` (kuryer, filial menejeri)
+
+`data: { count, total_price }` — `{ all: true }` hozir aynan jo'natadigan
+buyurtmalar. «Hammasini jo'natish — N ta» soni shundan olinadi
+(`GET /orders?cancel_stage=branch` dan emas: u boshqa filialda turgan va
+qaytarish partiyasidagilarni ham sanaydi).
+
 ## 2. Oddiy pochtani qabul qilish — `PATCH /post/receive/:id`
 
 So'rov: `{ order_ids: string[], not_arrived_order_ids?: string[] }`.

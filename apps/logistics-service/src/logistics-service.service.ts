@@ -5700,10 +5700,7 @@ export class LogisticsServiceService implements OnModuleInit {
       !isOwnPost &&
       // Filial o'zi Bosh ofisga jo'natgan bekor pochtani qabuldan keyin ham
       // ochadi (2026-12-19).
-      !(
-        !isPureCourier &&
-        String(post.source_branch_id ?? '').trim() === scopedBranchId
-      ) &&
+      !(!isPureCourier && (await this.isSentByBranch(post, scopedBranchId))) &&
       // Ega 2026-12-11 (pochta cheki, B): HQ registratori / menejeri HQ
       // jo'natgan o'tkazmani ochadi (chekni qayta chiqarish uchun). HQ id'si
       // faqat shu yerda — rad etiladigan holatda so'raladi.
@@ -11080,15 +11077,52 @@ export class LogisticsServiceService implements OnModuleInit {
     }
 
     this.assertCanceledSendSelection(dto);
+    return this.sendCanceledOrders(
+      requester,
+      dto,
+      await this.courierCanceledSendFlow(requester),
+    );
+  }
+
+  /**
+   * «Hammasini jo'natish — N ta»: `POST /post/cancel { all: true }` aynan
+   * jo'natadigan buyurtmalar soni va summasi — xuddi shu yuklash va saralash.
+   * Ro'yxat filtri (`cancel_stage=branch`) boshqa filialda turgan va qaytarish
+   * partiyasidagini ham sanardi: son tugma bosilgach ham kamaymasdi.
+   */
+  async countUnsentCanceledOrders(requester: RequesterContext) {
+    const isManager = (requester.roles ?? []).some(
+      (role) => String(role).toLowerCase() === Roles.MANAGER,
+    );
+    const flow = isManager
+      ? await this.branchCanceledSendFlow(requester)
+      : await this.courierCanceledSendFlow(requester);
+    const orders = (await flow.loadAll()).filter(
+      (order) =>
+        this.isCancelledOrder(order.status) &&
+        flow.isOwn(order) &&
+        !String(order.current_batch_id ?? '').trim(),
+    );
+    return successRes(
+      { count: orders.length, total_price: sumOrderTotals(orders) },
+      200,
+      "Jo'natilmagan bekor buyurtmalar",
+    );
+  }
+
+  private async courierCanceledSendFlow(
+    requester: RequesterContext,
+  ): Promise<CanceledSendFlow> {
     const courierBranchId = await this.findCourierBranchId(requester);
     const courierId = String(requester.id);
-    return this.sendCanceledOrders(requester, dto, {
+    return {
       targetBranchId: courierBranchId,
       sourceBranchId: courierBranchId,
       loadAll: () =>
         this.findOrders({
           status: Order_status.CANCELLED,
           courier_ids: [courierId],
+          light: 'post',
           fetch_all: true,
           page: 1,
           limit: 100,
@@ -11131,13 +11165,21 @@ export class LogisticsServiceService implements OnModuleInit {
         courier_id: requester?.id ?? null,
         branch_id: courierBranchId,
       },
-    });
+    };
   }
 
   async createCanceledPostToHq(
     requester: RequesterContext,
     dto: SendCanceledOrdersDto,
   ) {
+    const flow = await this.branchCanceledSendFlow(requester);
+    this.assertCanceledSendSelection(dto);
+    return this.sendCanceledOrders(requester, dto, flow);
+  }
+
+  private async branchCanceledSendFlow(
+    requester: RequesterContext,
+  ): Promise<CanceledSendFlow> {
     const isManager = (requester.roles ?? []).some(
       (role) => String(role).toLowerCase() === Roles.MANAGER,
     );
@@ -11157,9 +11199,8 @@ export class LogisticsServiceService implements OnModuleInit {
         'Bosh ofis menejeri bekor qilingan pochtani o‘ziga jo‘nata olmaydi',
       );
     }
-    this.assertCanceledSendSelection(dto);
 
-    return this.sendCanceledOrders(requester, dto, {
+    return {
       targetBranchId: hqBranchId,
       sourceBranchId,
       loadAll: () =>
@@ -11167,6 +11208,7 @@ export class LogisticsServiceService implements OnModuleInit {
           status: Order_status.CANCELLED,
           holder_type: 'BRANCH',
           branch_id: sourceBranchId,
+          light: 'post',
           fetch_all: true,
           page: 1,
           limit: 100,
@@ -11213,7 +11255,7 @@ export class LogisticsServiceService implements OnModuleInit {
         destination_branch_id: hqBranchId,
       },
       targetIsHq: true,
-    });
+    };
   }
 
   private assertCanceledSendSelection(dto: SendCanceledOrdersDto): void {
@@ -12068,6 +12110,22 @@ export class LogisticsServiceService implements OnModuleInit {
    * qaytarilganlar ham shu jo'natuvchiga boradi. Qidiruv yiqilsa — null
    * (qabul to'xtamaydi).
    */
+  /** Bekor pochtani shu filial jo'natganmi (eski pochtada filial yozilmagan — jo'natuvchidan). */
+  private async isSentByBranch(post: Post, branchId: string): Promise<boolean> {
+    const recorded = String(post.source_branch_id ?? '').trim();
+    if (recorded) {
+      return recorded === branchId;
+    }
+    const isCanceledPost = [
+      Post_status.CANCELED,
+      Post_status.CANCELED_RECEIVED,
+    ].includes(post.status);
+    return (
+      isCanceledPost &&
+      (await this.resolveCanceledPostSender(post)).sender.branch_id === branchId
+    );
+  }
+
   private async resolveCanceledPostSender(post: Post): Promise<{
     role: string;
     branchName: string | null;

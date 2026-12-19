@@ -584,6 +584,19 @@ export class LogisticsServiceController {
     );
   }
 
+  @MessagePattern({ cmd: 'logistics.post.cancel.unsent_count' })
+  countUnsentCanceledOrders(
+    @Payload()
+    data: {
+      requester: { id: string; roles?: string[]; branch_id?: string | null };
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.logisticsService.countUnsentCanceledOrders(data.requester),
+    );
+  }
+
   @MessagePattern({ cmd: 'logistics.post.cancel.receive' })
   receiveCanceledPost(
     @Payload()
