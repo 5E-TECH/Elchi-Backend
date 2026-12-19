@@ -67,7 +67,7 @@ PR'lar (pastdagi tartib).
 | FE-11 | o'rta | «Qayta yuborish» bo'sh forma ochadi. | **PR-5** (Elchi-Frontend#580: forma router state bilan to'ldiriladi) |
 | FE-12 | o'rta | Formada texnik «Guruh kaliti» majburiy maydon. | **PR-5** (Elchi-Frontend#580: maydon yo'q, kalit takrorlanmas) |
 | FE-13 | o'rta | Telegram guruhlarida market qidiruvi va «Nofaol» filtri yo'q. | **PR-5** (Elchi-Frontend#580: market va «Faol/Nofaol» filtri) |
-| FE-14…23 | past | Nofaol market nomi, telefonda tugmalar, kesh yangilanmasligi, sahifalash, xato holatida «Qayta urinish», sonlar filtrga mos emas, kod nomlari va h.k. | qisman **PR-5** (Elchi-Frontend#580: FE-14, 16, 18, 19 sonlari, 20, 21; FE-15 — PR-2). Qoldi: FE-17 (SMS kampaniya tarixi sahifalash — BE), FE-19 «Barchasini o'qilgan» kategoriya bo'yicha (BE `read-all`), FE-22/23 (refaktor) |
+| FE-14…23 | past | Nofaol market nomi, telefonda tugmalar, kesh yangilanmasligi, sahifalash, xato holatida «Qayta urinish», sonlar filtrga mos emas, kod nomlari va h.k. | qisman **PR-5** (Elchi-Frontend#580: FE-14, 16, 18, 19 sonlari, 20, 21; FE-15 — PR-2). Qoldi: FE-17 (SMS kampaniya tarixi sahifalash — BE), FE-19 «Barchasini o'qilgan» kategoriya bo'yicha — **PR-8** (BE `read-all?category=`, FE keyingi PR), FE-22/23 (refaktor) |
 
 ## Tuzatish tartibi
 

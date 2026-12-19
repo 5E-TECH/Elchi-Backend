@@ -38,6 +38,7 @@ import {
   DispatchNotificationRequestDto,
   FindTelegramMarketsQueryDto,
   InboxQueryDto,
+  MarkAllReadQueryDto,
   SendNotificationRequestDto,
   MyTelegramGroupStatusDto,
   SubscribePushRequestDto,
@@ -161,11 +162,17 @@ export class NotificationGatewayController {
   @Patch('inbox/read-all')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Mark all my notifications read' })
-  markAllRead(@Req() req: AuthedRequest) {
+  @ApiOperation({
+    summary:
+      'Mark all my notifications read (?category= — faqat shu kategoriya, FE-19)',
+  })
+  markAllRead(@Req() req: AuthedRequest, @Query() query: MarkAllReadQueryDto) {
     return this.send(
       { cmd: 'notification.inbox.mark_all_read' },
-      { recipient_id: this.requireUserId(req) },
+      {
+        recipient_id: this.requireUserId(req),
+        ...(query?.category ? { category: query.category } : {}),
+      },
     );
   }
 
