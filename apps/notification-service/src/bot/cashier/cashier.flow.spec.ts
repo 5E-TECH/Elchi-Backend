@@ -1296,6 +1296,20 @@ describe('Bot kassir — davom xabari ochiq kartani tuzatadi (ega 2026-12-18)', 
     expect(t.calls('/finance/cashbox/payment/market')).toHaveLength(1);
   });
 
+  it('⭐ karta tugma bilan tanlangan, keyin tuzatish xabari — karta yo`qolmaydi', async () => {
+    const t = setup({ parse: { proposal: { method: 'card' } } });
+    await t.send('ijara 2 mln kartadan', 1);
+    await t.press('💳 Uzcard *5678');
+    await t.send('dekabr ijarasi uchun berdim', 2);
+    expect(rows(t)[1].input.follow_up).toMatchObject({ of: rows(t)[0].id });
+    expect(t.card().text).toContain('Uzcard (*5678)');
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/cashbox/spend')).toHaveLength(1);
+    expect(t.calls('/finance/cashbox/spend')[0][3]).toMatchObject({
+      card_id: '12',
+    });
+  });
+
   it('summali yangi xabar — alohida amal (birlashtirilmaydi)', async () => {
     const t = setup({ route: followUpRoute });
     await t.send(FIRST, 1);

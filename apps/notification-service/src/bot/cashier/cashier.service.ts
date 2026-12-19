@@ -39,15 +39,18 @@ import {
   OPERATION_BY_TYPE,
   OPERATION_LABELS,
   type CashierCandidate,
+  type CashierCarry,
   type CashierCounterpartyType,
   type CashierMethod,
   type CashierOperation,
   type CashierParse,
   type CashierProposal,
+  applyCarry,
   autoPick,
   buildComment,
   buildOperationRequest,
   candidatesOf,
+  carryOf,
   effectiveAmount,
   formatSum,
   isSalaryRejection,
@@ -61,6 +64,7 @@ import {
   proposalFromParse,
   receiptKindFor,
   receiptRequired,
+  recordPicks,
   refOf,
   looksLikeNewOperation,
   cancelledBanner,
@@ -148,7 +152,7 @@ export const CASHIER_SEARCH_FAILED_TEXT =
   "⚠️ Qidirib bo'lmadi — birozdan so'ng qayta yozing.";
 /** /start dagi qisqa ko'rsatma (faqat yoqilgan adminga). */
 export const CASHIER_HINT_TEXT =
-  '💼 <b>Kassir yordamchisi:</b> kimga qancha naqd berganingizni yozing (masalan «Baraka MChJ ga ijara 2 mln naqd») yoki karta o‘tkazmasi chekini rasm qilib «kimdan kimga» izohi bilan yuboring — bot tushunib, tasdiqlashga ko‘rsatadi. Kassaga faqat ✅ Tasdiqlash dan keyin yoziladi.';
+  '💼 <b>Kassir yordamchisi:</b> kimga qancha naqd berganingizni yozing (masalan «Baraka MChJ ga ijara 2 mln naqd») yoki karta o‘tkazmasi chekini rasm qilib «kimdan kimga» izohi bilan yuboring. 🎙 Ovozli xabar bilan ham aytsa bo‘ladi. Bot tushunib, tasdiqlashga ko‘rsatadi. Kassaga faqat ✅ Tasdiqlash dan keyin yoziladi.';
 
 /** Tahrir kiritishi (summa / izoh / nom) shuncha kutiladi. */
 export const CASHIER_INPUT_TTL_MS = 15 * 60_000;
@@ -719,7 +723,16 @@ export class CashierService implements OnModuleDestroy {
     if (!prevText && !prevFile) return null;
     const closed = await this.claim(rows[0].id, ['preview'], 'cancelled');
     if (!closed) return null;
-    const followUp = { of: closed.id, text: prevText, file: prevFile };
+    const carry = carryOf(
+      closed.proposal ? this.proposalOf(closed) : null,
+      closed.parse ? this.parseOf(closed) : null,
+    );
+    const followUp = {
+      of: closed.id,
+      text: prevText,
+      file: prevFile,
+      ...(carry ? { carry } : {}),
+    };
     const next: TelegramCashierDraftInput = {
       ...input,
       follow_up: followUp,
@@ -840,7 +853,10 @@ export class CashierService implements OnModuleDestroy {
       );
       return;
     }
-    const proposal = proposalFromParse(data, parse);
+    const fresh = proposalFromParse(data, parse);
+    const proposal = followUp?.carry
+      ? applyCarry(fresh, followUp.carry as CashierCarry, parse, own)
+      : fresh;
     // Hech narsa tushunilmadi (amal ham, summa ham, chek ham yo'q) — karta emas, ko'rsatma.
     if (
       proposal.operation === 'unknown' &&
@@ -1736,8 +1752,13 @@ export class CashierService implements OnModuleDestroy {
   private async saveAndShow(
     ctx: BotContext,
     draft: TelegramCashierDraft,
-    proposal: CashierProposal,
+    next: CashierProposal,
   ): Promise<void> {
+    const proposal = recordPicks(
+      this.proposalOf(draft),
+      next,
+      this.parseOf(draft),
+    );
     const res = await this.drafts.update(
       { id: draft.id, status: 'preview' },
       { proposal: proposal as never, updated_at: new Date() },

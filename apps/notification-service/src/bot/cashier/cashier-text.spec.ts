@@ -1,7 +1,10 @@
 import { SALARY_VIA_PAYOUT_MESSAGE } from '@app/common';
 import {
   CASHIER_SALARY_TEXT,
+  applyCarry,
   autoPick,
+  carryOf,
+  recordPicks,
   bannerLines,
   buildComment,
   buildOperationRequest,
@@ -1269,5 +1272,90 @@ describe('(2026-12-18 staging sinovi) kartada oldindan ogohlantirish', () => {
     });
     expect(html).toContain('⚠️ <b>Diqqat:</b>');
     expect(html).toContain('3 kundan eski');
+  });
+});
+
+describe('davom xabari — qo`lda tanlangani saqlanadi (2026-12-19)', () => {
+  const ctx = () => parse({ categories: [{ id: '3', name: 'Ijara' }] });
+  const picks = (prev: CashierProposal, next: CashierProposal) =>
+    carryOf(recordPicks(prev, next, ctx()), ctx())!;
+
+  it('⭐ tugma bilan tanlangan karta va yozilgan summa — yo`qolmaydi', () => {
+    const read = base({ method: 'card' });
+    const carry = picks(read, {
+      ...read,
+      card_id: '12',
+      manual_amount: 300_000,
+    });
+    const p = applyCarry(read, carry, ctx(), "yo'q, dekabr ijarasi");
+    expect(p).toMatchObject({ card_id: '12', manual_amount: 300_000 });
+    // Ikkinchi davom xabari ham (zanjir).
+    expect(applyCarry(read, carryOf(p, ctx())!, ctx(), 'xo`p')).toMatchObject({
+      card_id: '12',
+    });
+  });
+
+  it.each(["yo'q, boshqa kartadan", 'humodan edi', 'naqd berdim'])(
+    '⭐ tuzatish karta / usul haqida («%s») — eski tanlov qaytarilmaydi',
+    (own) => {
+      const read = base({ method: 'card' });
+      const carry = picks(read, { ...read, card_id: '12' });
+      expect(applyCarry(read, carry, ctx(), own).card_id).toBeNull();
+    },
+  );
+
+  it('bot karta haqida boshqa taxmin qildi — eski tanlov qaytarilmaydi', () => {
+    const read = base({ method: 'card' });
+    const carry = picks(read, { ...read, card_id: '12' });
+    const other = {
+      ...ctx(),
+      card_match: { card: { reason: 'unnamed' as const, card_ids: ['11'] } },
+    };
+    expect(applyCarry(read, carry, other, 'Kamoldan').card_id).toBeNull();
+  });
+
+  it('⭐ kontragent: nom o`sha — tanlangani qoladi; tuzatishda boshqa nom — yangisi', () => {
+    const read = base({
+      operation: 'market_payment',
+      category_id: null,
+      counterparty_query: 'Baraka',
+    });
+    const market = { id: '22', title: 'Baraka Savdo', balance: 0 };
+    const carry = picks(read, { ...read, counterparty: market });
+    expect(
+      applyCarry(read, carry, ctx(), "izohini to'g'irla").counterparty,
+    ).toEqual(market);
+    const fresh = {
+      ...read,
+      counterparty_query: 'Alion',
+      counterparty: { id: '5', title: 'Alion' },
+    };
+    expect(
+      applyCarry(fresh, carry, ctx(), 'Alionga').counterparty,
+    ).toMatchObject({ id: '5' });
+  });
+
+  it('amal turi va yozib almashtirilgan nom — o`qilgani o`zgarmasa qoladi', () => {
+    const read = base({ category_id: null });
+    const carry = picks(read, {
+      ...read,
+      operation: 'market_payment',
+      counterparty: { id: '7', title: 'Barakashop' },
+      counterparty_query: 'Barakashop',
+    });
+    expect(applyCarry(read, carry, ctx(), 'bugun')).toMatchObject({
+      operation: 'market_payment',
+      counterparty: { id: '7' },
+      counterparty_query: 'Barakashop',
+    });
+    const courier = { ...read, operation: 'courier_receive' as const };
+    expect(applyCarry(courier, carry, ctx(), 'kuryerdan').operation).toBe(
+      'courier_receive',
+    );
+  });
+
+  it('hech narsa tanlanmagan — olib o`tiladigan narsa yo`q', () => {
+    expect(carryOf(base(), ctx())).toBeNull();
+    expect(carryOf(null, null)).toBeNull();
   });
 });

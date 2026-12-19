@@ -43,6 +43,8 @@ export interface TelegramCashierDraftInput {
     of: string;
     text: string;
     file: { file_id: string; mime: string } | null;
+    /** Oldingi kartada qo'lda tanlanganlari (karta, summa, kim…). */
+    carry?: object | null;
   } | null;
 }
 
