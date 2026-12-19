@@ -56,7 +56,8 @@ export const ffmpegMemoryLimit = (containerLimit: string): number => {
  * 720p (uzun tomoni ≤ 1280), ≤ 30 kadr/s, H.264 + AAC, `faststart`. Kichik
  * video kattalashtirilmaydi, tomonlar juft songa yaxlitlanadi. Dekoder bitta
  * oqimda: har qo'shimcha oqim 4K da o'nlab MB kadr ushlab turadi. Enkoder 2 —
- * server'ning qolgan ishiga protsessor qoladi. `-maxrate` — diskdagi joy kafolatlangan: bir daqiqa ≤ ~16 MB.
+ * server'ning qolgan ishiga protsessor qoladi. `-max_error_rate 0` — xotira
+ * o'rtada yetmay kadrlar tushib qolsa ham natija qabul qilinmaydi. `-maxrate` — diskdagi joy kafolatlangan: bir daqiqa ≤ ~16 MB.
  */
 export const ffmpegArgs = (source: string, output: string): string[] => [
   '-nostdin',
@@ -64,6 +65,8 @@ export const ffmpegArgs = (source: string, output: string): string[] => [
   '-loglevel',
   'error',
   '-y',
+  '-max_error_rate',
+  '0',
   '-protocol_whitelist',
   'file',
   '-filter_threads',
@@ -318,8 +321,8 @@ export class VideoTranscodeService implements OnModuleInit, OnModuleDestroy {
         (error, stdout, stderr) => {
           this.child = undefined;
           if (!error) return resolve(stdout);
-          // 127 — sh: buyruq topilmadi.
-          if (error.code === 127) {
+          // 127 ni kutubxona xotiraga sig'maganda ham beradi — matn farqlaydi.
+          if (error.code === 127 && stderr.includes('not found')) {
             return reject(new FfmpegMissingError(command));
           }
           reject(
