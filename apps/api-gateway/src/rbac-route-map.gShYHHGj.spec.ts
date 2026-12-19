@@ -244,6 +244,7 @@ const NO_ROLES_WHITELIST: readonly string[] = [
   'POST /webhooks/crm/:slug/:token',
   'POST /webhooks/sms/:provider',
   'GET /sms/stop/:token',
+  'POST /sms/stop/:token',
   // Partner API — o'z API-kalit guard'i (PartnerApiKeyGuard).
   'GET /partner/districts',
   'GET /partner/ping',

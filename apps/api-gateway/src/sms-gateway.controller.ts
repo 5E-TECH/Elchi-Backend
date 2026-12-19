@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   GatewayTimeoutException,
   Get,
   Headers,
@@ -26,7 +27,10 @@ import {
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
-import { Roles as RoleEnum } from '@app/common';
+import {
+  Roles as RoleEnum,
+  TEMP_PASSWORD_SMS_TEMPLATE_CODE,
+} from '@app/common';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { Public } from './auth/public.decorator';
 import { Roles } from './auth/roles.decorator';
@@ -51,6 +55,20 @@ import {
 interface AuthedRequest {
   user?: { sub?: string; roles?: string[] };
 }
+
+/** (BE-21) Tizim SMS shablonlari — faqat SUPERADMIN o'zgartiradi. */
+const SYSTEM_SMS_TEMPLATE_CODES = [
+  'otp.login',
+  TEMP_PASSWORD_SMS_TEMPLATE_CODE,
+];
+
+const OPT_OUT_INVALID = `<h2>Havola noto'g'ri</h2><p>Havola eskirgan yoki buzilgan.</p>`;
+
+const optOutHtml = (body: string) =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Elchi</title>` +
+  `<body style="font-family:system-ui,sans-serif;max-width:480px;margin:15vh auto;padding:0 16px;text-align:center">` +
+  body +
+  `</body>`;
 
 const sendVia = async <T = unknown>(
   client: ClientProxy,
@@ -145,10 +163,21 @@ export class SmsGatewayController {
   @Post('templates')
   @ApiOperation({
     summary:
-      "Shablon yaratish/yangilash (matn o'zgarsa provayder tasdig'i bekor)",
+      "Shablon yaratish/yangilash (matn o'zgarsa provayder tasdig'i bekor). Tizim shablonlari (otp.login, user.temp_password) va `security` sinfi — faqat SUPERADMIN",
   })
   @ApiBody({ type: UpsertSmsTemplateDto })
-  upsertTemplate(@Body() dto: UpsertSmsTemplateDto) {
+  upsertTemplate(@Body() dto: UpsertSmsTemplateDto, @Req() req: AuthedRequest) {
+    // (2026-12-19 BE-21) Kirish kodi va vaqtinchalik parol matni — xavfsizlik
+    // yo'li (tungi taqiqsiz, alohida kvota): admin uni o'zgartira olsa, kodni
+    // yashirish/firibgarlik matni qo'shish mumkin edi.
+    const system =
+      SYSTEM_SMS_TEMPLATE_CODES.includes(String(dto.code ?? '').trim()) ||
+      dto.message_class === 'security';
+    if (system && !req.user?.roles?.includes(RoleEnum.SUPERADMIN)) {
+      throw new ForbiddenException(
+        "Tizim shablonlarini (kirish kodi, vaqtinchalik parol) faqat superadmin o'zgartiradi",
+      );
+    }
     return this.send('notification.sms.templates.upsert', { ...dto });
   }
 
@@ -343,30 +372,61 @@ export class SmsPublicGatewayController {
     );
   }
 
+  /**
+   * (2026-12-19 BE-11) Havolani OCHISH obunadan chiqarmaydi: messenjer
+   * oldindan ko'rishi, antivirus va pochta skanerlari havolani o'zi ochadi.
+   * GET — tokenni tekshirib tugmali sahifa; chiqish — tugma (POST).
+   */
   @Public()
   @Get('sms/stop/:token')
-  @ApiOperation({ summary: 'Reklama SMS dan chiqish (opt-out) havolasi' })
-  async optOut(@Param('token') token: string, @Res() res: Response) {
-    let ok = true;
-    try {
-      await sendVia(
-        this.client,
-        { cmd: 'notification.sms.opt_out' },
-        { token },
-      );
-    } catch {
-      ok = false;
-    }
+  @ApiOperation({
+    summary:
+      'Reklama SMS dan chiqish havolasi — tasdiqlash sahifasi (obunadan chiqarmaydi)',
+  })
+  async optOutPage(@Param('token') token: string, @Res() res: Response) {
+    const ok = await this.optOutCall(token, true);
+    const action = `/sms/stop/${encodeURIComponent(token)}`;
     res
       .status(ok ? 200 : 404)
       .type('html')
       .send(
-        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Elchi</title>` +
-          `<body style="font-family:system-ui,sans-serif;max-width:480px;margin:15vh auto;padding:0 16px;text-align:center">` +
-          (ok
-            ? `<h2>Obuna bekor qilindi</h2><p>Siz Elchi reklama SMS'laridan chiqdingiz. Buyurtma holati haqidagi xabarlar kelaveradi.</p>`
-            : `<h2>Havola noto'g'ri</h2><p>Havola eskirgan yoki buzilgan.</p>`) +
-          `</body>`,
+        optOutHtml(
+          ok
+            ? `<h2>Reklama SMS'laridan chiqish</h2><p>Elchi reklama va aksiya SMS'lari endi kelmaydi. Buyurtma holati haqidagi xabarlar kelaveradi.</p>` +
+                `<form method="post" action="${action}"><button type="submit" style="font:inherit;font-weight:600;padding:12px 24px;min-height:44px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;cursor:pointer">Obunani bekor qilish</button></form>`
+            : OPT_OUT_INVALID,
+        ),
       );
+  }
+
+  @Public()
+  @Post('sms/stop/:token')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Reklama SMS dan chiqish (sahifadagi tugma)' })
+  async optOut(@Param('token') token: string, @Res() res: Response) {
+    const ok = await this.optOutCall(token, false);
+    res
+      .status(ok ? 200 : 404)
+      .type('html')
+      .send(
+        optOutHtml(
+          ok
+            ? `<h2>Obuna bekor qilindi</h2><p>Siz Elchi reklama SMS'laridan chiqdingiz. Buyurtma holati haqidagi xabarlar kelaveradi.</p>`
+            : OPT_OUT_INVALID,
+        ),
+      );
+  }
+
+  private async optOutCall(token: string, dryRun: boolean): Promise<boolean> {
+    try {
+      await sendVia(
+        this.client,
+        { cmd: 'notification.sms.opt_out' },
+        { token, dry_run: dryRun },
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

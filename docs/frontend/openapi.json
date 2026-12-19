@@ -15599,7 +15599,7 @@
             "bearer": []
           }
         ],
-        "summary": "Shablon yaratish/yangilash (matn o'zgarsa provayder tasdig'i bekor)",
+        "summary": "Shablon yaratish/yangilash (matn o'zgarsa provayder tasdig'i bekor). Tizim shablonlari (otp.login, user.temp_password) va `security` sinfi — faqat SUPERADMIN",
         "tags": [
           "SMS"
         ],
@@ -16071,6 +16071,29 @@
     },
     "/sms/stop/{token}": {
       "get": {
+        "operationId": "SmsPublicGatewayController_optOutPage",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reklama SMS dan chiqish havolasi — tasdiqlash sahifasi (obunadan chiqarmaydi)",
+        "tags": [
+          "SMS"
+        ],
+        "x-roles": null
+      },
+      "post": {
         "operationId": "SmsPublicGatewayController_optOut",
         "parameters": [
           {
@@ -16087,7 +16110,7 @@
             "description": ""
           }
         },
-        "summary": "Reklama SMS dan chiqish (opt-out) havolasi",
+        "summary": "Reklama SMS dan chiqish (sahifadagi tugma)",
         "tags": [
           "SMS"
         ],
