@@ -155,7 +155,11 @@ export class LogisticsServiceController {
 
   @MessagePattern({ cmd: 'logistics.post.rejected' })
   rejectedPosts(
-    @Payload() data: { requester?: { id?: string; roles?: string[] } },
+    @Payload()
+    data: {
+      requester?: { id?: string; roles?: string[] };
+      direction?: 'incoming' | 'outgoing';
+    },
     @Ctx() context: RmqContext,
   ) {
     const requester = data?.requester
@@ -165,7 +169,10 @@ export class LogisticsServiceController {
         }
       : undefined;
     return this.executeAndAck(context, () =>
-      this.logisticsService.rejectedPosts(requester),
+      this.logisticsService.rejectedPosts(
+        requester,
+        data?.direction === 'outgoing' ? 'outgoing' : 'incoming',
+      ),
     );
   }
 
@@ -213,11 +220,17 @@ export class LogisticsServiceController {
 
   @MessagePattern({ cmd: 'logistics.post.rejected_for_courier' })
   rejectedPostsForCourier(
-    @Payload() data: { requester: { id: string; roles?: string[] } },
+    @Payload()
+    data: {
+      requester: { id: string; roles?: string[] };
+      with_received?: boolean;
+    },
     @Ctx() context: RmqContext,
   ) {
     return this.executeAndAck(context, () =>
-      this.logisticsService.rejectedPostsForCourier(data.requester),
+      this.logisticsService.rejectedPostsForCourier(data.requester, {
+        withReceived: data?.with_received === true,
+      }),
     );
   }
 

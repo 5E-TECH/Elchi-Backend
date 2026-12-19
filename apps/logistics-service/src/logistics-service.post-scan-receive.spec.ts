@@ -121,9 +121,12 @@ function setup(options: {
           const statuses = payload.query?.status
             ? ([] as unknown[]).concat(payload.query.status).map(String)
             : null;
+          const ids = payload.query?.search_order_ids as string[] | undefined;
           const rows = [...orders.values()].filter(
             (row) =>
-              String(row.post_id ?? '') === postId &&
+              (ids
+                ? ids.includes(String(row.id))
+                : String(row.post_id ?? '') === postId) &&
               (!statuses || statuses.includes(String(row.status))),
           );
           // order-service `light: true` — faqat `LIGHT_ORDER_LIST_COLUMNS` (skan-qabul faqat shularni o'qiydi).
@@ -997,9 +1000,12 @@ describe('bulk himoya (scan yo‘q yo‘l) — sotilgan buyurtma «kutilmoqda» 
       // Yo'lda emas — not_received ga tushmaydi (FE uni qayta skanlamaydi).
       expect(res.not_received_order_ids).toEqual([]);
       expect(ctx.postState.status).toBe(Post_status.RECEIVED);
-      // Bulk yo'l qulfsiz va eski `save` bilan (o'zgarmagan).
-      expect(ctx.transaction).toHaveBeenCalledTimes(1); // faqat bildirishnoma
-      expect(ctx.txManager.query).not.toHaveBeenCalled();
+      // 2026-12-19: bulk ham skan bilan AYNI pochta qulfi ostida.
+      expect(ctx.transaction).toHaveBeenCalledTimes(2); // qulf + bildirishnoma
+      expect(ctx.txManager.query).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        ['post_receive:40'],
+      );
     },
   );
 
@@ -1015,7 +1021,6 @@ describe('bulk himoya (scan yo‘q yo‘l) — sotilgan buyurtma «kutilmoqda» 
       status: Order_status.ON_THE_ROAD,
       return_requested: true,
     });
-    expect(ctx.txManager.query).not.toHaveBeenCalled();
   });
 });
 

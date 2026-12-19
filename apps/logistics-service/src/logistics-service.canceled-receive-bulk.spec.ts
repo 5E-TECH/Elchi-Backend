@@ -1,0 +1,688 @@
+import { RpcException } from '@nestjs/microservices';
+import { of, throwError, timer } from 'rxjs';
+import { map } from 'rxjs/operators';
+import { Order_status, Post_status } from '@app/common';
+import { LogisticsServiceService } from './logistics-service.service';
+
+/**
+ * Bekor pochtani ommaviy qabul qilish va ro'yxatlari (ega 2026-12-19: «bir
+ * martada jo'natishda ko'p xatoliklar», «rad etilgan pochta kuryer o'zida
+ * ko'rinmayapti»). Xotiradagi order-service + pochta jadvali; HQ = '1',
+ * filial = '10', kuryer = '7', menejer = '8'.
+ */
+type Row = Record<string, any>;
+
+const order = (id: string, over: Row = {}): Row => ({
+  id,
+  status: Order_status.CANCELLED_SENT,
+  canceled_post_id: '55',
+  total_price: 10_000,
+  region_id: '14',
+  branch_id: '10',
+  holder_type: 'BRANCH',
+  holder_branch_id: '10',
+  ...over,
+});
+const courierPost = (over: Row = {}): Row => ({
+  id: '55',
+  courier_id: '7',
+  branch_id: '10',
+  source_branch_id: '10',
+  region_id: '14',
+  status: Post_status.CANCELED,
+  order_quantity: 0,
+  post_total_price: 0,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+  ...over,
+});
+const manager10 = { id: '8', roles: ['manager'], branch_id: '10' };
+const admin = { id: '1', roles: ['admin'] };
+const courier7 = { id: '7', roles: ['courier'], branch_id: '10' };
+
+function setup(options: {
+  posts: Row[];
+  orders: Row[];
+  /** order.update javobi shuncha ms kechikadi. */
+  updateDelayMs?: number;
+  updateErrors?: Record<string, unknown>;
+  /** Xato qaytadi, lekin yozuv o'tgan (timeout). */
+  appliedDespiteError?: string[];
+  totalsDown?: boolean;
+}) {
+  const orders = new Map(options.orders.map((row) => [String(row.id), row]));
+  const posts = new Map(options.posts.map((row) => [String(row.id), row]));
+  let nextId = 900;
+  let inFlight = 0;
+  let peak = 0;
+  const updates: Row[] = [];
+  const orderClient = {
+    send: jest.fn((pattern: { cmd: string }, payload: Row) => {
+      if (pattern.cmd === 'order.find_all') {
+        const query = payload.query as Row;
+        const ids = query.search_order_ids as string[] | undefined;
+        const rows = [...orders.values()].filter(
+          (row) =>
+            (!ids || ids.includes(String(row.id))) &&
+            (query.canceled_post_id === undefined ||
+              String(row.canceled_post_id) ===
+                String(query.canceled_post_id)) &&
+            (query.status === undefined || row.status === query.status),
+        );
+        return of({ data: { data: rows.map((row) => ({ ...row })) } });
+      }
+      if (pattern.cmd === 'order.post_totals') {
+        if (options.totalsDown) return throwError(() => new Error('down'));
+        const byPost = new Map<string, Row>();
+        for (const row of orders.values()) {
+          if (row.status !== Order_status.CANCELLED_SENT) continue;
+          const id = String(row.canceled_post_id);
+          if (!(payload.post_ids as string[]).includes(id)) continue;
+          const entry = byPost.get(id) ?? { post_id: id, count: 0, total: 0 };
+          entry.count += 1;
+          entry.total += row.total_price;
+          byPost.set(id, entry);
+        }
+        return of({ data: [...byPost.values()] });
+      }
+      if (pattern.cmd === 'order.update') {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        return timer(options.updateDelayMs ?? 0).pipe(
+          map(() => {
+            inFlight -= 1;
+            const id = String(payload.id);
+            const row = orders.get(id)!;
+            const guard = payload.requester?.canceled_post_guard as
+              { post_id: string } | undefined;
+            if (
+              guard &&
+              (row.status !== Order_status.CANCELLED_SENT ||
+                String(row.canceled_post_id) !== guard.post_id)
+            ) {
+              throw new RpcException({
+                statusCode: 409,
+                message: `Buyurtma #${id} holati o'zgardi`,
+                reason: 'canceled_post_conflict',
+              });
+            }
+            const error = options.updateErrors?.[id];
+            if (error && !options.appliedDespiteError?.includes(id)) {
+              throw error as Error;
+            }
+            const toHq = payload.dto.branch_id === '1';
+            Object.assign(row, payload.dto, {
+              holder_type: payload.dto.courier_id
+                ? 'COURIER'
+                : toHq
+                  ? 'HQ'
+                  : 'BRANCH',
+              holder_branch_id: toHq ? null : payload.dto.branch_id,
+            });
+            updates.push(payload);
+            if (error) throw error as Error;
+            return { statusCode: 200 };
+          }),
+        );
+      }
+      return of({});
+    }),
+  };
+  const matches = (row: Row, where: Row) =>
+    Object.entries(where).every(([key, expected]) => {
+      const actual = row[key];
+      if (
+        expected !== null &&
+        typeof expected === 'object' &&
+        '_type' in expected
+      ) {
+        const operator = expected as { type: string; value: unknown };
+        if (operator.type === 'isNull') return actual == null;
+        if (operator.type === 'in') {
+          return (operator.value as unknown[])
+            .map(String)
+            .includes(String(actual));
+        }
+        if (operator.type === 'moreThanOrEqual') {
+          return new Date(actual as Date) >= (operator.value as Date);
+        }
+        return false;
+      }
+      return String(actual) === String(expected);
+    });
+  const select = (where: Row | Row[]) =>
+    [...posts.values()].filter((row) =>
+      (Array.isArray(where) ? where : [where]).some((part) =>
+        matches(row, part),
+      ),
+    );
+  // Bitta haqiqiy navbat: advisory qulf kabi ketma-ket.
+  const postRepo = {
+    find: jest.fn(({ where }: { where: Row | Row[] }) =>
+      Promise.resolve(select(where).map((row) => ({ ...row }))),
+    ),
+    findOne: jest.fn(({ where }: { where: Row }) => {
+      const [row] = select(where);
+      return Promise.resolve(row ? { ...row } : null);
+    }),
+    create: jest.fn((row: Row) => ({ ...row })),
+    save: jest.fn((row: Row) => {
+      const id = String(row.id ?? nextId++);
+      const saved = {
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ...posts.get(id),
+        ...row,
+        id,
+      };
+      posts.set(id, saved);
+      return Promise.resolve({ ...saved });
+    }),
+    delete: jest.fn(({ id }: { id: string }) => {
+      posts.delete(String(id));
+      return Promise.resolve();
+    }),
+    manager: {
+      transaction: jest.fn((run: (manager: unknown) => unknown) =>
+        run({ query: jest.fn().mockResolvedValue([]) }),
+      ),
+    },
+  };
+  const BRANCH_BY_USER: Record<string, Row> = {
+    '7': {
+      branch_id: '10',
+      role: 'COURIER',
+      branch: { id: '10', name: 'Navoiy' },
+    },
+    '8': {
+      branch_id: '10',
+      role: 'MANAGER',
+      branch: { id: '10', name: 'Navoiy' },
+    },
+  };
+  const branchClient = {
+    send: jest.fn((pattern: { cmd: string }, payload: Row) => {
+      switch (pattern.cmd) {
+        case 'branch.find_hq':
+          return of({ data: { id: '1', name: 'Bosh ofis', type: 'HQ' } });
+        case 'branch.user.find_by_user':
+          return of({ data: BRANCH_BY_USER[String(payload.user_id)] ?? null });
+        case 'branch.user.find_by_user_ids':
+          return of({
+            data: (payload.user_ids as string[]).map((id) => ({
+              user_id: id,
+              branch: BRANCH_BY_USER[id]?.branch ?? null,
+            })),
+          });
+        case 'branch.user.find_by_branch':
+          return of({ data: [{ user_id: '8', role: 'MANAGER' }] });
+        case 'branch.find_by_id':
+          return of({
+            data: {
+              id: String(payload.id),
+              name: String(payload.id) === '1' ? 'Bosh ofis' : 'Navoiy',
+            },
+          });
+        default:
+          return of({ data: null });
+      }
+    }),
+  };
+  const identityClient = {
+    send: jest.fn((pattern: { cmd: string }, payload: Row) =>
+      of({
+        data:
+          pattern.cmd === 'identity.user.summary_by_ids'
+            ? (payload.ids as string[]).map((id) => ({
+                id,
+                name: `user-${id}`,
+                role: id === '7' ? 'courier' : 'manager',
+              }))
+            : [],
+      }),
+    ),
+  };
+  const service = new LogisticsServiceService(
+    postRepo as any,
+    {} as any,
+    {} as any,
+    orderClient as any,
+    branchClient as any,
+    identityClient as any,
+    { send: jest.fn(() => of({})) } as any,
+    { log: jest.fn().mockResolvedValue(undefined), query: jest.fn() } as any,
+  );
+  return {
+    service,
+    orders,
+    posts,
+    updates,
+    postRepo,
+    orderClient,
+    peak: () => peak,
+  };
+}
+
+const rejection = async (promise: Promise<unknown>): Promise<Row> => {
+  try {
+    await promise;
+  } catch (error) {
+    return (error as RpcException).getError() as Row;
+  }
+  throw new Error('rad javobi kutilgan edi');
+};
+
+describe('receiveCanceledPost — ommaviy qabul', () => {
+  const hundred = () =>
+    Array.from({ length: 100 }, (_, index) => order(String(index + 1)));
+
+  it('⭐ 100 ta buyurtma: 8 tadan parallel, pochta yopiladi, hisobi to‘g‘ri', async () => {
+    const ctx = setup({
+      posts: [courierPost({ order_quantity: 100, post_total_price: 1e6 })],
+      orders: hundred(),
+      updateDelayMs: 5,
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: hundred().map((row) => String(row.id)),
+    });
+
+    expect(res.data.order_ids).toHaveLength(100);
+    expect(res.data).toMatchObject({
+      failed: [],
+      remaining_order_ids: [],
+      post_closed: true,
+      post_status: Post_status.CANCELED_RECEIVED,
+    });
+    expect(ctx.peak()).toBe(8);
+    expect(ctx.posts.get('55')).toMatchObject({
+      order_quantity: 100,
+      post_total_price: 1e6,
+    });
+  });
+
+  it('⭐ qayta bosish (504 dan keyin) — 200, hech narsa qayta yozilmaydi', async () => {
+    const ctx = setup({
+      posts: [courierPost({ order_quantity: 2, post_total_price: 20_000 })],
+      orders: [order('1'), order('2')],
+    });
+    const dto = { order_ids: ['1', '2'] };
+
+    await ctx.service.receiveCanceledPost(manager10, '55', dto);
+    const again: any = await ctx.service.receiveCanceledPost(
+      manager10,
+      '55',
+      dto,
+    );
+
+    expect(again.statusCode).toBe(200);
+    expect(again.data).toMatchObject({
+      order_ids: [],
+      already_received_order_ids: ['1', '2'],
+      failed: [],
+      post_closed: true,
+    });
+    expect(ctx.updates).toHaveLength(2);
+  });
+
+  it('⭐ ikki xodim bir vaqtda — ikkinchisi kutadi va «allaqachon» oladi', async () => {
+    const ctx = setup({
+      posts: [courierPost()],
+      orders: [order('1'), order('2'), order('3')],
+      updateDelayMs: 5,
+    });
+    const dto = { order_ids: ['1', '2', '3'] };
+
+    const [first, second]: any[] = await Promise.all([
+      ctx.service.receiveCanceledPost(manager10, '55', dto),
+      ctx.service.receiveCanceledPost(manager10, '55', dto),
+    ]);
+
+    expect(first.data.order_ids).toEqual(['1', '2', '3']);
+    expect(second.data.order_ids).toEqual([]);
+    expect(second.data.already_received_order_ids).toEqual(['1', '2', '3']);
+    expect(ctx.updates).toHaveLength(3);
+  });
+
+  it('⭐ bittasi yozilmasa — qolganlari qabul, pochta ochiq, sababi javobda', async () => {
+    const ctx = setup({
+      posts: [courierPost()],
+      orders: [order('1'), order('2'), order('3')],
+      updateErrors: {
+        '2': new RpcException({ statusCode: 500, message: 'Buyurtma band' }),
+      },
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1', '2', '3'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['1', '3'],
+      remaining_order_ids: ['2'],
+      returned_order_ids: [],
+      post_closed: false,
+      failed: [
+        { order_id: '2', reason: 'update_failed', message: 'Buyurtma band' },
+      ],
+    });
+    expect(ctx.posts.get('55')?.status).toBe(Post_status.CANCELED);
+  });
+
+  it('javob kechikdi, lekin yozuv o‘tgan — qabul qilingan hisoblanadi', async () => {
+    const ctx = setup({
+      posts: [courierPost()],
+      orders: [order('1'), order('2')],
+      updateErrors: { '2': new Error('Timeout has occurred') },
+      appliedDespiteError: ['2'],
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1', '2'],
+    });
+
+    expect(res.data).toMatchObject({ failed: [], post_closed: true });
+    expect([...res.data.order_ids].sort()).toEqual(['1', '2']);
+  });
+
+  it('⭐ `return_order_ids` — faqat shular kuryerga, qolgani pochtada kutadi', async () => {
+    const ctx = setup({
+      posts: [courierPost({ order_quantity: 3, post_total_price: 30_000 })],
+      orders: [order('1'), order('2'), order('3')],
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1'],
+      return_order_ids: ['2'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['1'],
+      returned_order_ids: ['2'],
+      remaining_order_ids: ['3'],
+      post_closed: false,
+    });
+    const [returnPostId] = res.data.requeued_post_ids as string[];
+    expect(ctx.posts.get(returnPostId)).toMatchObject({
+      courier_id: '7',
+      branch_id: '10',
+      source_branch_id: '10',
+      returned_from_post_id: '55',
+      order_quantity: 1,
+    });
+    expect(ctx.orders.get('2')).toMatchObject({
+      courier_id: '7',
+      canceled_post_id: returnPostId,
+    });
+    expect(ctx.orders.get('3')?.canceled_post_id).toBe('55');
+
+    // Bo'sh ro'yxat — hech kim qaytmaydi.
+    const rest: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['3'],
+      return_order_ids: [],
+    });
+    expect(rest.data).toMatchObject({
+      order_ids: ['3'],
+      returned_order_ids: [],
+      post_closed: true,
+    });
+  });
+
+  it('qaytarish yozilmasa — buyurtma yopilgan pochtada qolib ketmaydi', async () => {
+    const ctx = setup({
+      posts: [courierPost()],
+      orders: [order('1'), order('2')],
+      updateErrors: {
+        '2': new RpcException({ statusCode: 500, message: 'band' }),
+      },
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['1'],
+      remaining_order_ids: ['2'],
+      post_closed: false,
+    });
+    expect(ctx.posts.get('55')?.status).toBe(Post_status.CANCELED);
+  });
+
+  it('begona buyurtma — 400, sababi va raqami bilan; hech narsa yozilmaydi', async () => {
+    const ctx = setup({
+      posts: [courierPost()],
+      orders: [order('1'), order('9', { canceled_post_id: '70' })],
+    });
+
+    const error = await rejection(
+      ctx.service.receiveCanceledPost(manager10, '55', { order_ids: ['9'] }),
+    );
+
+    expect(error.statusCode).toBe(400);
+    expect(error.data).toMatchObject({
+      reason: 'not_in_post',
+      details: { skipped: [{ order_id: '9', reason: 'not_in_post' }] },
+    });
+    expect(ctx.updates).toHaveLength(0);
+  });
+});
+
+describe('kuryer jo‘natishi va qaytgan pochta aralashmaydi', () => {
+  it('bugungi qaytgan pochta bor — yangi jo‘natma alohida pochtaga tushadi', async () => {
+    const ctx = setup({
+      posts: [courierPost({ id: '60', returned_from_post_id: '55' })],
+      orders: [
+        order('1', {
+          status: Order_status.CANCELLED,
+          canceled_post_id: null,
+          holder_type: 'COURIER',
+          holder_courier_id: '7',
+          courier_id: '7',
+        }),
+      ],
+    });
+
+    const res: any = await ctx.service.createCanceledPost(courier7, {
+      order_ids: ['1'],
+    });
+
+    expect(res.data.post_id).not.toBe('60');
+    expect(ctx.posts.get(String(res.data.post_id))).toMatchObject({
+      courier_id: '7',
+      branch_id: '10',
+      source_branch_id: '10',
+    });
+  });
+
+  it('qaytarish partiyasidagi buyurtma pochtaga solinmaydi — sababi aytiladi', async () => {
+    const ctx = setup({
+      posts: [],
+      orders: [
+        order('1', {
+          status: Order_status.CANCELLED,
+          canceled_post_id: null,
+        }),
+        order('2', {
+          status: Order_status.CANCELLED,
+          canceled_post_id: null,
+          current_batch_id: '500',
+        }),
+      ],
+    });
+
+    const res: any = await ctx.service.createCanceledPost(manager10, {
+      order_ids: ['1', '2'],
+    });
+
+    expect(res.data).toMatchObject({
+      sent_count: 1,
+      skipped: [{ order_id: '2', reason: 'order_in_return_batch' }],
+    });
+  });
+});
+
+describe('bekor pochtalar ro‘yxati', () => {
+  const toHq = (over: Row = {}): Row =>
+    courierPost({
+      id: '77',
+      courier_id: '8',
+      branch_id: '1',
+      source_branch_id: '10',
+      ...over,
+    });
+
+  it('⭐ outgoing — filial Bosh ofisga jo‘natganlari: ochiq, yaqinda qabul qilingan va eski (filiali yozilmagan)', async () => {
+    const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const ctx = setup({
+      posts: [
+        toHq(),
+        toHq({
+          id: '78',
+          status: Post_status.CANCELED_RECEIVED,
+          order_quantity: 4,
+          post_total_price: 40_000,
+        }),
+        toHq({
+          id: '79',
+          status: Post_status.CANCELED_RECEIVED,
+          updatedAt: monthAgo,
+        }),
+        toHq({ id: '80', source_branch_id: null }),
+        toHq({ id: '81', source_branch_id: '20', courier_id: '99' }),
+        courierPost(),
+      ],
+      orders: [
+        order('1', { canceled_post_id: '77' }),
+        order('2', { canceled_post_id: '80' }),
+      ],
+    });
+
+    const res: any = await ctx.service.rejectedPosts(manager10, 'outgoing');
+
+    expect(res.data.map((row: Row) => row.id).sort()).toEqual([
+      '77',
+      '78',
+      '80',
+    ]);
+    expect(res.data.find((row: Row) => row.id === '77')).toMatchObject({
+      order_quantity: 1,
+      sender: {
+        id: '8',
+        name: 'user-8',
+        role: 'manager',
+        branch: { id: '10', name: 'Navoiy' },
+      },
+      destination_branch: { id: '1', name: 'Bosh ofis' },
+      returned_from_post_id: null,
+    });
+    expect(res.data.find((row: Row) => row.id === '78').order_quantity).toBe(4);
+
+    const hq: any = await ctx.service.rejectedPosts(admin, 'outgoing');
+    expect(hq.data).toEqual([]);
+  });
+
+  it('⭐ kuryer: filial qabul qilgan pochtasini ham ko‘radi (`withReceived`)', async () => {
+    const ctx = setup({
+      posts: [
+        courierPost(),
+        courierPost({
+          id: '56',
+          status: Post_status.CANCELED_RECEIVED,
+          order_quantity: 3,
+        }),
+      ],
+      orders: [order('1')],
+    });
+
+    const open: any = await ctx.service.rejectedPostsForCourier(courier7);
+    const all: any = await ctx.service.rejectedPostsForCourier(courier7, {
+      withReceived: true,
+    });
+
+    expect(open.data.map((row: Row) => row.id)).toEqual(['55']);
+    expect(all.data.map((row: Row) => row.id)).toEqual(['55', '56']);
+  });
+
+  it('sonlar olinmasa ham ro‘yxat ochiladi (saqlangan son bilan)', async () => {
+    const ctx = setup({
+      posts: [courierPost({ order_quantity: 5, post_total_price: 50_000 })],
+      orders: [],
+      totalsDown: true,
+    });
+
+    const res: any = await ctx.service.rejectedPosts(manager10);
+
+    expect(res.data).toHaveLength(1);
+    expect(res.data[0]).toMatchObject({
+      order_quantity: 5,
+      post_total_price: 50_000,
+    });
+  });
+
+  it('jo‘natgan filial xodimi pochta ichini ko‘radi, begona filial — 403', async () => {
+    const ctx = setup({
+      posts: [toHq()],
+      orders: [order('1', { canceled_post_id: '77' })],
+    });
+
+    const own: any = await ctx.service.getRejectedPostOrders('77', {
+      id: '12',
+      roles: ['registrator'],
+      branch_id: '10',
+    });
+    expect(own.data).toHaveLength(1);
+
+    const error = await rejection(
+      ctx.service.getRejectedPostOrders('77', {
+        id: '30',
+        roles: ['manager'],
+        branch_id: '20',
+      }),
+    );
+    expect(error.statusCode).toBe(403);
+  });
+});
+
+describe('returnCanceledOrdersToSender — jo‘natuvchi filial pochtada yozilgan', () => {
+  it('menejer keyin boshqa filialga o‘tgan bo‘lsa ham jo‘natgan filialga qaytadi', async () => {
+    const ctx = setup({
+      posts: [
+        courierPost({
+          id: '77',
+          courier_id: '8',
+          branch_id: '1',
+          source_branch_id: '30',
+        }),
+      ],
+      orders: [
+        order('1', {
+          canceled_post_id: '77',
+          branch_id: '1',
+          holder_type: 'HQ',
+          holder_branch_id: null,
+        }),
+      ],
+    });
+
+    const res: any = await ctx.service.returnCanceledOrdersToSender(
+      admin,
+      '77',
+      { order_ids: ['1'] },
+    );
+    expect(res.data).toMatchObject({
+      return_branch_id: '30',
+      post_closed: true,
+      failed: [],
+    });
+
+    // Qayta bosish — xato emas.
+    const again: any = await ctx.service.returnCanceledOrdersToSender(
+      admin,
+      '77',
+      { order_ids: ['1'] },
+    );
+    expect(again.data.order_ids).toEqual(['1']);
+    expect(ctx.updates).toHaveLength(1);
+  });
+});

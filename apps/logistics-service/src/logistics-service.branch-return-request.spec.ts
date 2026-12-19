@@ -650,6 +650,12 @@ describe('filial «kelmagan» → qisman qabul → HQ tasdig‘i (oqim)', () => 
         return Promise.resolve({ ...row });
       }),
       createQueryBuilder: jest.fn(() => postUpdateQb),
+      // `receivePost` qulfi (`withBulkLock`): tranzaksiya + advisory qulf.
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
     };
     const branchClient = {
       send: jest.fn((pattern: { cmd: string }) =>

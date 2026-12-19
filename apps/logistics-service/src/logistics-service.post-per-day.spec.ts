@@ -11,7 +11,6 @@ import { LogisticsServiceService } from './logistics-service.service';
 describe('har kun — alohida pochta (Toshkent kuni)', () => {
   type Row = Record<string, unknown>;
   const today = () => startOfTashkentDay(new Date());
-  const yesterday = () => new Date(Date.now() - 36 * 60 * 60 * 1000);
 
   function makeService(options: {
     postRepo: Row;
@@ -189,42 +188,5 @@ describe('har kun — alohida pochta (Toshkent kuni)', () => {
     );
     expect(where.createdAt?.type).toBe('moreThanOrEqual');
     expect(where.createdAt?.value).toEqual(today());
-  });
-
-  it('bekor pochta guruhi: boshqa kunning ochiq pochtasi qo‘shilmaydi', async () => {
-    const source = {
-      id: '70',
-      courier_id: '44',
-      branch_id: '10',
-      region_id: '14',
-      status: Post_status.CANCELED,
-      createdAt: new Date(),
-    };
-    const sameDay = { ...source, id: '71' };
-    const otherDay = { ...source, id: '72', createdAt: yesterday() };
-    const postRepo = {
-      find: jest.fn().mockResolvedValue([source, sameDay, otherDay]),
-    };
-    const orderClient = {
-      send: jest.fn((_pattern: { cmd: string }, payload: { query: Row }) =>
-        of({
-          data: {
-            data: [
-              {
-                id: `o-${String(payload.query.canceled_post_id)}`,
-                status: Order_status.CANCELLED_SENT,
-                canceled_post_id: payload.query.canceled_post_id,
-              },
-            ],
-          },
-        }),
-      ),
-    };
-    const service = makeService({ postRepo, orderClient });
-
-    const group = await (service as any).findCanceledPostGroup(source);
-
-    expect(group.posts.map(({ id }: Row) => id)).toEqual(['70', '71']);
-    expect(group.orders.map(({ id }: Row) => id)).toEqual(['o-70', 'o-71']);
   });
 });

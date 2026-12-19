@@ -77,7 +77,12 @@ describe('bekor buyurtmalarni ommaviy jo‘natish', () => {
       ),
       create: jest.fn((payload: Row) => payload),
       save: jest.fn((post: Row) => {
-        openPost = { ...post, id: post.id ?? '77' };
+        // TypeORM `save`: berilgan ustunlargina o'zgaradi.
+        openPost = {
+          ...(post.id ? (posts.get(String(post.id)) ?? openPost) : {}),
+          ...post,
+          id: post.id ?? '77',
+        };
         posts.set(String(openPost.id), openPost);
         return Promise.resolve(openPost);
       }),
@@ -113,6 +118,7 @@ describe('bekor buyurtmalarni ommaviy jo‘natish', () => {
     return {
       service,
       postRepo,
+      orderClient,
       query,
       activityLog,
       branchClient,
@@ -374,5 +380,75 @@ describe('bekor buyurtmalarni ommaviy jo‘natish', () => {
         message: 'Buyurtmalar tanlanmagan',
       });
     }
+  });
+
+  it('⭐ ikkinchi menejer hamkasbi jo‘natganini tanlasa — «allaqachon jo‘natilgan», xato emas', async () => {
+    const ctx = setup({
+      orders: [
+        atBranch(1, {
+          status: Order_status.CANCELLED_SENT,
+          canceled_post_id: '70',
+          branch_id: '1',
+          holder_type: 'HQ',
+          holder_branch_id: null,
+        }),
+        atBranch(2),
+      ],
+      posts: [
+        {
+          id: '70',
+          courier_id: '9',
+          branch_id: '1',
+          source_branch_id: '10',
+          status: Post_status.CANCELED,
+        },
+      ],
+    });
+
+    const res: any = await ctx.service.createCanceledPost(manager, {
+      order_ids: ['1', '2'],
+    });
+
+    expect(res.data).toMatchObject({
+      sent_count: 1,
+      already_sent_count: 1,
+      skipped: [],
+    });
+    expect(ctx.calls('order.update')).toHaveLength(1);
+  });
+
+  it('⭐ yozuv o‘qilgan holatga shartli: guard yuboriladi, 409 — `changed`', async () => {
+    const ctx = setup({ orders: [withCourier(1), withCourier(2)] });
+    const original = ctx.orderClient.send.getMockImplementation()!;
+    ctx.orderClient.send.mockImplementation((pattern, payload) =>
+      pattern.cmd === 'order.update' && payload.id === '2'
+        ? (throwError(
+            () =>
+              new RpcException({
+                statusCode: 409,
+                message: "Buyurtma #2 shu orada o'zgardi",
+                reason: 'canceled_send_conflict',
+              }),
+          ) as never)
+        : original(pattern, payload),
+    );
+
+    const res: any = await ctx.service.createCanceledPost(courier, {
+      order_ids: ['1', '2'],
+    });
+
+    expect(
+      ctx.calls('order.update')[0][1].requester.canceled_send_guard,
+    ).toEqual({
+      status: Order_status.CANCELLED,
+      canceled_post_id: null,
+      holder_type: 'COURIER',
+      holder_courier_id: '7',
+      holder_branch_id: null,
+    });
+    expect(res.data).toMatchObject({
+      sent_count: 1,
+      failed: [{ order_id: '2', reason: 'changed' }],
+    });
   });
 });

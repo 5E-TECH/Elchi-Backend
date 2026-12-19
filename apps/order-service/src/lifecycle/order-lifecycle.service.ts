@@ -367,6 +367,15 @@ const CREATE_LIFECYCLE_FIELDS = [
  */
 const CREATE_PLACEMENT_FIELDS = ['branch_id', 'source'] as const;
 
+/** `sendCanceledOrders` o'qigan holat — qulf ostida shu holda bo'lishi shart. */
+interface CanceledSendGuard {
+  status?: string | null;
+  canceled_post_id?: string | null;
+  holder_type?: string | null;
+  holder_courier_id?: string | null;
+  holder_branch_id?: string | null;
+}
+
 /** KmWO9gTA — sotuvdagi market tarifi va uning manbasi (jurnal uchun). */
 interface SaleMarketPricing {
   resolution: MarketTariffResolution;
@@ -686,6 +695,12 @@ export const POST_RECEIVE_CONFLICT_REASON = 'post_receive_conflict';
  * o'zgargan (ikki kuryer bir vaqtda skanlasa — faqat bittasi oladi).
  */
 export const COURIER_SCAN_CONFLICT_REASON = 'courier_scan_conflict';
+/**
+ * `canceled_send_guard` (logistics `sendCanceledOrders`) qulf ostida mos
+ * kelmadi — bekor buyurtma shu orada boshqa pochtaga solingan, HQ skan bilan
+ * qabul qilgan yoki qayta ochilgan.
+ */
+export const CANCELED_SEND_CONFLICT_REASON = 'canceled_send_conflict';
 
 /**
  * (hwTkXsGi) Qo'shimcha xarajat so'rovi yopilish (`void` / `reversed`)
@@ -18242,6 +18257,35 @@ export class OrderLifecycleService {
   }
 
   /**
+   * Bekor buyurtmani qaytarish pochtasiga solish (logistics
+   * `sendCanceledOrders`): ro'yxat qulfsiz o'qilgan. Yoziladi faqat buyurtma
+   * hali o'qilgan holatda, o'sha qaytish pochtasida (yoki pochtasiz) va o'sha
+   * ushlovchida bo'lsa — aks holda 409: HQ shu orada qabul qilgani yoki
+   * hamkasbi boshqa pochtaga solgani qayta «yo'lda» bo'lib qolmaydi.
+   */
+  private assertCanceledSendUnchanged(
+    order: Order,
+    guard?: CanceledSendGuard | null,
+  ): void {
+    if (!guard) return;
+    const same = (actual?: string | null, expected?: string | null) =>
+      String(actual ?? '').trim() === String(expected ?? '').trim();
+    if (
+      !same(order.status, guard.status) ||
+      !same(order.canceled_post_id, guard.canceled_post_id) ||
+      !same(order.holder_type, guard.holder_type) ||
+      !same(order.holder_courier_id, guard.holder_courier_id) ||
+      !same(order.holder_branch_id, guard.holder_branch_id)
+    ) {
+      throw new RpcException({
+        statusCode: 409,
+        message: `Buyurtma #${order.id} shu orada o'zgardi (boshqa xodim jo'natgan yoki qabul qilgan) — ro'yxatni yangilang`,
+        reason: CANCELED_SEND_CONFLICT_REASON,
+      });
+    }
+  }
+
+  /**
    * CY4FfGex «Tezkor qabul»: logistics buyurtmani qulfsiz o'qib «Bekor ·
    * filialda» deb topgan. Yoziladi faqat hali o'sha holatda bo'lsa: bekor,
    * qaytish pochtasida emas, holder — aynan o'sha filial. Aks holda 409 —
@@ -18488,6 +18532,8 @@ export class OrderLifecycleService {
        * `returnCanceledOrdersToSender`): buyurtma hali shu pochtada bo'lsin.
        */
       canceled_post_guard?: { post_id?: string | null } | null;
+      /** Bekor buyurtmani jo'natish (logistics `sendCanceledOrders`). */
+      canceled_send_guard?: CanceledSendGuard | null;
       /**
        * CY4FfGex «Rad etilgan → Tezkor qabul» (logistics
        * `hqScanReceiveCanceledOrder`): pochtasiz «Bekor · filialda» buyurtmani
@@ -18584,6 +18630,7 @@ export class OrderLifecycleService {
     const order = await this.findById(id);
     this.assertPostBranchReassignable(order, requester?.post_branch_reassign);
     this.assertCanceledPostUnchanged(order, requester?.canceled_post_guard);
+    this.assertCanceledSendUnchanged(order, requester?.canceled_send_guard);
     this.assertHqCancelledReceivable(order, requester?.hq_cancelled_receive);
     // «Bu buyurtma kelmagan» — kuryer yoki filial menejeri; tekshiruv bir xil.
     const notArrivedRequest =
@@ -18865,7 +18912,10 @@ export class OrderLifecycleService {
       const orderRepo = manager.getRepository(Order);
       const trackingRepo = manager.getRepository(OrderTracking);
       const custodyRepo = manager.getRepository(OrderCustodyEvent);
-      if (String(requester?.canceled_post_guard?.post_id ?? '').trim()) {
+      if (
+        requester?.canceled_send_guard ||
+        String(requester?.canceled_post_guard?.post_id ?? '').trim()
+      ) {
         // HQ bekor pochta amali: yuqoridagi tekshiruv qulfsiz — bir vaqtda
         // ikki xodim (qabul va qaytarish) bosganda ikkinchisi birinchining
         // commit'ini kutadi va 409 oladi (`lockWaitingOrder` kabi).
@@ -18879,6 +18929,10 @@ export class OrderLifecycleService {
         this.assertCanceledPostUnchanged(
           locked,
           requester?.canceled_post_guard,
+        );
+        this.assertCanceledSendUnchanged(
+          locked,
+          requester?.canceled_send_guard,
         );
       }
       if (hqCancelledReceive) {

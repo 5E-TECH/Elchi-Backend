@@ -73,7 +73,11 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
               (order) =>
                 (query.canceled_post_id === undefined ||
                   String(order.canceled_post_id) ===
-                    String(query.canceled_post_id)) &&
+                    String(query.canceled_post_id as string)) &&
+                (query.search_order_ids === undefined ||
+                  (query.search_order_ids as string[]).includes(
+                    String(order.id),
+                  )) &&
                 (query.status === undefined || order.status === query.status),
             );
             return of({ data: { data: rows.map((row) => ({ ...row })) } });
@@ -138,7 +142,7 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
       }),
       create: jest.fn((payload: Row) => payload),
       save: jest.fn((post: Row) => {
-        const id = String(post.id ?? nextPostId++);
+        const id = String((post.id as string | undefined) ?? nextPostId++);
         const saved = { ...post, id };
         posts.set(id, saved);
         return Promise.resolve({ ...saved });
@@ -151,6 +155,11 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
         posts.delete(String(id));
         return Promise.resolve(undefined);
       }),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
     };
     const activityLog = {
       log: jest.fn().mockResolvedValue(undefined),
@@ -227,6 +236,9 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
 
       expect(response.data).toEqual({
         order_ids: ['101'],
+        already_received_order_ids: [],
+        failed: [],
+        returned_order_ids: [],
         remaining_order_ids: ['102'],
         requeued_post_ids: [],
         grouped_post_ids: ['77'],
@@ -376,7 +388,7 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
       );
     });
 
-    it('guruh: bo‘shagan pochta yopiladi, buyurtmasi qolgan pochta ochiq qoladi', async () => {
+    it('egizak ochiq pochta (shu jo‘natuvchi, shu kun) — tegilmaydi, faqat ochilgan pochta yopiladi', async () => {
       const ctx = setup({
         sourcePost: {
           ...managerPostToHq,
@@ -404,8 +416,9 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
 
       expect(response.data).toEqual(
         expect.objectContaining({
-          remaining_order_ids: ['102'],
-          grouped_post_ids: ['77', '78'],
+          // 2026-12-19: boshqa pochtaning buyurtmasi «qolgan» sifatida chiqmaydi.
+          remaining_order_ids: [],
+          grouped_post_ids: ['77'],
           post_closed: true,
         }),
       );
@@ -442,6 +455,7 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
 
       expect(response.data).toEqual({
         order_ids: ['102'],
+        failed: [],
         remaining_order_ids: ['101'],
         requeued_post_ids: ['88'],
         return_branch_id: '10',
@@ -455,6 +469,9 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
           branch_id: '10',
           region_id: '14',
           status: Post_status.CANCELED,
+          // Jo'natuvchi filial va qaysi pochtadan qaytgani yoziladi.
+          source_branch_id: '10',
+          returned_from_post_id: '77',
         }),
       );
       const [returned] = ctx.updateOf('102');
@@ -674,11 +691,19 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
         failUpdateOf: '102',
       });
 
-      await expect(
-        ctx.service.returnCanceledOrdersToSender(admin, '77', {
-          order_ids: ['101', '102'],
+      // 2026-12-19: bittasi yiqilsa qolganlari ketadi, sababi javobda.
+      const response: any = await ctx.service.returnCanceledOrdersToSender(
+        admin,
+        '77',
+        { order_ids: ['101', '102'] },
+      );
+      expect(response.data).toEqual(
+        expect.objectContaining({
+          order_ids: ['101'],
+          remaining_order_ids: ['102'],
+          failed: [expect.objectContaining({ order_id: '102' })],
         }),
-      ).rejects.toBeTruthy();
+      );
 
       expect(ctx.posts.get('88')).toEqual(
         expect.objectContaining({

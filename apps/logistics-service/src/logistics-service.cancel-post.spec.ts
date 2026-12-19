@@ -3,6 +3,43 @@ import { Order_status, Post_status } from '@app/common';
 import { RpcException } from '@nestjs/microservices';
 import { LogisticsServiceService } from './logistics-service.service';
 
+/** Holatli soxta order-service: `order.update` qatorni o'zgartiradi, ro'yxat filtrlanadi. */
+function statefulOrders(rows: Array<Record<string, unknown>>) {
+  return {
+    send: jest.fn(
+      (
+        pattern: { cmd: string },
+        payload?: {
+          id?: string;
+          dto?: Record<string, unknown>;
+          query?: { canceled_post_id?: string; search_order_ids?: string[] };
+        },
+      ) => {
+        if (pattern.cmd === 'order.find_all') {
+          const ids = payload?.query?.search_order_ids;
+          return of({
+            data: {
+              data: rows
+                .filter((row) =>
+                  ids
+                    ? ids.includes(String(row.id))
+                    : row.status === Order_status.CANCELLED_SENT &&
+                      row.canceled_post_id === payload?.query?.canceled_post_id,
+                )
+                .map((row) => ({ ...row })),
+            },
+          });
+        }
+        if (pattern.cmd === 'order.update') {
+          const row = rows.find(({ id }) => id === payload?.id);
+          if (row) Object.assign(row, payload?.dto);
+        }
+        return of({ statusCode: 200 });
+      },
+    ),
+  };
+}
+
 /**
  * `sendCanceledOrders` (2026-12-19): jo'natish advisory qulf tranzaksiyasida,
  * buyurtmaning joriy pochtasi esa `find({ id: In(...) })` bilan o'qiladi.
@@ -37,16 +74,9 @@ describe('LogisticsServiceService createCanceledPost', () => {
     };
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_all') {
+        if (pattern.cmd === 'order.post_totals') {
           return of({
-            data: {
-              data: [
-                { id: '101', canceled_post_id: '70', total_price: 2_500_000 },
-                { id: '102', canceled_post_id: '70', total_price: 2_500_000 },
-                { id: '103', canceled_post_id: '70', total_price: 5_000_000 },
-                { id: '104', canceled_post_id: '70', total_price: 12_500_000 },
-              ],
-            },
+            data: [{ post_id: '70', count: 4, total: 22_500_000 }],
           });
         }
         return of({ statusCode: 200 });
@@ -159,13 +189,25 @@ describe('LogisticsServiceService createCanceledPost', () => {
           id: '7',
           roles: ['courier'],
           note: 'Canceled post created',
+          // O'qilgan holat: shu orada o'zgargan buyurtma yozilmaydi (409).
+          canceled_send_guard: expect.objectContaining({
+            status: Order_status.CANCELLED,
+            canceled_post_id: null,
+          }) as unknown,
         },
       },
     );
-    expect(postRepo.save).toHaveBeenLastCalledWith(
+    expect(postRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
+        courier_id: '7',
         branch_id: '10',
         status: Post_status.CANCELED,
+      }),
+    );
+    // Yakunda faqat son va summa yoziladi (holat eski nusxadan emas).
+    expect(postRepo.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: '55',
         order_quantity: 1,
         post_total_price: 1_000_000,
       }),
@@ -609,26 +651,21 @@ describe('LogisticsServiceService createCanceledPost', () => {
   });
 
   it('keeps received branch orders sent until HQ receives them', async () => {
-    const orderClient = {
-      send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_all') {
-          return of({
-            data: {
-              data: [
-                {
-                  id: '101',
-                  status: Order_status.CANCELLED_SENT,
-                  canceled_post_id: '55',
-                  total_price: 1_000_000,
-                },
-              ],
-            },
-          });
-        }
-        return of({ statusCode: 200 });
-      }),
-    };
+    const orderClient = statefulOrders([
+      {
+        id: '101',
+        status: Order_status.CANCELLED_SENT,
+        canceled_post_id: '55',
+        total_price: 1_000_000,
+        region_id: '14',
+      },
+    ]);
     const postRepo = {
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue({
         id: '55',
@@ -689,6 +726,8 @@ describe('LogisticsServiceService createCanceledPost', () => {
             role: 'COURIER',
             branch_id: '10',
           },
+          // Filial qabuli ham qulf ostida tekshiriladi (2026-12-19).
+          canceled_post_guard: { post_id: '55' },
         },
       },
     );
@@ -704,33 +743,22 @@ describe('LogisticsServiceService createCanceledPost', () => {
   });
 
   it('returns unreceived courier canceled orders back to the courier post', async () => {
-    const orderClient = {
-      send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_all') {
-          return of({
-            data: {
-              data: [
-                {
-                  id: '101',
-                  status: Order_status.CANCELLED_SENT,
-                  canceled_post_id: '55',
-                  total_price: 1_000_000,
-                  region_id: '14',
-                },
-                {
-                  id: '102',
-                  status: Order_status.CANCELLED_SENT,
-                  canceled_post_id: '55',
-                  total_price: 500_000,
-                  region_id: '14',
-                },
-              ],
-            },
-          });
-        }
-        return of({ statusCode: 200 });
-      }),
-    };
+    const orderClient = statefulOrders([
+      {
+        id: '101',
+        status: Order_status.CANCELLED_SENT,
+        canceled_post_id: '55',
+        total_price: 1_000_000,
+        region_id: '14',
+      },
+      {
+        id: '102',
+        status: Order_status.CANCELLED_SENT,
+        canceled_post_id: '55',
+        total_price: 500_000,
+        region_id: '14',
+      },
+    ]);
     const sourcePost = {
       id: '55',
       courier_id: '7',
@@ -741,11 +769,16 @@ describe('LogisticsServiceService createCanceledPost', () => {
       post_total_price: 1_500_000,
     };
     const postRepo = {
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       find: jest.fn().mockResolvedValue([]),
-      findOne: jest
-        .fn()
-        .mockResolvedValueOnce(sourcePost)
-        .mockResolvedValueOnce(null),
+      // Qaytarish pochtasi hali yo'q; manba pochta — id bo'yicha.
+      findOne: jest.fn(({ where }: { where: { id?: string } }) =>
+        Promise.resolve(where.id === '55' ? { ...sourcePost } : null),
+      ),
       create: jest.fn((payload) => payload),
       save: jest.fn((post) =>
         Promise.resolve({ ...post, id: post.id ?? '66' }),
@@ -774,8 +807,10 @@ describe('LogisticsServiceService createCanceledPost', () => {
     expect(response.data).toEqual(
       expect.objectContaining({
         order_ids: ['101'],
-        remaining_order_ids: ['102'],
+        returned_order_ids: ['102'],
+        remaining_order_ids: [],
         requeued_post_ids: ['66'],
+        post_closed: true,
       }),
     );
     expect(orderClient.send).toHaveBeenCalledWith(
@@ -882,6 +917,11 @@ describe('LogisticsServiceService createCanceledPost', () => {
           id: '8',
           roles: ['manager'],
           note: 'Branch canceled post sent to HQ',
+          // O'qilgan holat: shu orada o'zgargan buyurtma yozilmaydi (409).
+          canceled_send_guard: expect.objectContaining({
+            status: Order_status.CANCELLED,
+            canceled_post_id: null,
+          }) as unknown,
         },
       },
     );
@@ -1088,26 +1128,15 @@ describe('LogisticsServiceService createCanceledPost', () => {
   });
 
   it('keeps canceled orders open when HQ receives the manager post', async () => {
-    const orderClient = {
-      send: jest.fn((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_all') {
-          return of({
-            data: {
-              data: [
-                {
-                  id: '101',
-                  status: Order_status.CANCELLED_SENT,
-                  canceled_post_id: '77',
-                  total_price: 1_000_000,
-                },
-              ],
-            },
-          });
-        }
-        return of({ statusCode: 200 });
-      }),
-    };
-    // o10nrbkB (BG5): jo'natuvchi (post.courier_id=8) — filial 10 menejeri.
+    const orderClient = statefulOrders([
+      {
+        id: '101',
+        status: Order_status.CANCELLED_SENT,
+        canceled_post_id: '77',
+        total_price: 1_000_000,
+        region_id: '14',
+      },
+    ]);
     const branchClient = {
       send: jest.fn((pattern: { cmd: string }) =>
         pattern.cmd === 'branch.user.find_by_user'
@@ -1116,6 +1145,11 @@ describe('LogisticsServiceService createCanceledPost', () => {
       ),
     };
     const postRepo = {
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue({
         id: '77',
@@ -1197,9 +1231,9 @@ describe('LogisticsServiceService createCanceledPost', () => {
           if (pattern.cmd === 'order.find_all') {
             return of({
               data: {
-                data: rows.filter(
-                  (row) => row.status === Order_status.CANCELLED_SENT,
-                ),
+                data: rows
+                  .filter((row) => row.status === Order_status.CANCELLED_SENT)
+                  .map((row) => ({ ...row })),
               },
             });
           }
@@ -1228,6 +1262,11 @@ describe('LogisticsServiceService createCanceledPost', () => {
       ),
     };
     const postRepo = {
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue({ ...sourcePost }),
       create: jest.fn((payload) => payload),

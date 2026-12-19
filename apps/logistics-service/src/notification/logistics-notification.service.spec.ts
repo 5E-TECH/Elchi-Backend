@@ -235,6 +235,7 @@ function setup(
   };
   const txManager: Row = {
     queryRunner: { isTransactionActive: true },
+    query: jest.fn(() => Promise.resolve([])),
     getRepository: jest.fn((entity: unknown) => {
       if (entity === OutboxEvent) return outboxRepo;
       if (entity === Post) return txPostRepo;
@@ -313,7 +314,7 @@ describe('receivePost → logistics.batch_arrived', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(ctx.transaction).toHaveBeenCalledTimes(1);
+    expect(ctx.transaction).toHaveBeenCalledTimes(2); // pochta qulfi + holat
     // pochta holati tranzaksiya menejeri orqali saqlandi (oddiy save emas)
     expect(ctx.txPostRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({ id: '40', status: Post_status.RECEIVED }),
@@ -382,7 +383,7 @@ describe('receivePost → logistics.batch_arrived', () => {
       order_ids: ['101', '102'],
     });
     expect(res.statusCode).toBe(200);
-    expect(ctx.transaction).not.toHaveBeenCalled();
+    expect(ctx.transaction).toHaveBeenCalledTimes(1); // faqat pochta qulfi
     expect(ctx.postRepo.save).toHaveBeenCalledTimes(1);
     expect(ctx.notifications()).toEqual([]);
     expect(ctx.notificationClient.send).not.toHaveBeenCalled();
@@ -395,7 +396,7 @@ describe('receivePost → logistics.batch_arrived', () => {
     await ctx.service.receivePost(manager10, '40', {
       order_ids: ['101', '102'],
     });
-    expect(ctx.transaction).not.toHaveBeenCalled();
+    expect(ctx.transaction).toHaveBeenCalledTimes(1); // faqat pochta qulfi
     expect(ctx.notifications()).toEqual([]);
   });
 
@@ -415,7 +416,7 @@ describe('receivePost → logistics.batch_arrived', () => {
       { order_ids: ['101', '102'] },
     );
     expect(ctx.notifierBranchClient.send).not.toHaveBeenCalled();
-    expect(ctx.transaction).not.toHaveBeenCalled();
+    expect(ctx.transaction).toHaveBeenCalledTimes(1); // faqat pochta qulfi
     expect(ctx.notifications()).toEqual([]);
   });
 
@@ -424,7 +425,7 @@ describe('receivePost → logistics.batch_arrived', () => {
     await ctx.service.receivePost(manager10, '40', {
       order_ids: ['101', '102'],
     });
-    expect(ctx.transaction).not.toHaveBeenCalled();
+    expect(ctx.transaction).toHaveBeenCalledTimes(1); // faqat pochta qulfi
     expect(ctx.postRepo.save).toHaveBeenCalledTimes(1);
   });
 });
