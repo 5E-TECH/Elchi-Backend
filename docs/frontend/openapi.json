@@ -39140,7 +39140,8 @@
           },
           "link": {
             "type": "string",
-            "example": "/tariffs"
+            "example": "/tariffs",
+            "description": "Faqat ilova ichidagi yo'l: `/` bilan boshlanadi, `//` yoki `/\\` emas, bo'shliqsiz (qo'ng'iroqcha va quti boshqasini ochmaydi)."
           },
           "channels": {
             "type": "array",
@@ -39860,7 +39861,8 @@
           },
           "link": {
             "type": "string",
-            "example": "/orders/edit/123"
+            "example": "/orders/edit/123",
+            "description": "Faqat ilova ichidagi yo'l: `/` bilan boshlanadi, `//` yoki `/\\` emas, bo'shliqsiz (qo'ng'iroqcha va quti boshqasini ochmaydi)."
           },
           "channels": {
             "type": "array",

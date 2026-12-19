@@ -25,7 +25,10 @@ import {
   NotificationChannel,
   NotificationPriority,
 } from '@app/common';
-import { AudienceSegmentDto } from './notification-campaign.swagger.dto';
+import {
+  AudienceSegmentDto,
+  IN_APP_LINK,
+} from './notification-campaign.swagger.dto';
 
 // (qXlFQp8Q) CreateTelegramMarketRequestDto olib tashlandi — POST
 // /notifications (qo'lda guruh ID) 410 Gone.
@@ -319,10 +322,23 @@ export class DispatchNotificationRequestDto {
   @IsObject()
   data?: Record<string, unknown>;
 
-  @ApiPropertyOptional({ example: '/orders/edit/123' })
+  @ApiPropertyOptional({
+    example: '/orders/edit/123',
+    description:
+      "Faqat ilova ichidagi yo'l: `/` bilan boshlanadi, `//` yoki `/\\` emas, bo'shliqsiz (qo'ng'iroqcha va quti boshqasini ochmaydi).",
+  })
+  // Bo'sh satr — havolasiz (avvalgidek 400 emas).
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  )
   @IsOptional()
   @IsString()
   @MaxLength(512)
+  // (2026-12-19 tekshiruv FE-8) `https://…` yoki `orders/1` — 404 yoki begona sayt. Ichki
+  // servislar notification-service DTO'si orqali yuboradi — ular bu qoidaga tushmaydi.
+  @Matches(IN_APP_LINK, {
+    message: "Havola ilova ichidagi yo'l bo'lsin, masalan /orders",
+  })
   link?: string;
 
   @ApiPropertyOptional({
