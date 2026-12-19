@@ -8,7 +8,11 @@ import { SmsOutbox } from '../entities/sms-outbox.entity';
 import { Notification } from '../entities/notification.entity';
 import { SmsConfigService } from './sms-config.service';
 import { SmsBlockedError, SmsGateService } from './sms-gate.service';
-import { SmsDuplicateError, SmsOutboxService } from './sms-outbox.service';
+import {
+  SMS_MAX_ATTEMPTS,
+  SmsDuplicateError,
+  SmsOutboxService,
+} from './sms-outbox.service';
 import { SmsOutboxScheduler } from './sms-outbox.scheduler';
 
 /**
@@ -461,9 +465,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       expect(lock.n).toBe(0);
     });
 
-    it('TC10: 3 marta muvaffaqiyatsiz → terminal failed, boshqa egallanmaydi', async () => {
+    it('TC10 (2026-12-19: 6 urinish): hammasi muvaffaqiyatsiz → terminal failed, boshqa egallanmaydi', async () => {
       await service.enqueue([{ ...tx, clientMessageId: 'fail-1' }]);
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
+      for (let attempt = 1; attempt <= SMS_MAX_ATTEMPTS; attempt += 1) {
         const [claimed] = await service.claimDue(
           10,
           new Date(Date.now() + attempt * 3_600_000),
@@ -474,7 +478,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       const [row] = await rows();
       expect(row).toMatchObject({
         status: 'failed',
-        attempts: 3,
+        attempts: SMS_MAX_ATTEMPTS,
         next_retry_at: null,
       });
       expect(
@@ -486,16 +490,19 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       await service.enqueue([{ ...tx, clientMessageId: 'stuck-1' }]);
       await db.query(
         `UPDATE notification_schema.sms_outbox
-            SET status = 'processing', attempts = 1, updated_at = NOW() - interval '1 hour'`,
+            SET status = 'processing', attempts = max_attempts - 2, updated_at = NOW() - interval '1 hour'`,
       );
       const [recovered] = await service.claimDue(10);
-      expect(recovered).toMatchObject({ attempts: 2 });
+      expect(recovered).toMatchObject({ attempts: SMS_MAX_ATTEMPTS - 1 });
       await db.query(
         `UPDATE notification_schema.sms_outbox SET updated_at = NOW() - interval '1 hour'`,
       );
       expect(await service.claimDue(10)).toEqual([]);
       const [row] = await rows();
-      expect(row).toMatchObject({ status: 'failed', attempts: 3 });
+      expect(row).toMatchObject({
+        status: 'failed',
+        attempts: SMS_MAX_ATTEMPTS,
+      });
     });
 
     it('aidsxJ2H: vaqtinchalik parol — qabul qilingach / qotib terminal bo‘lganda DB’da ochiq parol QOLMAYDI', async () => {
@@ -529,6 +536,30 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
         'parol: •••• .',
       ]);
       expect(JSON.stringify(rows)).not.toContain(password);
+    });
+
+    it('2026-12-19 BE-5: hisob xatosi — urinish sarflanmaydi, 15 daqiqagacha qayta olinmaydi, keyin yana', async () => {
+      await service.enqueue([{ ...tx, clientMessageId: 'acc-1' }]);
+      const now = new Date();
+      const [claimed] = await service.claimDue(10, now);
+      expect(
+        await service.deferAccountError(
+          claimed,
+          'Eskiz: balans yetarli emas',
+          null,
+          now,
+        ),
+      ).toBe(false);
+      const [row] = await rows();
+      expect(row).toMatchObject({ status: 'pending', attempts: 0 });
+      expect(
+        await service.claimDue(10, new Date(now.getTime() + 14 * 60_000)),
+      ).toEqual([]);
+      const [again] = await service.claimDue(
+        10,
+        new Date(now.getTime() + 15 * 60_000),
+      );
+      expect(again).toMatchObject({ client_message_id: 'acc-1', attempts: 0 });
     });
 
     it('TC11 (shutdown): releaseClaimed urinish sarflamaydi', async () => {

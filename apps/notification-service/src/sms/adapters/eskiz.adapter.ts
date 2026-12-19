@@ -5,6 +5,7 @@ import {
   SmsProviderError,
   SmsSendInput,
   SmsSendResult,
+  isAccountErrorText,
 } from '../sms.port';
 import { TASHKENT_OFFSET_MINUTES } from '@app/common';
 import { asText } from '../sms-phone.util';
@@ -189,7 +190,13 @@ export class EskizAdapter implements SmsPort {
     };
     const token = json?.data?.token;
     if (!token)
-      throw new SmsProviderError("Eskiz login javobida token yo'q", false);
+      throw new SmsProviderError(
+        "Eskiz login javobida token yo'q",
+        true,
+        undefined,
+        undefined,
+        'account',
+      );
     this.token = token;
     this.tokenExpiresAt = Date.now() + TOKEN_TTL_MS;
     return token;
@@ -204,9 +211,16 @@ export class EskizAdapter implements SmsPort {
         signal: controller.signal,
       });
     } catch (error) {
+      // (BE-16) Javob kutish muddati o'tdi — so'rov Eskiz'ga yetib, SMS ketgan
+      // bo'lishi mumkin: `timeout` (reklama qayta yuborilmaydi). Ulanishning
+      // o'zi bo'lmasa — `transient`.
+      const timedOut = controller.signal.aborted;
       throw new SmsProviderError(
-        `Eskiz tarmoq xatosi: ${error instanceof Error ? error.message : 'unknown'}`,
+        `Eskiz ${timedOut ? `javob bermadi (${REQUEST_TIMEOUT_MS / 1000} s)` : 'tarmoq xatosi'}: ${error instanceof Error ? error.message : 'unknown'}`,
         true,
+        undefined,
+        undefined,
+        timedOut ? 'timeout' : 'transient',
       );
     } finally {
       clearTimeout(timer);
@@ -228,12 +242,22 @@ export class EskizAdapter implements SmsPort {
         ? JSON.stringify((json as { message?: unknown }).message)
         : `HTTP ${response.status}`;
     // 5xx va 429 — vaqtinchalik; 4xx (noto'g'ri raqam, alfa-nom) — qayta urinish befoyda.
-    const retryable = response.status >= 500 || response.status === 429;
+    // (BE-5) Login, 401/403 (qayta logindan keyin ham) va balans — HISOB xatosi:
+    // xabar yiqilmaydi, hisob tuzatilgach yuboriladi.
+    const account =
+      label === 'Eskiz login' ||
+      response.status === 401 ||
+      response.status === 402 ||
+      response.status === 403 ||
+      isAccountErrorText(message);
+    const retryable =
+      account || response.status >= 500 || response.status === 429;
     throw new SmsProviderError(
       `${label}: ${message}`.slice(0, 500),
       retryable,
       response.status,
       json,
+      account ? 'account' : retryable ? 'transient' : 'message',
     );
   }
 }

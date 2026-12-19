@@ -56,6 +56,12 @@ export const SMS_DLR_FINAL_FAILURES: readonly SmsDlrStatus[] = [
   'expired',
 ];
 
+/** (BE-17) Yakuniy DLR holatlari — bulardan keyin holat o'zgarmaydi. */
+export const SMS_DLR_FINAL: readonly SmsDlrStatus[] = [
+  'delivered',
+  ...SMS_DLR_FINAL_FAILURES,
+];
+
 export interface SmsDeliveryReport {
   clientMessageId: string;
   status: SmsDlrStatus;
@@ -65,21 +71,48 @@ export interface SmsDeliveryReport {
 }
 
 /**
+ * Xato turi (2026-12-19 tekshiruvi BE-5/BE-16):
+ * - `transient` — 5xx, 429, ulanib bo'lmadi: qayta urinish;
+ * - `timeout` — so'rov ketdi, javob kelmadi: SMS yuborilgan bo'lishi MUMKIN
+ *   (reklamada qayta yuborilmaydi — ikki marta pul va bezovta);
+ * - `account` — login/parol, ruxsat, balans tugagan: xabarning aybi EMAS —
+ *   qator yiqilmaydi, urinish sarflanmay keyinroqqa suriladi;
+ * - `message` — shu xabarning o'zi rad etildi (noto'g'ri raqam, alfa-nom):
+ *   terminal.
+ */
+export type SmsProviderErrorKind =
+  'transient' | 'timeout' | 'account' | 'message';
+
+/**
  * Provayder xatosi. `retryable=true` (5xx, tarmoq, 429) — qator qayta
  * urinishga qo'yiladi; `false` (noto'g'ri raqam, rad etilgan alfa-nom) —
- * darhol terminal.
+ * darhol terminal. `kind` — aniqroq tur (yuqorida).
  */
 export class SmsProviderError extends Error {
+  readonly kind: SmsProviderErrorKind;
+
   constructor(
     message: string,
     readonly retryable: boolean,
     readonly statusCode?: number,
     readonly response?: unknown,
+    kind?: SmsProviderErrorKind,
   ) {
     super(message);
     this.name = 'SmsProviderError';
+    this.kind = kind ?? (retryable ? 'transient' : 'message');
   }
 }
+
+/**
+ * Hisob darajasidagi xato (balans tugagan, ruxsat yo'q) — provayder matnidan.
+ * Eskiz/Play Mobile turli tilda yozadi; topilmasa — oddiy 4xx (`message`).
+ */
+const ACCOUNT_ERROR_TEXT =
+  /balan|баланс|insufficient|недостаточно|yetarli emas|mablag|средств|not enough|limit exceeded|tarif|тариф|blocked account|account (is )?(blocked|disabled)|unauthori[sz]ed|forbidden/i;
+
+export const isAccountErrorText = (text: string): boolean =>
+  ACCOUNT_ERROR_TEXT.test(text);
 
 export interface SmsPort {
   readonly provider: string;

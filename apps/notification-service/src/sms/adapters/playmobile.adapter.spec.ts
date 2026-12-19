@@ -48,6 +48,26 @@ describe('PlayMobileAdapter (port shape, 8auPBa1O #8)', () => {
     await expect(make(400)).rejects.toMatchObject({ retryable: false });
   });
 
+  it('2026-12-19 BE-5: 401/403 — hisob xatosi (`account`), xabar yiqilmaydi', async () => {
+    const make = (status: number) =>
+      new PlayMobileAdapter(
+        creds,
+        jest.fn().mockResolvedValue({ ok: false, status }) as never,
+      ).send({
+        to: '+998901234567',
+        text: 't',
+        messageClass: 'transactional',
+        clientMessageId: 'c',
+      });
+    await expect(make(401)).rejects.toMatchObject({
+      kind: 'account',
+      retryable: true,
+    });
+    await expect(make(403)).rejects.toMatchObject({ kind: 'account' });
+    await expect(make(400)).rejects.toMatchObject({ kind: 'message' });
+    await expect(make(503)).rejects.toMatchObject({ kind: 'transient' });
+  });
+
   it('DLR BIZNING cmid bo‘yicha va yagona lug‘atga (NotDelivered → not_delivered)', () => {
     const adapter = new PlayMobileAdapter(creds, jest.fn() as never);
     expect(

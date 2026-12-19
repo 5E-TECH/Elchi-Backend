@@ -21,6 +21,7 @@ import {
 import { countSmsSegments, normalizeSmsPunctuation } from './sms-segments.util';
 import { maskPhone, normalizeSmsPhone } from './sms-phone.util';
 import {
+  SMS_DLR_FINAL,
   SMS_DLR_FINAL_FAILURES,
   SmsDeliveryReport,
   SmsMessageClass,
@@ -70,6 +71,20 @@ export class SmsDuplicateError extends Error {
 
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 30 * 60_000;
+/**
+ * (2026-12-19 BE-5) Urinishlar soni: avval 3 (≈ 90 s oyna) edi — provayderning
+ * qisqa uzilishida ham SMS butunlay yiqilardi. Endi oddiy va reklama — 6
+ * (30 s, 1, 2, 4, 8 daqiqa ≈ 15 daqiqa); OTP — 3 (kod baribir 5 daqiqada eskiradi).
+ */
+export const SMS_MAX_ATTEMPTS = 6;
+export const SMS_SECURITY_MAX_ATTEMPTS = 3;
+/**
+ * (BE-5) Hisob xatosi (login/parol, ruxsat, balans tugagan) — xabarning aybi
+ * emas: urinish SARFLANMAYDI, 15 daqiqadan keyin yana; 24 soatda hisob
+ * tuzatilmasa — terminal (eski SMS kechikib ketmasin).
+ */
+export const SMS_ACCOUNT_RETRY_MS = 15 * 60_000;
+export const SMS_ACCOUNT_MAX_AGE_MS = 24 * 60 * 60_000;
 /** Shu muddatdan uzoq `processing` da turgan qator — jarayon qulagan, qayta navbatga. */
 const STUCK_PROCESSING_MS = 15 * 60_000;
 const INSERT_CHUNK = 500;
@@ -283,7 +298,10 @@ export class SmsOutboxService {
         status: 'pending' as const,
         attempts: 0,
         retry_count: 0,
-        max_attempts: 3,
+        max_attempts:
+          input.messageClass === 'security'
+            ? SMS_SECURITY_MAX_ATTEMPTS
+            : SMS_MAX_ATTEMPTS,
       };
     });
 
@@ -374,19 +392,26 @@ export class SmsOutboxService {
    */
   async claimDue(limit: number, now = new Date()): Promise<SmsOutbox[]> {
     await this.recoverStuck(now);
+    // (2026-12-19) `UPDATE … RETURNING` qatorlarni ichki ORDER BY tartibida
+    // qaytarishga kafolat bermaydi — OTP partiya o'rtasiga tushib, oldidagi
+    // xabarlar (har biri 10 s gacha) tugashini kutardi. Tashqi SELECT tartiblaydi.
     const rows: SmsOutbox[] = await this.dataSource.query(
-      `UPDATE "notification_schema"."sms_outbox" o
-          SET "status" = 'processing', "updated_at" = NOW()
-        WHERE o."id" IN (
-          SELECT "id" FROM "notification_schema"."sms_outbox"
-           WHERE "status" = 'pending'
-             AND "scheduled_at" <= $1
-             AND ("next_retry_at" IS NULL OR "next_retry_at" <= $1)
-           ORDER BY ("message_class" = 'security') DESC, "scheduled_at" ASC, "id" ASC
-           LIMIT $2
-           FOR UPDATE SKIP LOCKED
-        )
-        RETURNING o.*`,
+      `WITH claimed AS (
+         UPDATE "notification_schema"."sms_outbox" o
+            SET "status" = 'processing', "updated_at" = NOW()
+          WHERE o."id" IN (
+            SELECT "id" FROM "notification_schema"."sms_outbox"
+             WHERE "status" = 'pending'
+               AND "scheduled_at" <= $1
+               AND ("next_retry_at" IS NULL OR "next_retry_at" <= $1)
+             ORDER BY ("message_class" = 'security') DESC, "scheduled_at" ASC, "id" ASC
+             LIMIT $2
+             FOR UPDATE SKIP LOCKED
+          )
+          RETURNING o.*
+       )
+       SELECT * FROM claimed
+        ORDER BY ("message_class" = 'security') DESC, "scheduled_at" ASC, "id" ASC`,
       [now, limit],
     );
     return Array.isArray(rows[0]) ? (rows[0] as SmsOutbox[]) : rows;
@@ -507,6 +532,34 @@ export class SmsOutboxService {
   }
 
   /**
+   * (BE-5) Hisob xatosi — qator YIQILMAYDI: `pending`, 15 daqiqadan keyin
+   * yana, urinish sarflanmaydi. Qator 24 soatdan eski bo'lsa — terminal
+   * `failed` (hisob shuncha vaqt tuzatilmagan; eski xabar endi kerak emas).
+   * Qaytaradi: terminal bo'ldimi.
+   */
+  async deferAccountError(
+    row: SmsOutbox,
+    error: string,
+    raw: unknown = null,
+    now = new Date(),
+  ): Promise<boolean> {
+    const createdAt = new Date(row.created_at).getTime();
+    if (now.getTime() - createdAt > SMS_ACCOUNT_MAX_AGE_MS) {
+      return this.markFailed(row, error, false, raw, now);
+    }
+    await this.repo.update(
+      { id: row.id },
+      {
+        status: 'pending',
+        last_error: scrubSmsSecret(row, error).slice(0, MAX_ERROR),
+        last_response: this.compact(raw, row),
+        next_retry_at: new Date(now.getTime() + SMS_ACCOUNT_RETRY_MS),
+      },
+    );
+    return false;
+  }
+
+  /**
    * DLR (8auPBa1O #4): BIZNING client_message_id bo'yicha moslanadi —
    * provayder id'siga tayanilmaydi. 'delivered' → delivery.sms='sent';
    * yakuniy rad (not_delivered/rejected/failed/expired) → 'failed', 'sent' emas.
@@ -516,6 +569,10 @@ export class SmsOutboxService {
       where: { client_message_id: report.clientMessageId },
     });
     if (!row) return false;
+    // (BE-17) Yakuniy holat (yetkazildi / rad) o'zgarmaydi: kechikkan oraliq
+    // hisobot (masalan «sent» / «waiting») «yetkazildi» ni orqaga qaytarmasin.
+    // Qabul qilindi (true) — provayder qayta yubormasin.
+    if (row.dlr_status && SMS_DLR_FINAL.includes(row.dlr_status)) return true;
     const failed = SMS_DLR_FINAL_FAILURES.includes(report.status);
     const delivered = report.status === 'delivered';
     await this.repo.update(
