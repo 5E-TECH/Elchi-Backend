@@ -86,3 +86,42 @@ export function countSmsSegments(text: string): SmsSegments {
     perPart: limit.multi,
   };
 }
+
+/**
+ * (2026-12-19 audit BE-12) Tipografik belgilarni GSM-7 dagi tengdoshiga
+ * almashtiradi. O'zbek lotinidagi «oʻ», «gʻ» (U+02BB), ‘ ’ ʼ va « » belgilari
+ * GSM-7 da yo'q: bitta shunday belgi butun xabarni UCS-2 ga o'tkazib, narxni
+ * 2–3 baravar oshirardi (160 → 70 belgi). Kirill va boshqa harflarga TEGILMAYDI
+ * — faqat ma'nosi o'zgarmaydigan tinish belgilari.
+ */
+const PUNCTUATION_MAP: ReadonlyArray<[RegExp, string]> = [
+  [/[\u02BB\u02BC\u2018\u2019\u201B\u0060\u00B4\u2032]/g, "'"],
+  [/[\u201C\u201D\u201E\u00AB\u00BB\u2033]/g, '"'],
+  [/[\u2013\u2014\u2212]/g, '-'],
+  [/\u2026/g, '...'],
+  [/[\u00A0\u2007\u2009\u202F]/g, ' '],
+];
+
+export function normalizeSmsPunctuation(text: string): string {
+  let out = text;
+  for (const [pattern, replacement] of PUNCTUATION_MAP) {
+    out = out.replace(pattern, replacement);
+  }
+  return out;
+}
+
+const EMOJI =
+  /\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}]|\u{FE0F}|\u{200D}|\u{20E3}/gu;
+
+/**
+ * Bildirishnoma sarlavhasidan SMS matni uchun: bezak emojilari ham olib
+ * tashlanadi (SMS'da ular faqat UCS-2 ga o'tkazib narxni oshiradi), ortiqcha
+ * bo'shliqlar yig'iladi.
+ */
+export function plainSmsText(text: string): string {
+  return normalizeSmsPunctuation(text)
+    .replace(EMOJI, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .trim();
+}

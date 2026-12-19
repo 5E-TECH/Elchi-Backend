@@ -165,6 +165,46 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       expect(await rows()).toHaveLength(1);
     });
 
+    it('2026-12-19 BE-15: chaqiruvchi tranzaksiyasida takror — tranzaksiya BUZILMAYDI, oldingi va keyingi yozuvlar qoladi', async () => {
+      await service.enqueue([{ ...tx, clientMessageId: 'notif-dup' }]);
+      await db.transaction(async (manager) => {
+        await service.enqueue([{ ...tx, clientMessageId: 'notif-before' }], {
+          manager,
+        });
+        await expect(
+          service.enqueue([{ ...tx, clientMessageId: 'notif-dup' }], {
+            manager,
+          }),
+        ).rejects.toBeInstanceOf(SmsDuplicateError);
+        // Ilgari shu yerda «current transaction is aborted» chiqardi.
+        await service.enqueue([{ ...tx, clientMessageId: 'notif-after' }], {
+          manager,
+        });
+      });
+      const ids = (await rows()).map(
+        (row: { client_message_id: string }) => row.client_message_id,
+      );
+      expect(ids.sort()).toEqual(['notif-after', 'notif-before', 'notif-dup']);
+    });
+
+    it('2026-12-19 BE-12: «oʻ», ‘ ’ va « » GSM-7 ga almashtiriladi — bitta bo‘lak', async () => {
+      await service.enqueue([
+        {
+          ...tx,
+          text: 'Buyurtma «EL-1» yoʻlda — ‘ertaga’ keladi…',
+          clientMessageId: 'notif-gsm',
+        },
+      ]);
+      const [row] = await db.query(
+        `SELECT text, encoding, parts FROM notification_schema.sms_outbox WHERE client_message_id = 'notif-gsm'`,
+      );
+      expect(row).toMatchObject({
+        text: `Buyurtma "EL-1" yo'lda - 'ertaga' keladi...`,
+        encoding: 'GSM-7',
+        parts: 1,
+      });
+    });
+
     it('TC6: kvota POYGASIZ — parallel 6 ta enqueue, chegara 4 → aniq 4 qator, qolgani daily_cap_exceeded', async () => {
       env.SMS_DAILY_CAP = '4';
       const results = await Promise.allSettled(

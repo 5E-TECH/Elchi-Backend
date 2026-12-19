@@ -46,21 +46,21 @@ export function marketEventText(e: AiWalletMarketEvent): {
   switch (e.kind) {
     case 'topup':
       return {
-        type: 'ai.wallet.topup',
+        type: 'ai.wallet_topup',
         title: "💳 AI balansi to'ldirildi",
         body: `Qo'shildi: ${sumText(e.amount)}. Hozirgi balans: ${sumText(e.balance)}${left(e.balance)}.`,
         priority: NotificationPriority.NORMAL,
       };
     case 'low_balance':
       return {
-        type: 'ai.wallet.low_balance',
+        type: 'ai.wallet_low_balance',
         title: '⚠️ AI balansi kam qoldi',
         body: `Qoldi: ${sumText(e.balance)}${left(e.balance)}. Balans tugasa AI orqali buyurtma to'xtaydi — to'ldirish uchun administrator bilan bog'laning.`,
         priority: NotificationPriority.HIGH,
       };
     case 'empty':
       return {
-        type: 'ai.wallet.empty',
+        type: 'ai.wallet_empty',
         title: '💳 AI balansi tugadi',
         body: `AI orqali buyurtma yaratish to'xtadi (qoldi: ${sumText(e.balance)}, har buyurtma ${sumText(e.price)}). Balansni to'ldiring yoki buyurtmani qo'lda yarating.`,
         priority: NotificationPriority.HIGH,
@@ -68,14 +68,14 @@ export function marketEventText(e: AiWalletMarketEvent): {
     case 'mode':
       if (e.mode === 'off') {
         return {
-          type: 'ai.wallet.mode',
+          type: 'ai.wallet_mode',
           title: "🤖 AI o'chirildi",
           body: "AI orqali buyurtma yaratish o'chirildi. Buyurtmani qo'lda yaratishingiz mumkin.",
           priority: NotificationPriority.NORMAL,
         };
       }
       return {
-        type: 'ai.wallet.mode',
+        type: 'ai.wallet_mode',
         title: '🤖 AI yoqildi',
         body:
           e.mode === 'prepaid'
@@ -85,7 +85,7 @@ export function marketEventText(e: AiWalletMarketEvent): {
       };
     case 'legacy_cutoff':
       return {
-        type: 'ai.wallet.legacy_cutoff',
+        type: 'ai.wallet_legacy_cutoff',
         title: "ℹ️ AI buyurtma pullik bo'ladi",
         body: `${tashkentDate(e.cutoff)} dan AI orqali buyurtma pullik bo'ladi. Davom ettirish uchun administrator bilan bog'laning — aks holda shu sanadan AI o'chadi. Holat: /ai`,
         priority: NotificationPriority.HIGH,
@@ -201,7 +201,7 @@ export class AiWalletNotifier {
         { cmd: 'notification.dispatch' },
         {
           roles: ['superadmin'],
-          type: 'ai.wallet.digest',
+          type: 'ai.wallet_digest',
           category: NotificationCategory.FINANCE,
           priority: NotificationPriority.NORMAL,
           title: `AI balansi: ${rows.length} ta marketda kam (${empty} tasida tugagan)`,
