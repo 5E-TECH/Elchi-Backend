@@ -44,13 +44,18 @@ export const PAYMENT_CARD_DELETED_MESSAGE =
 
 /**
  * Tuzatish tushadigan karta oyog'i: kuryer to'lovi — qabul qiluvchi kirimi,
- * marketga to'lov — MAIN chiqimi (faqat `click` usulida karta bo'ladi).
+ * marketga to'lov — MAIN chiqimi, filial → bosh ofis — MAIN kirimi (faqat
+ * `click` usulida karta bo'ladi).
  */
 export function correctionCardLeg(
   shape: TransferShape,
 ): HistoryWithCashbox | null {
   const leg =
-    shape.kind === 'market_payment' ? shape.mainMarketLeg : shape.receiverLeg;
+    shape.kind === 'market_payment'
+      ? shape.mainMarketLeg
+      : shape.kind === 'branch_payment'
+        ? shape.mainIncomeLeg
+        : shape.receiverLeg;
   return leg?.card_id && shape.payment_method === PaymentMethod.CLICK
     ? leg
     : null;
@@ -68,7 +73,9 @@ export type HistoryWithCashbox = CashboxHistory & { cashbox: Cashbox };
  *  • `market` — MAIN → market;
  *  • `market_branch` (B) — filial kassasi → market (PR-C, menejer);
  *  • `branch_click_market` (C) — filial → MAIN (iz) → market («Filialdan
- *    marketga o'tkazma», HQ yozgan).
+ *    marketga o'tkazma», HQ yozgan);
+ *  • `branch` (2026-12-19, ega) — filial → MAIN: oddiy «Filialdan bosh
+ *    ofisga o'tkazma» (naqd, click) — qaytariladi ham, tahrirlanadi ham.
  */
 export type TransferVariant =
   | 'courier'
@@ -76,7 +83,8 @@ export type TransferVariant =
   | 'courier_click_branch'
   | 'market'
   | 'market_branch'
-  | 'branch_click_market';
+  | 'branch_click_market'
+  | 'branch';
 
 /** Faqat qaytariladigan (summasi tahrirlanmaydigan) yo'llar — A, B, C. */
 const REVERSE_ONLY_VARIANTS: ReadonlySet<TransferVariant> = new Set([
@@ -104,16 +112,20 @@ export interface TransferShape {
   mainMarketLeg: HistoryWithCashbox | null;
   /** Market kassasi EXPENSE (`market_payment`). */
   marketLeg: HistoryWithCashbox | null;
-  /** C: filial kassasi EXPENSE (`branch_to_main`, click_to_market). */
+  /** C va `branch`: filial kassasi EXPENSE (`branch_to_main`). */
   branchLeg: HistoryWithCashbox | null;
-  /** C: MAIN INCOME (`branch_to_main`, click_to_market) — iz. */
+  /** `branch_to_main` MAIN INCOME: C da — iz, `branch` da — kirgan pul. */
   mainIncomeLeg: HistoryWithCashbox | null;
   /**
    * Pul qaytadigan MAIN yoki BRANCH kassa: kuryer to'lovida — qabul qilgan
-   * kassa, marketga to'lovda — to'lagan kassa, C da — filial kassasi.
+   * kassa, marketga to'lovda — to'lagan kassa, C va `branch` da — filial
+   * kassasi.
    */
   receiverCashbox: Cashbox;
-  /** Kuryer (kuryer to'lovi) yoki market (marketga to'lov) user id si. */
+  /**
+   * Kuryer (kuryer to'lovi) yoki market (marketga to'lov) user id si;
+   * `branch` da — filial id si.
+   */
   counterpartyUserId: string;
   /** A / B / C — faqat qaytarish (tahrir yo'q). */
   reverseOnly: boolean;
@@ -125,10 +137,10 @@ const isType = (leg: HistoryWithCashbox, type: Cashbox_type) =>
 
 /**
  * Oyoqlardan to'lov turini aniqlaydi (`TransferVariant`). Qamrov:
- * `courier_payment` (MAIN / BRANCH; cash / click / click_to_market) va
+ * `courier_payment` (MAIN / BRANCH; cash / click / click_to_market),
  * `market_payment` (MAIN yoki filial → market; filial → MAIN → market
- * o'tkazmasi). Boshqa shakl (sotuv oyoqlari, oddiy filial → HQ topshirig'i,
- * qisman / buzilgan guruh) — `null`.
+ * o'tkazmasi) va `branch_payment` (oddiy filial → HQ o'tkazmasi; cash /
+ * click). Boshqa shakl (sotuv oyoqlari, qisman / buzilgan guruh) — `null`.
  */
 export function classifyTransfer(
   legs: HistoryWithCashbox[],
@@ -159,7 +171,8 @@ export function classifyTransfer(
       leg.operation_type === Operation_type.EXPENSE &&
       leg.source_type === Source_type.MARKET_PAYMENT,
   );
-  // C — «Filialdan marketga o'tkazma»: filial −X va MAIN +X (`branch_to_main`).
+  // Filial −X va MAIN +X (`branch_to_main`): oddiy o'tkazma (ikki oyoq) va
+  // C — «Filialdan marketga o'tkazma» (yana MAIN −X, market −X).
   const branchLeg = pick(
     (leg) =>
       isType(leg, Cashbox_type.BRANCH) &&
@@ -188,6 +201,30 @@ export function classifyTransfer(
   }
   const method = legs[0].payment_method;
 
+  if (
+    branchLeg &&
+    mainIncomeLeg &&
+    legs.length === 2 &&
+    method !== PaymentMethod.CLICK_TO_MARKET
+  ) {
+    return {
+      kind: 'branch_payment',
+      variant: 'branch',
+      clickToMarket: false,
+      amount,
+      payment_method: method,
+      courierLeg: null,
+      receiverLeg: null,
+      mainMarketLeg: null,
+      marketLeg: null,
+      branchLeg,
+      mainIncomeLeg,
+      receiverCashbox: branchLeg.cashbox,
+      counterpartyUserId: String(branchLeg.cashbox.user_id),
+      reverseOnly: false,
+      legs,
+    };
+  }
   if (branchLeg || mainIncomeLeg) {
     // C: aynan to'rt oyoq, hammasi click_to_market, MAIN ning ikki oyog'i
     // bitta kassada (sof 0).
@@ -389,17 +426,11 @@ export interface CorrectableVerdict {
 /** Tuzatish qamrovidagi turmi (teskari qator — alohida, `reversal_row`). */
 export function isCorrectableType(type: Source_type): boolean {
   return (
-    type === Source_type.COURIER_PAYMENT || type === Source_type.MARKET_PAYMENT
+    type === Source_type.COURIER_PAYMENT ||
+    type === Source_type.MARKET_PAYMENT ||
+    // (2026-12-19) Oddiy filial → HQ o'tkazmasi ham (ilgari faqat C).
+    type === Source_type.BRANCH_TO_MAIN
   );
-}
-
-/**
- * C — «Filialdan marketga o'tkazma» oyog'i (`branch_to_main`): faqat oyoqlar
- * C shakliga tushsa tuzatiladi. Oddiy filial → HQ topshirig'i qamrovda EMAS
- * (tafsilotda `correctable` bloki umuman chiqmaydi — `correctableBlock`).
- */
-export function isBranchTransferType(type: Source_type): boolean {
-  return type === Source_type.BRANCH_TO_MAIN;
 }
 
 /**
@@ -425,18 +456,10 @@ export async function evaluateCorrectable(
   ) {
     return { ...base, ...notCorrectable, reason: R.REVERSAL_ROW };
   }
-  if (
-    !isCorrectableType(history.source_type) &&
-    !isBranchTransferType(history.source_type)
-  ) {
+  if (!isCorrectableType(history.source_type)) {
     return { ...base, ...notCorrectable, reason: R.UNSUPPORTED_TYPE };
   }
   if (!history.transfer_id) {
-    // Oddiy filial → HQ topshirig'i bog'lanmagan bo'lishi mumkin — u «eski
-    // yozuv» emas, umuman qamrovda emas.
-    if (isBranchTransferType(history.source_type)) {
-      return { ...base, ...notCorrectable, reason: R.UNSUPPORTED_TYPE };
-    }
     return { ...base, allowed: false, code: C.LEGACY_UNLINKED };
   }
   const legs = await loadTransferLegs(manager, history.transfer_id);
@@ -489,14 +512,14 @@ export interface CorrectableTransferView {
   amount: number;
   /**
    * Pul qaytadigan kassa: kuryer to'lovi — pulni olgan kassa; marketga
-   * to'lov — to'lagan kassa (MAIN yoki filial); C — filial.
+   * to'lov — to'lagan kassa (MAIN yoki filial); C va `branch` — filial.
    */
   receiver: {
     cashbox_type: Cashbox_type.MAIN | Cashbox_type.BRANCH;
     branch_id: string | null;
     name: string | null;
   };
-  /** Kuryer to'lovida kuryer; marketga to'lovda `null`. */
+  /** Kuryer to'lovida kuryer; marketga to'lov va `branch` da `null`. */
   courier: CorrectableTransferParty | null;
   /** Marketga to'lov va click_to_market — market; oddiy kuryer to'lovida `null`. */
   market: CorrectableTransferParty | null;

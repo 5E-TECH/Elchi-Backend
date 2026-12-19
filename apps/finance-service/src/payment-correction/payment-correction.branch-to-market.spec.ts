@@ -6,7 +6,6 @@ import {
 } from '@app/common';
 import {
   classifyTransfer,
-  isBranchTransferType,
   isCorrectableType,
   type HistoryWithCashbox,
 } from './payment-correction.rules';
@@ -90,15 +89,41 @@ describe('Filialdan marketga o`tkazma (C) — faqat qaytariladi', () => {
     expect(classifyTransfer([full[0], otherMain, full[2], full[3]])).toBeNull();
   });
 
-  it('oddiy filial → bosh ofis topshirig`i (2 oyoq `branch_to_main`) — qamrovda emas', () => {
-    expect(
-      classifyTransfer(
+  it('⭐ (2026-12-19, ega) oddiy filial → bosh ofis (2 oyoq `branch_to_main`, naqd / click) → `branch`: qaytariladi ham, tahrirlanadi ham', () => {
+    for (const payment_method of [PaymentMethod.CASH, PaymentMethod.CLICK]) {
+      const shape = classifyTransfer(
         [leg('branch', E, B2M), leg('main', I, B2M)].map((item) => ({
           ...item,
-          payment_method: PaymentMethod.CASH,
+          payment_method,
         })),
-      ),
+      );
+      expect(shape).toMatchObject({
+        kind: 'branch_payment',
+        variant: 'branch',
+        reverseOnly: false,
+        clickToMarket: false,
+        amount: 250_000,
+        // Filial id si — foydalanuvchi emas.
+        counterpartyUserId: '15',
+      });
+      expect(shape?.receiverCashbox).toBe(boxes.branch);
+      expect(shape?.branchLeg?.cashbox).toBe(boxes.branch);
+      expect(shape?.mainIncomeLeg?.cashbox).toBe(boxes.main);
+    }
+  });
+
+  it('buzilgan `branch` juftligi (bitta oyoq / ikki filial oyog`i / uchinchi oyoq / click_to_market) → null', () => {
+    const cash = (item: HistoryWithCashbox) => ({
+      ...item,
+      payment_method: PaymentMethod.CASH,
+    });
+    const pair = [leg('branch', E, B2M), leg('main', I, B2M)];
+    expect(classifyTransfer([cash(pair[0])])).toBeNull();
+    expect(classifyTransfer([cash(pair[0]), cash(pair[0])])).toBeNull();
+    expect(
+      classifyTransfer([...pair, leg('main', I, B2M)].map(cash)),
     ).toBeNull();
+    expect(classifyTransfer(pair)).toBeNull();
   });
 
   it('market oyoqlari alohida olinsa ham (click_to_market, 2 oyoq) → null', () => {
@@ -107,9 +132,9 @@ describe('Filialdan marketga o`tkazma (C) — faqat qaytariladi', () => {
     ).toBeNull();
   });
 
-  it('`branch_to_main` — to`lov turi emas, faqat C shaklida (alohida tekshiruv)', () => {
-    expect(isCorrectableType(B2M)).toBe(false);
-    expect(isBranchTransferType(B2M)).toBe(true);
-    expect(isBranchTransferType(MP)).toBe(false);
+  it('`branch_to_main` — tuzatiladigan to`lov turi (2026-12-19)', () => {
+    expect(isCorrectableType(B2M)).toBe(true);
+    expect(isCorrectableType(MP)).toBe(true);
+    expect(isCorrectableType(Source_type.MANUAL_INCOME)).toBe(false);
   });
 });

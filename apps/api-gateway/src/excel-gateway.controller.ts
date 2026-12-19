@@ -871,7 +871,11 @@ export class ExcelGatewayController {
         : null;
     const [branchNames, branchName] = await Promise.all([
       scope.kind === 'main' &&
-      (history.items.some((row) => row.source_type === 'branch_to_main') ||
+      (history.items.some(
+        (row) =>
+          row.source_type === 'branch_to_main' ||
+          row.source_type === 'payment_reversal',
+      ) ||
         Boolean(branchMarketItems?.length))
         ? fetchBranchNames(this.branchClient, requester)
         : new Map<string, string>(),
