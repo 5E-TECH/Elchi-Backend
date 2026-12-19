@@ -11,7 +11,6 @@ import { LogisticsServiceService } from './logistics-service.service';
 describe('har kun — alohida pochta (Toshkent kuni)', () => {
   type Row = Record<string, unknown>;
   const today = () => startOfTashkentDay(new Date());
-  const yesterday = () => new Date(Date.now() - 36 * 60 * 60 * 1000);
 
   function makeService(options: {
     postRepo: Row;
@@ -97,16 +96,22 @@ describe('har kun — alohida pochta (Toshkent kuni)', () => {
     };
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }) =>
-        pattern.cmd === 'order.find_by_id'
+        pattern.cmd === 'order.find_all'
           ? of({
-              id: '7',
-              status: Order_status.CANCELLED,
-              courier_id: '44',
-              holder_type: 'COURIER',
-              holder_courier_id: '44',
-              branch_id: '10',
-              total_price: 100_000,
-              region_id: '14',
+              data: {
+                data: [
+                  {
+                    id: '7',
+                    status: Order_status.CANCELLED,
+                    courier_id: '44',
+                    holder_type: 'COURIER',
+                    holder_courier_id: '44',
+                    branch_id: '10',
+                    total_price: 100_000,
+                    region_id: '14',
+                  },
+                ],
+              },
             })
           : of({ statusCode: 200 }),
       ),
@@ -135,40 +140,53 @@ describe('har kun — alohida pochta (Toshkent kuni)', () => {
     expect(where.createdAt?.value).toEqual(today());
   });
 
-  it('bekor pochta guruhi: boshqa kunning ochiq pochtasi qo‘shilmaydi', async () => {
-    const source = {
-      id: '70',
-      courier_id: '44',
-      branch_id: '10',
-      region_id: '14',
-      status: Post_status.CANCELED,
-      createdAt: new Date(),
-    };
-    const sameDay = { ...source, id: '71' };
-    const otherDay = { ...source, id: '72', createdAt: yesterday() };
+  it('menejer → Bosh ofis: faqat bugungi ochiq bekor pochtaga qo‘shiladi (2026-12-19)', async () => {
     const postRepo = {
-      find: jest.fn().mockResolvedValue([source, sameDay, otherDay]),
+      findOne: jest.fn().mockResolvedValue(null),
+      create: jest.fn((payload: Row) => payload),
+      save: jest.fn((post: Row) => Promise.resolve({ ...post, id: '601' })),
+      find: jest.fn().mockResolvedValue([]),
     };
     const orderClient = {
-      send: jest.fn((_pattern: { cmd: string }, payload: { query: Row }) =>
-        of({
-          data: {
-            data: [
-              {
-                id: `o-${String(payload.query.canceled_post_id)}`,
-                status: Order_status.CANCELLED_SENT,
-                canceled_post_id: payload.query.canceled_post_id,
+      send: jest.fn((pattern: { cmd: string }) =>
+        pattern.cmd === 'order.find_all'
+          ? of({
+              data: {
+                data: [
+                  {
+                    id: '7',
+                    status: Order_status.CANCELLED,
+                    holder_type: 'BRANCH',
+                    holder_branch_id: '10',
+                    branch_id: '10',
+                    total_price: 100_000,
+                    region_id: '14',
+                  },
+                ],
               },
-            ],
-          },
-        }),
+            })
+          : of({ statusCode: 200 }),
       ),
     };
-    const service = makeService({ postRepo, orderClient });
+    const branchClient = {
+      send: jest.fn(() => of({ data: { id: '1', type: 'HQ' } })),
+    };
+    const service = makeService({ postRepo, orderClient, branchClient });
 
-    const group = await (service as any).findCanceledPostGroup(source);
+    await service.createCanceledPost(
+      { id: '44', roles: ['manager'], branch_id: '10' },
+      { order_ids: ['7'] },
+    );
 
-    expect(group.posts.map(({ id }: Row) => id)).toEqual(['70', '71']);
-    expect(group.orders.map(({ id }: Row) => id)).toEqual(['o-70', 'o-71']);
+    const where = postRepo.findOne.mock.calls[0][0].where;
+    expect(where).toEqual(
+      expect.objectContaining({
+        courier_id: '44',
+        branch_id: '1',
+        status: Post_status.CANCELED,
+      }),
+    );
+    expect(where.createdAt?.type).toBe('moreThanOrEqual');
+    expect(where.createdAt?.value).toEqual(today());
   });
 });

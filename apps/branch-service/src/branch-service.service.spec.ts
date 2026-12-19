@@ -1,5 +1,5 @@
 import { RpcException } from '@nestjs/microservices';
-import { of, throwError } from 'rxjs';
+import { of, throwError, TimeoutError } from 'rxjs';
 import {
   BranchServiceService,
   HQ_CODE_LOCKED_MESSAGE,
@@ -1956,6 +1956,184 @@ describe('BranchServiceService', () => {
           destination_post_ids: ['777'],
         }),
       );
+    });
+
+    const orderClientWith = (
+      failing: string[],
+      rowOf: (id: string) => Record<string, unknown> = () => ({}),
+      failure: () => unknown = () => ({
+        statusCode: 409,
+        message: "Buyurtma shu orada o'zgardi",
+      }),
+    ) =>
+      orderClient.send.mockImplementation(
+        ({ cmd }: { cmd: string }, payload: any) => {
+          if (cmd === 'order.find_all') return of({ data: [], total: 0 });
+          if (cmd === 'order.find_by_id') return of(rowOf(String(payload.id)));
+          if (cmd === 'order.update' && failing.includes(String(payload.id))) {
+            return throwError(failure);
+          }
+          return of({ data: {} });
+        },
+      );
+
+    it('⭐ bittasi yozilmasa — qolgani ketadi, pochta hisobi tuzatiladi, jurnal yoziladi, sababi javobda', async () => {
+      postOrders = [hqOrder('1001'), hqOrder('1002'), hqOrder('1003')];
+      orderClientWith(['1002'], (id) => hqOrder(id));
+
+      const res: any = await service.dispatchPostToBranch(
+        '10',
+        '900',
+        '20',
+        ['1001', '1002', '1003'],
+        { id: '1', roles: ['superadmin'] },
+      );
+
+      expect(res.data).toMatchObject({
+        moved_orders_count: 2,
+        moved_order_ids: ['1001', '1003'],
+        failed: [{ order_id: '1002', message: "Buyurtma shu orada o'zgardi" }],
+        post_deleted: false,
+        destination_post_ids: ['777'],
+      });
+      expect(logisticsClient.send).toHaveBeenCalledWith(
+        { cmd: 'logistics.post.release_unassigned' },
+        { post_id: '777', count: 1, total_price: 150000 },
+      );
+      expect(logisticsCmds()).not.toContain('logistics.post.delete');
+    });
+
+    it("⭐ xato qaytgan, lekin yozuv o'tgan (javob kechikkan) — ketgan hisoblanadi", async () => {
+      orderClientWith(
+        ['1001'],
+        () => ({
+          status: 'on the road',
+          holder_branch_id: '20',
+          courier_id: null,
+        }),
+        () => new TimeoutError(),
+      );
+
+      const res: any = await service.dispatchPostToBranch(
+        '10',
+        '900',
+        '20',
+        ['1001'],
+        { id: '1', roles: ['superadmin'] },
+      );
+
+      expect(res.data).toMatchObject({
+        moved_order_ids: ['1001'],
+        failed: [],
+      });
+      expect(logisticsCmds()).not.toContain(
+        'logistics.post.release_unassigned',
+      );
+    });
+
+    it("⭐ javobi kechikkan, hali yozilmagan — «jo'natilmadi», lekin pochta hisobidan chiqarilmaydi (yozuv keyin tushishi mumkin)", async () => {
+      postOrders = [hqOrder('1001'), hqOrder('1002')];
+      orderClientWith(
+        ['1002'],
+        (id) => hqOrder(id),
+        () => new TimeoutError(),
+      );
+
+      const res: any = await service.dispatchPostToBranch(
+        '10',
+        '900',
+        '20',
+        ['1001', '1002'],
+        { id: '1', roles: ['superadmin'] },
+      );
+
+      expect(res.data).toMatchObject({
+        moved_order_ids: ['1001'],
+        failed: [{ order_id: '1002' }],
+      });
+      expect(logisticsCmds()).not.toContain(
+        'logistics.post.release_unassigned',
+      );
+    });
+
+    it("⭐ boshqa xodim shu payt jo'natgan — «allaqachon jo'natilgan», hisobi qaytariladi, jurnalga ikkinchi marta yozilmaydi", async () => {
+      orderClientWith(['1001'], () => ({
+        status: 'on the road',
+        holder_branch_id: '20',
+        courier_id: null,
+      }));
+
+      const res: any = await service.dispatchPostToBranch(
+        '10',
+        '900',
+        '20',
+        ['1001'],
+        { id: '1', roles: ['superadmin'] },
+      );
+
+      expect(res.statusCode).toBe(200);
+      expect(res.data).toMatchObject({
+        moved_orders_count: 0,
+        already_sent_order_ids: ['1001'],
+        failed: [],
+        destination_post_ids: [],
+      });
+      expect(logisticsClient.send).toHaveBeenCalledWith(
+        { cmd: 'logistics.post.release_unassigned' },
+        { post_id: '777', count: 1, total_price: 150000 },
+      );
+    });
+
+    it("⭐ hech biri yozilmasa — asl xato, ochilgan manzil pochtasi bo'shatiladi", async () => {
+      orderClientWith(['1001'], (id) => hqOrder(id));
+
+      const err = await rpcErrorOf(
+        service.dispatchPostToBranch('10', '900', '20', ['1001'], {
+          id: '1',
+          roles: ['superadmin'],
+        }),
+      );
+
+      expect(err).toMatchObject({ statusCode: 409 });
+      expect(logisticsCmds()).toContain('logistics.post.release_unassigned');
+    });
+
+    it("⭐ qayta bosish: avval ketganlari o'tkazib yuboriladi, qolgani jo'natiladi; hammasi ketgan — 200", async () => {
+      // 1001 oldingi urinishda ketgan, pochtada faqat 1002 qolgan.
+      postOrders = [hqOrder('1002')];
+      orderClientWith([], (id) =>
+        id === '1001'
+          ? { status: 'on the road', holder_branch_id: '20', courier_id: null }
+          : hqOrder(id),
+      );
+      const admin = { id: '1', roles: ['superadmin'] };
+
+      const rest: any = await service.dispatchPostToBranch(
+        '10',
+        '900',
+        '20',
+        ['1001', '1002'],
+        admin,
+      );
+      expect(rest.data).toMatchObject({
+        moved_order_ids: ['1002'],
+        already_sent_order_ids: ['1001'],
+      });
+
+      orderClient.send.mockClear();
+      const again: any = await service.dispatchPostToBranch(
+        '10',
+        '900',
+        '20',
+        ['1001'],
+        admin,
+      );
+      expect(again.statusCode).toBe(200);
+      expect(again.data).toMatchObject({
+        moved_orders_count: 0,
+        already_sent_order_ids: ['1001'],
+      });
+      expect(updatedOrderIds()).toEqual([]);
     });
 
     it("HQ registratori HYBRID filialga ham jo'nata oladi", async () => {

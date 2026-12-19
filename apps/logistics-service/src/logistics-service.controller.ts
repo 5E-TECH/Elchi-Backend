@@ -22,6 +22,7 @@ import type {
 } from './dto/region-logist.dto';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
 import { ReceivePostDto } from './dto/receive-post.dto';
+import { SendCanceledOrdersDto } from './dto/send-canceled-orders.dto';
 import { PostIdDto } from './dto/post-id.dto';
 import { Post_status } from '@app/common';
 import type { ActivityLogQuery } from '@app/common';
@@ -154,7 +155,11 @@ export class LogisticsServiceController {
 
   @MessagePattern({ cmd: 'logistics.post.rejected' })
   rejectedPosts(
-    @Payload() data: { requester?: { id?: string; roles?: string[] } },
+    @Payload()
+    data: {
+      requester?: { id?: string; roles?: string[] };
+      direction?: 'incoming' | 'outgoing';
+    },
     @Ctx() context: RmqContext,
   ) {
     const requester = data?.requester
@@ -164,7 +169,10 @@ export class LogisticsServiceController {
         }
       : undefined;
     return this.executeAndAck(context, () =>
-      this.logisticsService.rejectedPosts(requester),
+      this.logisticsService.rejectedPosts(
+        requester,
+        data?.direction === 'outgoing' ? 'outgoing' : 'incoming',
+      ),
     );
   }
 
@@ -212,11 +220,17 @@ export class LogisticsServiceController {
 
   @MessagePattern({ cmd: 'logistics.post.rejected_for_courier' })
   rejectedPostsForCourier(
-    @Payload() data: { requester: { id: string; roles?: string[] } },
+    @Payload()
+    data: {
+      requester: { id: string; roles?: string[] };
+      with_received?: boolean;
+    },
     @Ctx() context: RmqContext,
   ) {
     return this.executeAndAck(context, () =>
-      this.logisticsService.rejectedPostsForCourier(data.requester),
+      this.logisticsService.rejectedPostsForCourier(data.requester, {
+        withReceived: data?.with_received === true,
+      }),
     );
   }
 
@@ -272,6 +286,21 @@ export class LogisticsServiceController {
   deletePost(@Payload() data: { id: string }, @Ctx() context: RmqContext) {
     return this.executeAndAck(context, () =>
       this.logisticsService.deletePost(data.id),
+    );
+  }
+
+  @MessagePattern({ cmd: 'logistics.post.release_unassigned' })
+  releaseUnassignedOrders(
+    @Payload()
+    data: { post_id: string; count: number; total_price: number },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.logisticsService.releaseUnassignedOrders(
+        data.post_id,
+        data.count,
+        data.total_price,
+      ),
     );
   }
 
@@ -545,7 +574,7 @@ export class LogisticsServiceController {
   createCanceledPost(
     @Payload()
     data: {
-      dto: ReceivePostDto;
+      dto: SendCanceledOrdersDto;
       requester: { id: string; roles?: string[]; branch_id?: string | null };
     },
     @Ctx() context: RmqContext,

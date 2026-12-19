@@ -117,6 +117,35 @@ const localTestDatabase = (() => {
       }
     });
 
+    it("order.post_totals — pochta bo'yicha son va summa (bekor: faqat jo'natilgani); light: 'post' qatorlari", async () => {
+      await db.query(`
+        INSERT INTO order_schema.orders (
+          market_id, customer_id, status, post_id, canceled_post_id,
+          total_price, is_deleted
+        ) VALUES
+          (1, 2, 'on the road', 900, NULL, 1000, false),
+          (1, 2, 'waiting', 900, NULL, 2000, false),
+          (1, 2, 'waiting', 900, NULL, 4000, true),
+          (1, 2, 'cancelled (sent)', 900, 901, 500, false),
+          (1, 2, 'cancelled', 900, 901, 700, false)
+      `);
+      expect(
+        await service.postOrderTotals({ post_ids: ['900', 902, 'x'] }),
+      ).toEqual([{ post_id: '900', count: 4, total: 4200 }]);
+      expect(
+        await service.postOrderTotals({ kind: 'canceled', post_ids: ['901'] }),
+      ).toEqual([{ post_id: '901', count: 1, total: 500 }]);
+
+      const rows = await service.findAll({
+        canceled_post_id: '901',
+        fetch_all: true,
+        light: 'post',
+      });
+      expect(rows.data).toHaveLength(2);
+      expect(rows.data[0]).toHaveProperty('total_price');
+      await db.query('DELETE FROM order_schema.orders WHERE post_id = 900');
+    });
+
     it('disable_pagination SQL da 5000 limit va truncated=true qaytaradi', async () => {
       queries.length = 0;
       const result = await service.findAll({ disable_pagination: true });

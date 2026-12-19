@@ -321,6 +321,27 @@ describe('COURIER-SCAN — courier_scan_guard (ikki kuryer bir vaqtda)', () => {
     expect(manager.getRepository).not.toHaveBeenCalled();
   });
 
+  it('holder_courier_id berilsa — eski ushlovchisi qolgan buyurtma ham yoziladi; berilmasa — 409', async () => {
+    const stale = { ...base, holder_courier_id: '91' };
+    const update = (over: Record<string, unknown>) => {
+      const { service, manager } = makeLifecycle({ ...stale });
+      return service.updateFull(
+        '206',
+        { courier_id: '44', status: Order_status.WAITING, post_id: '77' },
+        {
+          ...COURIER,
+          note: takeNote,
+          courier_scan_guard: { ...guard, ...over },
+        },
+        manager,
+      );
+    };
+    expect((await conflictOf(update({}))).reason).toBe(
+      COURIER_SCAN_CONFLICT_REASON,
+    );
+    await expect(update({ holder_courier_id: '91' })).resolves.toBeDefined();
+  });
+
   it('mos kelsa — yoziladi', async () => {
     const { service, manager } = makeLifecycle({ ...base });
 

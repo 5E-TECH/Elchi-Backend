@@ -8,6 +8,9 @@ import { Region } from './region.entity';
 @Index('IDX_POST_COURIER', ['courier_id'])
 @Index('IDX_POST_REGION', ['region_id'])
 @Index('IDX_POST_BRANCH', ['branch_id'])
+@Index('IDX_POST_SOURCE_BRANCH', ['source_branch_id'], {
+  where: '"source_branch_id" IS NOT NULL',
+})
 // YfrqN70i/kA70Rban — server tomonda sahifalash/sana filtri (migratsiya 1716000000092).
 @Index('IDX_POST_CREATED_AT', ['createdAt'])
 export class Post extends BaseEntity {
@@ -36,6 +39,14 @@ export class Post extends BaseEntity {
 
   @Column({ type: 'bigint', nullable: true })
   branch_id!: string | null;
+
+  /** Bekor pochtani JO'NATGAN filial (`branch_id` — manzil). Eski qatorlarda bo'sh. */
+  @Column({ type: 'bigint', nullable: true })
+  source_branch_id!: string | null;
+
+  /** Qabul qiluvchi olmagan buyurtmalar pochtasi: qaysi pochtadan qaytgan. */
+  @Column({ type: 'bigint', nullable: true })
+  returned_from_post_id!: string | null;
 
   @ManyToOne(() => Region, { nullable: true })
   @JoinColumn({ name: 'region_id' })

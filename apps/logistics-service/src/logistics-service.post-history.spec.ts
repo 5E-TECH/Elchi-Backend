@@ -993,6 +993,12 @@ describe('kuryer pochtasi: SENT paytida filialsiz, qabul qilinganda (RECEIVED) k
       ),
       remove: jest.fn(() => Promise.resolve(undefined)),
       createQueryBuilder: jest.fn(() => postUpdateQb),
+      // `receivePost` qulfi (`withBulkLock`): tranzaksiya + advisory qulf.
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
     };
     const branchSend =
       overrides?.branchSend ??
@@ -1373,7 +1379,11 @@ describe('kuryer pochtasi: SENT paytida filialsiz, qabul qilinganda (RECEIVED) k
       }),
     );
 
-    const full = receivePostService([], sentAgain);
+    // `save` faqat o'zgargan ustunlarni oladi (status, branch_id).
+    const full = receivePostService([], {
+      ...receivedWithBranch,
+      ...sentAgain,
+    });
     await full.service.receivePost({ id: '44', roles: ['courier'] }, '450', {
       order_ids: ['101'],
     });
@@ -1677,31 +1687,44 @@ describe('receiveOrdersIntoPosts — parallel qabul hisobni yo`qotmaydi (skan au
   });
 });
 
-describe('receiveCanceledPost — qabul qilingan bekor pochta hisoblagichlari saqlanadi', () => {
-  it('⭐ guruhdagi har pochtada AYNAN qabul qilinganlari soni/summasi qoladi', async () => {
-    const post55: Row = {
-      id: '55',
-      courier_id: '44',
+describe('receiveCanceledPost — faqat ochilgan pochta (egizagiga tegilmaydi)', () => {
+  it('⭐ shu kungi ikkinchi ochiq pochta yopilmaydi, buyurtmalari kuryerga qaytmaydi', async () => {
+    const posts = new Map<string, Row>(
+      ['55', '56'].map((id) => [
+        id,
+        {
+          id,
+          courier_id: '44',
+          branch_id: BRANCH,
+          region_id: '6',
+          status: Post_status.CANCELED,
+          order_quantity: id === '55' ? 1 : 2,
+          post_total_price: id === '55' ? 100_000 : 500_000,
+        },
+      ]),
+    );
+    const orders: Row[] = [
+      ['101', '55', 100_000],
+      ['102', '56', 200_000],
+      ['103', '56', 300_000],
+    ].map(([id, postId, total]) => ({
+      id,
+      canceled_post_id: postId,
+      total_price: total,
+      status: Order_status.CANCELLED_SENT,
       branch_id: BRANCH,
-      region_id: '6',
-      status: Post_status.CANCELED,
-      order_quantity: 1,
-      post_total_price: 100_000,
-    };
-    const post56: Row = {
-      id: '56',
-      courier_id: '44',
-      branch_id: BRANCH,
-      region_id: '6',
-      status: Post_status.CANCELED,
-      order_quantity: 2,
-      post_total_price: 500_000,
-    };
-    const saved: Row[] = [];
+    }));
     const postRepo = {
-      findOne: jest.fn(() => Promise.resolve(post55)),
+      manager: {
+        transaction: jest.fn((run: (manager: unknown) => unknown) =>
+          run({ query: jest.fn().mockResolvedValue([]) }),
+        ),
+      },
+      findOne: jest.fn(({ where }: { where: Row }) =>
+        Promise.resolve(posts.get(String(where.id)) ?? null),
+      ),
       save: jest.fn((row: Row) => {
-        saved.push({ ...row });
+        posts.set(String(row.id), { ...row });
         return Promise.resolve(row);
       }),
     };
@@ -1719,43 +1742,56 @@ describe('receiveCanceledPost — qabul qilingan bekor pochta hisoblagichlari sa
       .spyOn(service as any, 'resolveScopedBranchId')
       .mockResolvedValue(BRANCH);
     jest.spyOn(service as any, 'findHqBranchId').mockResolvedValue(HQ);
-    jest.spyOn(service as any, 'findCanceledPostGroup').mockResolvedValue({
-      posts: [post55, post56],
-      orders: [
-        { id: '101', canceled_post_id: '55', total_price: 100_000 },
-        { id: '102', canceled_post_id: '56', total_price: 200_000 },
-        { id: '103', canceled_post_id: '56', total_price: 300_000 },
-      ],
-    });
+    jest
+      .spyOn(service as any, 'findOrders')
+      .mockImplementation(((query: Row) =>
+        Promise.resolve(
+          orders.filter(
+            (order) =>
+              order.canceled_post_id === query.canceled_post_id &&
+              order.status === query.status,
+          ),
+        )) as never);
     jest
       .spyOn(service as any, 'findBranchAssignmentByUserId')
       .mockResolvedValue({ branch_id: BRANCH, role: 'COURIER' });
-    jest.spyOn(service as any, 'updateOrder').mockResolvedValue(undefined);
-    const requeue = jest
-      .spyOn(service as any, 'requeueUnreceivedCanceledOrders')
-      .mockResolvedValue(['66']);
+    jest.spyOn(service as any, 'updateOrder').mockImplementation(((
+      id: string,
+      dto: Row,
+    ) => {
+      Object.assign(orders.find((order) => order.id === id) ?? {}, dto);
+      return Promise.resolve(undefined);
+    }) as never);
+    const requeue = jest.spyOn(
+      service as any,
+      'requeueUnreceivedCanceledOrders',
+    );
 
     const res: any = await service.receiveCanceledPost(MANAGER, '55', {
-      order_ids: ['101', '102'],
+      order_ids: ['101'],
     });
 
-    expect(res.data.remaining_order_ids).toEqual(['103']);
-    expect(requeue).toHaveBeenCalled();
-    expect(saved).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: '55',
-          status: Post_status.CANCELED_RECEIVED,
-          order_quantity: 1,
-          post_total_price: 100_000,
-        }),
-        expect.objectContaining({
-          id: '56',
-          status: Post_status.CANCELED_RECEIVED,
-          order_quantity: 1,
-          post_total_price: 200_000,
-        }),
-      ]),
+    expect(res.data).toEqual(
+      expect.objectContaining({
+        order_ids: ['101'],
+        remaining_order_ids: [],
+        post_closed: true,
+      }),
+    );
+    expect(requeue).not.toHaveBeenCalled();
+    expect(posts.get('55')).toEqual(
+      expect.objectContaining({
+        status: Post_status.CANCELED_RECEIVED,
+        order_quantity: 1,
+        post_total_price: 100_000,
+      }),
+    );
+    expect(posts.get('56')).toEqual(
+      expect.objectContaining({
+        status: Post_status.CANCELED,
+        order_quantity: 2,
+        post_total_price: 500_000,
+      }),
     );
   });
 });

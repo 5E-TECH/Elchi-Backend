@@ -40,6 +40,20 @@ Orqaga mos: `POST /files/upload` o'zgarmagan (rasm 10 MB, video 20 MB).
 - 🟢 [gateway] `GET /files/:key/content` 4 MB dan katta faylni oqim bilan beradi; javob shakli o'zgarmagan.
   → **Frontendda:** 5 tagacha fayl, 1 MB dan kattasi bo'laklab, yuklanish foizi.
 
+### 2026-12-20 — Pochta: ommaviy jo'natish va qabul qilish (ega)
+
+Deploy: **logistics-service**, **order-service**, **branch-service**, **api-gateway**;
+avval backend, keyin frontend. Migratsiya **298** (`posts.source_branch_id`,
+`posts.returned_from_post_id`, backfill yo'q). To'liq shartnoma:
+[`../pochta-2026-12-19/api-shartnoma.md`](../pochta-2026-12-19/api-shartnoma.md).
+
+- ✏️ `POST /post/cancel` — `{ all: true }`, qisman natija (`skipped`, `failed`), qayta bosish xato emas.
+- ✏️ `PATCH /post/receive/:id` — `not_arrived_order_ids`; `POST /post/cancel/receive/:id` — `return_order_ids`.
+- ✏️ `GET /post/rejected?direction=outgoing`, `GET /post/courier/rejected?with_received=true`; qatorda `sender`, `destination_branch`, `returned_from_post_id`.
+- ✏️ `POST /orders/assign-to-courier`, `dispatch`, `dispatch-to-courier` — `failed`, avval berilganlari alohida.
+- ✏️ `POST /post/return-requests/approve|reject` — hammasi ko'rib chiqilgan bo'lsa 404/409 o'rniga 200 `already_processed`.
+- 🔧 504 — `data.reason = upstream_timeout`, matnda nima qilish kerakligi aytiladi (hamma endpoint).
+
 ### 2026-12-19 — AI yordamchi va Telegram kassir yordamchisi: bitta kalit (ega)
 
 Deploy: **api-gateway**, **notification-service** (bot matnlari). Migratsiya/env yo'q.
