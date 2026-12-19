@@ -2304,6 +2304,42 @@ describe('oddiy gap: maosh / avans va kundalik xarajat (ega 2026-12-19)', () => 
     expect(data.candidates.filter((c: any) => !c.weak)).toEqual([shaxriyor]);
   });
 
+  it('⭐ (staging 2026-12-20) AI darrov «maosh» degan, oylik so`zi yo`q — kartada sababi aytiladi', async () => {
+    const ai = { operation: 'salary_payment', counterparty_name: 'Shaxriyor' };
+    const note = { kind: 'switched', types: ['staff'] };
+    for (const text of [
+      'Shaxriyorga 1000 so`m naqd berdim',
+      'Shaxriyor 100 ming oldi',
+    ]) {
+      const data = await parse(setup(ai), text);
+      expect(data.proposal.operation).toBe('salary_payment');
+      expect(data.counterparty_match).toMatchObject(note);
+    }
+    // Oylik / avans aytilgan — taxmin emas, izoh kerak emas.
+    const said = await parse(setup(ai), 'Shaxriyorga 100 ming avans');
+    expect(said.counterparty_match).toBeNull();
+  });
+
+  it('⭐ maosh taxmin, nom marketda ham bor — «bir nechta ro`yxatda»; oylik aytilsa — jim', () => {
+    const both = {
+      operation: 'salary_payment' as const,
+      category_id: null,
+      strong: ['market', 'staff'] as const,
+      searched: true,
+    };
+    expect(resolveCounterpartyOperation(both)).toEqual({
+      operation: 'salary_payment',
+      match: {
+        kind: 'ambiguous',
+        operation: 'salary_payment',
+        types: ['market', 'staff'],
+      },
+    });
+    expect(
+      resolveCounterpartyOperation({ ...both, salary: true }).match,
+    ).toBeNull();
+  });
+
   it('⭐ «shaxriyor 100 ming oldi»: AI kuryerdan qabul desa ham — pul CHIQADI, kirim emas', async () => {
     const data = await parse(
       setup({ operation: 'courier_receive', counterparty_name: 'shaxriyor' }),
