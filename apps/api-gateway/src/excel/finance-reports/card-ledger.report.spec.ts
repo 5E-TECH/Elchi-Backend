@@ -175,6 +175,10 @@ describe("B4 — Karta ko'chirmasi", () => {
       to_date: '2026-11-24T18:59:59.999Z',
     });
     expect(midnight.out).toContain('01.11 — 24.11.2026');
+    // «Davr boshida» katagi — ish kuni aynan 00:00 (yashirin 05:00 emas).
+    expect(midnight.ws.getCell('C11').value).toEqual(
+      new Date('2026-11-01T00:00:00.000Z'),
+    );
     try {
       // «Kun almashish vaqti» 03:00: 01.11 ish kuni 01.11 03:00 da boshlanadi,
       // 24.11 ish kuni 25.11 02:59:59.999 da tugaydi.
@@ -185,12 +189,19 @@ describe("B4 — Karta ko'chirmasi", () => {
       });
       expect(shifted.out).toContain('01.11 — 24.11.2026');
       expect(value(shifted.ws.getCell('E8'))).toBe('01.11.2026');
+      expect(shifted.ws.getCell('C11').value).toEqual(
+        new Date('2026-11-01T00:00:00.000Z'),
+      );
       // Ish kuni chegarasi bo'lmagan lahza — soati bilan.
       const exact = await texts({
         from_date: '2026-11-01T04:30:00.000Z',
         to_date: '2026-11-24T21:59:59.999Z',
       });
       expect(exact.out).toContain('01.11.2026 09:30 — 24.11.2026');
+      // Aniq lahza — Toshkent soati bilan (avvalgidek `toExcelDate`).
+      expect(exact.ws.getCell('C11').value).toEqual(
+        new Date('2026-11-01T09:30:00.000Z'),
+      );
     } finally {
       setBusinessDaySchedule([]);
     }

@@ -549,7 +549,8 @@ type LedgerRow = {
   source_id?: string | null;
   source_user_id?: string | null;
   /**
-   * `source_user_id` kimniki: `user` — kuryer/market (identity), `branch` —
+   * `source_user_id` kimniki: `user` — kuryer/market yoki maosh olgan xodim
+   * (identity), `branch` —
    * FILIAL id si (`branch_to_main` va uni qaytargan teskari qator). Filial
    * id sini identity'dan so'rash raqami mos kelgan BEGONA odam ismini
    * chiqarardi (`enrichHistoryWithUsers` bilan bir xil qoida).
@@ -1263,8 +1264,11 @@ export class CashboxCardService {
           if (!branchReversals) return null;
           return branchReversals.has(String(h.id)) ? 'branch' : 'user';
         }
+        // Maosh (to'lov ham, uning qaytarilishi ham — `SalaryService`):
+        // `source_user_id` — maosh olgan xodimning identity id si, «kimga».
         return h.source_type === Source_type.COURIER_PAYMENT ||
-          h.source_type === Source_type.MARKET_PAYMENT
+          h.source_type === Source_type.MARKET_PAYMENT ||
+          h.source_type === Source_type.SALARY
           ? 'user'
           : null;
       };

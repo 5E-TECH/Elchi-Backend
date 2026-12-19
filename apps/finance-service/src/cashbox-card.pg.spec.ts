@@ -702,7 +702,7 @@ describePg('3PE0B03q — asosiy kassa nomli kartalari, haqiqiy Postgres', () => 
       .mockImplementation(((entity: unknown, options: any) =>
         entity === CashboxHistory && options?.select
           ? Promise.reject(new Error('statement timeout'))
-          : realFind(entity as never, options)) as never);
+          : realFind(entity, options)) as never);
     try {
       const failed = [...(await page(1)).items, ...(await page(2)).items];
       expect(failed.map((r: any) => [r.id, r.source_party])).toEqual([
@@ -729,6 +729,54 @@ describePg('3PE0B03q — asosiy kassa nomli kartalari, haqiqiy Postgres', () => 
     expect(latest.items[0].source_party).toBeUndefined();
     expect(latest.items[0].source_user_id).toBeUndefined();
     expect(typeof latest.items[0].day_key).toBe('string');
+  });
+
+  it("maosh qatori (2026-12-19, test serverdagi tekshiruv): «kimga» — xodim; to'lov ham, qaytarilishi ham `source_party: user`", async () => {
+    const humo = await createHumo();
+    const cashbox = await main();
+    const history = db.getRepository(CashboxHistory);
+    const salary = (
+      operation_type: Operation_type,
+      createdAt: Date,
+    ): Promise<CashboxHistory> =>
+      history.save(
+        history.create({
+          cashbox_id: String(cashbox.id),
+          card_id: humo,
+          payment_method: PaymentMethod.CLICK,
+          balance_after: 0,
+          created_by: '1',
+          operation_type,
+          // `SalaryService.pay` / `reverse`: source_id = source_user_id = xodim id si.
+          source_type: Source_type.SALARY,
+          source_id: '9',
+          source_user_id: '9',
+          amount: 1_000,
+          createdAt,
+        } as Partial<CashboxHistory>),
+      );
+    const paid = await salary(
+      Operation_type.EXPENSE,
+      new Date('2026-12-09T15:45:00Z'),
+    );
+    const returned = await salary(
+      Operation_type.INCOME,
+      new Date('2026-12-09T15:47:00Z'),
+    );
+    const ledger = (
+      (await cards.getLedger({ id: humo, page: 1, limit: 10 })) as any
+    ).data;
+    expect(
+      ledger.items.map((r: any) => [
+        r.id,
+        r.source_type,
+        r.source_user_id,
+        r.source_party,
+      ]),
+    ).toEqual([
+      [String(returned.id), 'salary', '9', 'user'],
+      [String(paid.id), 'salary', '9', 'user'],
+    ]);
   });
 
   it('smena darvozasi yoqilgan: o`tkazma smenasiz 400; konvertatsiya smena kutilgan qoldig`iga qo`shiladi (soxta kamomad yo`q)', async () => {
