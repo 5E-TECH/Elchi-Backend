@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Delete,
   Get,
   Inject,
   Param,
@@ -82,7 +81,7 @@ export class FileUploadsGatewayController {
     return this.rpc('file.upload_start', req, { ...dto, folder: 'proof' });
   }
 
-  /** 80 MB = 40 so'rov, 5 ta fayl — umumiy 60/daqiqa limitga sig'maydi. */
+  /** 80 MB = 80 so'rov — umumiy 60/daqiqa limitga sig'maydi. */
   @Post(':id/chunks/:index')
   @Throttle({ default: { limit: 600, ttl: 60_000 } })
   @ApiOperation({
@@ -144,15 +143,6 @@ export class FileUploadsGatewayController {
   @ApiNotFoundResponse({ description: 'Seans yo‘q, eskirgan yoki begona' })
   complete(@Param('id', ParseUUIDPipe) id: string, @Req() req: UploadRequest) {
     return this.rpc('file.upload_complete', req, { upload_id: id });
-  }
-
-  @Delete(':id')
-  @ApiOperation({
-    summary: "Yuklashni bekor qilish (yig'ilgan fayl o'chmaydi)",
-  })
-  @ApiOkResponse({ description: '`{ data: { upload_id } }`' })
-  abort(@Param('id', ParseUUIDPipe) id: string, @Req() req: UploadRequest) {
-    return this.rpc('file.upload_abort', req, { upload_id: id });
   }
 
   private rpc(cmd: string, req: UploadRequest, payload: object) {

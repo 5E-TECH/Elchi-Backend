@@ -1776,8 +1776,8 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 ### file-service (MinIO + `file_schema`)
 - `file.{upload,get_url,delete,exists,read,find_owner,generate_pdf,generate_qr}`.
   Signed URLs; size/TTL from env.
-- **Chunked upload (migr 299):** `file.upload_{start,chunk,status,complete,
-  abort}` ← gateway `files/uploads` (roles of the `proof` folder). 2 MB chunks
+- **Chunked upload (migr 299):** `file.upload_{start,chunk,status,complete}` ←
+  gateway `files/uploads` (roles of the `proof` folder). 1 MB chunks
   are temporary objects `upload-part-<id>-<n>`; which ones arrived is read from
   MinIO, not from the DB, so an upload resumes after a restart. `complete`
   joins them (~6 MB in RAM at a time) under the key fixed at `start` and is safe

@@ -38,7 +38,7 @@ export const UPLOAD_MAX_VIDEO_BYTES = 20 * MB;
  * shuning uchun video limiti katta. Aniq limitni file-service qo'yadi.
  */
 export const CHUNKED_UPLOAD_MAX_VIDEO_BYTES = 80 * MB;
-/** Bitta bo'lak uchun multer chegarasi (file-service bo'lagi — 2 MB). */
+/** Bitta bo'lak uchun multer chegarasi (aniq hajmni file-service aytadi). */
 export const UPLOAD_CHUNK_MAX_BYTES = 5 * MB;
 /** Multer xotira chegarasi — eng katta ruxsat (video). */
 export const UPLOAD_MULTER_MAX_BYTES = UPLOAD_MAX_VIDEO_BYTES;

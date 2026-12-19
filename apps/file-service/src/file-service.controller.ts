@@ -77,14 +77,6 @@ export class FileServiceController {
     return this.executeAndAck(context, () => this.uploads.complete(data));
   }
 
-  @MessagePattern({ cmd: 'file.upload_abort' })
-  uploadAbort(
-    @Payload() data: Parameters<ChunkedUploadService['abort']>[0],
-    @Ctx() context: RmqContext,
-  ) {
-    return this.executeAndAck(context, () => this.uploads.abort(data));
-  }
-
   @MessagePattern({ cmd: 'file.get_url' })
   getUrl(@Payload() data: GetFileUrlDto, @Ctx() context: RmqContext) {
     return this.executeAndAck(context, () => this.fileService.getUrl(data));

@@ -154,8 +154,8 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
   const rejects = (work: Promise<unknown>, statusCode: number) =>
     expect(work).rejects.toMatchObject({ error: { statusCode } });
 
-  it('⭐ uzilib davom etgan 21 MB video baytma-bayt butun yig‘iladi', async () => {
-    const data = video(21 * MB + 123);
+  it('⭐ uzilib davom etgan 11 MB video baytma-bayt butun yig‘iladi', async () => {
+    const data = video(10 * MB + 123);
     const { upload_id, total_chunks } = await begin(data);
     expect(total_chunks).toBe(11);
 
@@ -186,18 +186,16 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
       await ds.getRepository(VideoTranscode).findOneBy({ key }),
     ).toMatchObject({ status: 'pending' });
 
-    // Javobi yo'qolgan bo'lsa ham shu kalit; bekor qilish faylga tegmaydi.
+    // Javobi yo'qolgan bo'lsa ham shu kalit.
     expect((await uploads.complete({ owner, upload_id })).data.key).toBe(key);
-    await uploads.abort({ owner, upload_id });
-    expect((await stored(key)).body.length).toBe(data.length);
   }, 60_000);
 
   it('noto‘g‘ri bo‘lak, tur, hajm va begona foydalanuvchi rad etiladi', async () => {
     const data = video(3 * MB);
     const { upload_id } = await begin(data);
-    await rejects(send(upload_id, data.subarray(0, MB), 0), 400);
+    await rejects(send(upload_id, data.subarray(0, MB / 2), 0), 400);
     await rejects(send(upload_id, randomBytes(3 * MB), 0), 400);
-    await rejects(send(upload_id, data, 2), 400);
+    await rejects(send(upload_id, data, 3), 400);
     await rejects(
       uploads.status({ owner: { ...owner, id: '722' }, upload_id }),
       404,
@@ -218,13 +216,8 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
     await expect(start('video/mp4', 80 * MB)).resolves.toBeDefined();
   });
 
-  it('bekor qilingan va 24 soatdan eski yuklash izsiz o‘chadi', async () => {
+  it('24 soatdan eski yuklash izsiz o‘chadi', async () => {
     const data = video(3 * MB);
-    const aborted = await begin(data);
-    await send(aborted.upload_id, data, 0);
-    await uploads.abort({ owner, upload_id: aborted.upload_id });
-    expect(await chunksLeft(aborted.upload_id)).toBe(0);
-
     const stale = await begin(data);
     await send(stale.upload_id, data, 0);
     await uploads.cleanup();

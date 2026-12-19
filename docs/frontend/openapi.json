@@ -22652,39 +22652,6 @@
           "manager",
           "courier"
         ]
-      },
-      "delete": {
-        "operationId": "FileUploadsGatewayController_abort",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "`{ data: { upload_id } }`"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Yuklashni bekor qilish (yig'ilgan fayl o'chmaydi)",
-        "tags": [
-          "File"
-        ],
-        "x-roles": [
-          "superadmin",
-          "admin",
-          "manager",
-          "courier"
-        ]
       }
     },
     "/files/uploads/{id}/complete": {

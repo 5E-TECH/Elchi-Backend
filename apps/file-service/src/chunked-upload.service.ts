@@ -24,10 +24,10 @@ import { VideoTranscodeService, isVideoMime } from './video-transcode.service';
 
 const MB = 1024 * 1024;
 /**
- * Bitta bo'lak. Kichik — sekin aloqada uzilsa faqat shuncha qayta yuboriladi;
- * juda kichik bo'lsa tez aloqada so'rovlar soni vaqtni yeydi.
+ * Bitta bo'lak. Kichik — sekin aloqada uzilsa faqat shuncha qayta yuboriladi
+ * (100 kbit/s da ham ~80 s); juda kichik bo'lsa so'rovlar soni vaqtni yeydi.
  */
-export const UPLOAD_CHUNK_BYTES = 2 * MB;
+export const UPLOAD_CHUNK_BYTES = MB;
 export const CHUNKED_MAX_VIDEO_BYTES = 80 * MB;
 export const CHUNKED_MAX_IMAGE_BYTES = 10 * MB;
 const IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -53,7 +53,7 @@ type Requester = { owner?: FileOwnerInput | null };
  *
  * NEGA. Bitta 80 MB so'rov sekin internetda uzilsa boshidan ketadi, butunlay
  * xotirada turadi va RabbitMQ xabar chegarasiga (128 MB, base64 bilan ~107)
- * yaqinlashadi. Bo'lak esa 2 MB: uzilsa faqat o'zi qayta yuboriladi.
+ * yaqinlashadi. Bo'lak esa 1 MB: uzilsa faqat o'zi qayta yuboriladi.
  */
 @Injectable()
 export class ChunkedUploadService implements OnModuleInit, OnModuleDestroy {
@@ -202,13 +202,6 @@ export class ChunkedUploadService implements OnModuleInit, OnModuleDestroy {
     return job;
   }
 
-  /** Bekor qilish. Yig'ilgan fayl o'chmaydi — buyurtmaga ulangan bo'lishi mumkin. */
-  async abort(data: Requester & { upload_id?: string }) {
-    const row = await this.find(data);
-    if (!row.completed_at) await this.discard(row.id);
-    return ok({ upload_id: row.id });
-  }
-
   private async assemble(row: FileUpload) {
     const result = ok(
       { key: row.key, mime_type: row.mime_type, size: row.size_bytes },
@@ -284,7 +277,7 @@ export class ChunkedUploadService implements OnModuleInit, OnModuleDestroy {
       .map(({ index }) => index);
   }
 
-  /** 80 MB / 2 MB = 40 ta — bitta sahifadan (1000) oshmaydi. */
+  /** Ko'pi bilan 80 ta — bitta sahifadan (1000) oshmaydi. */
   private listChunks(id: string) {
     return this.s3.send(
       new ListObjectsV2Command({
@@ -301,12 +294,7 @@ export class ChunkedUploadService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async discard(id: string): Promise<void> {
-    await this.deleteChunks(id);
-    await this.uploads.delete({ id });
-  }
-
-  /** Tashlab ketilgan yuklashlar. Bitta xato qolganlarini to'xtatmaydi. */
+  /** Tashlab ketilgan yuklashlar va yig'ilganlarining eski qatorlari. */
   async cleanup(now = Date.now()): Promise<void> {
     try {
       const stale = await this.uploads.find({
@@ -314,7 +302,10 @@ export class ChunkedUploadService implements OnModuleInit, OnModuleDestroy {
         order: { created_at: 'ASC' },
         take: 200,
       });
-      for (const row of stale) await this.discard(row.id);
+      for (const { id } of stale) {
+        await this.deleteChunks(id);
+        await this.uploads.delete({ id });
+      }
     } catch (error) {
       this.logger.warn(`Eski yuklashlar tozalanmadi: ${String(error)}`);
     }

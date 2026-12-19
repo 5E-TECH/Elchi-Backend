@@ -167,7 +167,7 @@ describe('POST /files/upload, /files/qr, /files/pdf — ruxsatlar (dgvwZasd)', (
     const server = () => request(app.getHttpServer());
     const lastCall = () => file.send.mock.calls.at(-1);
 
-    it("⭐ kuryer: boshlash → bo'lak → holat → yig'ish → bekor qilish", async () => {
+    it("⭐ kuryer: boshlash → bo'lak → holat → yig'ish", async () => {
       const auth = { Authorization: bearer('courier') };
       const body = { file_name: 'v.mp4', mime_type: 'video/mp4', size: 41e6 };
       expect(
@@ -210,8 +210,6 @@ describe('POST /files/upload, /files/qr, /files/pdf — ruxsatlar (dgvwZasd)', (
         .set(auth)
         .expect(201);
       expect(lastCall()?.[0]).toEqual({ cmd: 'file.upload_complete' });
-      await server().delete(`/files/uploads/${ID}`).set(auth).expect(200);
-      expect(lastCall()?.[0]).toEqual({ cmd: 'file.upload_abort' });
     });
 
     it("mijoz va market — 403; bo'laksiz, katta yoki noto'g'ri so'rov file-service'ga bormaydi", async () => {
