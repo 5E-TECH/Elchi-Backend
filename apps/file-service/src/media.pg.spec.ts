@@ -340,21 +340,26 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
     );
 
     itFfmpeg(
-      'kichik chiqmasa yoki buzuq bo‘lsa — asl fayl qoladi',
+      'kichik chiqmasa — asl fayl qoladi',
       async () => {
         const small = make('small.mp4', '320x240', '-crf', '40');
-        const smallKey = await uploadAll(small);
-        const smallJob = await transcode(smallKey);
-        expect(smallJob.status).toBe('kept');
-        expect(sha((await stored(smallKey)).body)).toBe(sha(small));
+        const key = await uploadAll(small);
+        expect((await transcode(key)).status).toBe('kept');
+        expect(sha((await stored(key)).body)).toBe(sha(small));
+      },
+      120_000,
+    );
 
+    itFfmpeg(
+      'buzuq video — asl fayl qoladi',
+      async () => {
         const broken = video(3 * MB);
-        const brokenKey = await uploadAll(broken);
-        expect(await transcode(brokenKey)).toMatchObject({
+        const key = await uploadAll(broken);
+        expect(await transcode(key)).toMatchObject({
           status: 'failed',
           attempts: 1,
         });
-        expect(sha((await stored(brokenKey)).body)).toBe(sha(broken));
+        expect(sha((await stored(key)).body)).toBe(sha(broken));
       },
       120_000,
     );
@@ -398,7 +403,7 @@ describeMedia('Katta fayl: bo‘laklab yuklash va video siqish', () => {
       const data = video(3 * MB);
       const key = await uploadAll(data);
       const path = process.env.PATH;
-      process.env.PATH = '';
+      process.env.PATH = dir; // bo'sh PATH'da Linux standart joydan topadi
       try {
         expect(await transcode(key)).toMatchObject({
           status: 'pending',
