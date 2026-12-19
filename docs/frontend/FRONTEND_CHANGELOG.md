@@ -27,7 +27,8 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 Deploy: **finance-service**, **api-gateway**, order-service (faqat izoh) + **migratsiya 1716000000297** (yangi
 `payment_kind`, eski juftlarni bog'lash; env yo'q).
-⚠️ Frontend shu PR bilan birga yoki OLDIN chiqsin: eski frontend noma'lum turni «Kuryer → …» deb noto'g'ri yozadi.
+Chiqish tartibi ixtiyoriy, lekin birga chiqqani ma'qul: eski frontend noma'lum turda tugmalarni ko'rsatadi, faqat matn
+umumiy («Pul teskari yo'nalishda qaytadi»; qayerdan → qayerga yo'q); yangi frontend eski backendda tugma chizmaydi.
 
 - ✏️ [finance] Oddiy `branch_to_main` (naqd va `click`) endi T6 qamrovida: `GET /finance/history/:id` →
   `correctable` (oldin `null`): `transfer.kind: 'branch_payment'`, `transfer.variant: 'branch'`, `edit_allowed: true`,
