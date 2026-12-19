@@ -30,6 +30,11 @@ export interface PlanInput {
   /** Chaqiruvchi so'ragan kanallar (bo'lmasa — katalog sukuti). */
   requested?: readonly string[] | null;
   recipientIds: readonly string[];
+  /**
+   * TELEGRAM shaxsiy chatga (DM) ketadi — guruh nishoni yo'q. Shunda
+   * foydalanuvchining Telegram sozlamasi hisobga olinadi (2026-12-19 BE-1).
+   */
+  telegramPersonal?: boolean;
 }
 
 export interface DispatchPlan {
@@ -70,6 +75,7 @@ export class ChannelPlannerService {
       category: input.category,
       priority: input.priority,
       channels,
+      telegramPersonal: input.telegramPersonal,
     });
     const candidates = ids.filter((id) => mutes.get(id) !== 'all');
 
