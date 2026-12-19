@@ -58,6 +58,14 @@ export interface NotificationTypeDefinition {
    * belgilangan tur (masalan `ai.advisor_alert`, §9.2: R7 faqat ilova ichi).
    */
   escalation?: boolean;
+  /**
+   * (2026-12-19 audit) Tur katalogda bor, lekin hali HECH QAYSI xizmat uni
+   * yubormaydi. Dispatch uni qabul qiladi (eski chaqiruvchilar buzilmasin),
+   * lekin `GET /notifications/types` qaytarmaydi: foydalanuvchi sozlamalarida
+   * hech qachon kelmaydigan xabarni yoqib-o'chirib o'tirmasin. Ishlab chiqaruvchi
+   * qo'shilganda bayroq olib tashlanadi.
+   */
+  planned?: true;
 }
 
 /** Vaqtinchalik (reyestrga kiritilmagan) turlar uchun yagona ochiq yo'l. */
@@ -196,6 +204,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     }),
     def({
       key: 'order.partly_cancelled',
+      planned: true,
       category: NotificationCategory.ORDER,
       priority: NotificationPriority.HIGH,
       group_key_pattern: ORDER_STATUS_GROUP,
@@ -214,6 +223,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     }),
     def({
       key: 'order.exchanged',
+      planned: true,
       category: NotificationCategory.ORDER,
       priority: NotificationPriority.NORMAL,
       group_key_pattern: ORDER_STATUS_GROUP,
@@ -489,6 +499,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     }),
     def({
       key: 'finance.settlement_closed',
+      planned: true,
       category: NotificationCategory.FINANCE,
       priority: NotificationPriority.NORMAL,
       group_key_pattern: 'finance:settlement:{{settlement_id}}',
@@ -526,6 +537,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     // ---- Filial ----
     def({
       key: 'branch.transfer_sent',
+      planned: true,
       category: NotificationCategory.BRANCH,
       priority: NotificationPriority.NORMAL,
       group_key_pattern: 'branch:transfer:{{batch_id}}',
@@ -535,6 +547,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     }),
     def({
       key: 'branch.transfer_received',
+      planned: true,
       category: NotificationCategory.BRANCH,
       priority: NotificationPriority.NORMAL,
       group_key_pattern: 'branch:transfer:{{batch_id}}',
@@ -546,6 +559,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     // ---- Logistika ----
     def({
       key: 'logistics.assigned',
+      planned: true,
       category: NotificationCategory.LOGISTICS,
       priority: NotificationPriority.NORMAL,
       group_key_pattern: 'order:{{order_id}}:courier',
@@ -565,6 +579,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     }),
     def({
       key: 'logistics.return_approved',
+      planned: true,
       category: NotificationCategory.LOGISTICS,
       priority: NotificationPriority.NORMAL,
       group_key_pattern: 'order:{{order_id}}:return',
@@ -576,6 +591,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     // ---- Akkaunt xavfsizligi (o'chirib bo'lmaydi) ----
     def({
       key: 'account.password_changed',
+      planned: true,
       category: NotificationCategory.ACCOUNT,
       priority: NotificationPriority.CRITICAL,
       group_key_pattern: null,
@@ -585,6 +601,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     }),
     def({
       key: 'account.login_new_device',
+      planned: true,
       category: NotificationCategory.ACCOUNT,
       priority: NotificationPriority.CRITICAL,
       group_key_pattern: null,
@@ -597,6 +614,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     // `integration` Postgres kategoriya enumida YO'Q — ataylab `system`.
     def({
       key: 'integration.sync_failed',
+      planned: true,
       category: NotificationCategory.SYSTEM,
       priority: NotificationPriority.HIGH,
       group_key_pattern: 'integration:{{integration_id}}:sync',
@@ -606,6 +624,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     }),
     def({
       key: 'system.announcement',
+      planned: true,
       category: NotificationCategory.SYSTEM,
       priority: NotificationPriority.NORMAL,
       group_key_pattern: null,
@@ -650,6 +669,70 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       default_channels: IN_APP_REALTIME,
       allowed_channels: [NotificationChannel.TELEGRAM],
     }),
+    // (2026-12-19 audit BE-3) AI hamyon — ai-service `AiWalletNotifier`. Ilgari
+    // katalogda yo'q edi: dispatch 400 qaytarardi, notifier esa faqat logga
+    // yozardi, shuning uchun market va superadmin bu xabarlarni HECH QACHON
+    // olmagan. Kategoriya — notifier yuboradigan `finance`.
+    def({
+      key: 'ai.wallet_topup',
+      category: NotificationCategory.FINANCE,
+      priority: NotificationPriority.NORMAL,
+      group_key_pattern: null,
+      label_uz: "AI balansi to'ldirildi",
+      default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
+      user_can_mute: true,
+      allowed_channels: [NotificationChannel.TELEGRAM],
+    }),
+    def({
+      key: 'ai.wallet_low_balance',
+      category: NotificationCategory.FINANCE,
+      priority: NotificationPriority.HIGH,
+      // Bir market — inboxda bitta qator (balans har tushganda yangilanadi).
+      group_key_pattern: 'ai.wallet_balance:{{market_id}}',
+      label_uz: 'AI balansi kam qoldi',
+      default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
+      user_can_mute: true,
+      allowed_channels: [NotificationChannel.TELEGRAM],
+    }),
+    def({
+      key: 'ai.wallet_empty',
+      category: NotificationCategory.FINANCE,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: 'ai.wallet_balance:{{market_id}}',
+      label_uz: 'AI balansi tugadi',
+      default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
+      user_can_mute: true,
+      allowed_channels: [NotificationChannel.TELEGRAM],
+    }),
+    def({
+      key: 'ai.wallet_mode',
+      category: NotificationCategory.FINANCE,
+      priority: NotificationPriority.NORMAL,
+      group_key_pattern: null,
+      label_uz: "AI to'lov tartibi o'zgardi",
+      default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
+      user_can_mute: true,
+      allowed_channels: [NotificationChannel.TELEGRAM],
+    }),
+    def({
+      key: 'ai.wallet_legacy_cutoff',
+      category: NotificationCategory.FINANCE,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: 'ai.wallet_legacy_cutoff:{{market_id}}',
+      label_uz: "AI: eski to'lov tartibi tugash sanasi",
+      default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
+      user_can_mute: true,
+      allowed_channels: [NotificationChannel.TELEGRAM],
+    }),
+    def({
+      key: 'ai.wallet_digest',
+      category: NotificationCategory.FINANCE,
+      priority: NotificationPriority.NORMAL,
+      group_key_pattern: null,
+      label_uz: 'AI balansi kam marketlar (kunlik)',
+      default_audience: [Roles.SUPERADMIN],
+      user_can_mute: true,
+    }),
     // (8auPBa1O #7) SMS provayder balansi chegaradan tushdi — notification-service
     // SmsBalanceMonitor, Toshkent kuniga bir marta. Katalogda bo'lmasa dispatch
     // 400 qaytarib, ogohlantirish adminlarga UMUMAN yetmasdi.
@@ -659,6 +742,28 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       priority: NotificationPriority.CRITICAL,
       group_key_pattern: 'sms:balance_low:{{day}}',
       label_uz: 'SMS balansi tugayapti',
+      default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
+      user_can_mute: false,
+    }),
+    // (2026-12-19 BE-9) SMS akkauntiga ulanib bo'lmadi (login/parol, ruxsat) yoki
+    // akkaunt kiritilmagan — SMS va OTP to'xtagan. Toshkent kuniga bir marta.
+    def({
+      key: 'sms.account_error',
+      category: NotificationCategory.SYSTEM,
+      priority: NotificationPriority.CRITICAL,
+      group_key_pattern: 'sms:account_error:{{day}}',
+      label_uz: 'SMS akkaunti ishlamayapti',
+      default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
+      user_can_mute: false,
+    }),
+    // (2026-12-19 BE-8) Provayder SMS'larni qabul qilyapti, lekin yetkazish
+    // hisobotlari (DLR) kelmayapti — webhook manzili/tokeni buzilgan bo'lishi mumkin.
+    def({
+      key: 'sms.dlr_missing',
+      category: NotificationCategory.SYSTEM,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: 'sms:dlr_missing:{{day}}',
+      label_uz: 'SMS yetkazish hisobotlari kelmayapti',
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
       user_can_mute: false,
     }),

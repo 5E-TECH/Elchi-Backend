@@ -961,6 +961,12 @@ export class NotificationInboxService {
       priority: dto.priority ?? NotificationPriority.NORMAL,
       requested: dto.channels,
       recipientIds: recipients.map((r) => r.id),
+      // Guruh nishoni yo'q TELEGRAM — shaxsiy DM (`TelegramDmService.wantsDm`).
+      telegramPersonal: !(
+        dto.telegram?.market_id ||
+        dto.telegram?.group_id ||
+        dto.telegram?.branch_id
+      ),
     });
     const fallback = this.initialDelivery(plan.channels);
     return {
@@ -1847,11 +1853,15 @@ export class NotificationInboxService {
     };
   }
 
-  /** `GET /notifications/types` (Eh8y21Ha) — kod katalogi, DB emas. */
+  /**
+   * `GET /notifications/types` (Eh8y21Ha) — kod katalogi, DB emas.
+   * `planned` turlar (hali hech kim yubormaydi) qaytarilmaydi — sozlamalarda
+   * kelmaydigan xabar ko'rinmasin (2026-12-19 audit BE-13).
+   */
   listTypes() {
     return successRes(
       {
-        items: NOTIFICATION_TYPES,
+        items: NOTIFICATION_TYPES.filter((type) => !type.planned),
         free_prefix: FREE_NOTIFICATION_TYPE_PREFIX,
         categories: Object.values(NotificationCategory),
       },

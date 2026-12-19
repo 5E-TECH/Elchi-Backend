@@ -10,16 +10,47 @@ import {
 import { NotificationInboxService } from '../notification-inbox.service';
 import { SmsConfigService } from './sms-config.service';
 import { SmsOutboxScheduler } from './sms-outbox.scheduler';
+import { SmsOutboxService } from './sms-outbox.service';
 import { SmsProviderRegistry } from './sms-provider.registry';
+import {
+  SMS_SENDER_PROFILES,
+  SmsProviderError,
+  SmsSenderProfile,
+} from './sms.port';
+
+type AlertType = 'sms.balance_low' | 'sms.account_error' | 'sms.dlr_missing';
+type AlertResult = 'alerted' | 'already_alerted';
 
 /**
- * Provayder balansi chegaradan tushsa admin inboxiga CRITICAL (8auPBa1O #7) —
- * mavjud dispatch orqali, Toshkent kuniga BIR marta.
+ * DLR ogohlantirishi uchun eng kam namuna: shuncha SMS qabul qilingan-u, birortasiga
+ * hisobot kelmagan bo'lsa — tasodif emas (webhook buzilgan).
+ */
+export const SMS_DLR_ALERT_MIN_ACCEPTED = 10;
+
+const PROFILE_LABEL: Record<SmsSenderProfile, string> = {
+  default: 'asosiy',
+  otp: 'OTP',
+};
+
+const money = (value: number) => value.toLocaleString('uz-UZ');
+
+/**
+ * SMS kuzatuvi (soatiga; scheduler `balanceCheck` orqali chaqiradi). Har bir
+ * holat superadmin va admin inboxiga, Toshkent kuniga BIR marta:
+ *
+ * - `sms.balance_low` (8auPBa1O #7) — akkaunt balansi `SMS_BALANCE_ALERT_THRESHOLD`
+ *   dan past. 2026-12-19 (BE-9): ikkala akkaunt (asosiy va OTP), ilgari faqat asosiy.
+ * - `sms.account_error` (BE-9) — akkauntga ulanib bo'lmadi (login/parol, ruxsat)
+ *   yoki akkaunt kiritilmagan-u, shu akkaunt orqali SMS navbatda kutib turibdi.
+ *   Ilgari bu xato faqat logda qolardi. Akkaunt yo'q va navbat bo'sh — jim
+ *   (SMS hali ishga tushirilmagan yoki OTP ataylab o'chiq).
+ * - `sms.dlr_missing` (BE-8) — oxirgi sutkada provayder SMS'larni qabul qilgan,
+ *   lekin birortasiga yetkazish hisoboti kelmagan (webhook manzili/tokeni).
  */
 @Injectable()
 export class SmsBalanceMonitor implements OnModuleInit {
   private readonly logger = new Logger(SmsBalanceMonitor.name);
-  private lastAlertDay: number | null = null;
+  private readonly lastAlertDay = new Map<AlertType, number>();
 
   constructor(
     private readonly sms: SmsConfigService,
@@ -27,6 +58,7 @@ export class SmsBalanceMonitor implements OnModuleInit {
     private readonly registry: SmsProviderRegistry,
     private readonly scheduler: SmsOutboxScheduler,
     private readonly inbox: NotificationInboxService,
+    private readonly outbox: SmsOutboxService,
   ) {}
 
   onModuleInit() {
@@ -36,15 +68,110 @@ export class SmsBalanceMonitor implements OnModuleInit {
   async check(
     now = new Date(),
   ): Promise<'skipped' | 'ok' | 'alerted' | 'already_alerted'> {
+    if (!this.sms.enabled) return 'skipped';
     const threshold = this.sms.balanceAlertThreshold;
-    if (threshold === null || !this.sms.enabled) return 'skipped';
-    const adapter = await this.registry.resolve('default');
-    if (!adapter) return 'skipped';
-    const balance = await adapter.getBalance();
-    if (balance === null || balance >= threshold) return 'ok';
+    const low: Array<{
+      profile: SmsSenderProfile;
+      provider: string;
+      balance: number;
+    }> = [];
+    const broken: Array<{ profile: SmsSenderProfile; reason: string }> = [];
 
+    for (const profile of SMS_SENDER_PROFILES) {
+      const adapter = await this.registry.resolve(profile);
+      if (!adapter) {
+        // Akkaunt kiritilmagani — faqat shu akkaunt orqali SMS KUTIB turgan
+        // bo'lsa muammo. Prod'da SMS_ENABLED yoqiq, lekin akkaunt hali yo'q va
+        // hech narsa navbatga tushmaydi — har kuni bo'sh CRITICAL yubormaylik.
+        const waiting = await this.outbox.countWaiting(profile);
+        if (waiting > 0) {
+          broken.push({
+            profile,
+            reason: `akkaunt kiritilmagan, ${waiting} ta SMS navbatda`,
+          });
+        }
+        continue;
+      }
+      let balance: number | null;
+      try {
+        balance = await adapter.getBalance();
+      } catch (error) {
+        if (error instanceof SmsProviderError && error.kind === 'account') {
+          broken.push({ profile, reason: error.message });
+        } else {
+          // Tarmoq/5xx — vaqtinchalik; keyingi soatda yana tekshiriladi.
+          this.logger.warn(
+            `SMS balansi (${profile}) o'qilmadi: ${(error as Error).message}`,
+          );
+        }
+        continue;
+      }
+      if (threshold !== null && balance !== null && balance < threshold) {
+        low.push({ profile, provider: adapter.provider, balance });
+      }
+    }
+
+    const results: AlertResult[] = [];
+    if (broken.length) {
+      results.push(
+        await this.alertOnce(now, 'sms.account_error', {
+          title: 'SMS akkaunti ishlamayapti',
+          body: `${broken
+            .map(
+              ({ profile, reason }) => `${PROFILE_LABEL[profile]}: ${reason}`,
+            )
+            .join(
+              '; ',
+            )}. SMS'lar navbatda kutib turibdi — Sozlamalar → SMS akkauntini tekshiring (24 soatdan keyin bekor bo'ladi).`,
+          data: { profiles: broken.map(({ profile }) => profile) },
+        }),
+      );
+    }
+    if (low.length && threshold !== null) {
+      results.push(
+        await this.alertOnce(now, 'sms.balance_low', {
+          title: 'SMS balansi tugayapti',
+          body: `${low
+            .map(
+              ({ profile, provider, balance }) =>
+                `${provider} (${PROFILE_LABEL[profile]}) balansi: ${money(balance)} so'm`,
+            )
+            .join(
+              '; ',
+            )} (chegara ${money(threshold)}). To'ldirilmasa SMS va OTP to'xtaydi.`,
+          data: {
+            provider: low[0].provider,
+            balance: Math.min(...low.map(({ balance }) => balance)),
+            threshold,
+            accounts: low,
+          },
+        }),
+      );
+    }
+
+    const dlr = await this.outbox.dlrHealth(now);
+    if (dlr.accepted >= SMS_DLR_ALERT_MIN_ACCEPTED && dlr.reported === 0) {
+      results.push(
+        await this.alertOnce(now, 'sms.dlr_missing', {
+          title: 'SMS yetkazish hisobotlari kelmayapti',
+          body: `Oxirgi sutkada provayder ${dlr.accepted} ta SMS'ni qabul qildi, lekin birortasiga yetkazish hisoboti kelmadi. Webhook manzili (SMS_DLR_CALLBACK_URL) yoki tokenini tekshiring — aks holda «yetkazildi» holati ko'rinmaydi.`,
+          data: { accepted: dlr.accepted },
+        }),
+      );
+    }
+
+    if (results.includes('alerted')) return 'alerted';
+    if (results.includes('already_alerted')) return 'already_alerted';
+    return 'ok';
+  }
+
+  private async alertOnce(
+    now: Date,
+    type: AlertType,
+    message: { title: string; body: string; data: Record<string, unknown> },
+  ): Promise<AlertResult> {
     const day = startOfTashkentDay(now).getTime();
-    if (this.lastAlertDay === day) return 'already_alerted';
+    if (this.lastAlertDay.get(type) === day) return 'already_alerted';
     // Toshkent sanasi 'YYYY-MM-DD': kun oxiri (18:59:59.999Z) UTC'da ham shu sana.
     const dayKey = endOfTashkentDay(now).toISOString().slice(0, 10);
     const recipientIds = String(
@@ -54,28 +181,24 @@ export class SmsBalanceMonitor implements OnModuleInit {
       .map((id) => id.trim())
       .filter((id) => /^\d+$/.test(id));
     await this.inbox.dispatch({
-      type: 'sms.balance_low',
+      type,
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.CRITICAL,
-      title: 'SMS balansi tugayapti',
-      body: `${adapter.provider} balansi: ${balance.toLocaleString('uz-UZ')} so'm (chegara ${threshold.toLocaleString('uz-UZ')}). To'ldirilmasa SMS va OTP to'xtaydi.`,
-      roles: ['admin'],
+      priority:
+        type === 'sms.dlr_missing'
+          ? NotificationPriority.HIGH
+          : NotificationPriority.CRITICAL,
+      title: message.title,
+      body: message.body,
+      roles: ['superadmin', 'admin'],
       ...(recipientIds.length ? { recipient_ids: recipientIds } : {}),
       channels: [NotificationChannel.IN_APP, NotificationChannel.REALTIME],
       // (8auPBa1O TC13) Tur katalogda (libs/common notification-types) —
       // aks holda dispatch 400 bilan yiqilib, ogohlantirish umuman yetmasdi.
-      group_key: `sms:balance_low:${dayKey}`,
-      data: {
-        day: dayKey,
-        provider: adapter.provider,
-        balance,
-        threshold,
-      },
-    } as never);
-    this.lastAlertDay = day;
-    this.logger.warn(
-      `SMS balansi past: ${balance} < ${threshold} — adminlarga CRITICAL yuborildi`,
-    );
+      group_key: `${type.replace('.', ':')}:${dayKey}`,
+      data: { day: dayKey, ...message.data },
+    });
+    this.lastAlertDay.set(type, day);
+    this.logger.warn(`SMS ogohlantirishi (${type}): ${message.body}`);
     return 'alerted';
   }
 }

@@ -17,6 +17,7 @@ import { SmsOutboxService, scrubSmsSecret } from './sms-outbox.service';
 import { SmsProviderRegistry } from './sms-provider.registry';
 import { maskPhone } from './sms-phone.util';
 import { SmsProviderError } from './sms.port';
+import { SmsOutbox } from '../entities/sms-outbox.entity';
 
 /**
  * Advisory lock NOMI integration-service lock'idan boshqa — ular urushmasin.
@@ -190,11 +191,27 @@ export class SmsOutboxScheduler implements OnModuleInit, OnModuleDestroy {
             continue;
           }
         }
+        // (BE-16) Muddati o'tgan OTP kodi yuborilmaydi: foydalanuvchi uni
+        // baribir kirita olmaydi (identity `OTP_TTL_SECONDS`), SMS — behuda pul.
+        if (this.isExpiredOtp(row, at ?? new Date())) {
+          await this.outbox.markFailed(
+            row,
+            "OTP kodi muddati o'tdi — yuborilmadi",
+            false,
+          );
+          failed += 1;
+          continue;
+        }
         const adapter = await this.registry.resolve(row.sender_profile);
         if (!adapter) {
+          // (2026-12-19) Akkaunt yo'q — hisob xatosi: xabar yiqilmaydi,
+          // akkaunt kiritilgach o'zi ketadi (24 soat ichida).
           throw new SmsProviderError(
             `SMS provayder akkaunti sozlanmagan (${this.config.provider}/${row.sender_profile})`,
             true,
+            undefined,
+            undefined,
+            'account',
           );
         }
         const result = await adapter.send({
@@ -213,19 +230,49 @@ export class SmsOutboxScheduler implements OnModuleInit, OnModuleDestroy {
       } catch (error) {
         const providerError = error instanceof SmsProviderError ? error : null;
         const message = error instanceof Error ? error.message : 'unknown';
-        const terminal = await this.outbox.markFailed(
-          row,
-          message,
-          providerError ? providerError.retryable : true,
-          providerError?.response ?? null,
-        );
+        const kind = providerError?.kind ?? 'transient';
+        let terminal: boolean;
+        if (kind === 'account') {
+          // (BE-5) Hisob xatosi (balans, login, ruxsat) — xabar yiqilmaydi,
+          // urinish sarflanmaydi; hisob tuzatilgach o'zi ketadi.
+          terminal = await this.outbox.deferAccountError(
+            row,
+            message,
+            providerError?.response ?? null,
+          );
+        } else if (kind === 'timeout' && row.message_class === 'promo') {
+          // (BE-16) Javob kelmadi — reklama ketgan bo'lishi mumkin: qayta
+          // yuborilmaydi (ikki marta pul va mijozni bezovta qilish).
+          terminal = await this.outbox.markFailed(
+            row,
+            `${message} — reklama qayta yuborilmaydi (yetgan bo'lishi mumkin)`,
+            false,
+            providerError?.response ?? null,
+          );
+        } else {
+          terminal = await this.outbox.markFailed(
+            row,
+            message,
+            providerError ? providerError.retryable : true,
+            providerError?.response ?? null,
+          );
+        }
         if (terminal) failed += 1;
         this.logger.warn(
-          `SMS #${row.id} (${maskPhone(row.to_phone)}) yuborilmadi${terminal ? ' — TERMINAL' : ', qayta urinadi'}: ${scrubSmsSecret(row, message)}`,
+          `SMS #${row.id} (${maskPhone(row.to_phone)}) yuborilmadi [${kind}]${terminal ? ' — TERMINAL' : kind === 'account' ? ', hisob tuzatilgach yuboriladi' : ', qayta urinadi'}: ${scrubSmsSecret(row, message)}`,
         );
       }
       await sleep(SEND_PAUSE_MS);
     }
     return { processed: rows.length, sent, failed };
+  }
+
+  /** OTP qatori (`otp-<id>`) va yaratilganiga OTP muddatidan ko'p bo'lgan. */
+  private isExpiredOtp(row: SmsOutbox, now: Date): boolean {
+    if (row.message_class !== 'security') return false;
+    if (!row.client_message_id?.startsWith('otp-')) return false;
+    const createdAt = new Date(row.created_at).getTime();
+    if (!Number.isFinite(createdAt)) return false;
+    return now.getTime() - createdAt > this.config.otpTtlMs;
   }
 }

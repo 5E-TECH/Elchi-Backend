@@ -26,6 +26,7 @@ describe('SmsOutboxScheduler', () => {
     markFailed: jest.Mock;
     releaseClaimed: jest.Mock;
     deferUntil: jest.Mock;
+    deferAccountError: jest.Mock;
   };
   let adapter: { send: jest.Mock };
   let registry: { resolve: jest.Mock; callbackUrl: jest.Mock };
@@ -55,6 +56,7 @@ describe('SmsOutboxScheduler', () => {
       markFailed: jest.fn().mockResolvedValue(false),
       releaseClaimed: jest.fn().mockResolvedValue(undefined),
       deferUntil: jest.fn().mockResolvedValue(undefined),
+      deferAccountError: jest.fn().mockResolvedValue(false),
     };
     adapter = {
       send: jest
@@ -136,16 +138,115 @@ describe('SmsOutboxScheduler', () => {
     expect(result).toEqual({ processed: 2, sent: 0, failed: 1 });
   });
 
+  describe('2026-12-19 tekshiruvi: xato turlari (BE-5, BE-16)', () => {
+    it('BE-5: hisob xatosi (balans tugagan) — markFailed EMAS, deferAccountError (qator yiqilmaydi)', async () => {
+      outbox.claimDue.mockResolvedValue([row('1')]);
+      adapter.send.mockRejectedValue(
+        new SmsProviderError(
+          'Eskiz: balans yetarli emas',
+          true,
+          400,
+          { message: 'x' },
+          'account',
+        ),
+      );
+      await make().tick();
+      expect(outbox.deferAccountError).toHaveBeenCalledWith(
+        expect.objectContaining({ id: '1' }),
+        'Eskiz: balans yetarli emas',
+        { message: 'x' },
+      );
+      expect(outbox.markFailed).not.toHaveBeenCalled();
+    });
+
+    it('BE-16: reklamada javob kelmadi (timeout) — qayta yuborilmaydi (ikki marta ketmasin)', async () => {
+      outbox.claimDue.mockResolvedValue([row('1', { message_class: 'promo' })]);
+      adapter.send.mockRejectedValue(
+        new SmsProviderError(
+          'Eskiz javob bermadi (10 s): aborted',
+          true,
+          undefined,
+          undefined,
+          'timeout',
+        ),
+      );
+      await make().tick(new Date('2026-10-14T07:00:00Z'));
+      expect(outbox.markFailed).toHaveBeenCalledWith(
+        expect.objectContaining({ id: '1' }),
+        expect.stringContaining('reklama qayta yuborilmaydi'),
+        false,
+        null,
+      );
+    });
+
+    it('BE-16: tranzaksion xabarda timeout — odatdagidek qayta urinadi', async () => {
+      outbox.claimDue.mockResolvedValue([row('1')]);
+      adapter.send.mockRejectedValue(
+        new SmsProviderError('timeout', true, undefined, undefined, 'timeout'),
+      );
+      await make().tick();
+      expect(outbox.markFailed).toHaveBeenCalledWith(
+        expect.objectContaining({ id: '1' }),
+        'timeout',
+        true,
+        null,
+      );
+    });
+
+    it('BE-16: muddati o‘tgan OTP yuborilmaydi (terminal), yangisi ketadi', async () => {
+      const at = new Date('2026-10-14T07:00:00Z');
+      outbox.claimDue.mockResolvedValue([
+        row('old', {
+          message_class: 'security',
+          client_message_id: 'otp-11',
+          created_at: new Date(at.getTime() - 6 * 60_000),
+        }),
+        row('new', {
+          message_class: 'security',
+          client_message_id: 'otp-12',
+          created_at: new Date(at.getTime() - 60_000),
+        }),
+      ]);
+      const result = await make().tick(at);
+      expect(outbox.markFailed).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'old' }),
+        "OTP kodi muddati o'tdi — yuborilmadi",
+        false,
+      );
+      expect(adapter.send).toHaveBeenCalledTimes(1);
+      expect(adapter.send.mock.calls[0][0]).toMatchObject({
+        clientMessageId: 'otp-12',
+      });
+      expect(result).toMatchObject({ sent: 1, failed: 1 });
+    });
+
+    it('BE-16: OTP muddati OTP_TTL_SECONDS dan olinadi', async () => {
+      const at = new Date('2026-10-14T07:00:00Z');
+      outbox.claimDue.mockResolvedValue([
+        row('1', {
+          message_class: 'security',
+          client_message_id: 'otp-11',
+          created_at: new Date(at.getTime() - 6 * 60_000),
+        }),
+      ]);
+      await make({ SMS_ENABLED: 'true', OTP_TTL_SECONDS: '600' }).tick(at);
+      expect(adapter.send).toHaveBeenCalledTimes(1);
+      expect(outbox.markFailed).not.toHaveBeenCalled();
+    });
+  });
+
   it('kill-switch keeps the queue intact: nothing is claimed while SMS_ENABLED=false', async () => {
     await make({}).tick();
     expect(outbox.claimDue).not.toHaveBeenCalled();
   });
 
-  it('a missing provider account is retryable (row is not burned)', async () => {
+  it('a missing provider account is an ACCOUNT error (row is not burned, no attempt spent)', async () => {
     registry.resolve.mockResolvedValue(null);
     await make().tick();
-    expect(outbox.markFailed.mock.calls[0][1]).toMatch(/akkaunti sozlanmagan/);
-    expect(outbox.markFailed.mock.calls[0][2]).toBe(true);
+    expect(outbox.markFailed).not.toHaveBeenCalled();
+    expect(outbox.deferAccountError.mock.calls[0][1]).toMatch(
+      /akkaunti sozlanmagan/,
+    );
   });
 
   it('SMS_CRON_ENABLED=false: warns and registers no cron', () => {

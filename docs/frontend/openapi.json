@@ -15599,7 +15599,7 @@
             "bearer": []
           }
         ],
-        "summary": "Shablon yaratish/yangilash (matn o'zgarsa provayder tasdig'i bekor)",
+        "summary": "Shablon yaratish/yangilash (matn o'zgarsa provayder tasdig'i bekor). Tizim shablonlari (otp.login, user.temp_password) va `security` sinfi — faqat SUPERADMIN",
         "tags": [
           "SMS"
         ],
@@ -16071,6 +16071,29 @@
     },
     "/sms/stop/{token}": {
       "get": {
+        "operationId": "SmsPublicGatewayController_optOutPage",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reklama SMS dan chiqish havolasi — tasdiqlash sahifasi (obunadan chiqarmaydi)",
+        "tags": [
+          "SMS"
+        ],
+        "x-roles": null
+      },
+      "post": {
         "operationId": "SmsPublicGatewayController_optOut",
         "parameters": [
           {
@@ -16087,7 +16110,7 @@
             "description": ""
           }
         },
-        "summary": "Reklama SMS dan chiqish (opt-out) havolasi",
+        "summary": "Reklama SMS dan chiqish (sahifadagi tugma)",
         "tags": [
           "SMS"
         ],
@@ -39546,7 +39569,7 @@
           "scope": {
             "type": "string",
             "example": "order",
-            "description": "Kategoriya (order, marketing, …) yoki aniq tur (order.sold)"
+            "description": "Kategoriya (order, marketing, …), aniq tur (order.sold) yoki '*' — umumiy kanal kaliti (faqat realtime, push, sms, email, telegram)"
           },
           "channel": {
             "type": "string",
@@ -39556,9 +39579,11 @@
               "realtime",
               "push",
               "sms",
-              "email"
+              "email",
+              "telegram"
             ],
-            "example": "push"
+            "example": "push",
+            "description": "telegram — faqat shaxsiy chat (DM); market/filial guruhiga relay sozlamaga bog‘liq emas"
           },
           "enabled": {
             "type": "object",

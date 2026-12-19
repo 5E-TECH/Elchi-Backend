@@ -102,6 +102,130 @@ describe('EskizAdapter', () => {
     });
   });
 
+  describe('2026-12-19 tekshiruvi: xato turi (BE-5, BE-16)', () => {
+    const afterLogin = (status: number, body: unknown) =>
+      new EskizAdapter(
+        creds,
+        jest
+          .fn()
+          .mockResolvedValueOnce(json(200, { data: { token: 't' } }))
+          .mockResolvedValueOnce(json(status, body)) as never,
+        'https://eskiz.test/api',
+      );
+    const fail = (adapter: EskizAdapter) =>
+      adapter.send(input).catch((e: unknown) => e as SmsProviderError);
+
+    it('balans tugagan (4xx, matn bo‘yicha) — `account`: xabarning aybi emas, qayta urinadi', async () => {
+      const ru = await fail(
+        afterLogin(400, { message: 'Недостаточно средств на балансе' }),
+      );
+      const en = await fail(
+        afterLogin(400, { message: 'Insufficient balance' }),
+      );
+      expect(ru).toMatchObject({ kind: 'account', retryable: true });
+      expect(en).toMatchObject({ kind: 'account', retryable: true });
+    });
+
+    it('403 (ruxsat) — `account`', async () => {
+      expect(await fail(afterLogin(403, { message: 'x' }))).toMatchObject({
+        kind: 'account',
+        retryable: true,
+      });
+    });
+
+    it('qayta logindan keyin ham 401 — `account`', async () => {
+      const adapter = new EskizAdapter(
+        creds,
+        jest
+          .fn()
+          .mockResolvedValueOnce(json(200, { data: { token: 'a' } }))
+          .mockResolvedValueOnce(json(401, { message: 'Expired' }))
+          .mockResolvedValueOnce(json(200, { data: { token: 'b' } }))
+          .mockResolvedValueOnce(json(401, { message: 'Expired' })) as never,
+        'https://eskiz.test/api',
+      );
+      expect(await fail(adapter)).toMatchObject({ kind: 'account' });
+    });
+
+    it('login rad etildi (parol xato) — `account`', async () => {
+      const adapter = new EskizAdapter(
+        creds,
+        jest
+          .fn()
+          .mockResolvedValueOnce(
+            json(401, { message: 'Incorrect email or password' }),
+          ) as never,
+        'https://eskiz.test/api',
+      );
+      expect(await fail(adapter)).toMatchObject({
+        kind: 'account',
+        retryable: true,
+      });
+    });
+
+    it('noto‘g‘ri raqam (oddiy 4xx) — `message`, terminal', async () => {
+      expect(
+        await fail(afterLogin(400, { message: 'Invalid phone number' })),
+      ).toMatchObject({ kind: 'message', retryable: false });
+    });
+
+    it('5xx — `transient`; ulanib bo‘lmadi — `transient`', async () => {
+      expect(await fail(afterLogin(502, { message: 'x' }))).toMatchObject({
+        kind: 'transient',
+      });
+      const offline = new EskizAdapter(
+        creds,
+        jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) as never,
+        'https://eskiz.test/api',
+      );
+      expect(await fail(offline)).toMatchObject({ kind: 'transient' });
+    });
+
+    it('javob 10 s kelmadi — `timeout` (SMS ketgan bo‘lishi mumkin)', async () => {
+      jest.useFakeTimers();
+      try {
+        const fetchMock = jest
+          .fn()
+          .mockResolvedValueOnce(json(200, { data: { token: 't' } }))
+          .mockImplementationOnce(
+            (_url: string, init: RequestInit) =>
+              new Promise((_resolve, reject) => {
+                init.signal?.addEventListener('abort', () =>
+                  reject(new Error('This operation was aborted')),
+                );
+              }),
+          );
+        const adapter = new EskizAdapter(
+          creds,
+          fetchMock as never,
+          'https://eskiz.test/api',
+        );
+        const pending = fail(adapter);
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(await pending).toMatchObject({
+          kind: 'timeout',
+          retryable: true,
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
+  it('2026-12-19 BE-14: DLR dagi sms_count — haqiqiy bo‘lak soni (yaroqsiz bo‘lsa yo‘q)', () => {
+    const adapter = new EskizAdapter(creds, jest.fn() as never);
+    const parse = (sms_count: unknown) =>
+      adapter.parseDeliveryReport({
+        query: { cmid: 'notif-15' },
+        body: { status: 'DELIVRD', sms_count },
+      });
+    expect(parse('2')).toMatchObject({ parts: 2 });
+    expect(parse(3)).toMatchObject({ parts: 3 });
+    expect(parse(undefined)).not.toHaveProperty('parts');
+    expect(parse('0')).not.toHaveProperty('parts');
+    expect(parse('abc')).not.toHaveProperty('parts');
+  });
+
   it('DLR is matched by OUR id (cmid) and mapped to one vocabulary', () => {
     const adapter = new EskizAdapter(creds, jest.fn() as never);
     expect(

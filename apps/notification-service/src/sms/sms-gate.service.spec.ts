@@ -47,9 +47,55 @@ describe('SmsGateService', () => {
     await expect(g.assertCanEnqueue(2, now)).rejects.toMatchObject({
       reason: 'daily_cap_exceeded',
     });
-    const where = outbox.count.mock.calls[0][0].where.created_at;
+    const where = outbox.count.mock.calls[0][0].where[0].created_at;
     // Toshkent 00:00 = UTC 19:00 oldingi kun — UTC yarim tuni EMAS.
     expect(where.value).toEqual(new Date('2026-10-05T19:00:00Z'));
+  });
+
+  describe('2026-12-19 BE-7', () => {
+    const now = tashkent('2026-10-06T12:00:00');
+    const usedBy = (general: number, promo: number) =>
+      outbox.count.mockImplementation(
+        ({ where }: { where: Array<{ message_class: unknown }> }) =>
+          Promise.resolve(where[0].message_class === 'promo' ? promo : general),
+      );
+
+    it('provayderga YETMAGAN yiqilgan qatorlar kvotani yemaydi (status≠failed YOKI sent_at bor)', async () => {
+      await gate({ SMS_ENABLED: 'true' }).usedToday(now);
+      const where = outbox.count.mock.calls[0][0].where;
+      expect(where).toHaveLength(2);
+      expect(where[0].status).toMatchObject({ type: 'not', value: 'failed' });
+      expect(where[1].sent_at).toMatchObject({ type: 'not' });
+      expect(where[1].sent_at.child).toMatchObject({ type: 'isNull' });
+    });
+
+    it('reklama umumiy kvotaning yarmidan oshmaydi (sukut) — buyurtma SMS’lariga joy qoladi', async () => {
+      usedBy(5, 5);
+      const g = gate({ SMS_ENABLED: 'true', SMS_DAILY_CAP: '10' });
+      const error = await g
+        .assertCanEnqueue(1, now, undefined, 'general', 1)
+        .catch((e: unknown) => e);
+      expect(error).toMatchObject({
+        reason: 'daily_cap_exceeded',
+        details: { used: 5, requested: 1, cap: 5, stream: 'promo' },
+      });
+      expect((error as Error).message).toContain('SMS_PROMO_DAILY_CAP');
+      // Xizmat SMS'i (promo yo'q) — o'tadi.
+      await expect(
+        g.assertCanEnqueue(1, now, undefined, 'general', 0),
+      ).resolves.toBeUndefined();
+    });
+
+    it('SMS_PROMO_DAILY_CAP sozlansa — o‘sha, lekin umumiy kvotadan katta emas', () => {
+      expect(
+        config({ SMS_DAILY_CAP: '10', SMS_PROMO_DAILY_CAP: '8' }).promoDailyCap,
+      ).toBe(8);
+      expect(
+        config({ SMS_DAILY_CAP: '10', SMS_PROMO_DAILY_CAP: '50' })
+          .promoDailyCap,
+      ).toBe(10);
+      expect(config({}).promoDailyCap).toBe(250);
+    });
   });
 
   describe('rkz0yBxr — OTP alohida kvota oqimi', () => {
@@ -63,8 +109,8 @@ describe('SmsGateService', () => {
       const g = gate({ SMS_ENABLED: 'true' });
       await g.usedToday(new Date(), undefined, 'general');
       await g.usedToday(new Date(), undefined, 'otp');
-      const general = outbox.count.mock.calls[0][0].where.message_class;
-      const otp = outbox.count.mock.calls[1][0].where.message_class;
+      const general = outbox.count.mock.calls[0][0].where[0].message_class;
+      const otp = outbox.count.mock.calls[1][0].where[0].message_class;
       // Not(In(['security'])) va In(['security']).
       expect(general.type).toBe('not');
       expect(general.child.type).toBe('in');
@@ -80,7 +126,7 @@ describe('SmsGateService', () => {
         SMS_OTP_DAILY_CAP: '50',
       });
       outbox.count.mockImplementation(({ where }) =>
-        Promise.resolve(where.message_class.type === 'not' ? 500 : 49),
+        Promise.resolve(where[0].message_class.type === 'not' ? 500 : 49),
       );
       await expect(
         g.assertCanEnqueue(1, new Date(), undefined, 'general'),

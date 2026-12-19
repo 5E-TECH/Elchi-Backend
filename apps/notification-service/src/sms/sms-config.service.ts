@@ -79,6 +79,17 @@ export class SmsConfigService {
     return optionalNumber(this.config.get('SMS_OTP_DAILY_CAP')) ?? 500;
   }
 
+  /**
+   * (2026-12-19 BE-7) Reklama (`promo`) uchun kunlik chegara — UMUMIY kvota
+   * ICHIDA. Reklama kampaniyasi umumiy kvotani tugatib qo'ysa, o'sha kuni
+   * buyurtma holati SMS'lari ketmay qolardi. Sukut: umumiy kvotaning yarmi —
+   * xizmat SMS'lariga kamida yarmi qoladi.
+   */
+  get promoDailyCap(): number {
+    const cap = optionalNumber(this.config.get('SMS_PROMO_DAILY_CAP'));
+    return Math.min(cap ?? Math.floor(this.dailyCap / 2), this.dailyCap);
+  }
+
   /** Bitta dispatch/kampaniyadagi SMS qabul qiluvchilar chegarasi (MAX_FANOUT=5000 EMAS). */
   get maxFanout(): number {
     return optionalNumber(this.config.get('SMS_MAX_FANOUT')) ?? 200;
@@ -90,6 +101,14 @@ export class SmsConfigService {
 
   get cronExpression(): string {
     return this.config.get<string>('SMS_CRON_EXPR') || '*/15 * * * * *';
+  }
+
+  /**
+   * (BE-16) OTP kodi amal qilish muddati — identity'dagi `OTP_TTL_SECONDS`
+   * bilan bir kalit (sukut 300 s). Muddati o'tgan OTP SMS yuborilmaydi.
+   */
+  get otpTtlMs(): number {
+    return (optionalNumber(this.config.get('OTP_TTL_SECONDS')) ?? 300) * 1000;
   }
 
   get batchSize(): number {

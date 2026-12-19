@@ -184,14 +184,14 @@ describe('SmsOutboxService', () => {
       );
       expect(SMS_OTP_QUOTA_LOCK_NAME).not.toBe(SMS_QUOTA_LOCK_NAME);
       const where = count.mock.calls[0][0].where;
-      expect(where.message_class.type).toBe('in');
-      expect(where.message_class.value).toEqual(['security']);
+      expect(where[0].message_class.type).toBe('in');
+      expect(where[0].message_class.value).toEqual(['security']);
     });
 
     it('rkz0yBxr: umumiy kvota to‘la — OTP baribir navbatga, tranzaksion rad', async () => {
       count.mockImplementation(({ where }) => {
         calls.push('count');
-        return Promise.resolve(where.message_class.type === 'not' ? 500 : 0);
+        return Promise.resolve(where[0].message_class.type === 'not' ? 500 : 0);
       });
       await expect(make().enqueue([one])).rejects.toMatchObject({
         reason: 'daily_cap_exceeded',
@@ -280,7 +280,7 @@ describe('SmsOutboxService', () => {
       count.mockImplementation(({ where }) => {
         calls.push('count');
         return Promise.resolve(
-          where.message_class.type === 'not' ? generalUsed : otpUsed,
+          where[0].message_class.type === 'not' ? generalUsed : otpUsed,
         );
       });
 
@@ -513,6 +513,92 @@ describe('SmsOutboxService', () => {
       });
     });
 
+    it('2026-12-19 BE-5: urinishlar soni — oddiy/reklama 6 (≈15 daq), OTP 3', async () => {
+      await make().enqueue([
+        { to: '+998901234567', text: 'Holat', messageClass: 'transactional' },
+      ]);
+      await make().enqueue([
+        { to: '+998901234568', text: 'Aksiya', messageClass: 'promo' },
+      ]);
+      await make().enqueue([
+        {
+          to: '+998901234569',
+          text: 'Kod: 123456',
+          messageClass: 'security',
+          senderProfile: 'otp',
+        },
+      ]);
+      const inserted = insert.mock.calls.map(
+        (call) => (call[0] as Array<{ max_attempts: number }>)[0].max_attempts,
+      );
+      expect(inserted).toEqual([6, 6, 3]);
+    });
+
+    it('BE-5: 5-urinishgacha qator yiqilmaydi (6 urinish), 6-sida terminal', async () => {
+      expect(
+        await make().markFailed(
+          row(4, { max_attempts: 6 }),
+          'HTTP 503',
+          true,
+          null,
+          now,
+        ),
+      ).toBe(false);
+      expect(repo.update.mock.calls[0][1]).toMatchObject({
+        status: 'pending',
+        attempts: 5,
+        next_retry_at: new Date(now.getTime() + 8 * 60_000),
+      });
+      expect(
+        await make().markFailed(
+          row(5, { max_attempts: 6 }),
+          'HTTP 503',
+          true,
+          null,
+          now,
+        ),
+      ).toBe(true);
+    });
+
+    it('BE-5: hisob xatosi (balans/login) — qator yiqilmaydi, urinish sarflanmaydi, 15 daqiqadan keyin yana', async () => {
+      const terminal = await make().deferAccountError(
+        row(1, { created_at: new Date(now.getTime() - 60 * 60_000) }),
+        'Eskiz: "Недостаточно средств"',
+        null,
+        now,
+      );
+      expect(terminal).toBe(false);
+      const patch = repo.update.mock.calls[0][1];
+      expect(patch).toMatchObject({
+        status: 'pending',
+        next_retry_at: new Date(now.getTime() + 15 * 60_000),
+        last_error: 'Eskiz: "Недостаточно средств"',
+      });
+      expect(patch).not.toHaveProperty('attempts');
+      expect(patch).not.toHaveProperty('retry_count');
+      expect(deliveryPatches).toEqual([]);
+    });
+
+    it('BE-5: hisob 24 soatda tuzatilmasa — eski SMS terminal (kechikib ketmaydi)', async () => {
+      const terminal = await make().deferAccountError(
+        row(0, { created_at: new Date(now.getTime() - 25 * 60 * 60_000) }),
+        'Eskiz login: HTTP 401',
+        null,
+        now,
+      );
+      expect(terminal).toBe(true);
+      expect(repo.update.mock.calls[0][1]).toMatchObject({
+        status: 'failed',
+        next_retry_at: null,
+      });
+      expect(deliveryPatches).toEqual([
+        {
+          ids: ['77'],
+          patch: { sms: 'failed', sms_error: 'Eskiz login: HTTP 401' },
+        },
+      ]);
+    });
+
     it('terminal OTP qatorida kod DB’da qolmaydi', async () => {
       await make().markFailed(
         row(2, { message_class: 'security', text: 'Kod: 123456' }),
@@ -591,6 +677,29 @@ describe('SmsOutboxService', () => {
       await make().applyDeliveryReport(report('transmitted', 'TRANSMTD'));
       expect(repo.update.mock.calls[0][1]).not.toHaveProperty('status');
       expect(deliveryPatches).toEqual([]);
+    });
+
+    it('BE-17: yetkazilgandan keyin kechikkan oraliq hisobot holatni orqaga qaytarmaydi', async () => {
+      repo.findOne.mockResolvedValue({
+        ...outboxRow,
+        status: 'delivered',
+        dlr_status: 'delivered',
+      });
+      expect(
+        await make().applyDeliveryReport(report('transmitted', 'TRANSMTD')),
+      ).toBe(true);
+      expect(repo.update).not.toHaveBeenCalled();
+      expect(deliveryPatches).toEqual([]);
+    });
+
+    it('BE-17: yakuniy rad ham o‘zgarmaydi (keyingi «delivered» uni almashtirmaydi)', async () => {
+      repo.findOne.mockResolvedValue({
+        ...outboxRow,
+        status: 'failed',
+        dlr_status: 'not_delivered',
+      });
+      await make().applyDeliveryReport(report('delivered', 'DELIVRD'));
+      expect(repo.update).not.toHaveBeenCalled();
     });
 
     it('noma’lum client_message_id → hech narsa o‘zgarmaydi', async () => {
