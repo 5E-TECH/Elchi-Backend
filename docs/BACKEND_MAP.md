@@ -1793,7 +1793,14 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   220 MB, max 800 MB): 4K 60 fps HDR needs ~420 MB, so it compresses in 1 GB
   (prod) and stays original in 512 MB (staging) without taking the service down. Row stuck in `processing` > 20 min is taken again, 3 attempts.
 - `file.read` with `length` returns one range plus `total_size`/`etag`
-  (gateway streams large files this way); without it — the whole file (≤ 50 MB).
+  (gateway and Telegram DM read large files this way); without it — the whole
+  file, only for small ones (catalog, receipts): base64 over RMQ needs several
+  times its size in RAM.
+- **Proofs in Telegram** (`TelegramDmService.withFiles`, `data.telegram_media`):
+  size is known from the first 1 MB range; files over the message budget (49 MB
+  in total, photo 10 MB) are not read and the text says how many to open in the
+  app. Messages over 4 MB go one at a time per process, so memory does not grow
+  with recipients (80 MB video: +700 MB before, +6 MB now; 45 MB × 5 people: +225 MB).
 - **Ownership registry (dgvwZasd B, migr 193):** `file_schema.file_objects`
   (`key` PK, `folder`, `owner_id` varchar — user id or `system`, `owner_role`,
   `owner_branch_id`, `mime_type`, `size_bytes`, `created_at`). Written by
