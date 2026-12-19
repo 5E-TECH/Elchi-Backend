@@ -42,12 +42,12 @@ PR'lar (pastdagi tartib).
 | BE-19 | past | Rejalashtirilgan kampaniyalar SMS tik'ida, global qulf ostida chiqariladi. | reja |
 | BE-20 | past | Operator rozilik bersa mijozning o'zi chiqqani ustidan yozadi. | **PR-4c** (o'zi chiqqan raqamga faqat veb-forma; operator — 409) |
 | BE-21 | past | ADMIN `otp.login` / `user.temp_password` shablonlarini o'zgartira oladi. | **PR-4c** (tizim shablonlari va `security` sinfi — faqat SUPERADMIN) |
-| BE-22 | past | SMS uchun shahar raqamlari (71…) ham qabul qilinadi. | reja |
-| BE-23 | past | `phone_verify` OTP har raqamga; kvotani tugatish hamma kirishni to'sadi. | reja |
-| BE-24 | past | `sms_outbox` tozalanmaydi; inbox saqlash muddati sukut o'chiq. | reja |
+| BE-22 | past | SMS uchun shahar raqamlari (71…) ham qabul qilinadi. | reja — mobil/shahar kodlari ro'yxatini ega tasdiqlasin (noto'g'ri to'siq oddiy mijozni SMS'siz qoldiradi) |
+| BE-23 | past | `phone_verify` OTP har raqamga; kvotani tugatish hamma kirishni to'sadi. | **PR-7** (`phone_verify` — butun tizim bo'yicha 20/soat, 100/kun; IP chegarasi ataylab yo'q — CGNAT) |
+| BE-24 | past | `sms_outbox` tozalanmaydi; inbox saqlash muddati sukut o'chiq. | reja — saqlash muddati ega qarori (`sms_outbox` xarajat hisobotining manbai) |
 | BE-25 | past | Bir nechta SMS env kalitlari `.env.example` da yo'q edi. | **PR-1** |
 | BE-26 | past | Eskiz `send()` har 2xx ni qabul deb hisoblaydi; adapter real akkauntda sinalmagan; Play Mobile — skelet. | reja (Eskiz akkaunti bilan sinov) |
-| BE-27 | past | Telegram DM «sending» qatori ishchi o'lsa tiklanmaydi. | reja |
+| BE-27 | past | Telegram DM «sending» qatori ishchi o'lsa tiklanmaydi. | reja — alohida: qotgan `sending` ni tiklash ikki marta yuborish xavfi bilan (bot outbox bilan birga ko'rish) |
 | BE-28 | past | FE `SmsStatus` da OTP kvota maydonlari yo'q. | **PR-5** (Elchi-Frontend#580: OTP va reklama kvotasi kartada) |
 
 ## Frontend

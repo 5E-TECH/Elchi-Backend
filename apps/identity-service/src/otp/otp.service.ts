@@ -116,6 +116,43 @@ export class OtpService {
     });
   }
 
+  /**
+   * (2026-12-19 tekshiruv BE-23) `phone_verify` ISTALGAN raqamga SMS yuboradi
+   * (`login` — faqat ro'yxatdagi mijozga). Raqamlarni almashtirib (har raqamga
+   * o'z limiti) umumiy OTP SMS kvotasini (`SMS_OTP_DAILY_CAP`) yeb qo'yish
+   * mumkin edi — shunda mijozlarning kirish kodi ham ketmay qolardi. Endi
+   * `phone_verify` ga BUTUN TIZIM bo'yicha soatlik va kunlik chegara.
+   * IP bo'yicha chegara ATAYLAB yo'q: mobil operatorlar ko'p mijozni bitta
+   * IP'dan chiqaradi (CGNAT) — oddiy mijozlar to'silib qolardi.
+   */
+  private async assertPhoneVerifyCap(now: Date) {
+    const purpose: OtpPurpose = 'phone_verify';
+    const hourly = await this.codes.count({
+      where: {
+        purpose,
+        created_at: MoreThanOrEqual(new Date(now.getTime() - HOUR_MS)),
+      },
+    });
+    if (hourly >= this.num('OTP_PHONE_VERIFY_HOURLY_CAP', 20)) {
+      throw tooMany(
+        "Hozir tasdiq kodini yuborib bo'lmaydi, birozdan keyin urinib ko'ring",
+        600,
+      );
+    }
+    const daily = await this.codes.count({
+      where: {
+        purpose,
+        created_at: MoreThanOrEqual(new Date(now.getTime() - DAY_MS)),
+      },
+    });
+    if (daily >= this.num('OTP_PHONE_VERIFY_DAILY_CAP', 100)) {
+      throw tooMany(
+        "Bugun tasdiq kodini yuborib bo'lmaydi, ertaga urinib ko'ring",
+        86400,
+      );
+    }
+  }
+
   async request(input: OtpRequestInput, now = new Date()) {
     const { phone, purpose } = this.parse(input);
     const resend = this.num('OTP_RESEND_SECONDS', 60);
@@ -154,6 +191,7 @@ export class OtpService {
     if (daily >= this.num('OTP_DAILY_LIMIT', 10)) {
       throw tooMany("Kunlik kod so'rash chegarasi tugadi", 86400);
     }
+    if (purpose === 'phone_verify') await this.assertPhoneVerifyCap(now);
 
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const row = await this.codes.save(
