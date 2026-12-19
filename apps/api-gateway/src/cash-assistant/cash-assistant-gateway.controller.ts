@@ -37,7 +37,9 @@ import {
   CASH_INTENT_MAX_CATEGORIES,
   CASH_INTENT_MAX_NAMES,
   Cashbox_type,
+  ExpenseCategory,
   FINANCE_CASH_ASSISTANT_PRECHECK,
+  SALARY_PATTERNS,
   Roles as RoleEnum,
   matchesDeclaredType,
   stripImageMetadata,
@@ -82,6 +84,14 @@ import {
 } from './name-sound';
 import { GENERIC_WORDS_RE, nameWords, uzStem } from './name-words';
 import {
+  hasPurpose,
+  hasSalaryWord,
+  isPlaceOnly,
+  isPlainWord,
+  isTwinName,
+  someoneTook,
+} from './plain-words';
+import {
   CashAssistantCandidatesQueryDto,
   CashAssistantParseRequestDto,
   CashAssistantParseSwaggerDto,
@@ -111,13 +121,18 @@ interface JwtUser {
   roles?: string[];
 }
 
-export type CashAssistantCandidateType = 'market' | 'courier' | 'branch';
+/** `staff` — maoshini bosh ofis to'laydigan xodim («Maosh to'lash» ro'yxati). */
+export type CashAssistantCandidateType =
+  'market' | 'courier' | 'branch' | 'staff';
 
 export interface CashAssistantCandidate {
   type: CashAssistantCandidateType;
   id: string;
   name: string;
-  /** Kontragent kassasi qoldig'i (market — HQ qarzi, kuryer — topshirishi kerak). */
+  /**
+   * Kontragent kassasi qoldig'i (market — HQ qarzi, kuryer — topshirishi
+   * kerak); xodimda — maosh hisobi (musbat — unga qarzimiz, manfiy — avans).
+   */
   balance: number | null;
   /**
    * Faqat o'xshash (ro'yxatdan taxminiy, aniq ham yaqin ham emas) — ehtimol
@@ -133,10 +148,11 @@ export const CANDIDATE_TYPE_BY_OPERATION: Partial<
   market_payment: 'market',
   courier_receive: 'courier',
   branch_receive: 'branch',
+  salary_payment: 'staff',
 };
 
 const CASHBOX_TYPE_BY_CANDIDATE: Record<
-  CashAssistantCandidateType,
+  Exclude<CashAssistantCandidateType, 'staff'>,
   Cashbox_type
 > = {
   market: Cashbox_type.FOR_MARKET,
@@ -316,7 +332,7 @@ const NOT_NAME_RE =
 export const isNotNameWord = (word: string): boolean =>
   /^\d/.test(word)
     ? AMOUNT_TOKEN_RE.test(word) && !/^\d{3,6}$/.test(word)
-    : FILLER_WORD_RE.test(word) || NOT_NAME_RE.test(word);
+    : FILLER_WORD_RE.test(word) || NOT_NAME_RE.test(word) || isPlainWord(word);
 
 /** Nom bo'yicha topilgan qatorlar: aniq, talaffuzi bir xil yoki faqat o'xshash. */
 interface NameRow {
@@ -343,6 +359,7 @@ export function rankByName(
       exact,
       near:
         !exact &&
+        !isTwinName(name, row.name) &&
         (isNearNameMatch(name, row.name) || isSoundMatch(name, sound)),
       score: Math.max(nameSimilarity(name, row.name), soundScore(name, sound)),
     };
@@ -372,7 +389,9 @@ export function withAiPick(
   if (!pick || rows.some((row) => isStrongNameMatch(name, row.name))) {
     return [...rows];
   }
-  const trusted = soundScore(name, pick.name) >= AI_PICK_SOUND_MIN;
+  const trusted =
+    !isTwinName(name, pick.name) &&
+    soundScore(name, pick.name) >= AI_PICK_SOUND_MIN;
   const first: NameRow = {
     id: pick.id,
     name: pick.name,
@@ -391,17 +410,25 @@ export const OPERATION_BY_CANDIDATE: Record<
   market: 'market_payment',
   courier: 'courier_receive',
   branch: 'branch_receive',
+  staff: 'salary_payment',
 };
 
 const CANDIDATE_TYPES: readonly CashAssistantCandidateType[] = [
   'market',
   'courier',
   'branch',
+  'staff',
 ];
 /** Bizga pul keladigan tomonlar (kuryer, filial) — yo'nalish bir xil. */
 const INFLOW_TYPES: ReadonlySet<CashAssistantCandidateType> = new Set([
   'courier',
   'branch',
+]);
+/** Bosh kassadan pul chiqadigan, kontragenti bor amallar. */
+const OUTFLOW_OPERATIONS: ReadonlySet<CashIntentOperation> = new Set([
+  'expense',
+  'market_payment',
+  'salary_payment',
 ]);
 
 /**
@@ -412,7 +439,8 @@ const INFLOW_TYPES: ReadonlySet<CashAssistantCandidateType> = new Set([
  *   - `other_type` — nom boshqa turda bor, amal o'zgarmadi (yo'nalish yoki
  *     kategoriya boshqa) — admin «Tuzatish» bilan o'zgartiradi;
  *   - `ambiguous` — bir nechta turda bor;
- *   - `not_found` — xarajatda: market / kuryer / filial orasida yo'q;
+ *   - `not_found` — xarajatda: hech qaysi ro'yxatda yo'q; maoshda — maosh
+ *     ro'yxatida yo'q;
  *   - `guessed` — (2026-12-19) amal to'g'ri, lekin nom aniq emas, talaffuzi
  *     yoki yozilishi bo'yicha topildi («yumii» → «YOUME») — doim `near: true`.
  * `near: true` — aniq mos yo'q, faqat yaqin nom (kirill / harf xatosi) —
@@ -431,6 +459,9 @@ export interface CounterpartyMatch {
  * pul YO'NALISHI saqlansa: xarajat (chiqim) → marketga to'lov (chiqim, AI
  * kategoriya tanlamagan bo'lsa); kuryer ↔ filial qabuli (kirim); noma'lum —
  * topilgan tur. Chiqimni kirimga hech qachon aylantirmaydi.
+ *
+ * (ega 2026-12-19) Xodim: «Shaxriyorga 100 ming berdim» — xarajat emas, uning
+ * maosh hisobidan. Maqsad aytilgan bo'lsa («benzin uchun») — xarajatligicha.
  */
 export function resolveCounterpartyOperation(input: {
   operation: CashIntentOperation;
@@ -444,19 +475,30 @@ export function resolveCounterpartyOperation(input: {
    * hech qaysi turda bo'lmasa, xuddi aniqdek ishlatiladi (`near: true`).
    */
   near?: readonly CashAssistantCandidateType[];
+  /** Matnda «oylik», «maosh», «avans» bor. */
+  salary?: boolean;
+  /** Matnda pul nimaga berilgani aytilgan. */
+  purpose?: boolean;
 }): { operation: CashIntentOperation; match: CounterpartyMatch | null } {
-  const { operation } = input;
-  const exact = CANDIDATE_TYPES.filter((t) => input.strong.includes(t));
-  const strong = exact.length
-    ? exact
-    : CANDIDATE_TYPES.filter((t) => input.near?.includes(t));
+  const { operation, salary = false } = input;
+  const outflow = OUTFLOW_OPERATIONS.has(operation);
+  // Kuryerning o'zi xodim: pul UNGA berilyapti — kuryerdan qabul emas.
+  const listed = (types: readonly CashAssistantCandidateType[] = []) =>
+    CANDIDATE_TYPES.filter(
+      (t) =>
+        types.includes(t) &&
+        !(outflow && types.includes('staff') && INFLOW_TYPES.has(t)),
+    );
+  const exact = listed(input.strong);
+  const strong = exact.length ? exact : listed(input.near);
   const flag = exact.length || !strong.length ? {} : { near: true as const };
   const loose = operation === 'expense' || operation === 'unknown';
   if (!strong.length) {
     return {
       operation,
       match:
-        operation === 'expense' && input.searched
+        (operation === 'expense' || operation === 'salary_payment') &&
+        input.searched
           ? { kind: 'not_found', operation, types: [] }
           : null,
     };
@@ -470,18 +512,29 @@ export function resolveCounterpartyOperation(input: {
         : { kind: 'guessed', operation, types: [own], near: true },
     };
   }
-  if (strong.length > 1) {
+  // «Kamolaga avans»: market ham, xodim ham bor — «avans» xodimniki.
+  const toStaff =
+    salary && strong.includes('staff') && (outflow || operation === 'unknown');
+  if (strong.length > 1 && !toStaff) {
     return {
       operation,
-      match: loose
-        ? { kind: 'ambiguous', operation, types: strong, ...flag }
-        : null,
+      match:
+        loose || operation === 'salary_payment'
+          ? { kind: 'ambiguous', operation, types: strong, ...flag }
+          : null,
     };
   }
-  const type = strong[0];
+  const type = toStaff ? 'staff' : strong[0];
   const canSwitch =
     operation === 'unknown' ||
+    toStaff ||
     (operation === 'expense' && type === 'market' && !input.category_id) ||
+    (operation === 'expense' &&
+      type === 'staff' &&
+      !input.category_id &&
+      !input.purpose) ||
+    (operation === 'market_payment' && type === 'staff' && !input.purpose) ||
+    (operation === 'salary_payment' && type === 'market' && !salary) ||
     (own !== undefined && INFLOW_TYPES.has(own) && INFLOW_TYPES.has(type));
   if (canSwitch) {
     const target = OPERATION_BY_CANDIDATE[type];
@@ -637,6 +690,7 @@ export function inferMethodFromText(
       'market_payment',
       'courier_receive',
       'branch_receive',
+      'salary_payment',
     ].includes(operation)
   ) {
     return null;
@@ -674,6 +728,7 @@ export function ourReceiptSides(
       return ['recipient'];
     case 'expense':
     case 'market_payment':
+    case 'salary_payment':
       return ['payer'];
     case 'card_transfer':
       return ['payer', 'recipient'];
@@ -755,6 +810,13 @@ interface DirectoryRow {
   sound: SoundName;
 }
 
+/** «Maosh to'lash» ro'yxatidagi xodim. */
+interface StaffRow {
+  id: string;
+  name: string;
+  balance: number | null;
+}
+
 @ApiTags('Finance')
 @Controller('finance/cash-assistant')
 export class CashAssistantGatewayController {
@@ -807,7 +869,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Matn / chek → kassa amali taklifi',
     description:
-      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch, id, name, balance, weak? }` — yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found|guessed, operation, types, near? }` | null — kontragent nomi market / kuryer / filial ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda, harf xatosi yoki talaffuzi bo'yicha («yumii» → «YOUME»); `guessed` — amal to'g'ri, nom shunday taxmin qilindi. Nomzodlardan aniq g'olib bo'lsa, qolganlari `weak`); `card_match` (`{ card?, from_card?, to_card?: { reason: unnamed|ambiguous|receipt_conflict, card_ids } }` | null — karta faqat matnda (nomi, banki, oxirgi 4 raqami) yoki chekda aniq bo'lsa tanlanadi, aks holda tegishli `*card_id` — null va shu yerda sababi, ehtimoliy kartalari bilan; HQ da bitta karta bo'lsa — o'sha); `name_conflict` (`{ name, direction: from|to, card_ids, types }` | null — nom ham kartaga, ham kuryer / filial / marketga mos, qaysi biri ekani aniq emas — bot so'raydi); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
+      "FAQAT Telegram bot tokeni (`auth: 'telegram'`, `bot_cashier: true` — superadmin «Xodimlar» da yoqadi), rol superadmin/admin; boshqasi — 403. HECH NARSA YOZMAYDI. Multipart: `text` (≤ 1000) va/yoki `photo` (jpeg/png/webp yoki PDF ≤ 5 MB, saqlanmaydi; PDF — 1-sahifasi rasm qilib o'qiladi). Javob `data`: `proposal` (operation: expense | market_payment | courier_receive | branch_receive | salary_payment | card_transfer | card_convert | unknown; amount — MATNDAGI summa; method cash|card|card_to_market; convert_direction; category_id; card_id; from_card_id; to_card_id; counterparty_name; comment; confidence) yoki `null` + `ai_error`; `receipt` (chekdan: amount, currency, date, recipient/payer name + card_last4, bank, reference) | null; `candidates` (`{ type: market|courier|branch|staff, id, name, balance, weak? }`; `staff` — maoshini bosh ofis to'laydigan xodim, uning `balance` i — maosh hisobi: musbat — unga qarzimiz, manfiy — avans; yakuniy amal turiniki avval, keyin boshqa turlar, har turdan ≤ 5; nomi aniq moslari oldinda; `weak: true` — nom so'z bo'yicha ham, yaqin yozilish bo'yicha ham mos emas (faqat o'xshash) — bot o'zi tanlamaydi; «aka», «opa» kabi hurmat so'zlari nomga kirmaydi); `counterparty_match` (`{ kind: switched|other_type|ambiguous|not_found|guessed, operation, types, near? }` | null — kontragent nomi market / kuryer / filial / xodim ro'yxatida qayerda topildi; `switched` — `proposal.operation` shu sababli o'zgardi, pul yo'nalishi saqlanadi; `near: true` — aniq mos yo'q, faqat yaqin nom: kirillda, harf xatosi yoki talaffuzi bo'yicha («yumii» → «YOUME»); `guessed` — amal to'g'ri, nom shunday taxmin qilindi. Nomzodlardan aniq g'olib bo'lsa, qolganlari `weak`); `card_match` (`{ card?, from_card?, to_card?: { reason: unnamed|ambiguous|receipt_conflict, card_ids } }` | null — karta faqat matnda (nomi, banki, oxirgi 4 raqami) yoki chekda aniq bo'lsa tanlanadi, aks holda tegishli `*card_id` — null va shu yerda sababi, ehtimoliy kartalari bilan; HQ da bitta karta bo'lsa — o'sha); `name_conflict` (`{ name, direction: from|to, card_ids, types }` | null — nom ham kartaga, ham kuryer / filial / market / xodimga mos, qaysi biri ekani aniq emas — bot so'raydi); `checks` (`duplicate_photo`, `duplicate_reference`, `similar_recent` — HQ asosiy kassada 24 soatda shu tur/summa, `amount_mismatch` — chekdagi ≠ yozilgan, `receipt_card_match`, `card_mismatch`); `receipt_settings`; `categories`, `cards` (HQ asosiy kassa — tahrirlash menyusi uchun); `photo_sha256`.",
   })
   @UseInterceptors(
     FileInterceptor('photo', {
@@ -883,9 +945,37 @@ export class CashAssistantGatewayController {
     }
     // AI ro'yxatdan tanlagan, lekin nomni yozmagan bo'lsa — ro'yxatdagi nom.
     proposal.counterparty_name ??= proposal.counterparty_ref?.name ?? null;
+    const salary = hasSalaryWord(text);
+    const purpose = hasPurpose(text);
+    // «ujin uchun 100 ming magazinga berdim» — «magazin» nom emas.
+    if (isPlaceOnly(proposal.counterparty_name)) {
+      proposal.counterparty_name = null;
+      proposal.counterparty_ref = null;
+      if (proposal.operation === 'market_payment' && purpose) {
+        proposal.operation = 'expense';
+      }
+    }
+    // «Xodimlar oyligi» kategoriyasi — kassa chiqimi emas, maosh hisobidan.
+    const salaryCategory = categories.some(
+      (c) =>
+        c.id === proposal.category_id &&
+        c.ledger_category === ExpenseCategory.SALARY,
+    );
+    // «Shaxriyor 100 ming oldi» — u bizdan oldi: qabul emas.
+    const tookFromUs =
+      someoneTook(text) &&
+      (proposal.operation === 'courier_receive' ||
+        proposal.operation === 'branch_receive');
+    if ((proposal.operation === 'expense' && salaryCategory) || tookFromUs) {
+      proposal.operation = 'salary_payment';
+      proposal.category_id = null;
+      proposal.market_name = null;
+      proposal.market_ref = null;
+    }
     // (ega 2026-12-19) «Kamola kartasidan 500 ming reklama» — «Kamola» karta.
     if (
-      proposal.operation === 'expense' &&
+      (proposal.operation === 'expense' ||
+        proposal.operation === 'salary_payment') &&
       isCardNameOnly(text, proposal.counterparty_name, cards)
     ) {
       proposal.counterparty_name = null;
@@ -940,11 +1030,13 @@ export class CashAssistantGatewayController {
           strong: lookup.strong,
           near: lookup.near,
           searched: lookup.searched,
+          salary,
+          purpose,
         });
     if (proposal.market_name) proposal.method = 'card_to_market';
     if (resolved.operation !== proposal.operation) {
       proposal.operation = resolved.operation;
-      // Marketga to'lov / qabulda xarajat kategoriyasi yo'q.
+      // Marketga to'lov / maosh / qabulda xarajat kategoriyasi yo'q.
       proposal.category_id = null;
     }
     proposal.method ??= inferMethodFromText(text, proposal.operation);
@@ -1025,11 +1117,18 @@ export class CashAssistantGatewayController {
     const amounts = [proposal.amount, proposal.receipt?.amount].filter(
       (v): v is number => typeof v === 'number' && v > 0,
     );
+    const toStaff = proposal.operation === 'salary_payment';
+    const staffIds = candidates
+      .filter((c) => c.type === 'staff' && !c.weak)
+      .map((c) => c.id);
     const precheck = await this.rpc<
       { data?: CashAssistantPrecheckResult } | CashAssistantPrecheckResult
     >(this.financeClient, FINANCE_CASH_ASSISTANT_PRECHECK, {
       operation: proposal.operation,
-      amounts,
+      // Oylik kuni hammaga bir xil summa to'lanadi — takror faqat shu xodim
+      // bo'yicha (kimligi noma'lum bo'lsa — tekshirilmaydi).
+      amounts: toStaff && !staffIds.length ? [] : amounts,
+      ...(toStaff ? { source_user_ids: staffIds } : {}),
       file_sha256: image?.sha256 ?? null,
       receipt_reference: proposal.receipt?.reference ?? null,
     })
@@ -1194,7 +1293,7 @@ export class CashAssistantGatewayController {
       .map((row: Record<string, unknown>) => ({
         id: String(row.id),
         name: String(row.name),
-        // Bot `salary` kategoriyani tanlovdan chiqaradi (maosh — «Maosh to'lash»).
+        // `salary` kategoriya tanlovda yo'q — u `salary_payment` amali bo'ladi.
         ledger_category:
           typeof row.ledger_category === 'string' ? row.ledger_category : null,
       }));
@@ -1328,7 +1427,7 @@ export class CashAssistantGatewayController {
   @ApiOperation({
     summary: '(Bot kassir yordamchisi) Kontragentni nomi bilan qidirish',
     description:
-      "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar). `search` (2–60 belgi) — nom bo'yicha; topilmasa — eng yaqin nomlar (xato yozilgan, tutuq belgisisiz, kirillda). Javob `data.items` (≤ 5): `{ type, id, name, balance, weak? }` (balance — kassa qoldig'i yoki null; `weak: true` — nom faqat o'xshash, bot o'zi tanlamaydi). `search` siz — ro'yxat: nom bo'yicha tartib, `page` (1 dan), sahifada 8 ta; javob `{ items, page, has_more }`. Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
+      "FAQAT Telegram bot tokeni (`bot_cashier: true`), rol superadmin/admin. `type`: market | courier | branch (faqat faol filiallar) | staff (maoshini bosh ofis to'laydigan xodimlar; `balance` — maosh hisobi). `search` (2–60 belgi) — nom bo'yicha; topilmasa — eng yaqin nomlar (xato yozilgan, tutuq belgisisiz, kirillda). Javob `data.items` (≤ 5): `{ type, id, name, balance, weak? }` (balance — kassa qoldig'i yoki null; `weak: true` — nom faqat o'xshash, bot o'zi tanlamaydi). `search` siz — ro'yxat: nom bo'yicha tartib, `page` (1 dan), sahifada 8 ta; javob `{ items, page, has_more }`. Xato — bo'sh ro'yxat. Hech narsa yozmaydi.",
   })
   async candidates(
     @Req() req: { user: JwtUser },
@@ -1358,7 +1457,7 @@ export class CashAssistantGatewayController {
           statusCode: 200,
           message: 'Cash assistant candidates',
           data: {
-            items: await this.withBalances(query.type, slice),
+            items: await this.withBalances(query.type, slice, req.user),
             page,
             has_more: all.length > page * CANDIDATE_PAGE_SIZE,
           },
@@ -1477,6 +1576,8 @@ export class CashAssistantGatewayController {
       CashAssistantCandidate[]
     >();
     if (p.market_name) return null;
+    // «Kamolaga avans» — karta emas, odam.
+    if (p.operation === 'salary_payment' && hasSalaryWord(text)) return null;
     const own = CANDIDATE_TYPE_BY_OPERATION[p.operation];
     if (own) {
       // AI nomni kontragent deb o'qigan.
@@ -1496,7 +1597,7 @@ export class CashAssistantGatewayController {
         ? {
             value: {
               name: String(p.counterparty_name),
-              direction: own === 'market' ? 'to' : 'from',
+              direction: INFLOW_TYPES.has(own) ? 'from' : 'to',
               card_ids,
               types,
             },
@@ -1525,7 +1626,7 @@ export class CashAssistantGatewayController {
       const name = cardLooksLikePerson(text, id, cards);
       if (!name || !id) continue;
       const types: CashAssistantCandidateType[] =
-        direction === 'to' ? ['market'] : ['courier', 'branch'];
+        direction === 'to' ? ['market', 'staff'] : ['courier', 'branch'];
       const found = await Promise.all(
         types.map((type) => this.strongCandidates(type, name, input.user)),
       );
@@ -1553,7 +1654,7 @@ export class CashAssistantGatewayController {
         const found = (await this.searchCounterparty(type, term, user)).filter(
           (row) => isStrongNameMatch(name, row.name),
         );
-        if (found.length) return await this.withBalances(type, found);
+        if (found.length) return await this.withBalances(type, found, user);
       }
     } catch {
       // qidiruv ishlamasa — savolsiz davom etadi (kartada nom ko'rinadi)
@@ -1614,6 +1715,7 @@ export class CashAssistantGatewayController {
           0,
           CANDIDATE_LIMIT,
         ),
+        user,
       );
     } catch {
       return null;
@@ -1675,18 +1777,26 @@ export class CashAssistantGatewayController {
           .catch(() => [] as string[]),
       ),
     ]);
-    const [markets = [], couriers = [], branches = []] = lists;
-    return normalizeKeyterms([...cards, ...branches, ...markets, ...couriers]);
+    const [markets = [], couriers = [], branches = [], staff = []] = lists;
+    return normalizeKeyterms([
+      ...cards,
+      ...branches,
+      ...markets,
+      ...couriers,
+      ...staff,
+    ]);
   }
 
   private async withBalances(
     type: CashAssistantCandidateType,
     rows: Array<{ id: string; name: string; weak?: true }>,
+    user: JwtUser,
   ): Promise<CashAssistantCandidate[]> {
     if (!rows.length) return [];
     const balances = await this.balancesOf(
       type,
       rows.map((r) => r.id),
+      user,
     );
     return rows.map((row) => ({
       type,
@@ -1704,6 +1814,19 @@ export class CashAssistantGatewayController {
     user: JwtUser,
     limit = CANDIDATE_LIMIT,
   ): Promise<Array<{ id: string; name: string }>> {
+    if (type === 'staff') {
+      // Maosh ro'yxatida qidiruv yo'q — nomlar (1 daqiqa xotirada) ichidan.
+      if (!search) return (await this.staffRows(user)).slice(0, limit);
+      const term = nameWords(search).join(' ');
+      return (await this.directoryOf('staff', user))
+        .filter(
+          (row) =>
+            isStrongNameMatch(search, row.name) ||
+            (term.length >= 3 && nameWords(row.name).join(' ').includes(term)),
+        )
+        .slice(0, limit)
+        .map(({ id, name }) => ({ id, name }));
+    }
     const query = { ...(search ? { search } : {}), page: 1, limit };
     const res =
       type === 'branch'
@@ -1736,12 +1859,51 @@ export class CashAssistantGatewayController {
       }));
   }
 
+  /**
+   * Maoshini bosh ofis to'laydigan xodimlar — ilovadagi «Maosh to'lash»
+   * ro'yxati bilan bir xil (maoshi yo'q yoki filial to'laydiganlar unda yo'q).
+   */
+  private async staffRows(user: JwtUser): Promise<StaffRow[]> {
+    const res = await this.rpc<{ data?: { rows?: unknown } }>(
+      this.financeClient,
+      SALARY_PATTERNS.LIST,
+      {
+        scope: 'main',
+        requester: { id: String(user?.sub ?? ''), roles: this.roles(user) },
+      },
+    );
+    const rows = Array.isArray(res?.data?.rows) ? res.data.rows : [];
+    return (rows as Array<Record<string, unknown>>)
+      .filter(
+        (row) =>
+          row?.name &&
+          row.is_deleted !== true &&
+          (typeof row.user_id === 'string' || typeof row.user_id === 'number'),
+      )
+      .map((row) => ({
+        id: String(row.user_id as string | number),
+        name: String(row.name as string),
+        balance: Number.isFinite(Number(row.balance ?? Number.NaN))
+          ? Number(row.balance)
+          : null,
+      }));
+  }
+
   private async balancesOf(
     type: CashAssistantCandidateType,
     ids: string[],
+    user: JwtUser,
   ): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     try {
+      if (type === 'staff') {
+        for (const row of await this.staffRows(user)) {
+          if (row.balance !== null && ids.includes(row.id)) {
+            out.set(row.id, row.balance);
+          }
+        }
+        return out;
+      }
       const res = await this.rpc<{ data?: { items?: unknown } }>(
         this.financeClient,
         'finance.cashbox.find_by_users',

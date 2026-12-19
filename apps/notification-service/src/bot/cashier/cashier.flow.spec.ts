@@ -774,14 +774,14 @@ describe('Bot kassir — oqim', () => {
   });
 });
 
-describe('Bot kassir — maosh kategoriyasi (faqat ilovadagi «Maosh to‘lash»)', () => {
+describe('Bot kassir — maosh kategoriyasi (xarajat qilib yozilmaydi)', () => {
   const categories = [
     { id: '3', name: 'Ijara', ledger_category: 'rent' },
     { id: '4', name: 'Kommunal', ledger_category: 'utilities' },
     { id: '5', name: 'Xodimlar oyligi', ledger_category: 'salary' },
   ];
 
-  it('⭐ AI «oylik» ni maosh kategoriyasiga qo‘ysa — ✅ yo‘q, karta «Maosh to‘lash» ni aytadi; ro‘yxatda maosh yo‘q', async () => {
+  it('⭐ AI «oylik» ni maosh kategoriyasiga qo‘ysa — ✅ yo‘q, karta «Maosh / avans» ni aytadi; ro‘yxatda maosh yo‘q', async () => {
     const t = setup({
       parse: {
         proposal: {
@@ -795,7 +795,7 @@ describe('Bot kassir — maosh kategoriyasi (faqat ilovadagi «Maosh to‘lash»
     });
     await t.send('Alisherga oylik 3 mln naqd');
     const preview = t.card();
-    expect(preview.text).toContain("ilovadagi Kassa → «Maosh to'lash» orqali");
+    expect(preview.text).toContain('«💼 Maosh / avans» ni tanlang');
     expect(preview.buttons['✅ Tasdiqlash']).toBeUndefined();
     await t.press('🗂 Kategoriyani tanlash');
     const picker = t.card();
@@ -814,7 +814,7 @@ describe('Bot kassir — maosh kategoriyasi (faqat ilovadagi «Maosh to‘lash»
     await t.send('Baraka MChJ ga 2 mln naqd');
     await t.press('🗂 Kategoriyani tanlash');
     await t.press('Kommunal');
-    expect(t.card().text).not.toContain('Maosh bot orqali emas');
+    expect(t.card().text).not.toContain('Maosh xarajat qilib yozilmaydi');
     await t.press('✅ Tasdiqlash');
     const [call] = t.calls('/finance/cashbox/spend');
     expect(call[3]).toMatchObject({ expense_category_id: '4' });
@@ -831,8 +831,8 @@ describe('Bot kassir — maosh kategoriyasi (faqat ilovadagi «Maosh to‘lash»
       callbackUpdate(confirmData, { chatId: CHAT }),
     );
     const after = t.card();
-    expect(after.text).toContain('Maosh bot orqali emas');
-    expect(after.text.split('Maosh bot orqali emas')).toHaveLength(2);
+    expect(after.text).toContain('Maosh xarajat qilib yozilmaydi');
+    expect(after.text.split('Maosh xarajat qilib yozilmaydi')).toHaveLength(2);
     expect(after.buttons['✅ Tasdiqlash']).toBeUndefined();
     expect(after.buttons['🗂 Boshqa kategoriya']).toBeTruthy();
     expect(t.draft().status).toBe('preview');
@@ -851,7 +851,7 @@ describe('Bot kassir — maosh kategoriyasi (faqat ilovadagi «Maosh to‘lash»
     await t.press('✅ Tasdiqlash');
     expect(t.calls('/finance/cashbox/spend')).toHaveLength(1);
     const text = t.card().text;
-    expect(text).toContain("ilovadagi Kassa → «Maosh to'lash» orqali");
+    expect(text).toContain('«💼 Maosh / avans» ni tanlang');
     expect(text).not.toContain('tuzatib qayta tasdiqlang');
     expect(t.draft().status).toBe('preview');
   });
@@ -1781,5 +1781,81 @@ describe('Bot kassir — qaysi karta (ega 2026-12-19)', () => {
     await t.press('🔁 Qayta yuborish');
     expect(t.calls('/finance/cashbox/spend')).toHaveLength(2);
     expect(t.draft().status).toBe('done');
+  });
+});
+
+describe('Bot kassir — maosh / avans (ega 2026-12-19)', () => {
+  const shaxriyor = {
+    type: 'staff',
+    id: '71',
+    name: 'Shaxriyor',
+    balance: 150_000,
+  };
+  const proposal = {
+    operation: 'salary_payment',
+    amount: 200_000,
+    category_id: null,
+    counterparty_name: 'Shaxriyor',
+    comment: 'oyligidan',
+  };
+  const paid: Route = (_m, path) =>
+    path === '/finance/salaries/pay'
+      ? {
+          status: 201,
+          body: { data: { balance_after: -50_000, advance: true } },
+        }
+      : undefined;
+
+  it('⭐ «Shaxriyorga 200 ming oyligidan berdim» → karta → ✅ → POST /finance/salaries/pay, yangi qoldiq', async () => {
+    const t = setup({
+      parse: { proposal, candidates: [shaxriyor] },
+      route: paid,
+    });
+    await t.send('Shaxriyorga 200 ming sum oyligidan berdim');
+    const preview = t.card();
+    expect(preview.text.split('\n')[0]).toBe('🟫🟫🟫 <b>Maosh / avans</b>');
+    expect(preview.text).toContain("50 000 so'm avans bo'ladi");
+    expect(preview.confirmText).toContain('Maosh: Shaxriyor');
+    expect(t.calls('/finance/salaries/pay')).toHaveLength(0);
+    await t.press('✅ Tasdiqlash');
+    const [call] = t.calls('/finance/salaries/pay');
+    expect(call[1]).toBe('POST');
+    expect(call[3]).toEqual({
+      user_id: '71',
+      amount: 200_000,
+      method: 'cash',
+      comment: 'oyligidan · Telegram bot',
+    });
+    expect(call[4]?.idempotencyKey).toMatch(/^tgc:/);
+    expect(t.calls('/finance/cashbox/spend')).toHaveLength(0);
+    expect(t.card().text).toContain("Endi: avans olgan 50 000 so'm");
+  });
+
+  it('⭐ xarajat deb o`qilsa — Tuzatish → Amal turi → Maosh / avans', async () => {
+    const t = setup({
+      parse: {
+        proposal: { ...proposal, operation: 'expense', category_id: '4' },
+        candidates: [shaxriyor],
+      },
+      route: paid,
+    });
+    await t.send('Shaxriyorga 200 ming berdim');
+    await t.press('✏️ Tuzatish');
+    await t.press('🔀 Amal turi');
+    await t.press('💼 Maosh / avans');
+    expect(t.card().text).toContain('Shaxriyor');
+    await t.press('✅ Tasdiqlash');
+    expect(t.calls('/finance/salaries/pay')).toHaveLength(1);
+  });
+
+  it('gap summasiz yoki raqam bilan — bot kassa amali deb qabul qiladi', () => {
+    for (const text of [
+      'Shaxriyorga 100 ming avans',
+      'shaxriyor avans oldi',
+      'Kechki ovqat uchun 100 ming sum magazinga berdim',
+    ]) {
+      expect([text, looksLikeCash(text)]).toEqual([text, true]);
+    }
+    expect(looksLikeCash('Salom, oyligim qachon')).toBe(false);
   });
 });

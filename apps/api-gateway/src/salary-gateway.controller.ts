@@ -25,6 +25,7 @@ import {
 } from '@nestjs/swagger';
 import { firstValueFrom, timeout, TimeoutError } from 'rxjs';
 import { Roles as RoleEnum, SALARY_PATTERNS } from '@app/common';
+import { BotCashierWhenTelegram } from './auth/bot-cashier.guard';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { Roles } from './auth/roles.decorator';
 import { RolesGuard } from './auth/roles.guard';
@@ -121,7 +122,7 @@ export class SalaryGatewayController {
     const key = String(idempotencyKey ?? '').trim();
     if (!key || key.length > 200) {
       throw new BadRequestException(
-        "Idempotency-Key sarlavhasi majburiy (1-200 belgi)",
+        'Idempotency-Key sarlavhasi majburiy (1-200 belgi)',
       );
     }
     return key;
@@ -153,6 +154,8 @@ export class SalaryGatewayController {
   }
 
   @Post('pay')
+  // (ega 2026-12-19) Bot kassir ham shu yo'l bilan to'laydi.
+  @BotCashierWhenTelegram()
   @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN, RoleEnum.MANAGER)
   @ApiOperation({
     summary: "Maosh to'lash",

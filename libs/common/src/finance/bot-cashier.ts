@@ -49,6 +49,7 @@ export type CashAssistantOperation =
   | 'market_payment'
   | 'courier_receive'
   | 'branch_receive'
+  | 'salary_payment'
   | 'card_transfer'
   | 'card_convert'
   | 'unknown';
@@ -61,6 +62,11 @@ export interface CashAssistantPrecheckRequest {
   file_sha256?: string | null;
   /** AI o'qigan tranzaksiya raqami (`sanitizeReference` dan o'tgan). */
   receipt_reference?: string | null;
+  /**
+   * (2026-12-19) Berilsa — «shunga o'xshash amal» faqat shu kontragentlar
+   * bo'yicha. Maoshda kerak: oylik kuni hammaga bir xil summa to'lanadi.
+   */
+  source_user_ids?: string[] | null;
 }
 
 export interface CashAssistantSimilarRow {

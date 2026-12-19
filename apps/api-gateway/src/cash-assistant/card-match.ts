@@ -303,6 +303,7 @@ const SINGLE_CARD_OPERATIONS: ReadonlySet<CashIntentOperation> = new Set([
   'market_payment',
   'courier_receive',
   'branch_receive',
+  'salary_payment',
 ]);
 
 /** Shu amalda qaysi karta(lar) kerak. */
@@ -401,7 +402,9 @@ export function resolveCards(input: {
     input.operation === 'courier_receive' ||
     input.operation === 'branch_receive'
       ? input.receiptLast4.recipient
-      : input.operation === 'expense' || input.operation === 'market_payment'
+      : input.operation === 'expense' ||
+          input.operation === 'market_payment' ||
+          input.operation === 'salary_payment'
         ? input.receiptLast4.payer
         : null;
   const slot = (id: string | null, last4: string | null, fill: boolean) =>
@@ -511,7 +514,7 @@ export interface CashAssistantNameConflict {
   /** `from` — pul shu nomdan, `to` — shu nomga. */
   direction: 'from' | 'to';
   card_ids: string[];
-  types: Array<'market' | 'courier' | 'branch'>;
+  types: Array<'market' | 'courier' | 'branch' | 'staff'>;
 }
 
 /**

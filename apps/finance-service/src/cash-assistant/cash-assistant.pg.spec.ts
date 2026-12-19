@@ -16,6 +16,7 @@ import { CashboxReceipt } from '../entities/cashbox-receipt.entity';
 import {
   CashAssistantService,
   normalizeAmounts,
+  normalizeUserIds,
 } from './cash-assistant.service';
 
 /**
@@ -267,6 +268,23 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
       expect(await first('courier_receive', [300_000])).toEqual([]);
     });
 
+    it('⭐ maosh / avans: takror faqat shu xodim bo`yicha', async () => {
+      const mine = await history({
+        source_type: Source_type.SALARY,
+        source_user_id: '71',
+      });
+      await history({ source_type: Source_type.SALARY, source_user_id: '72' });
+      const res = await service.precheck(
+        {
+          operation: 'salary_payment',
+          amounts: [2_000_000],
+          source_user_ids: ['71'],
+        },
+        NOW,
+      );
+      expect(res.similar_recent.map((r) => r.id)).toEqual([String(mine.id)]);
+    });
+
     it('⭐ kartalar amallari — cashbox_card_movements dan', async () => {
       const repo = db.getRepository(CashboxCardMovement);
       const move = (type: CardMovementType, cashbox_id = mainId) =>
@@ -311,6 +329,16 @@ describePg('Bot kassir yordamchisi — precheck (Postgres)', () => {
         service.precheck({ operation: 'expense', amounts: [] }, NOW),
       ).resolves.toMatchObject({ similar_recent: [] });
     });
+  });
+});
+
+describe('normalizeUserIds', () => {
+  it('raqamli, takrorsiz; boshqasi — tashlanadi', () => {
+    expect(normalizeUserIds(['71', 71, 'x', '', null, '72 '])).toEqual([
+      '71',
+      '72',
+    ]);
+    expect(normalizeUserIds('71')).toEqual([]);
   });
 });
 

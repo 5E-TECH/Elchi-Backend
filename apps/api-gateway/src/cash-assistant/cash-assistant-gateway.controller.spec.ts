@@ -29,6 +29,7 @@ import {
   resolveTransferOperation,
 } from './cash-assistant-gateway.controller';
 import { setPdfRendererForTesting } from './pdf-receipt';
+import { isPlaceOnly, someoneTook } from './plain-words';
 
 /**
  * Bot kassir yordamchisi — `POST /finance/cash-assistant/parse`:
@@ -130,6 +131,7 @@ function make(handlers: {
     }),
     'finance.cash_assistant.precheck': () => precheckOk,
     'finance.cashbox.find_by_users': () => ({ data: { items: [] } }),
+    'finance.salary.list': () => ({ data: { rows: [] } }),
     ...handlers.finance,
   });
   const identity = client(handlers.identity);
@@ -293,6 +295,7 @@ describe('CashAssistantGatewayController — parse', () => {
         'finance.cashbox.expense_categories.list',
         'finance.cashbox.cards.list',
         'finance.receipt.settings.get',
+        'finance.salary.list',
         'finance.cash_assistant.precheck',
       ]),
     );
@@ -1759,10 +1762,10 @@ describe('ovozli buyruq — transcribe (ega 2026-12-18)', () => {
       requester: { id: '7', roles: ['admin'] },
     });
     expect(typeof payload.deadline_at).toBe('number');
-    // Kassaga hech narsa yozilmaydi — faqat karta nomlari o'qiladi.
+    // Kassaga hech narsa yozilmaydi — faqat karta va xodim nomlari o'qiladi.
     expect(
       (t.finance.send.mock.calls as Array<[Pattern, any]>).map(([p]) => p.cmd),
-    ).toEqual(['finance.cashbox.cards.list']);
+    ).toEqual(['finance.cashbox.cards.list', 'finance.salary.list']);
   });
 
   it('`audio/ogg; codecs=opus` ham qabul qilinadi', async () => {
@@ -2200,5 +2203,306 @@ describe('ovozdan buzilgan nom (ega 2026-12-19): «youme» → «yumii», «yume
     expect(data.candidates).toEqual([]);
     const payload = (t.ai!.send.mock.calls as Array<[Pattern, any]>)[0][1];
     expect(payload.names).toEqual([]);
+  });
+});
+
+describe('oddiy gap: maosh / avans va kundalik xarajat (ega 2026-12-19)', () => {
+  const allCategories = [
+    ...categories,
+    {
+      id: '14',
+      name: 'Ovqatlanish',
+      is_deleted: false,
+      ledger_category: 'other',
+    },
+  ];
+  const staff = [
+    { user_id: '71', name: 'Shaxriyor', balance: 1_500_000 },
+    { user_id: '72', name: 'Umida', balance: -50_000 },
+    { user_id: '51', name: 'Fatxulla', balance: 0 },
+    { user_id: '79', name: 'Eski xodim', balance: 10, is_deleted: true },
+  ];
+  const named = (rows: Array<{ id: string; name: string }>) => (p: any) => ({
+    data: {
+      items: p.query.search
+        ? rows.filter((row) =>
+            row.name.toLowerCase().includes(p.query.search.toLowerCase()),
+          )
+        : rows,
+    },
+  });
+  const setup = (
+    proposal: Record<string, unknown>,
+    over: { markets?: Array<{ id: string; name: string }> } = {},
+  ) =>
+    make({
+      ai: () =>
+        okProposal({
+          operation: 'expense',
+          amount: 100_000,
+          category_id: null,
+          comment: null,
+          counterparty_name: null,
+          ...proposal,
+        }),
+      finance: {
+        'finance.salary.list': () => ({ data: { rows: staff } }),
+        'finance.cashbox.expense_categories.list': () => ({
+          data: { items: allCategories },
+        }),
+      },
+      identity: {
+        'identity.market.find_all': named(
+          over.markets ?? [{ id: '31', name: 'Magazin 24' }],
+        ),
+        'identity.courier.find_all': named([{ id: '51', name: 'Fatxulla' }]),
+      },
+      branch: { 'branch.find_all': named([{ id: '3', name: "Farg'ona" }]) },
+    });
+  const parse = async (
+    t: ReturnType<typeof setup>,
+    text: string,
+  ): Promise<any> =>
+    ((await t.controller.parse({ user }, { text }, undefined)) as any).data;
+  const shaxriyor = {
+    type: 'staff',
+    id: '71',
+    name: 'Shaxriyor',
+    balance: 1_500_000,
+  };
+
+  it.each([
+    [
+      'Shaxriyorga 200 ming sum oyligidan berdim',
+      { operation: 'salary_payment', counterparty_name: 'Shaxriyor' },
+    ],
+    // AI adashdi: «Xodimlar oyligi» xarajati deb oldi.
+    [
+      'Shaxriyorga 200 ming sum oyligidan berdim',
+      { category_id: '13', counterparty_name: 'Shaxriyor' },
+    ],
+    // AI adashdi: boshqa kategoriya.
+    [
+      'shaxriyorga 100 ming avans',
+      { category_id: '11', counterparty_name: 'shaxriyor' },
+    ],
+    // AI adashdi: marketga to'lov.
+    [
+      'shaxriyorga 100 ming avans',
+      { operation: 'market_payment', counterparty_name: 'shaxriyor' },
+    ],
+    ['shaxriyorga 100 ming berdim', { counterparty_name: 'shaxriyor' }],
+    // Egasi yozgan shakl («Shaxrior») va kirill.
+    ['Shaxriorga 200 ming oyligidan', { counterparty_name: 'Shaxrior' }],
+    ['Шахриёрга 100 минг аванс', { counterparty_name: 'Шахриёр' }],
+  ])('⭐ «%s» → maosh / avans, xodim topiladi', async (text, proposal) => {
+    const data = await parse(setup(proposal), text);
+    expect(data.proposal).toMatchObject({
+      operation: 'salary_payment',
+      category_id: null,
+    });
+    expect(data.candidates.filter((c: any) => !c.weak)).toEqual([shaxriyor]);
+  });
+
+  it('⭐ «shaxriyor 100 ming oldi»: AI kuryerdan qabul desa ham — pul CHIQADI, kirim emas', async () => {
+    const data = await parse(
+      setup({ operation: 'courier_receive', counterparty_name: 'shaxriyor' }),
+      'shaxriyor 100 ming oldi',
+    );
+    expect(data.proposal.operation).toBe('salary_payment');
+    expect(data.candidates[0]).toEqual(shaxriyor);
+  });
+
+  it('⭐ kuryerdan olingan pul kirimligicha — kuryer maosh ro`yxatida bo`lsa ham', async () => {
+    for (const text of [
+      'Fatxulladan 100 ming oldim',
+      'Fatxulla 100 ming topshirdi',
+    ]) {
+      const data = await parse(
+        setup({ operation: 'courier_receive', counterparty_name: 'Fatxulla' }),
+        text,
+      );
+      expect(data.proposal.operation).toBe('courier_receive');
+      expect(data.candidates[0]).toMatchObject({ type: 'courier', id: '51' });
+      expect(data.counterparty_match).toBeNull();
+    }
+  });
+
+  it('⭐ «Fatxullaga 100 ming avans» — kuryerning maosh hisobi, qabul emas', async () => {
+    const data = await parse(
+      setup({ counterparty_name: 'Fatxulla' }),
+      'Fatxullaga 100 ming avans berdim',
+    );
+    expect(data.proposal.operation).toBe('salary_payment');
+    expect(data.candidates[0]).toMatchObject({ type: 'staff', id: '51' });
+  });
+
+  it('⭐ xodimga ish uchun berilgan pul — xarajat, maoshidan ayrilmaydi', async () => {
+    const a = await parse(
+      setup({ category_id: '12', counterparty_name: 'Shaxriyor' }),
+      'Shaxriyorga benzinga 100 ming berdim',
+    );
+    expect(a.proposal).toMatchObject({
+      operation: 'expense',
+      category_id: '12',
+    });
+    expect(a.counterparty_match).toMatchObject({
+      kind: 'other_type',
+      types: ['staff'],
+    });
+    // AI kategoriya tanlay olmadi, lekin maqsad aytilgan.
+    const b = await parse(
+      setup({ counterparty_name: 'Shaxriyor' }),
+      'Shaxriyorga skotch olishga 50 ming berdim',
+    );
+    expect(b.proposal.operation).toBe('expense');
+  });
+
+  it.each([
+    'Kechki ovqat uchun 100 ming sum magazinga berdim',
+    'ujin uchun 100 ming sum magazinga berdim',
+  ])('⭐ «%s» — oddiy xarajat, «Magazin 24» marketi emas', async (text) => {
+    for (const operation of ['expense', 'market_payment']) {
+      const data = await parse(
+        setup({
+          operation,
+          category_id: operation === 'expense' ? '14' : null,
+          counterparty_name: 'magazin',
+          comment: 'ujin',
+        }),
+        text,
+      );
+      expect(data.proposal).toMatchObject({
+        operation: 'expense',
+        counterparty_name: null,
+        category_id: operation === 'expense' ? '14' : null,
+      });
+      expect(data.candidates).toEqual([]);
+      expect(data.counterparty_match).toBeNull();
+    }
+  });
+
+  it('«Magazin 24 ga 100 ming» — atoqli nom, market', async () => {
+    const data = await parse(
+      setup({ operation: 'market_payment', counterparty_name: 'Magazin 24' }),
+      'Magazin 24 ga 100 ming berdim',
+    );
+    expect(data.proposal.operation).toBe('market_payment');
+    expect(data.candidates[0]).toMatchObject({ type: 'market', id: '31' });
+  });
+
+  it('«oylik ijara» — maosh emas, xarajat', async () => {
+    const data = await parse(
+      setup({ category_id: '11', counterparty_name: 'Shaxriyor' }),
+      'Shaxriyorga oylik ijara 2 mln berdim',
+    );
+    expect(data.proposal).toMatchObject({
+      operation: 'expense',
+      category_id: '11',
+    });
+  });
+
+  it('⭐ «Umid» ≠ «Umida» — boshqa odam: o`zi tanlanmaydi, faqat taklif', async () => {
+    const data = await parse(
+      setup({ operation: 'salary_payment', counterparty_name: 'Umid' }),
+      'Umidga 100 ming avans',
+    );
+    expect(data.candidates.filter((c: any) => !c.weak)).toEqual([]);
+    expect(data.candidates[0]).toMatchObject({ id: '72', weak: true });
+    expect(data.counterparty_match).toMatchObject({ kind: 'not_found' });
+  });
+
+  it('⭐ takror tekshiruvi faqat shu xodim bo`yicha (oylik kuni hammaga bir xil summa)', async () => {
+    const t = setup({
+      operation: 'salary_payment',
+      counterparty_name: 'Shaxriyor',
+    });
+    await parse(t, 'Shaxriyorga 100 ming avans');
+    const [[, payload]] = calls(
+      t.finance.send,
+      'finance.cash_assistant.precheck',
+    );
+    expect(payload).toMatchObject({
+      operation: 'salary_payment',
+      amounts: [100_000],
+      source_user_ids: ['71'],
+    });
+    const x = setup({
+      operation: 'salary_payment',
+      counterparty_name: 'Qodirjon',
+    });
+    const data = await parse(x, 'Qodirjonga 100 ming avans');
+    expect(data.counterparty_match).toMatchObject({ kind: 'not_found' });
+    const [[, unknown]] = calls(
+      x.finance.send,
+      'finance.cash_assistant.precheck',
+    );
+    expect(unknown.amounts).toEqual([]);
+  });
+
+  it('⭐ AI va ovoz provayderiga xodimning faqat nomi boradi — maoshi emas; o`chirilgan xodim yo`q', async () => {
+    const t = setup({ counterparty_name: 'Shaxriyor' });
+    await parse(t, 'Shaxriyorga 100 ming berdim');
+    const payload = (t.ai!.send.mock.calls as Array<[Pattern, any]>)[0][1];
+    expect(payload.names).toContainEqual({
+      type: 'staff',
+      id: '71',
+      name: 'Shaxriyor',
+    });
+    expect(JSON.stringify(payload)).not.toContain('1500000');
+    expect(JSON.stringify(payload)).not.toContain('Eski xodim');
+    const list = calls(t.finance.send, 'finance.salary.list')[0][1];
+    expect(list).toEqual({
+      scope: 'main',
+      requester: { id: '7', roles: ['admin'] },
+    });
+  });
+
+  it('⭐ candidates `staff`: qidiruv va ro`yxat, maosh hisobi bilan', async () => {
+    const t = setup({});
+    const found: any = await t.controller.candidates({ user }, {
+      type: 'staff',
+      search: 'shaxri',
+    } as never);
+    // Nomning bo'lagi — taklif, bot o'zi tanlamaydi.
+    expect(found.data.items[0]).toEqual({ ...shaxriyor, weak: true });
+    const page: any = await t.controller.candidates({ user }, {
+      type: 'staff',
+    } as never);
+    expect(page.data.items.map((r: any) => r.name)).toEqual([
+      'Fatxulla',
+      'Shaxriyor',
+      'Umida',
+    ]);
+  });
+});
+
+describe('plain-words', () => {
+  it('someoneTook: kim kimdan oldi', () => {
+    for (const yes of [
+      'Shaxriyor 100 ming oldi',
+      'shaxriyor oyligidan 100 ming oldi',
+      'Шахриёр 100 минг олди',
+      'Shaxriyor kassadan 100 ming oldi',
+    ]) {
+      expect([yes, someoneTook(yes)]).toEqual([yes, true]);
+    }
+    for (const no of [
+      'Shaxriyordan 100 ming oldim',
+      'Shaxriyordan 100 ming oldi',
+      'Shaxriyor 100 ming berdi',
+      'oldindan 100 ming berdim',
+    ]) {
+      expect([no, someoneTook(no)]).toEqual([no, false]);
+    }
+  });
+
+  it('isPlaceOnly: umumiy joy nomi — ha, atoqli nom bilan — yo`q', () => {
+    for (const yes of ['magazin', 'magazinga', "do'konga", 'bozor']) {
+      expect([yes, isPlaceOnly(yes)]).toEqual([yes, true]);
+    }
+    for (const no of ['Magazin 24', 'Korzinka', 'Baraka magazin', '', null]) {
+      expect([no, isPlaceOnly(no)]).toEqual([no, false]);
+    }
   });
 });

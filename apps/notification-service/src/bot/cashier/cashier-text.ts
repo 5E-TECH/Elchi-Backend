@@ -20,7 +20,7 @@ const esc = escapeTelegramHtml;
 
 export type CashierOperation = CashIntentOperation;
 export type CashierMethod = CashIntentMethod;
-export type CashierCounterpartyType = 'market' | 'courier' | 'branch';
+export type CashierCounterpartyType = 'market' | 'courier' | 'branch' | 'staff';
 
 export interface CashierRef {
   id: string;
@@ -127,7 +127,7 @@ export interface CashierProposal {
   card_id: string | null;
   from_card_id: string | null;
   to_card_id: string | null;
-  /** Tanlangan market / kuryer / filial. */
+  /** Tanlangan market / kuryer / filial / xodim. */
   counterparty: CashierRef | null;
   /** AI o'qigan nom (xarajatda — firma, izohga yoziladi). */
   counterparty_query: string | null;
@@ -186,11 +186,12 @@ export type CashierCarry = Pick<
 > & { conflict_name: string | null };
 
 /**
- * (2026-12-08) Maosh bot orqali to'lanmaydi: finance `salary` kategoriyali
- * kassa chiqimini 400 bilan rad etadi — faqat ilovadagi «Maosh to'lash».
+ * Maosh xarajat qilib yozilmaydi: finance `salary` kategoriyali kassa
+ * chiqimini 400 bilan rad etadi. (ega 2026-12-19) Botda alohida amal bor —
+ * «Maosh / avans» (`salary_payment`, ilovadagi «Maosh to'lash» yo'li).
  */
 export const CASHIER_SALARY_TEXT =
-  "💼 Maosh bot orqali emas, ilovadagi Kassa → «Maosh to'lash» orqali to'lanadi (xodim tanlanadi, summa uning maosh hisobidan ayriladi). Boshqa xarajat bo'lsa — boshqa kategoriya tanlang.";
+  "💼 Maosh xarajat qilib yozilmaydi. «✏️ Tuzatish» → «🔀 Amal turi» → «💼 Maosh / avans» ni tanlang: xodim tanlanadi, summa uning maosh hisobidan ayriladi. Boshqa xarajat bo'lsa — boshqa kategoriya tanlang.";
 
 /** Kategoriya daftarda `salary` («Xodimlar oyligi») — bot orqali chiqim yo'q. */
 export function isSalaryCategory(
@@ -220,6 +221,7 @@ export const OPERATION_LABELS: Record<CashierOperation, string> = {
   market_payment: "🏪 Marketga to'lov",
   courier_receive: '🛵 Kuryerdan qabul',
   branch_receive: '🏢 Filialdan qabul',
+  salary_payment: '💼 Maosh / avans',
   card_transfer: "🔁 Kartadan kartaga o'tkazma",
   card_convert: '💱 Karta ↔ naqd',
   unknown: '❔ Aniqlanmadi',
@@ -227,8 +229,9 @@ export const OPERATION_LABELS: Record<CashierOperation, string> = {
 
 /**
  * (ega 2026-12-17) Karta rangi — BOSH KASSAGA ta'sir: 🟥 xarajat, 🟧 marketga
- * to'lov (chiqim), 🟩 kuryer / filialdan kirim, 🟦 o'tkazma (bosh kassaga
- * tegmaydi), 🟪 kartalar orasida / naqd ↔ karta, ⬜ aniqlanmagan / bekor.
+ * to'lov (chiqim), 🟫 xodimga maosh / avans (chiqim), 🟩 kuryer / filialdan
+ * kirim, 🟦 o'tkazma (bosh kassaga tegmaydi), 🟪 kartalar orasida / naqd ↔
+ * karta, ⬜ aniqlanmagan / bekor.
  * Xodim kartani o'qimasdan bir qarashda ajratadi; AI xato qilsa rang
  * «kutilganidek emas» bo'lib ko'rinadi.
  */
@@ -273,6 +276,13 @@ export function cardLook(
         mark: '🟧',
         title: "Marketga to'lov",
         effect: 'bosh kassadan chiqadi, market qarzi yopiladi',
+        sign: '−',
+      };
+    case 'salary_payment':
+      return {
+        mark: '🟫',
+        title: 'Maosh / avans',
+        effect: 'bosh kassadan chiqadi, xodim maosh hisobidan ayriladi',
         sign: '−',
       };
     case 'courier_receive':
@@ -377,6 +387,9 @@ export function confirmLabel(
       case 'market_payment':
         label = `To'lash: ${who} — ${sum}${how}`;
         break;
+      case 'salary_payment':
+        label = `Maosh: ${who} — ${sum}${how}`;
+        break;
       case 'courier_receive':
       case 'branch_receive':
         label = `Qabul qilish: ${who} — ${sum}${how}`;
@@ -438,6 +451,7 @@ export const COUNTERPARTY_TYPE: Partial<
   market_payment: 'market',
   courier_receive: 'courier',
   branch_receive: 'branch',
+  salary_payment: 'staff',
 };
 
 export const OPERATION_BY_TYPE: Record<
@@ -447,12 +461,14 @@ export const OPERATION_BY_TYPE: Record<
   market: 'market_payment',
   courier: 'courier_receive',
   branch: 'branch_receive',
+  staff: 'salary_payment',
 };
 
 export const COUNTERPARTY_LABELS: Record<CashierCounterpartyType, string> = {
   market: 'Market',
   courier: 'Kuryer',
   branch: 'Filial',
+  staff: 'Xodim',
 };
 
 /** Shu summadan katta amal — superadminga xabar (env bilan o'zgaradi). */
@@ -563,6 +579,7 @@ export function methodsFor(operation: CashierOperation): CashierMethod[] {
   switch (operation) {
     case 'expense':
     case 'market_payment':
+    case 'salary_payment':
       return ['cash', 'card'];
     case 'courier_receive':
     case 'branch_receive':
@@ -622,10 +639,10 @@ export const FIELD_LABELS: Record<CashierField, string> = {
   from_card: 'qaysi kartadan',
   to_card: 'qaysi kartaga',
   convert_direction: "yo'nalish (kartadan naqdga yoki aksincha)",
-  counterparty: 'kim (market / kuryer / filial)',
+  counterparty: 'kim (market / kuryer / filial / xodim)',
   market: "pul tushgan market («Marketga o'tkazma»)",
   receipt: "chek rasmi (sozlama bo'yicha majburiy — rasm bilan qayta yuboring)",
-  salary: "boshqa kategoriya (maosh bot orqali to'lanmaydi)",
+  salary: 'boshqa kategoriya (maosh — alohida amal)',
 };
 
 /**
@@ -776,6 +793,7 @@ export function missingFields(
     case 'market_payment':
     case 'courier_receive':
     case 'branch_receive':
+    case 'salary_payment':
       if (!p.counterparty) out.push('counterparty');
       if (!p.method || !methodsFor(p.operation).includes(p.method)) {
         out.push('method');
@@ -816,7 +834,11 @@ export function buildComment(p: CashierProposal): string {
     parts.push(comment);
   }
   const base =
-    parts.join(' — ') || OPERATION_LABELS[p.operation].replace(/^\S+\s/, '');
+    parts.join(' — ') ||
+    // Finance oldiga «Maosh: <xodim> — » qo'shadi.
+    (p.operation === 'salary_payment'
+      ? 'maosh hisobidan'
+      : OPERATION_LABELS[p.operation].replace(/^\S+\s/, ''));
   return `${base.slice(0, COMMENT_MAX - BOT_COMMENT_SUFFIX.length)}${BOT_COMMENT_SUFFIX}`;
 }
 
@@ -906,6 +928,19 @@ export function buildOperationRequest(
             },
           };
     }
+    case 'salary_payment':
+      if (!p.counterparty) return null;
+      return {
+        method: 'POST',
+        path: '/finance/salaries/pay',
+        body: {
+          user_id: p.counterparty.id,
+          amount,
+          method: payMethod,
+          comment,
+          ...withCard,
+        },
+      };
     case 'card_transfer':
       if (!p.from_card_id || !p.to_card_id) return null;
       return {
@@ -1064,6 +1099,8 @@ export function overBalanceLine(p: CashierProposal): string | null {
   const type = COUNTERPARTY_TYPE[p.operation];
   const amount = effectiveAmount(p);
   const balance = p.counterparty?.balance;
+  // Maoshda ortig'i — avans (ruxsat), izohi `salaryNotes` da.
+  if (type === 'staff') return null;
   if (!type || !isNum(amount) || !isNum(balance) || amount <= balance) {
     return null;
   }
@@ -1073,6 +1110,43 @@ export function overBalanceLine(p: CashierProposal): string | null {
   }
   const label = type === 'market' ? 'Market' : 'Filial';
   return `${label} «${title}» kassasida ${formatSum(balance)} — summa undan ko'p, kassasi ${formatSum(balance - amount)} bo'ladi. ${label} qarzga ishlamasa, server rad etadi`;
+}
+
+/** Xodim maosh hisobi qoldig'i: musbat — unga qarzimiz, manfiy — avans. */
+export function salaryBalanceText(balance: number): string {
+  if (balance > 0) return `unga qarzimiz ${formatSum(balance)} so'm`;
+  return balance < 0
+    ? `avans olgan ${formatSum(-balance)} so'm`
+    : 'maosh hisobi 0';
+}
+
+const BONUS_RE = /(?<!\p{L})(bonus|mukofot|premiya|премия|бонус|мукофот)/iu;
+
+/** (ega 2026-12-19) Maosh / avans: to'lovdan keyin xodim hisobi qancha bo'ladi. */
+export function salaryNotes(
+  p: CashierProposal,
+  text?: string | null,
+): string[] {
+  if (p.operation !== 'salary_payment') return [];
+  const out: string[] = [];
+  const amount = effectiveAmount(p);
+  const balance = p.counterparty?.balance;
+  if (isNum(amount) && isNum(balance)) {
+    const after = Math.round((balance - amount) * 100) / 100;
+    out.push(
+      after < 0
+        ? `To'lovdan keyin ${formatSum(-after)} so'm avans bo'ladi — keyingi oyligidan ushlanadi.`
+        : after > 0
+          ? `To'lovdan keyin unga qarzimiz ${formatSum(after)} so'm qoladi.`
+          : "To'lovdan keyin maosh hisobi 0 bo'ladi — qarz ham, avans ham qolmaydi.",
+    );
+  }
+  if (BONUS_RE.test(String(text ?? ''))) {
+    out.push(
+      "Bu summa maosh hisobidan AYRILADI. Maoshdan tashqari mukofot bo'lsa — superadmin avval xodim sahifasidagi «Maosh hisobi» da shuncha qo'shib qo'ysin.",
+    );
+  }
+  return out;
 }
 
 /** Qoralama kartasi (HTML). `notice` — tepada (xato / natija). */
@@ -1148,7 +1222,7 @@ export function renderPreview(input: {
   const type = COUNTERPARTY_TYPE[p.operation];
   if (type) {
     const who = p.counterparty
-      ? `${esc(p.counterparty.title)}${isNum(p.counterparty.balance) ? ` <i>(kassasi: ${formatSum(p.counterparty.balance)})</i>` : ''}`
+      ? `${esc(p.counterparty.title)}${isNum(p.counterparty.balance) ? ` <i>(${type === 'staff' ? salaryBalanceText(p.counterparty.balance) : `kassasi: ${formatSum(p.counterparty.balance)}`})</i>` : ''}`
       : p.counterparty_query
         ? `❓ «${esc(p.counterparty_query)}» — tanlang`
         : '—';
@@ -1156,6 +1230,9 @@ export function renderPreview(input: {
   }
   const note = counterpartyNote(p, parse.counterparty_match, parse.candidates);
   if (note) lines.push(`ℹ️ <i>${esc(note)}</i>`);
+  for (const line of salaryNotes(p, input.sourceText ?? input.voice)) {
+    lines.push(`ℹ️ <i>${esc(line)}</i>`);
+  }
   if (p.method === 'card_to_market') {
     const market = p.market
       ? `${esc(p.market.title)}${isNum(p.market.balance) ? ` <i>(kassasi: ${formatSum(p.market.balance)})</i>` : ''}`
@@ -1276,6 +1353,8 @@ export function renderDone(input: {
   /** Chek rasmi kassa amaliga biriktirildi. */
   receiptAttached?: boolean;
   doneAt?: Date;
+  /** Maosh: to'lovdan keyingi qoldiq (server javobidan). */
+  salaryBalance?: number | null;
 }): string {
   const { proposal: p, parse } = input;
   const lines = [
@@ -1303,6 +1382,9 @@ export function renderDone(input: {
   const type = COUNTERPARTY_TYPE[p.operation];
   if (type && p.counterparty) {
     lines.push(`${COUNTERPARTY_LABELS[type]}: ${esc(p.counterparty.title)}`);
+  }
+  if (type === 'staff' && isNum(input.salaryBalance)) {
+    lines.push(`Endi: ${salaryBalanceText(input.salaryBalance)}`);
   }
   if (p.method === 'card_to_market' && p.market) {
     lines.push(`Pul tushgan market: ${esc(p.market.title)}`);
@@ -1399,6 +1481,7 @@ const OPERATIONS: readonly CashierOperation[] = [
   'market_payment',
   'courier_receive',
   'branch_receive',
+  'salary_payment',
   'card_transfer',
   'card_convert',
   'unknown',
@@ -1412,6 +1495,7 @@ const CANDIDATE_TYPES: readonly CashierCounterpartyType[] = [
   'market',
   'courier',
   'branch',
+  'staff',
 ];
 
 /** Gateway nomzodlari (`{type,id,name,balance}`) — noto'g'risi tashlanadi. */
@@ -1432,7 +1516,7 @@ export function candidatesOf(value: unknown): CashierCandidate[] {
     });
   }
   // Gateway har turdan ≤ 5 beradi (amal o'zgarsa — boshqa turdan tanlanadi).
-  return out.slice(0, 15);
+  return out.slice(0, 20);
 }
 
 const MATCH_KINDS: readonly CashierCounterpartyMatch['kind'][] = [
@@ -1468,11 +1552,13 @@ const TYPE_PLURAL: Record<CashierCounterpartyType, string> = {
   market: 'marketlar',
   courier: 'kuryerlar',
   branch: 'filiallar',
+  staff: 'xodimlar',
 };
 const TYPE_WORD: Record<CashierCounterpartyType, string> = {
   market: 'market',
   courier: 'kuryer',
   branch: 'filial',
+  staff: 'xodim',
 };
 const FIX_OPERATION_HINT = '✏️ Tuzatish → 🔀 Amal turi';
 
@@ -1491,6 +1577,18 @@ export function counterpartyNote(
   }
   const name = `«${clip(p.counterparty_query, 60)}»`;
   const [type] = match.types;
+  if (p.operation === 'salary_payment' && !match.types.includes('staff')) {
+    // Maosh, lekin nom «Maosh to'lash» ro'yxatida yo'q (tanlangan bo'lsa — jim).
+    if (p.counterparty) return null;
+    const why =
+      "maosh ro'yxatida yo'q: unga maosh belgilanmagan yoki maoshini filial to'laydi";
+    return type && match.kind !== 'not_found'
+      ? `${name} ${TYPE_PLURAL[type]} ro'yxatida bor, lekin ${why}. Boshqa amal bo'lsa — ${FIX_OPERATION_HINT}.`
+      : `${name} ${why}. Nomini to'liq yozing yoki ro'yxatdan tanlang; oddiy xarajat bo'lsa — ${FIX_OPERATION_HINT}.`;
+  }
+  if (match.kind === 'other_type' && type === 'staff') {
+    return `${name} — xodim${match.near ? ' (yaqin nom)' : ''}. Maoshidan yoki avans bo'lsa — ${FIX_OPERATION_HINT} → Maosh / avans.`;
+  }
   if (match.near) {
     // (staging 2026-12-18) «Эбазар» ~ «eBaazar»: aniq emas — admin tekshirsin.
     const where = type ? `${TYPE_PLURAL[type]} ro'yxatida` : '';
@@ -1519,7 +1617,7 @@ export function counterpartyNote(
   switch (match.kind) {
     case 'switched':
       return type
-        ? `${name} ${TYPE_PLURAL[type]} ro'yxatida topildi — shuning uchun «${OPERATION_LABELS[p.operation].replace(/^\S+\s/, '')}».`
+        ? `${name} ${TYPE_PLURAL[type]} ro'yxatida topildi — shuning uchun «${OPERATION_LABELS[p.operation].replace(/^\S+\s/, '')}».${type === 'staff' ? ` Maoshidan bo'lmasa — ${FIX_OPERATION_HINT}.` : ''}`
         : null;
     case 'other_type':
       return type
@@ -1534,12 +1632,12 @@ export function counterpartyNote(
         .filter((c) => c.type !== 'branch' && c.name.trim())
         .slice(0, 2);
       if (!like.length) {
-        return `${name} nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. Market yoki kuryer bo'lsa — ${FIX_OPERATION_HINT}.`;
+        return `${name} nomli market, kuryer, filial yoki xodim topilmadi — firma xarajati deb olindi. Market yoki xodim bo'lsa — ${FIX_OPERATION_HINT}.`;
       }
       const names = like
         .map((c) => `«${clip(c.name, 40)}» (${TYPE_WORD[c.type]})`)
         .join(', ');
-      return `${name} nomli market, kuryer yoki filial topilmadi — firma xarajati deb olindi. O'xshash: ${names}. Shu bo'lsa — nomini yozing yoki ayting («${clip(like[0].name, 40)}ga berdim»), karta tuzatiladi.`;
+      return `${name} nomli market, kuryer, filial yoki xodim topilmadi — firma xarajati deb olindi. O'xshash: ${names}. Shu bo'lsa — nomini yozing yoki ayting («${clip(like[0].name, 40)}ga berdim»), karta tuzatiladi.`;
     }
     default:
       return null;
@@ -1661,7 +1759,7 @@ export function proposalFromParse(
   const raw = (data.proposal ?? {}) as Record<string, unknown>;
   const operation = oneOf(raw.operation, OPERATIONS) ?? 'unknown';
   const cardIds = new Set(parse.cards.map((c) => c.id));
-  // Maosh kategoriyasi taklif qilinmaydi — karta «Maosh to'lash» ni aytadi.
+  // Maosh kategoriyasi taklif qilinmaydi — karta «Maosh / avans» ni aytadi.
   const categoryIds = new Set(
     pickableCategories(parse.categories).map((c) => c.id),
   );
