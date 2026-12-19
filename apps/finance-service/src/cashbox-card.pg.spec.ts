@@ -694,6 +694,28 @@ describePg('3PE0B03q — asosiy kassa nomli kartalari, haqiqiy Postgres', () => 
       '2026-12-17',
     ]);
 
+    // Asl qatorni o'qib bo'lmasa — teskari qator kimniki noma'lum: `source_party: null`
+    // (market id si filial deb o'qilib, begona filial nomi chiqmasin). Qolganlari o'zgarmaydi.
+    const realFind = db.manager.find.bind(db.manager);
+    const findSpy = jest
+      .spyOn(db.manager, 'find')
+      .mockImplementation(((entity: unknown, options: any) =>
+        entity === CashboxHistory && options?.select
+          ? Promise.reject(new Error('statement timeout'))
+          : realFind(entity as never, options)) as never);
+    try {
+      const failed = [...(await page(1)).items, ...(await page(2)).items];
+      expect(failed.map((r: any) => [r.id, r.source_party])).toEqual([
+        [String(marketReversal.id), null],
+        [String(market.id), 'user'],
+        [String(branchReversal.id), null],
+        [String(fromBranch.id), 'branch'],
+      ]);
+      expect(findSpy).toHaveBeenCalled();
+    } finally {
+      findSpy.mockRestore();
+    }
+
     // Ichki harakat qatorida xom manba maydonlari yo'q.
     const def = await defaultId();
     await cards.transfer({

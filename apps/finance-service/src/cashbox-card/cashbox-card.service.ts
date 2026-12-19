@@ -1258,6 +1258,9 @@ export class CashboxCardService {
         if (!h.source_user_id) return null;
         if (h.source_type === Source_type.BRANCH_TO_MAIN) return 'branch';
         if (h.source_type === Source_type.PAYMENT_REVERSAL) {
+          // Asl qator o'qilmadi — kimniki noma'lum: na foydalanuvchi, na
+          // filial sifatida nomlanmaydi (begona ism chiqmasin).
+          if (!branchReversals) return null;
           return branchReversals.has(String(h.id)) ? 'branch' : 'user';
         }
         return h.source_type === Source_type.COURIER_PAYMENT ||
@@ -1400,13 +1403,16 @@ export class CashboxCardService {
 
   /**
    * Filial → HQ o'tkazmasini (`branch_to_main`) qaytargan teskari qatorlar:
-   * ularning `source_user_id` si — FILIAL id si. Xato bo'lsa hammasi
-   * filialniki deb olinadi — ism chiqmagani begona ism chiqqanidan yaxshi.
+   * ularning `source_user_id` si — FILIAL id si. Xato bo'lsa `null` — teskari
+   * qatorlar `source_party: null` bo'ladi (gateway na identity'dan, na filial
+   * ro'yxatidan nom qidiradi): ism chiqmagani begona ism chiqqanidan yaxshi.
+   * (`enrichHistoryWithUsers` dagi «hammasi filial» zaxirasi bu yerda yaramaydi:
+   * ko'chirma `branch` qatoriga filial NOMINI qo'yadi.)
    */
   private async branchReversalIds(
     manager: EntityManager,
     histories: CashboxHistory[],
-  ): Promise<Set<string>> {
+  ): Promise<Set<string> | null> {
     const reversals = histories.filter(
       (h) =>
         h.source_type === Source_type.PAYMENT_REVERSAL && h.reverses_history_id,
@@ -1435,7 +1441,7 @@ export class CashboxCardService {
       this.logger.warn(
         `ko'chirma: teskari qatorlar manbasi o'qilmadi: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return new Set(reversals.map((h) => String(h.id)));
+      return null;
     }
   }
 
