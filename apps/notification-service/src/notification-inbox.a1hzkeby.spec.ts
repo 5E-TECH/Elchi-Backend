@@ -152,7 +152,10 @@ const makeHarness = (policy?: InboxPolicyService) => {
     createQueryBuilder: jest.fn(() => deliveryQb),
     manager: {
       transaction: jest.fn((work: (manager: any) => Promise<unknown>) =>
-        work({ getRepository: () => txRepo }),
+        work({
+          getRepository: () => txRepo,
+          query: jest.fn().mockResolvedValue([]),
+        }),
       ),
     },
   };
@@ -318,7 +321,8 @@ describe('A1HzKEby #1/#4 — bitta buyurtma 5 status → inboxda 1 qator, data.c
       expect(row.data).toEqual(
         expect.objectContaining({ order_id: '81', count: 5 }),
       );
-      expect(row.is_read).toBe(false);
+      // (ega 2026-12-20) oddiy holat turlari — jim qator.
+      expect(row.is_read).toBe(true);
     }
     const inbox: any = await h.service.list({ recipient_id: '5' } as any);
     expect(inbox.data.items).toHaveLength(1);
@@ -327,10 +331,18 @@ describe('A1HzKEby #1/#4 — bitta buyurtma 5 status → inboxda 1 qator, data.c
 
   it('o‘qilgan qator yangi hodisada qayta o‘qilmagan bo‘ladi va count oshadi', async () => {
     const h = makeHarness();
-    const [created, accepted] = chain();
+    const [created] = chain();
     await h.service.dispatch(created as any);
-    for (const row of h.store.values()) row.is_read = true;
-    await h.service.dispatch(accepted as any);
+    for (const row of h.store.values()) expect(row.is_read).toBe(true);
+    await h.service.dispatch({
+      ...orderEvent(
+        'order.sold_cheaper',
+        Order_status.SOLD,
+        Order_status.WAITING,
+      ),
+      channels: ['in_app'],
+      telegram: undefined,
+    } as any);
     for (const row of h.store.values()) {
       expect(row.is_read).toBe(false);
       expect(row.data.count).toBe(2);
@@ -445,7 +457,7 @@ describe('A1HzKEby #5 / #2 / #13 — audit, markAllRead, group_key NULL eski qat
     h.store.set('900', {
       id: '900',
       recipient_id: '42',
-      type: 'order.sold',
+      type: 'order.sold_cheaper',
       category: 'order',
       title: 'Eski',
       data: null,
@@ -456,7 +468,7 @@ describe('A1HzKEby #5 / #2 / #13 — audit, markAllRead, group_key NULL eski qat
     });
     await h.service.dispatch({
       recipient_id: '42',
-      type: 'order.sold',
+      type: 'order.sold_cheaper',
       title: 'Yangi',
       data: { order_id: 81 },
     } as any);
@@ -470,7 +482,7 @@ describe('A1HzKEby #5 / #2 / #13 — audit, markAllRead, group_key NULL eski qat
       recipient_id: '42',
       is_read: false,
       category: 'order',
-      type: 'order.sold',
+      type: 'order.sold_cheaper',
     } as any);
     expect(filtered.data.meta.total).toBe(2);
     expect(

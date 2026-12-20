@@ -9,12 +9,7 @@ import { ModuleRef } from '@nestjs/core';
 import { RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import {
-  ActivityLogService,
-  NotificationCategory,
-  NotificationChannel,
-  NotificationPriority,
-} from '@app/common';
+import { ActivityLogService, NotificationCategory } from '@app/common';
 import { TelegramChat } from '../entities/telegram-chat.entity';
 import { TelegramMarket } from '../entities/telegram-market.entity';
 import {
@@ -649,15 +644,9 @@ export class BranchTelegramService {
       await inbox.dispatch({
         type: message.type,
         category: NotificationCategory.SYSTEM,
-        priority: NotificationPriority.HIGH,
         title: message.title,
         body: message.body,
         recipient_ids: [String(userId)],
-        channels: [
-          NotificationChannel.IN_APP,
-          NotificationChannel.REALTIME,
-          NotificationChannel.TELEGRAM,
-        ],
         data: message.data,
       });
     } catch (error) {

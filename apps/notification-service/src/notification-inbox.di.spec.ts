@@ -7,7 +7,6 @@ import { ChannelPlannerService } from './channels/channel-planner.service';
 import { Notification } from './entities/notification.entity';
 import { NotificationPreference } from './entities/notification-preference.entity';
 import { PushSubscription } from './entities/push-subscription.entity';
-import { NotificationEscalationService } from './escalation/notification-escalation.service';
 import { NotificationInboxService } from './notification-inbox.service';
 import { NotificationServiceService } from './notification-service.service';
 import { NotificationPreferencesService } from './preferences/notification-preferences.service';
@@ -17,18 +16,17 @@ import { SmsConfigService } from './sms/sms-config.service';
 import { SmsDispatchService } from './sms/sms-dispatch.service';
 
 /**
- * (7Ec56EIw / mP1WGG1W) Nest DI: `@Optional()` planner va eskalatsiya
- * modulda bor bo'lsa HAQIQATAN inject qilinadi (aks holda prod'da jimgina
- * eski xulq — sozlamasiz, eskalatsiyasiz — ishlab ketardi).
+ * (7Ec56EIw / mP1WGG1W) Nest DI: `@Optional()` planner modulda bor bo'lsa
+ * HAQIQATAN inject qilinadi (aks holda prod'da jimgina eski xulq —
+ * sozlamasiz — ishlab ketardi).
  */
-describe('NotificationInboxService — DI (planner / escalation)', () => {
-  it('ChannelPlannerService va NotificationEscalationService inject qilinadi', async () => {
+describe('NotificationInboxService — DI (planner)', () => {
+  it('ChannelPlannerService inject qilinadi', async () => {
     const stub = {};
     const moduleRef = await Test.createTestingModule({
       providers: [
         NotificationInboxService,
         ChannelPlannerService,
-        NotificationEscalationService,
         NotificationPreferencesService,
         PushDeliveryService,
         { provide: getRepositoryToken(Notification), useValue: stub },
@@ -49,7 +47,6 @@ describe('NotificationInboxService — DI (planner / escalation)', () => {
 
     const inbox = moduleRef.get(NotificationInboxService);
     expect(inbox['planner']).toBeInstanceOf(ChannelPlannerService);
-    expect(inbox['escalation']).toBeInstanceOf(NotificationEscalationService);
     const push = moduleRef.get(PushDeliveryService);
     expect(push['gatewayClient']).toBe(stub);
     expect(push['config']).toBeDefined();

@@ -2,7 +2,8 @@ import type { EntityManager } from 'typeorm';
 import {
   formatOrderNumber,
   NotificationCategory,
-  NotificationPriority,
+  notificationChannelsOf,
+  notificationPriorityOf,
   OutboxService,
 } from '@app/common';
 
@@ -134,12 +135,14 @@ export async function enqueueExtraCostNotification(
   const payload = {
     type: input.type,
     category: NotificationCategory.ORDER,
-    priority: NotificationPriority.HIGH,
+    // Ustuvorlik va kanallar — katalogdan: marketdan javob kutilayotgani
+    // (requested / reminder) va rad etilgani HIGH + push, qolgani NORMAL.
+    priority: notificationPriorityOf(input.type),
     title: input.title,
     body: input.body,
     recipient_id: input.recipientId ?? input.marketId,
     ...(input.link ? { link: input.link } : {}),
-    channels: ['in_app', 'realtime', 'telegram'],
+    channels: notificationChannelsOf(input.type),
     group_key: `extra_cost:${input.approvalId}`,
     data: {
       approval_id: input.approvalId,

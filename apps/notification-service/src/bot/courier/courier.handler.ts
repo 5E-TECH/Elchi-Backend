@@ -1,12 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import {
-  cabinetLinks,
-  NotificationCategory,
-  NotificationChannel,
-  NotificationPriority,
-  Roles,
-} from '@app/common';
+import { cabinetLinks, NotificationCategory, Roles } from '@app/common';
 import { NotificationInboxService } from '../../notification-inbox.service';
 import type { TelegramBotAction } from '../../entities/telegram-bot-action.entity';
 import { BotActionsService } from '../bot-actions.service';
@@ -267,11 +261,9 @@ export class CourierHandler implements BotMessageHandler {
     await inbox.dispatch({
       type: 'courier.daily_report',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.NORMAL,
       title: '📊 Bugungi hisobot',
       body: report,
       recipient_id: actor.user_id,
-      channels: [NotificationChannel.IN_APP, NotificationChannel.TELEGRAM],
       data: {
         telegram_buttons: [
           [

@@ -233,7 +233,7 @@ describe('GykuOz8f — xabar matni va turlar ro‘yxati', () => {
     ['order.extra_cost_rejected'],
     ['order.extra_cost_voided'],
   ])(
-    '%s — ro‘yxatda: ORDER, in_app + realtime + telegram, kuryer / menejer',
+    '%s — ro‘yxatda: ORDER, in_app + realtime + telegram (rad etilsa push ham), kuryer / menejer',
     (key) => {
       expect(findNotificationType(key)).toMatchObject({
         key,
@@ -244,6 +244,9 @@ describe('GykuOz8f — xabar matni va turlar ro‘yxati', () => {
         default_channels: [
           NotificationChannel.IN_APP,
           NotificationChannel.REALTIME,
+          ...(key === 'order.extra_cost_rejected'
+            ? [NotificationChannel.PUSH]
+            : []),
           NotificationChannel.TELEGRAM,
         ],
       });
@@ -254,7 +257,7 @@ describe('GykuOz8f — xabar matni va turlar ro‘yxati', () => {
     expect(findNotificationType('order.extra_cost_charged')).toMatchObject({
       key: 'order.extra_cost_charged',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'extra_cost:{{approval_id}}',
       default_audience: ['market'],
       user_can_mute: false,
@@ -331,7 +334,7 @@ describe('GykuOz8f — tasdiqlandi xabari (sotuv tranzaksiyasida)', () => {
     expect(sent[0].payload).toEqual({
       type: 'order.extra_cost_approved',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       title: "✅ EL-107001: qo'shimcha xarajat tasdiqlandi",
       body: "10 000 so'm qo'shimcha xarajat tasdiqlandi.",
       recipient_id: '289',

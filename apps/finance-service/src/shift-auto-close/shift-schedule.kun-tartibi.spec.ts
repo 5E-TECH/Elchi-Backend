@@ -201,7 +201,8 @@ describe('«Kun tartibi» — kechikish xabari payload', () => {
       type: 'finance.shift_late',
       title: '⚠️ Smena vaqtida ochilmadi',
       recipient_ids: ['1', '2'],
-      channels: ['in_app', 'realtime', 'telegram'],
+      // Kanal — sozlamadan; «ilova ichida» yoqiq bo'lsa push ham.
+      channels: ['in_app', 'realtime', 'push', 'telegram'],
       link: '/payments/main-cashbox',
       data: {
         kind: 'open',
@@ -227,7 +228,7 @@ describe('«Kun tartibi» — kechikish xabari payload', () => {
     });
     expect(payload).toMatchObject({
       title: '⚠️ Smena vaqtida yopilmadi',
-      channels: ['in_app', 'realtime'],
+      channels: ['in_app', 'realtime', 'push'],
       data: {
         kind: 'close',
         cashbox_type: 'branch',

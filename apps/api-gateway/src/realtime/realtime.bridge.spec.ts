@@ -90,8 +90,8 @@ describe('m9BOlEbE — realtime ko‘prigi (dispatch → gateway → socket)', (
     const client = bridgeClient();
     const res = (await inbox(client).dispatch({
       recipient_id: '42',
-      type: 'order.sold',
-      title: 'Sotildi',
+      type: 'order.sold_cheaper',
+      title: 'Arzon sotildi',
       // (A1HzKEby) shablonli tur — group_key uchun data.order_id majburiy.
       data: { order_id: '81' },
       channels: ['in_app', 'realtime'],
@@ -104,13 +104,29 @@ describe('m9BOlEbE — realtime ko‘prigi (dispatch → gateway → socket)', (
         data: expect.objectContaining({
           id: '500',
           recipient_id: '42',
-          type: 'order.sold',
-          title: 'Sotildi',
+          type: 'order.sold_cheaper',
+          title: 'Arzon sotildi',
           is_read: false,
         }),
       },
     ]);
     expect(res.data.by_channel.realtime).toBe(1);
+  });
+
+  it('⭐ jim tur (order.sold): `user:<id>` xonasiga id/title’siz signal — ro‘yxat yangilanadi, toast yo‘q', async () => {
+    await inbox(bridgeClient()).dispatch({
+      recipient_id: '42',
+      type: 'order.sold',
+      title: 'Sotildi',
+      data: { order_id: '81' },
+    });
+    expect(roomEmits).toEqual([
+      {
+        room: 'user:42',
+        event: 'notification:new',
+        data: { type: 'order.sold', category: 'order', priority: 'low' },
+      },
+    ]);
   });
 
   it('rol bo‘yicha: BITTA `role:<rol>` signali (qator id’siz) — frontend inboxni qayta so‘raydi', async () => {

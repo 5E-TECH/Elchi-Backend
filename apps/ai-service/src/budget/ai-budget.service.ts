@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   ActivityLogService,
-  NotificationPriority,
   type AiRequester,
   type AiStatusResponse,
   type ClaudeBudgetDecision,
@@ -271,7 +270,6 @@ export class AiBudgetService implements ClaudeBudgetGuard {
     );
     void this.notifier.notify({
       type: 'ai.cap_warning',
-      priority: NotificationPriority.HIGH,
       title: `AI kunlik xarajati ${percent}% ga yetdi`,
       body:
         `Bugungi AI xarajati $${roundUsd(spentUsd)} — kunlik shift ` +
@@ -304,7 +302,6 @@ export class AiBudgetService implements ClaudeBudgetGuard {
     );
     void this.notifier.notify({
       type: 'ai.cap_exceeded',
-      priority: NotificationPriority.CRITICAL,
       title: "AI kunlik shifti urildi — AI buyurtma o'chdi",
       body:
         `Bugungi AI xarajati $${roundUsd(spentUsd)} kunlik shiftga ` +

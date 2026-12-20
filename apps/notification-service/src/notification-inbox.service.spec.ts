@@ -69,7 +69,10 @@ describe('NotificationInboxService', () => {
         );
       }),
     };
-    const manager = { getRepository: jest.fn(() => txRepo) };
+    const manager = {
+      getRepository: jest.fn(() => txRepo),
+      query: jest.fn().mockResolvedValue([]),
+    };
     repo = {
       findOne: jest.fn(),
       findAndCount: jest.fn(),
@@ -130,7 +133,7 @@ describe('NotificationInboxService', () => {
   it('dispatch persists a row for a single recipient and pushes realtime', async () => {
     const res = await service.dispatch({
       recipient_id: '42',
-      type: 'order.sold',
+      type: 'order.sold_cheaper',
       data: { order_id: '81' },
       title: 'Sotildi',
     } as any);
@@ -151,7 +154,7 @@ describe('NotificationInboxService', () => {
   it('dispatch throws 400 when no recipient is resolvable', async () => {
     await expect(
       service.dispatch({
-        type: 'order.sold',
+        type: 'order.sold_cheaper',
         title: 'x',
         data: { order_id: '81' },
       } as any),
@@ -175,7 +178,7 @@ describe('NotificationInboxService', () => {
 
     const res = await service.dispatch({
       recipient_id: '42',
-      type: 'order.accepted',
+      type: 'order.exchanged',
       title: 'Yangilandi',
       group_key: 'order-123',
     } as any);
@@ -330,7 +333,7 @@ describe('NotificationInboxService', () => {
         {
           id: '1',
           recipient_id: '42',
-          type: 'order.sold',
+          type: 'order.sold_cheaper',
           title: 't',
           is_read: false,
           createdAt: new Date(),
@@ -374,8 +377,27 @@ describe('NotificationInboxService', () => {
   });
 
   it('unreadCount returns the count for the user', async () => {
-    repo.count.mockResolvedValue(5);
+    const qb: any = {};
+    for (const method of [
+      'select',
+      'addSelect',
+      'where',
+      'andWhere',
+      'setParameter',
+    ]) {
+      qb[method] = jest.fn(() => qb);
+    }
+    // COUNT — pg drayveri matn qaytaradi.
+    qb.getRawOne = jest
+      .fn()
+      .mockResolvedValue({ unread: '5', important_unread: '2' });
+    repo.createQueryBuilder.mockReturnValueOnce(qb);
     const res = await service.unreadCount('42');
-    expect(res.data.unread).toBe(5);
+    // Faqat raqamlar: `unread` — hammasi, `important_unread` — critical/high.
+    expect(res.data).toEqual({ unread: 5, important_unread: 2 });
+    expect(qb.setParameter).toHaveBeenCalledWith('important', [
+      'critical',
+      'high',
+    ]);
   });
 });

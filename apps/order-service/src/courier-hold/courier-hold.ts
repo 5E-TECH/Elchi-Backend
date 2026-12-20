@@ -3,6 +3,8 @@ import {
   COURIER_HOLD_NEAR_FROM_HOURS,
   COURIER_HOLD_OVER_HOURS,
   Group_type,
+  NotificationChannel,
+  NotificationPriority,
   Order_status,
   deterministicUuid,
   escapeTelegramHtml,
@@ -11,7 +13,6 @@ import {
 } from '@app/common';
 import type { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { orderNumberOf } from '../notification/order-notification.service';
-import { inQuietWindow } from '../cancel-return/cancel-return-reminder';
 
 /**
  * onXzDc5n — KURYERDAGI BUYURTMALAR (ega so'rovi 2026-11-27: «72 soatdan
@@ -229,10 +230,24 @@ export function readCourierHoldWarnConfig(
   };
 }
 
-export const courierHoldInQuiet = (
+const TASHKENT_OFFSET_MS = 5 * HOUR_MS;
+
+/** Hozir tungi taqiq ichidami (oyna yarim tundan o'tishi mumkin). */
+export function courierHoldInQuiet(
   now: Date,
-  config: CourierHoldWarnConfig,
-): boolean => inQuietWindow(now, config.quiet);
+  { quiet }: CourierHoldWarnConfig,
+): boolean {
+  if (quiet.start === quiet.end) return false;
+  const local = new Date(now.getTime() + TASHKENT_OFFSET_MS);
+  const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
+  return quiet.start > quiet.end
+    ? minute >= quiet.start || minute < quiet.end
+    : minute >= quiet.start && minute < quiet.end;
+}
+
+/** Toshkent kuni `YYYY-MM-DD` — marketning kunlik bitta qatori uchun kalit. */
+const tashkentDay = (now: Date): string =>
+  new Date(now.getTime() + TASHKENT_OFFSET_MS).toISOString().slice(0, 10);
 
 // ── Xabar matnlari va payload ─────────────────────────────────────────────
 
@@ -253,6 +268,7 @@ export interface CourierHoldNotificationPayload {
   data: Record<string, unknown>;
   link: string;
   recipient_ids: string[];
+  group_key?: string;
   channels: string[];
   telegram?: { market_id: string; group_type: Group_type; text: string };
   client_request_id: string;
@@ -350,42 +366,53 @@ export function buildCourierHoldMarketTelegramText(
 }
 
 /**
- * MARKETGA (firma) — bir tikdagi shu marketning yangi kesib o'tgan
- * buyurtmalari BITTA xabarda: ilova ichi + realtime + marketning asosiy
- * («create») Telegram guruhi. PII yo'q (faqat raqamlar).
+ * MARKETGA (firma) — ilova ichi + realtime + marketning asosiy («create»)
+ * Telegram guruhi. PII yo'q (faqat raqamlar).
+ *
+ * Market bu yerda kuzatuvchi (ish — kuryerda), shuning uchun (ega 2026-12-20):
+ * ustuvorlik NORMAL, push YO'Q, ilovada KUNIGA BITTA qator (`group_key` —
+ * market + Toshkent kuni). Keyingi tik shu qatorni yangilaydi, shu sabab ilova
+ * matni — bugun ogohlantirilgan va hali kuryerda turganlarning HAMMASI
+ * (`today`); Telegram'ga esa faqat shu tikdagi yangilari (`orders`) boradi.
  */
 export function buildCourierHoldMarketPayload(
   marketId: string,
   orders: CourierHoldDueOrder[],
   now: Date,
+  today: CourierHoldDueOrder[] = orders,
 ): CourierHoldNotificationPayload | null {
   const entry = findNotificationType(COURIER_HOLD_WARNING_TYPE);
   if (!entry || !isId(marketId) || !orders.length) return null;
-  const ids = sortedIds(orders);
+  const ids = sortedIds([...orders, ...today]);
   return {
     type: COURIER_HOLD_WARNING_TYPE,
     category: entry.category,
-    priority: entry.priority,
+    priority: NotificationPriority.NORMAL,
     title: '⏳ Buyurtmalar kuryerda 48 soatga yaqinlashdi',
     body: `${ids.length} ta buyurtma kuryerda ${COURIER_HOLD_NEAR_FROM_HOURS} soatdan beri turibdi: ${numbersLine(ids)}`,
     data: {
       audience: 'market',
       market_id: marketId,
-      count: ids.length,
+      // `count` EMAS: kunlik qatorda uni notification-service o'zi yozadi
+      // (shu qatorga yig'ilgan hodisalar soni) — buyurtmalar soni buzilardi.
+      orders_count: ids.length,
       order_ids: ids,
       order_numbers: ids.map(numberOf),
       deadline_hours: COURIER_HOLD_DEADLINE_HOURS,
     },
     link: COURIER_HOLD_MARKET_LINK,
     recipient_ids: [marketId],
-    channels: [...entry.default_channels],
+    group_key: `courier_hold:market:${marketId}:${tashkentDay(now)}`,
+    channels: entry.default_channels.filter(
+      (channel) => channel !== NotificationChannel.PUSH,
+    ),
     telegram: {
       market_id: marketId,
       group_type: Group_type.CREATE,
       text: buildCourierHoldMarketTelegramText(orders, now),
     },
     client_request_id: deterministicUuid(
-      `courier-hold-warning:market:${marketId}:${ids.join(',')}`,
+      `courier-hold-warning:market:${marketId}:${sortedIds(orders).join(',')}`,
     ),
   };
 }

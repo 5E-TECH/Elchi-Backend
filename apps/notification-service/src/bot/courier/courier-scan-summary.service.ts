@@ -1,12 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
-import {
-  NotificationCategory,
-  NotificationChannel,
-  NotificationPriority,
-  rmqSend,
-} from '@app/common';
+import { NotificationCategory, rmqSend } from '@app/common';
 import { successRes } from '../../../../../libs/common/helpers/response';
 import { NotificationInboxService } from '../../notification-inbox.service';
 import { COURIER_ACTIONS } from './courier-cards';
@@ -115,11 +110,9 @@ export class CourierScanSummaryService {
     await inbox.dispatch({
       type: 'courier.scan_summary',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.NORMAL,
       title: '📷 Skan yakunlandi',
       body: lines.join('\n'),
       recipient_id: courierId,
-      channels: [NotificationChannel.IN_APP, NotificationChannel.TELEGRAM],
       data: {
         accepted: accepted.length,
         ignored,

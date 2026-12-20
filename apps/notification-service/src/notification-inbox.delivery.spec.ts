@@ -215,7 +215,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       const recipient_ids = Array.from({ length: 40 }, (_, i) => String(i + 1));
       const res = await service.dispatch({
         recipient_ids,
-        type: 'order.sold',
+        type: 'order.exchanged',
         data: { order_id: '81' },
         title: 'Sotildi',
       } as any);
@@ -237,7 +237,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       gatewayClient.emit.mockReturnValue(throwError(() => new TimeoutError()));
       const res = await service.dispatch({
         recipient_id: '42',
-        type: 'order.sold',
+        type: 'order.sold_cheaper',
         data: { order_id: '81' },
         title: 'Sotildi',
       } as any);
@@ -271,7 +271,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       });
       const res = await service.dispatch({
         recipient_id: '42',
-        type: 'order.cancelled',
+        type: 'order.sold_cheaper',
         data: { order_id: '81' },
         title: 'Bekor',
         channels: ['in_app', 'telegram'],
@@ -297,7 +297,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       );
       await service.dispatch({
         recipient_id: '42',
-        type: 'order.cancelled',
+        type: 'order.sold_cheaper',
         data: { order_id: '81' },
         title: 'Bekor',
         channels: ['in_app', 'telegram'],
@@ -312,7 +312,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       deliveryUpdates = [];
       await service.dispatch({
         recipient_id: '43',
-        type: 'order.cancelled',
+        type: 'order.sold_cheaper',
         data: { order_id: '81' },
         title: 'Bekor',
         channels: ['in_app', 'telegram'],
@@ -367,7 +367,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
           {
             id: '1',
             recipient_id: '42',
-            type: 'order.sold',
+            type: 'order.sold_cheaper',
             title: 't',
             is_read: false,
             createdAt: new Date(0),
@@ -407,7 +407,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       });
       const res = await service.dispatch({
         recipient_id: '42',
-        type: 'order.sold',
+        type: 'order.sold_cheaper',
         data: { order_id: '81' },
         title: 'Sotildi',
       } as any);
@@ -448,11 +448,13 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
 
       await service.dispatch({
         ...payload,
-        type: 'order.sold',
+        type: 'order.sold_cheaper',
         title: 'Sotildi',
       } as any);
       expect(rows()).toHaveLength(3);
-      expect(rows().every((row) => row.type === 'order.sold')).toBe(true);
+      expect(rows().every((row) => row.type === 'order.sold_cheaper')).toBe(
+        true,
+      );
       expect(txRepo.findOne).not.toHaveBeenCalled();
       // har dispatch'da group_key qidiruvi — BITTA `find` (IN), qabul qiluvchi boshiga emas
       const groupLookups = txRepo.find.mock.calls.filter(
@@ -510,7 +512,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
     it('TC7: aniq recipient_ids — eski `user_id` emiti (to‘liq qator payload) saqlangan', async () => {
       await service.dispatch({
         recipient_ids: ['42', '43'],
-        type: 'order.sold',
+        type: 'order.sold_cheaper',
         data: { order_id: '81' },
         title: 'Sotildi',
       } as any);
@@ -568,7 +570,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
     it('TC10: bitta dispatch = BITTA audit qatori (notification.dispatched), kategoriya katalogdan', async () => {
       await service.dispatch({
         recipient_ids: Array.from({ length: 30 }, (_, i) => String(i + 1)),
-        type: 'order.cancelled',
+        type: 'order.sold_cheaper',
         data: { order_id: '81' },
         title: 'Bekor',
         channels: ['in_app'],
@@ -637,14 +639,14 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
     it('TC6/TC7/TC8: category/priority/group_key katalogdan; qattiq SYSTEM sukuti ishlatilmaydi', async () => {
       await service.dispatch({
         recipient_id: '42',
-        type: 'order.cancelled',
+        type: 'order.sold_cheaper',
         title: 'Bekor',
         data: { order_id: '7' },
         channels: ['in_app'],
       } as any);
       const row = rows()[0];
       expect(row.category).toBe('order');
-      expect(row.priority).toBe('high');
+      expect(row.priority).toBe('normal');
       expect(row.group_key).toBe('order:7:status');
     });
 
@@ -657,7 +659,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       const err = await errorOf(
         service.dispatch({
           recipient_id: '42',
-          type: 'order.cancelled',
+          type: 'order.sold_cheaper',
           title: 'Bekor',
           channels: ['in_app'],
         } as any),
@@ -669,10 +671,10 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       expect(rows()).toHaveLength(0);
     });
 
-    it('channels berilmasa katalogning default_channels i (order.cancelled → telegram ham so‘raladi)', async () => {
+    it('channels berilmasa katalogning default_channels i (order.sold_cheaper → telegram ham so‘raladi)', async () => {
       const res = await service.dispatch({
         recipient_id: '42',
-        type: 'order.cancelled',
+        type: 'order.sold_cheaper',
         data: { order_id: '81' },
         title: 'Bekor',
       } as any);

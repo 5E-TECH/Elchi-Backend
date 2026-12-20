@@ -404,14 +404,14 @@ const policyWith = (env: Record<string, unknown>) =>
         'INSERT INTO ' +
           T +
           ' (recipient_id, type, category, priority, title, is_read, group_key) VALUES ' +
-          "($1, 'order.sold', 'order', 'high', 'eski-1', false, NULL), " +
+          "($1, 'order.sold_cheaper', 'order', 'high', 'eski-1', false, NULL), " +
           "($1, 'finance.payment_received', 'finance', 'normal', 'eski-2', true, NULL)",
         [rid],
       );
       const service = inbox();
       await service.dispatch({
         recipient_id: rid,
-        type: 'order.sold',
+        type: 'order.sold_cheaper',
         title: 'yangi',
         data: { order_id: 7 },
       } as never);
@@ -421,7 +421,7 @@ const policyWith = (env: Record<string, unknown>) =>
         recipient_id: rid,
         is_read: false,
         category: 'order',
-        type: 'order.sold',
+        type: 'order.sold_cheaper',
       } as never);
       expect(unreadOrders.data.items.map((i: any) => i.title).sort()).toEqual([
         'eski-1',
@@ -436,7 +436,7 @@ const policyWith = (env: Record<string, unknown>) =>
       expect(counts.data.categories.order).toEqual({ total: 2, unread: 2 });
       expect(counts.data.categories.finance).toEqual({ total: 1, unread: 0 });
       const unread: any = await service.unreadCount(rid);
-      expect(unread.data.unread).toBe(2);
+      expect(unread.data).toEqual({ unread: 2, important_unread: 1 });
     });
   },
 );

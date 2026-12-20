@@ -181,7 +181,8 @@ export function buildShiftLateAlertPayload(
   const entry = findNotificationType(type);
   const recipients = [...new Set(input.recipient_ids.filter(isId).map(String))];
   const channels: string[] = [];
-  if (input.channels.in_app) channels.push('in_app', 'realtime');
+  // Ilova ichi yoqilgan bo'lsa — push ham (katalog: `finance.shift_late`).
+  if (input.channels.in_app) channels.push('in_app', 'realtime', 'push');
   if (input.channels.telegram) channels.push('telegram');
   if (!entry || !recipients.length || !channels.length) return null;
   const isMain = input.cashbox_user_id === '0';

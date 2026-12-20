@@ -6261,6 +6261,7 @@ export class UserServiceService implements OnModuleInit {
         'settings',
         // (rCFZAmOz) shaxsiy Telegram DM uchun (bot orqali ulangan chat).
         'telegram_id',
+        'status',
       ],
     });
     return successRes(
@@ -6283,6 +6284,8 @@ export class UserServiceService implements OnModuleInit {
           // (mP1WGG1W) tinch soatlar — notification-service push'ni suradi.
           quiet_hours: settings?.notifications?.quiet_hours ?? null,
           telegram_id: row.telegram_id ?? null,
+          // Bloklangan xodimning telefoniga push ketmasin (push-delivery).
+          status: row.status,
         };
       }),
     );

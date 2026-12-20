@@ -11,6 +11,7 @@ import {
   WEB_ROUTES,
   cabinetBaseUrl,
   deterministicUuid,
+  notificationPriorityOf,
   rmqSend,
   type AiAdvisorRuleKey,
   type AiAdvisorRulesSettings,
@@ -230,7 +231,7 @@ export function buildAdvisorDispatch(
   return {
     type: ADVISOR_NOTIFY_TYPE,
     category: NotificationCategory.FINANCE,
-    priority: NotificationPriority.CRITICAL,
+    priority: notificationPriorityOf(ADVISOR_NOTIFY_TYPE),
     recipient_ids: recipients,
     channels,
     title: `Jiddiy ogohlantirish · ${advisorShortName(row.rule_key, facts)}`,

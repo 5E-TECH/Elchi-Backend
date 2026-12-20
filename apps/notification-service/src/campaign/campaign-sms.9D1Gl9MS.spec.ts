@@ -180,7 +180,6 @@ describe('9D1Gl9MS — SmsDispatchService promo (kampaniya partiyasi)', () => {
   let outbox: { enqueue: jest.Mock };
   const make = (consentRepo: { find: jest.Mock }) =>
     new SmsDispatchService(
-      {} as never,
       { send: jest.fn(() => of(null)) } as never,
       smsConfig(),
       outbox as never,

@@ -23,6 +23,51 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-20 — Push bildirishnomalar ishlaydi: kalitni server o'zi yaratadi (ega: «push notificationlar ishlaydigan qilish kerak»)
+
+Deploy: **migration-runner** (304), **notification-service**, **identity-service**, **api-gateway** (faqat swagger). Yangi env
+yo'q: `VAPID_*` bo'sh qoladi, `INTEGRATION_CREDENTIAL_SECRET` (kamida 32 belgi) allaqachon bor.
+
+- 🟢 [notif] `GET /notifications/push/public-key` — shakli o'zgarmagan, lekin endi `enabled: true` va kalit qaytadi (avval
+  prod'da doim `enabled: false` edi). Kalit almashsa `public_key` o'zgaradi.
+  → **Frontendda:** ilova ochilganda obunaning `applicationServerKey` i shu kalit bilan solishtiriladi, farq qilsa qayta obuna.
+- ✏️ [notif] `POST /notifications/push/subscribe` — `endpoint` faqat ochiq internetdagi oddiy https manzil (aks holda 400);
+  server push'ni qo'llamasa 503. Bir odamda ko'pi bilan 10 ta qurilma: 11-si qo'shilsa eng uzoq ishlatilmagani o'chadi.
+- ✏️ [notif] Push yuborilmagan sabablar (`reason_code`) qatoriga qo'shildi: `read` — ilovada allaqachon o'qilgan,
+  `inactive` — foydalanuvchi faol emas, `too_late` — navbatda 2 soatdan ko'p qolib ketgan. Yangi oraliq holat `sending` — «jarayonda».
+  → **Frontendda:** kampaniya hisobotidagi sabablar xaritasiga shu uchta kodga matn kerak (matnsiz faqat umumiy holat ko'rinadi).
+
+### 2026-12-20 — Bildirishnomalar: kunlik bekor jamlanmasi, eskalatsiya yo'q, muhimlik qayta ko'rildi (ega)
+
+Deploy: **migration-runner** (303), **notification-service**, **order-service**, **finance-service**,
+**logistics-service**, **ai-service**, **api-gateway**. Majburiy env yo'q; ixtiyoriy (order-service):
+`CANCEL_DAILY_DIGEST_ENABLED` (sukut yoqiq), `CANCEL_DAILY_DIGEST_TIME` (sukut `20:00`, Toshkent).
+Olib tashlandi: `CANCEL_RETURN_REMINDER_*`, `CANCEL_RETURN_REMIND_AFTER_DAYS`, `CANCEL_RETURN_ESCALATE_AFTER_DAYS`,
+`NOTIF_ESCALATION_MINUTES` (env'da qolsa ham hech narsa qilmaydi).
+
+- 🆕 [notif] `order.cancel_daily_digest` — market egasiga kuniga ko'pi bilan **bitta** xabar, 20:00 da
+  (ilova + push + marketning «bekor» Telegram guruhi). `link: /new-orders/cancelled/{market_id}`,
+  `data: { market_id, day, cancelled, arrived, waiting, ... }`. Yangilik bo'lmagan kuni xabar yo'q.
+- ✏️ [notif] Katalogda (`GET /notifications/types`) yangi maydon **`inbox`**: `row` — oddiy o'qilmagan qator;
+  `quiet` — qator **o'qilgan** holda yoziladi (sanoq va toast yo'q, tarixda ko'rinadi). Inbox qatori umuman
+  yozilmaydigan turlar (`order.cancelled`) ro'yxatda qaytmaydi.
+  - `quiet`: `order.created`, `order.accepted`, `order.on_way`, `order.sold`, `order.returned`, `order.not_accepted`,
+    `order.assigned_to_courier`.
+- ✏️ [notif] Shu turlarda socket `notification:new` — **signal**: `{ type, category, priority }`, `id` va `title` yo'q.
+  → **Frontendda:** toast faqat `id` va `title` bo'lganda; `category: "order"` kelganda ro'yxatlar yangilanadi (hozirgi xulq).
+- ✏️ [notif] `GET /notifications/unread-count` — `{ unread, important_unread }`; `important_unread` — o'qilmaganlardan
+  muhimlari (`critical` / `high`). `unread` o'zgarmagan.
+- ✏️ [notif] Muhimlik (`priority`) qayta taqsimlandi: oddiy buyurtma holatlari — `low`, `high` faqat harakat talab
+  qiladiganlarda, `critical` faqat `account.*` da. Muhim turlarning sukut kanallariga **`push`** qo'shildi.
+- ✏️ [notif] `order.courier_hold_warning` marketga — kuniga **bitta** qator (shu kuni ogohlantirilgan, hali kuryerdagi
+  hamma buyurtma), `normal`, push'siz. Kuryerga — avvalgidek, push bilan.
+- ✏️ [notif] `order.provider_return_review` da endi `link` bor.
+- ⚠️ [notif] `order.cancel_return_reminder` (3 kun) va `order.cancel_return_escalated` (7 kun) **endi yuborilmaydi**.
+  Buyurtmadagi `handover_escalated_at` yangi yozilmaydi (eski qiymat qaytadi); `handover_notified_at` — jamlanmada
+  birinchi marta aytilgan payt. Muhim xabar 10 daqiqada o'qilmasa ketadigan SMS ham olib tashlandi.
+  → **Frontendda:** «admin navbatida» belgisini `handover_escalated_at` ga bog'lamang.
+- 🟢 [notif] Migratsiya 303: yuqoridagi turlarning eski o'qilmagan qatorlari «o'qilgan» bo'ladi, hech narsa o'chirilmaydi.
+
 ### 2026-12-20 — Katta isbot fayllari: bo'laklab yuklash, video serverda siqiladi (ega: «BeePost'dagidek»)
 
 Deploy: **migration-runner** (299), **file-service** (image'ga ffmpeg), **api-gateway**, **notification-service**. Env yo'q.

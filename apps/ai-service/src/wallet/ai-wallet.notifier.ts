@@ -1,12 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom, timeout } from 'rxjs';
-import {
-  NotificationCategory,
-  NotificationChannel,
-  NotificationPriority,
-  rmqSend,
-} from '@app/common';
+import { NotificationCategory, rmqSend } from '@app/common';
 
 const NOTIFY_TIMEOUT_MS = 3_000;
 const IDENTITY_TIMEOUT_MS = 3_000;
@@ -38,7 +33,6 @@ export function marketEventText(e: AiWalletMarketEvent): {
   type: string;
   title: string;
   body: string;
-  priority: NotificationPriority;
 } {
   const per = 'price' in e && e.price > 0 ? Math.floor(e.price) : 0;
   const left = (balance: number) =>
@@ -49,21 +43,18 @@ export function marketEventText(e: AiWalletMarketEvent): {
         type: 'ai.wallet_topup',
         title: "💳 AI balansi to'ldirildi",
         body: `Qo'shildi: ${sumText(e.amount)}. Hozirgi balans: ${sumText(e.balance)}${left(e.balance)}.`,
-        priority: NotificationPriority.NORMAL,
       };
     case 'low_balance':
       return {
         type: 'ai.wallet_low_balance',
         title: '⚠️ AI balansi kam qoldi',
         body: `Qoldi: ${sumText(e.balance)}${left(e.balance)}. Balans tugasa AI orqali buyurtma to'xtaydi — to'ldirish uchun administrator bilan bog'laning.`,
-        priority: NotificationPriority.HIGH,
       };
     case 'empty':
       return {
         type: 'ai.wallet_empty',
         title: '💳 AI balansi tugadi',
         body: `AI orqali buyurtma yaratish to'xtadi (qoldi: ${sumText(e.balance)}, har buyurtma ${sumText(e.price)}). Balansni to'ldiring yoki buyurtmani qo'lda yarating.`,
-        priority: NotificationPriority.HIGH,
       };
     case 'mode':
       if (e.mode === 'off') {
@@ -71,7 +62,6 @@ export function marketEventText(e: AiWalletMarketEvent): {
           type: 'ai.wallet_mode',
           title: "🤖 AI o'chirildi",
           body: "AI orqali buyurtma yaratish o'chirildi. Buyurtmani qo'lda yaratishingiz mumkin.",
-          priority: NotificationPriority.NORMAL,
         };
       }
       return {
@@ -81,22 +71,20 @@ export function marketEventText(e: AiWalletMarketEvent): {
           e.mode === 'prepaid'
             ? `Rejim: oldindan to'lov. Har yaratilgan AI buyurtmadan ${sumText(e.price)} AI balansidan yechiladi. Balans: /ai`
             : `Rejim: kassadan yechish. Har yaratilgan AI buyurtma ${sumText(e.price)} — kun oxirida (00:00) market kassasidan bitta summa bo'lib yechiladi.`,
-        priority: NotificationPriority.NORMAL,
       };
     case 'legacy_cutoff':
       return {
         type: 'ai.wallet_legacy_cutoff',
         title: "ℹ️ AI buyurtma pullik bo'ladi",
         body: `${tashkentDate(e.cutoff)} dan AI orqali buyurtma pullik bo'ladi. Davom ettirish uchun administrator bilan bog'laning — aks holda shu sanadan AI o'chadi. Holat: /ai`,
-        priority: NotificationPriority.HIGH,
       };
   }
 }
 
 /**
  * AI hamyon bildirishnomalari (ega 2026-12-06): market va uning faol
- * operatorlariga — kabinet (in-app, realtime) va Telegram shaxsiy chati
- * (`notification.dispatch`, `channels` TELEGRAM, guruh nishonisiz → DM).
+ * operatorlariga — kabinet (in-app, realtime, balans tugayotganda push) va
+ * Telegram shaxsiy chati (`notification.dispatch`, guruh nishonisiz → DM).
  * Superadminga — kunlik «kam balans» ro'yxati.
  *
  * ⚠️ Fire-and-forget: xato faqat WARN, pul oqimiga ta'sir qilmaydi;
@@ -164,14 +152,9 @@ export class AiWalletNotifier {
           recipient_ids: recipientIds,
           type: text.type,
           category: NotificationCategory.FINANCE,
-          priority: text.priority,
+          // Ustuvorlik va kanallar — katalogdan (notification-types.ts).
           title: text.title,
           body: text.body,
-          channels: [
-            NotificationChannel.IN_APP,
-            NotificationChannel.REALTIME,
-            NotificationChannel.TELEGRAM,
-          ],
           data: { market_id: marketId, kind: event.kind },
         },
         { timeoutMs: NOTIFY_TIMEOUT_MS, retries: 0 },
@@ -203,13 +186,11 @@ export class AiWalletNotifier {
           roles: ['superadmin'],
           type: 'ai.wallet_digest',
           category: NotificationCategory.FINANCE,
-          priority: NotificationPriority.NORMAL,
           title: `AI balansi: ${rows.length} ta marketda kam (${empty} tasida tugagan)`,
           body: [
             ...lines,
             ...(rows.length > 30 ? [`… yana ${rows.length - 30} ta`] : []),
           ].join('\n'),
-          channels: [NotificationChannel.IN_APP, NotificationChannel.REALTIME],
           data: { markets: rows.slice(0, 100) },
         },
         { timeoutMs: NOTIFY_TIMEOUT_MS, retries: 0 },

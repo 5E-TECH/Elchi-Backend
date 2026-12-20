@@ -120,12 +120,18 @@ const EXTERNAL_CHANNELS: readonly string[] = CHANNEL_KEYS.filter(
 
 /**
  * Kanal holati → hisobot ustuni. `emitted` (realtime brokerga topshirildi)
- * va `sent` — yuborildi; `queued/pending/processing/accepted` — jarayonda;
+ * va `sent` — yuborildi; `queued/sending/pending/processing/accepted` — jarayonda;
  * `failed` — xato; qolgan "yetkazilmadi" holatlari (skipped, no_provider,
  * not_eligible, no_subscription, blocked) — o'tkazib yuborildi.
  */
 const SENT_STATUSES = ['sent', 'emitted', 'delivered'];
-const PENDING_STATUSES = ['pending', 'queued', 'processing', 'accepted'];
+const PENDING_STATUSES = [
+  'pending',
+  'queued',
+  'sending',
+  'processing',
+  'accepted',
+];
 const FAILED_STATUSES = ['failed'];
 
 type Bucket = 'sent' | 'failed' | 'skipped' | 'pending' | 'other';

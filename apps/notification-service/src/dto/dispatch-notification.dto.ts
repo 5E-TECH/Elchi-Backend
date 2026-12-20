@@ -199,8 +199,8 @@ export class DispatchNotificationDto {
    * `skipped_no_row`).
    *
    * Faqat TASHQI shaxsiy kanallar (Telegram DM, push): `in_app`, `realtime`,
-   * `sms` so'ralsa ham olib tashlanadi, eskalatsiya rejalashtirilmaydi —
-   * mavjud qatorning bu kanallar holati o'zgarmaydi.
+   * `sms` so'ralsa ham olib tashlanadi — mavjud qatorning bu kanallar holati
+   * o'zgarmaydi.
    *
    * Eslatma (#699 follow-up S5/S6):
    * - javob `delivery.in_app = 0` (yangi in-app qator yo'q), `by_channel`

@@ -30,12 +30,15 @@ import {
 } from './push/push-delivery.service';
 import type { PushDeliverInput } from './push/push-delivery.service';
 import { NotificationPreferencesService } from './preferences/notification-preferences.service';
-import {
-  ESCALATE_PATTERN,
-  NotificationEscalationService,
-} from './escalation/notification-escalation.service';
-import type { EscalateInput } from './escalation/notification-escalation.service';
 import { BotRuntimeService } from './bot/bot-runtime.service';
+
+/**
+ * SMS eskalatsiyasi olib tashlandi (ega, 2026-12-20: «Eskalatsiya degan narsa
+ * umuman kerak emas»). Pattern BIR RELIZ qoladi: deploydan oldin outbox'ga
+ * qo'yilgan kechiktirilgan hodisalar handler topilmay qayta-qayta urinmasin.
+ * Keyingi relizda handler ham o'chiriladi.
+ */
+export const RETIRED_ESCALATE_PATTERN = 'notification.escalate';
 
 @Controller()
 export class NotificationServiceController {
@@ -46,7 +49,6 @@ export class NotificationServiceController {
     private readonly pushSubscriptions: PushSubscriptionService,
     private readonly pushDelivery: PushDeliveryService,
     private readonly preferences: NotificationPreferencesService,
-    private readonly escalation: NotificationEscalationService,
     private readonly botRuntime: BotRuntimeService,
   ) {}
 
@@ -360,13 +362,10 @@ export class NotificationServiceController {
     return this.executeAndAck(context, () => this.preferences.update(data));
   }
 
-  /**
-   * (7Ec56EIw #5) Outbox iste'molchisi — CRITICAL xabar N daqiqada
-   * o'qilmagan bo'lsa SMS eskalatsiyasi (ATIGI BIR MARTA).
-   */
-  @MessagePattern({ cmd: ESCALATE_PATTERN })
-  escalate(@Payload() data: EscalateInput, @Ctx() context: RmqContext) {
-    return this.executeAndAck(context, () => this.escalation.handle(data));
+  /** Eski, navbatda qolgan hodisalar — faqat ack, hech narsa yuborilmaydi. */
+  @MessagePattern({ cmd: RETIRED_ESCALATE_PATTERN })
+  escalateRetired(@Ctx() context: RmqContext) {
+    return this.executeAndAck(context, () => ({ escalated: 0, retired: true }));
   }
 
   // ==================== Audit-log reads (gateway fan-in) ====================

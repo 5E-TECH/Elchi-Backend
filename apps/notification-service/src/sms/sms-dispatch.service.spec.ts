@@ -22,13 +22,8 @@ describe('SmsDispatchService', () => {
   let registry: { hasAccount: jest.Mock };
   let patches: Array<{ ids: string[]; patch: Record<string, unknown> }>;
   let manager: { getRepository: () => unknown };
-  let notifications: {
-    query: jest.Mock;
-    manager: { transaction: jest.Mock };
-  };
   const make = (env: Record<string, unknown> = { SMS_ENABLED: 'true' }) =>
     new SmsDispatchService(
-      notifications as never,
       { send: jest.fn(() => of(null)) } as never,
       new SmsConfigService({ get: (key: string) => env[key] } as never),
       outbox as never,
@@ -76,14 +71,6 @@ describe('SmsDispatchService', () => {
       }),
     });
     manager = { getRepository: () => ({ createQueryBuilder: () => builder }) };
-    notifications = {
-      query: jest.fn(),
-      manager: {
-        transaction: jest.fn((work: (tx: unknown) => Promise<unknown>) =>
-          work({ ...manager, query: notifications.query }),
-        ),
-      },
-    };
   });
 
   it('SMS_ENABLED=false → no sms_outbox row, delivery.sms = no_provider in DB, reason returned (uFmUS86e)', async () => {
@@ -157,66 +144,6 @@ describe('SmsDispatchService', () => {
       ids: ['1'],
       patch: { sms: 'blocked', sms_reason: 'daily_cap_exceeded' },
     });
-  });
-
-  it('escalation sends SMS only for rows it atomically claimed (escalated_at was empty)', async () => {
-    notifications.query.mockResolvedValue([
-      [{ id: '7', recipient_id: '42', title: 'Kritik', body: null }],
-      1,
-    ]);
-    const queued = await make().escalate(['7', '8']);
-    expect(notifications.query.mock.calls[0][0]).toMatch(
-      /escalated_at'\) IS NULL/,
-    );
-    expect(outbox.enqueue.mock.calls[0][0]).toEqual([
-      expect.objectContaining({
-        clientMessageId: 'esc-7',
-        to: '+998901111111',
-      }),
-    ]);
-    expect(queued).toBe(1);
-
-    notifications.query.mockResolvedValue([[], 0]);
-    outbox.enqueue.mockClear();
-    expect(await make().escalate(['7'])).toBe(0);
-    expect(outbox.enqueue).not.toHaveBeenCalled();
-  });
-
-  it('keeps the escalation marker and SMS enqueue in one transaction', async () => {
-    const txManager = {
-      query: jest
-        .fn()
-        .mockResolvedValue([
-          [{ id: '7', recipient_id: '42', title: 'Kritik', body: null }],
-          1,
-        ]),
-      getRepository: manager.getRepository,
-    };
-    const transaction = jest.fn(
-      async (work: (manager: unknown) => Promise<unknown>) => work(txManager),
-    );
-    (notifications as unknown as { manager: unknown }).manager = {
-      transaction,
-    };
-    await make().escalate(['7']);
-    expect(transaction).toHaveBeenCalledTimes(1);
-    expect(outbox.enqueue).toHaveBeenCalledWith(expect.any(Array), {
-      manager: txManager,
-    });
-    expect(txManager.query).toHaveBeenCalledWith(
-      expect.stringContaining('escalated_at'),
-      [['7']],
-    );
-  });
-
-  it('rolls back the escalation marker when SMS enqueue fails', async () => {
-    notifications.query.mockResolvedValue([
-      [{ id: '7', recipient_id: '42', title: 'Kritik', body: null }],
-      1,
-    ]);
-    outbox.enqueue.mockRejectedValue(new Error('SMS insert failed'));
-    await expect(make().escalate(['7'])).rejects.toThrow('SMS insert failed');
-    expect(notifications.manager.transaction).toHaveBeenCalledTimes(1);
   });
 
   it('fan-out guard', () => {

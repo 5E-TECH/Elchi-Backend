@@ -2,8 +2,6 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   NotificationCategory,
-  NotificationChannel,
-  NotificationPriority,
   endOfTashkentDay,
   startOfTashkentDay,
 } from '@app/common';
@@ -183,15 +181,10 @@ export class SmsBalanceMonitor implements OnModuleInit {
     await this.inbox.dispatch({
       type,
       category: NotificationCategory.SYSTEM,
-      priority:
-        type === 'sms.dlr_missing'
-          ? NotificationPriority.HIGH
-          : NotificationPriority.CRITICAL,
       title: message.title,
       body: message.body,
       roles: ['superadmin', 'admin'],
       ...(recipientIds.length ? { recipient_ids: recipientIds } : {}),
-      channels: [NotificationChannel.IN_APP, NotificationChannel.REALTIME],
       // (8auPBa1O TC13) Tur katalogda (libs/common notification-types) —
       // aks holda dispatch 400 bilan yiqilib, ogohlantirish umuman yetmasdi.
       group_key: `${type.replace('.', ':')}:${dayKey}`,

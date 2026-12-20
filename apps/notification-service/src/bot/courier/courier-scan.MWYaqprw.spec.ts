@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { resolveNotificationDefaults } from '@app/common';
 import { COURIER_ACTIONS } from './courier-cards';
 import {
   CourierScanSummaryService,
@@ -77,7 +78,11 @@ describe('MWYaqprw — "✅ Tayyor" xulosasi', () => {
     );
     const [notification] = dispatch.mock.calls[0] as [Record<string, any>];
     expect(notification.recipient_id).toBe('26');
-    expect(notification.channels).toEqual(['in_app', 'telegram']);
+    // Kanallar katalogdan: ilova ichi + Telegram.
+    expect(notification).not.toHaveProperty('channels');
+    expect(
+      resolveNotificationDefaults({ type: notification.type }).channels,
+    ).toEqual(['in_app', 'telegram']);
     expect(notification.body).toContain('✅ 2 ta buyurtma qabul qilindi.');
     expect(notification.body).toContain('1 tasi');
   });

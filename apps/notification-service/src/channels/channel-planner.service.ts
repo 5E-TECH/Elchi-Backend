@@ -130,15 +130,17 @@ export class ChannelPlannerService {
   }
 
   /**
-   * Push imkoniyati: VAPID yo'q (prod hozircha) — `no_provider`, navbatga
-   * QO'YILMAYDI (servis ishlayveradi, boshqa kanallar ketadi). Obuna yo'q —
-   * `no_subscription` (Jht84wGp TC3), outbox hodisasi ham yaratilmaydi.
+   * Push imkoniyati: server kaliti yo'q (sozlama xato) — `no_provider`,
+   * navbatga QO'YILMAYDI (servis ishlayveradi, boshqa kanallar ketadi). Kalit
+   * hali yuklanayotgan bo'lsa — odatdagidek navbatga: yetkazish o'zi kutadi.
+   * Obuna yo'q — `no_subscription` (Jht84wGp TC3), outbox hodisasi ham
+   * yaratilmaydi.
    */
   private async planPush(
     candidates: string[],
     block: (id: string, channel: NotificationChannel, v: ChannelBlock) => void,
   ) {
-    if (!this.webPush.enabled) {
+    if (!this.webPush.enabled && !this.webPush.loading) {
       for (const id of candidates) {
         block(id, NotificationChannel.PUSH, {
           status: NotificationDeliveryStatus.NO_PROVIDER,

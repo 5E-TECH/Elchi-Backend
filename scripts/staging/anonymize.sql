@@ -306,8 +306,9 @@ SELECT pg_temp.wipe('notification_schema', 'telegram_outbox');
 SELECT pg_temp.wipe('notification_schema', 'telegram_markets');
 SELECT pg_temp.wipe('notification_schema', 'telegram_chats');
 
--- Web push obunalari.
+-- Web push obunalari va prod kaliti (staging birinchi startda o'zinikini yaratadi).
 SELECT pg_temp.wipe('notification_schema', 'push_subscriptions');
+SELECT pg_temp.wipe('notification_schema', 'web_push_vapid_keys');
 
 -- SMS: kutayotganlar yuborilmaydi; tarix — telefon/matn maskalanadi.
 SELECT pg_temp.wipe('notification_schema', 'sms_provider_accounts');

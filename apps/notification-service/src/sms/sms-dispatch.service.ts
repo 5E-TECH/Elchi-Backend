@@ -1,7 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager } from 'typeorm';
 import { NotificationCategory, rmqSend } from '@app/common';
 import { Notification } from '../entities/notification.entity';
 import { SmsConfigService } from './sms-config.service';
@@ -34,6 +33,8 @@ export interface UserContact {
   language: string | null;
   /** (rCFZAmOz) Shaxsiy Telegram chat id — bot orqali ulangan bo'lsa. */
   telegram_id?: string | null;
+  /** `active` / `inactive` — nofaolga push yuborilmaydi. */
+  status?: string | null;
 }
 
 /**
@@ -54,16 +55,13 @@ export const smsText = (row: Notification) => {
 };
 
 /**
- * Umumiy dispatch → SMS kanali (3fRbyadQ #6/#7) va CRITICAL push eskalatsiyasi
- * (Jht84wGp #8).
+ * Umumiy dispatch → SMS kanali (3fRbyadQ #6/#7).
  */
 @Injectable()
 export class SmsDispatchService {
   private readonly logger = new Logger(SmsDispatchService.name);
 
   constructor(
-    @InjectRepository(Notification)
-    private readonly notifications: Repository<Notification>,
     @Inject('IDENTITY') private readonly identityClient: ClientProxy,
     private readonly config: SmsConfigService,
     private readonly outbox: SmsOutboxService,
@@ -288,70 +286,6 @@ export class SmsDispatchService {
       }
       throw error;
     }
-  }
-
-  /**
-   * CRITICAL push yetmadi → SMS (Jht84wGp #8). ATIGI BIR MARTA: `escalated_at`
-   * bo'sh qatorlar atomik belgilanadi (UPDATE ... WHERE ... RETURNING), shu
-   * qatorlarga SMS; `client_message_id = esc-<id>` UNIQUE — qayta urinish
-   * ikkinchi SMS yaratmaydi (pul).
-   */
-  async escalate(notificationIds: string[]): Promise<number> {
-    if (!notificationIds.length || !this.config.enabled) return 0;
-    return this.notifications.manager.transaction(async (manager) => {
-      const claimResult: unknown = await manager.query(
-        `UPDATE "notification_schema"."notifications"
-          SET "delivery" = COALESCE("delivery", '{}'::jsonb)
-                || jsonb_build_object('escalated_at', to_jsonb(NOW()))
-        WHERE "id" = ANY($1::bigint[])
-          AND ("delivery"->>'escalated_at') IS NULL
-        RETURNING "id", "recipient_id", "title", "body"`,
-        [notificationIds],
-      );
-      const claimed = (
-        Array.isArray(claimResult) && Array.isArray(claimResult[0])
-          ? claimResult[0]
-          : claimResult
-      ) as Notification[];
-      if (!claimed.length) return 0;
-      const contacts = await this.contacts([
-        ...new Set(claimed.map((row) => String(row.recipient_id))),
-      ]);
-      const messages = claimed
-        .map((row) => ({
-          row,
-          phone: normalizeSmsPhone(
-            contacts.get(String(row.recipient_id))?.phone_number,
-          ),
-        }))
-        .filter((item): item is { row: Notification; phone: string } =>
-          Boolean(item.phone),
-        );
-      const withoutPhone = claimed
-        .filter((row) => !messages.some((item) => item.row.id === row.id))
-        .map((row) => String(row.id));
-      await this.patch(manager, withoutPhone, {
-        sms: 'skipped',
-        sms_reason: 'no_phone',
-      });
-      if (!messages.length) return 0;
-      const result = await this.outbox.enqueue(
-        messages.map(({ row, phone }) => ({
-          to: phone,
-          text: smsText(row),
-          messageClass: 'transactional' as const,
-          notificationId: String(row.id),
-          clientMessageId: `esc-${row.id}`,
-        })),
-        { manager },
-      );
-      await this.patch(
-        manager,
-        messages.map(({ row }) => String(row.id)),
-        { sms: 'queued', escalation: 'sms' },
-      );
-      return result.queued.length;
-    });
   }
 
   private async patch(

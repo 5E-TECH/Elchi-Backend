@@ -97,6 +97,8 @@ const REACHED_STATUSES: readonly string[] = Object.freeze([
   'emitted',
   'delivered',
   'queued',
+  // Push / shaxsiy Telegram hozir yuborilmoqda.
+  'sending',
   'retrying',
   'pending',
   'processing',

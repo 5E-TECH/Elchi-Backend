@@ -89,7 +89,7 @@ describe('2crjWf7v #2 — kassa chegarasi eslatmasi', () => {
         type: 'finance.cash_reminder',
         recipient_ids: ['44'],
         body: "💰 Kassangizda 1 500 000 so'm — filialga topshiring.",
-        channels: ['in_app', 'telegram'],
+        channels: ['in_app', 'push', 'telegram'],
       }),
     );
     // Faqat bildirishnoma — pul yozuvi (ORDER/settlement) yo'q.

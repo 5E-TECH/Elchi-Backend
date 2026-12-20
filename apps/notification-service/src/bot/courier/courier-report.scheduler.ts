@@ -12,8 +12,6 @@ import { SchedulerRegistry } from '@nestjs/schedule';
 import { CronJob } from 'cron';
 import {
   NotificationCategory,
-  NotificationChannel,
-  NotificationPriority,
   businessDayKey,
   deterministicUuid,
   rmqSend,
@@ -121,14 +119,9 @@ export class CourierReportScheduler implements OnModuleInit, OnModuleDestroy {
           await inbox.dispatch({
             type: 'courier.daily_report',
             category: NotificationCategory.SYSTEM,
-            priority: NotificationPriority.LOW,
             title: '📊 Bugungi hisobot',
             body,
             recipient_id: courier.user_id,
-            channels: [
-              NotificationChannel.IN_APP,
-              NotificationChannel.TELEGRAM,
-            ],
             client_request_id: deterministicUuid(
               `courier-daily:${courier.user_id}:${day}`,
             ),

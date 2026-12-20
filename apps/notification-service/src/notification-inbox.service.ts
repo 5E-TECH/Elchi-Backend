@@ -20,12 +20,14 @@ import {
   NotificationCategory,
   NotificationChannel,
   NotificationDeliveryStatus,
+  type NotificationInboxMode,
   NotificationPriority,
   escapeTelegramHtml,
   findNotificationType,
   isKnownNotificationType,
   maskPhonesForLog,
   missingGroupKeyVariables,
+  notificationInboxMode,
   notificationTypeErrorMessage,
   resolveNotificationDefaults,
   rmqSend,
@@ -57,7 +59,6 @@ import {
   initialChannelStatus,
   requestedChannels,
 } from './channels/resolve-channels';
-import { NotificationEscalationService } from './escalation/notification-escalation.service';
 import {
   DispatchHistoryService,
   historyStatusFor,
@@ -197,8 +198,8 @@ function eventCount(data: unknown): number {
 /**
  * `delivery_only` — mavjud qatorga faqat shu dispatch'ning tashqi kanallari
  * (`telegram`, `push`) va ularning `<kanal>_reason` kalitlari yoziladi
- * (oq ro'yxat): `in_app`/`realtime`/`sms`, ularning `*_reason` i va
- * `escalation*` holati o'zgarmaydi.
+ * (oq ro'yxat): `in_app`/`realtime`/`sms` va ularning `*_reason` i
+ * o'zgarmaydi.
  */
 function deliveryOnlyKey(key: string, channels: readonly string[]): boolean {
   const channel = key.endsWith('_reason')
@@ -230,8 +231,8 @@ export class NotificationInboxService {
      * hamma so'ralgan kanal hamma qabul qiluvchiga.
      */
     @Optional() private readonly planner?: ChannelPlannerService,
-    /** (7Ec56EIw #5) CRITICAL → N daqiqadan keyin SMS eskalatsiyasi. */
-    @Optional() private readonly escalation?: NotificationEscalationService,
+    /** (rzGKtE9N TC5) qayta yetkazilgan dispatch — ikkinchi xabar yo'q. */
+    @Optional() private readonly dedup?: DispatchDedupService,
     /** (7Vozou5x) Yuborilgan xabarlar tarixi — faqat qo'lda (aktorli) dispatch. */
     @Optional() private readonly history?: DispatchHistoryService,
     /** (rCFZAmOz #2) Guruh nishoni yo'q TELEGRAM — shaxsiy DM (telegram_id). */
@@ -249,8 +250,6 @@ export class NotificationInboxService {
      * tekshiruvsiz (avvalgi xulq).
      */
     @Optional() private readonly directory?: RecipientDirectoryService,
-    /** (rzGKtE9N TC5) qayta yetkazilgan dispatch — ikkinchi xabar yo'q. */
-    @Optional() private readonly dedup?: DispatchDedupService,
   ) {}
 
   private toRpcError(error: unknown): never {
@@ -577,22 +576,12 @@ export class NotificationInboxService {
       // ichida so'rov yo'q). Hamma filtrlansa — 400 emas, skipped_by_preference.
       const plan = await this.planChannels(dto, recipients);
       const targets = recipients.filter((r) => !plan.skipped.has(r.id));
-      // (7Ec56EIw #5) CRITICAL: N daqiqadan keyin o'qilmagan bo'lsa SMS.
-      const escalationDueAt = dto.delivery_only
-        ? null
-        : (this.escalation?.dueAt(
-            dto.priority,
-            channels,
-            undefined,
-            dto.type,
-          ) ?? null);
-      const planned: DeliveryFor = escalationDueAt
-        ? (id) => ({
-            ...plan.deliveryFor(id),
-            escalation: 'scheduled',
-            escalation_due_at: escalationDueAt.toISOString(),
-          })
-        : plan.deliveryFor;
+      // (2026-12-20, ega) Inbox rejimi — katalogdan. Odam o'zi yuborgan xabar
+      // (admin formasi, kampaniya) va `delivery_only` — doim oddiy qator.
+      const inboxMode: NotificationInboxMode =
+        dto.delivery_only || internal || actor?.id
+          ? 'row'
+          : notificationInboxMode(dto.type);
 
       // (rCFZAmOz #2) TELEGRAM so'ralgan, guruh nishoni (market_id/group_id)
       // YO'Q — qabul qiluvchining shaxsiy chatiga (users.telegram_id). Chat
@@ -605,7 +594,7 @@ export class NotificationInboxService {
               targets
                 .filter(
                   (r) =>
-                    planned(r.id)[NotificationChannel.TELEGRAM] ===
+                    plan.deliveryFor(r.id)[NotificationChannel.TELEGRAM] ===
                     NotificationDeliveryStatus.PENDING,
                 )
                 .map((r) => r.id),
@@ -613,8 +602,8 @@ export class NotificationInboxService {
             )
           : null;
       const deliveryFor: DeliveryFor = dmPlan
-        ? (id) => ({ ...planned(id), ...(dmPlan.get(id) ?? {}) })
-        : planned;
+        ? (id) => ({ ...plan.deliveryFor(id), ...(dmPlan.get(id) ?? {}) })
+        : plan.deliveryFor;
 
       // (C4R3YyvH #5) Matn DISPATCH PAYTIDA qabul qiluvchi tilida
       // renderlanadi va qatorga yoziladi (SMS/Telegram/push shu matnni
@@ -667,6 +656,7 @@ export class NotificationInboxService {
                     deliveryFor,
                     dispatchId,
                     texts?.textFor,
+                    inboxMode,
                   )
                 : [];
               // Faqat shu dispatch push so'ragan bo'lsa — `delivery_only` bilan
@@ -703,13 +693,6 @@ export class NotificationInboxService {
                   internal?.smsMessageClass,
                 );
               }
-              if (escalationDueAt && persisted.length && this.escalation) {
-                await this.escalation.schedule(
-                  manager,
-                  persisted.map((row) => row.id),
-                  escalationDueAt,
-                );
-              }
               if (wantsGroupRelay) {
                 relay = await this.enqueueGroupRelay(manager, dto, persisted);
               }
@@ -725,15 +708,27 @@ export class NotificationInboxService {
       //    `user_id` emit; rol/broadcast — BITTA emit (QFoRULeu). Natija
       //    `delivery.realtime` ga: `emitted` (ack yo'q — `sent` EMAS) | `failed`.
       //    Realtime'ni o'chirgan qabul qiluvchilar (`skipped`) chiqarib tashlanadi.
+      //    `quiet` / `none` — faqat signal (id/title'siz), qator bo'lmasa ham.
       const realtimeRows = rows.filter(
         (row) =>
           row.delivery?.[NotificationChannel.REALTIME] ===
           NotificationDeliveryStatus.PENDING,
       );
-      const realtime =
-        channels.includes(NotificationChannel.REALTIME) && realtimeRows.length
-          ? await this.pushRealtime(realtimeRows, dto, recipients)
-          : null;
+      const signalTargets =
+        inboxMode === 'row'
+          ? []
+          : targets.filter(
+              (recipient) =>
+                deliveryFor(recipient.id)[NotificationChannel.REALTIME] ===
+                NotificationDeliveryStatus.PENDING,
+            );
+      const realtime = !channels.includes(NotificationChannel.REALTIME)
+        ? null
+        : signalTargets.length
+          ? await this.pushSignal(signalTargets, rows, dto)
+          : inboxMode === 'row' && realtimeRows.length
+            ? await this.pushRealtime(realtimeRows, dto, recipients)
+            : null;
 
       // 3) Telegram relay (optional, best-effort) — natija `delivery.telegram`.
       let telegram: unknown = null;
@@ -836,7 +831,9 @@ export class NotificationInboxService {
           ? 'Delivery only: no existing inbox row — nothing delivered'
           : !rows.length && plan.skipped.size
             ? 'Skipped by recipient preferences — nothing dispatched'
-            : summary.message;
+            : inboxMode === 'none' && !rows.length
+              ? 'No inbox row for this type — signal and group channels only'
+              : summary.message;
 
       // (7Vozou5x) Tarix yakuni + kanal × holat (inbox qatorlaridan, SMS
       // navbat natijasi ham) — javobga ham: `{ sms: { queued, not_eligible } }`.
@@ -1129,6 +1126,13 @@ export class NotificationInboxService {
    * bog'liq emas): group_key bo'yicha bitta qidiruv, rol bo'yicha UPDATE,
    * 500 tadan bulk INSERT va bitta qayta o'qish. Avval har qabul qiluvchi
    * uchun alohida `findOne` + `save` edi (40 ta = 80 so'rov).
+   *
+   * `mode` (2026-12-20, katalog `inbox`):
+   *  - `quiet` — yangi qator darhol o'qilgan; mavjud guruh qatorining matni
+   *    yangilanadi, `is_read` / `read_at` / `createdAt` ga TEGILMAYDI (soni ham,
+   *    o'rni ham o'zgarmaydi);
+   *  - `none` — yangi qator yo'q va soatlik chegara ham yo'q (u begona
+   *    buyurtma qatorini ustiga yozardi); faqat mavjud guruh qatori yangilanadi.
    */
   private async persistRows(
     manager: EntityManager,
@@ -1138,8 +1142,10 @@ export class NotificationInboxService {
     deliveryFor: DeliveryFor = () => this.initialDelivery(channels),
     dispatchId: string | null = null,
     textFor: TextFor = () => null,
+    mode: NotificationInboxMode = 'row',
   ): Promise<Notification[]> {
     const repo = manager.getRepository(Notification);
+    const unreadRow = mode === 'row';
     const base = {
       // (7Vozou5x) Qator o'z partiyasiga bog'lanadi (tarix tafsiloti).
       dispatch_id: dispatchId,
@@ -1247,15 +1253,18 @@ export class NotificationInboxService {
     // (A1HzKEby #4) Bo'ron chegarasi: group_key bo'yicha qatori yo'q, lekin
     // shu turdan oxirgi 1 soatda chegaradan ko'p qatori bor qabul qiluvchi —
     // yangi qator EMAS, eng oxirgi qatori yangilanadi (data.count oshadi).
-    await this.applyHourlyCap(
-      repo,
-      dto,
-      recipients.filter((r) => !rowIdByRecipient.has(r.id)),
-      rowIdByRecipient,
-      countByRecipient,
-    );
+    if (mode !== 'none') {
+      await this.applyHourlyCap(
+        repo,
+        dto,
+        recipients.filter((r) => !rowIdByRecipient.has(r.id)),
+        rowIdByRecipient,
+        countByRecipient,
+      );
+    }
 
     if (rowIdByRecipient.size) {
+      await this.lockCounts(manager, rowIdByRecipient, countByRecipient);
       // Bir xil rol + bir xil boshlang'ich `delivery` — BITTA UPDATE.
       const groups = new Map<
         string,
@@ -1297,26 +1306,35 @@ export class NotificationInboxService {
             data: { ...(dto.data ?? {}), count },
             delivery,
             recipient_role: role,
-            is_read: false,
-            read_at: null,
             /**
              * (OA16fdSq / QFoRULeu — inbox-group-sort) Guruh qatorining
              * yangilanishi — YANGI hodisa: inbox saralash kaliti `createdAt`
-             * ham yangilanadi, aks holda qator (masalan "bekor qilindi")
-             * birinchi hodisa vaqti bilan ro'yxat PASTIDA qolib ketardi. Vaqt
+             * ham yangilanadi, aks holda qator birinchi hodisa vaqti bilan
+             * ro'yxat PASTIDA qolib ketardi. Vaqt
              * — DB soati (`CURRENT_TIMESTAMP` = tranzaksiya boshi), xuddi shu
              * dispatch'da INSERT qilingan qatorlarning `DEFAULT now()` i bilan
              * bir xil. `updatedAt` bo'yicha saralash EMAS: u o'qildi belgisi,
              * `delivery` yozuvi va o'chirishda ham o'zgaradi (qator sababsiz
              * tepaga sakrardi) va `(recipient_id, updatedAt)` indeksi yo'q.
+             *
+             * `quiet` / `none` — ATAYLAB tegilmaydi: jim tur muhim xabarlarni
+             * pastga surmasin va o'qilgan qatorni qayta «yangi» qilmasin.
              */
-            createdAt: () => 'CURRENT_TIMESTAMP',
+            ...(unreadRow
+              ? {
+                  is_read: false,
+                  read_at: null,
+                  createdAt: () => 'CURRENT_TIMESTAMP',
+                }
+              : {}),
           },
         );
       }
       toInsert = recipients.filter((r) => !rowIdByRecipient.has(r.id));
     }
+    if (mode === 'none') toInsert = [];
 
+    const readAt = unreadRow ? null : new Date();
     for (let start = 0; start < toInsert.length; start += INSERT_CHUNK) {
       const batch = toInsert.slice(start, start + INSERT_CHUNK);
       const result = await repo.insert(
@@ -1327,8 +1345,8 @@ export class NotificationInboxService {
             delivery: deliveryFor(recipient.id),
             recipient_id: recipient.id,
             recipient_role: recipient.role,
-            is_read: false,
-            read_at: null,
+            is_read: !unreadRow,
+            read_at: readAt,
           }),
         ) as QueryDeepPartialEntity<Notification>[],
       );
@@ -1355,14 +1373,47 @@ export class NotificationInboxService {
   }
 
   /**
+   * Yangilanadigan qatorlarni qulflab, `data.count` ni QAYTA o'qiydi. Navbat
+   * 20 tagacha hodisani parallel bajaradi: yuqoridagi o'qish bilan UPDATE
+   * orasida qo'shni hodisa sonni oshirgan bo'lsa, eski son ustiga yozilib
+   * «N ta yangilanish» kam chiqardi (2026-12-20, staging ommaviy sinovi). Id
+   * tartibida — ikki dispatch bir-birini kutib qolmaydi (deadlock yo'q).
+   */
+  private async lockCounts(
+    manager: EntityManager,
+    rowIdByRecipient: Map<string, string>,
+    countByRecipient: Map<string, number>,
+  ): Promise<void> {
+    const locked: unknown = await manager.query(
+      `SELECT "id"::text AS "id", "data" ->> 'count' AS "count"
+         FROM "notification_schema"."notifications"
+        WHERE "id" = ANY($1::bigint[])
+        ORDER BY "id"
+          FOR UPDATE`,
+      [[...rowIdByRecipient.values()]],
+    );
+    if (!Array.isArray(locked)) return;
+    const counts = new Map(
+      (locked as Array<{ id: string; count: string | null }>).map((row) => [
+        String(row.id),
+        eventCount({ count: row.count }),
+      ]),
+    );
+    for (const [recipientId, rowId] of rowIdByRecipient) {
+      const count = counts.get(String(rowId));
+      if (count) countByRecipient.set(recipientId, count);
+    }
+  }
+
+  /**
    * (A1HzKEby #4) BO'RON CHEGARASI. Qabul qiluvchida shu TURDAN oxirgi 1
    * soatda (DB soati) NOTIF_HOURLY_CAP_PER_TYPE ta yoki ko'p qator bo'lsa —
    * yangi qator yozilmaydi: eng oxirgi qatori yangilanadi (mazmun — yangi
    * hodisa, data.count oshadi, qayta o'qilmagan bo'ladi). BITTA so'rov
    * (1000 tadan bo'lak), IDX_NOTIF_RECIPIENT_CREATED bo'yicha.
    *
-   * CRITICAL — chegarasiz (xavfsizlik xabari yig'ilib yo'qolmasin, eskalatsiya
-   * har qatorga). Siyosat yo'q (eski unit spec'lar) yoki 0 — o'chiq.
+   * CRITICAL — chegarasiz (xavfsizlik xabari yig'ilib yo'qolmasin). Siyosat
+   * yo'q (eski unit spec'lar) yoki 0 — o'chiq.
    */
   private async applyHourlyCap(
     repo: Repository<Notification>,
@@ -1495,6 +1546,73 @@ export class NotificationInboxService {
 
     let emitted = 0;
     for (const outcome of outcomes.values()) {
+      if (outcome.realtime === NotificationDeliveryStatus.EMITTED) emitted += 1;
+    }
+    return { outcomes, emitted };
+  }
+
+  /**
+   * `quiet` / `none` turlar uchun realtime SIGNAL: `{ type, category, priority }`,
+   * `id` va `title` YO'Q — frontend toast chiqarmaydi, faqat ochiq ro'yxatni
+   * yangilaydi. Qator bo'lmasa ham ketadi, shuning uchun nishon — qatorlar emas,
+   * qabul qiluvchilar. Guruhlash `pushRealtime` bilan bir xil: aniq qabul
+   * qiluvchi — `user_id`, rol — bitta, broadcast — bitta emit.
+   */
+  private async pushSignal(
+    targets: ResolvedRecipient[],
+    rows: Notification[],
+    dto: DispatchNotificationDto,
+  ): Promise<RealtimeResult> {
+    const payload = {
+      type: dto.type.trim(),
+      category: dto.category ?? null,
+      priority: dto.priority ?? null,
+    };
+    const byRecipient = new Map<string, DeliveryPatch>();
+    const direct: ResolvedRecipient[] = [];
+    const rooms = new Map<string, ResolvedRecipient[]>();
+    for (const target of targets) {
+      const room =
+        target.via === 'explicit'
+          ? ''
+          : dto.broadcast
+            ? '*'
+            : String(target.role ?? '').toLowerCase();
+      if (!room) direct.push(target);
+      else rooms.set(room, [...(rooms.get(room) ?? []), target]);
+    }
+
+    for (let start = 0; start < direct.length; start += REALTIME_CONCURRENCY) {
+      const part = direct.slice(start, start + REALTIME_CONCURRENCY);
+      const results = await Promise.all(
+        part.map((target) =>
+          this.emitRealtime({
+            event: 'notification:new',
+            user_id: target.id,
+            payload,
+          }),
+        ),
+      );
+      part.forEach((target, index) =>
+        byRecipient.set(target.id, results[index]),
+      );
+    }
+    for (const [room, members] of rooms) {
+      const result = await this.emitRealtime(
+        room === '*'
+          ? { event: 'notification:new', broadcast: true, payload }
+          : { event: 'notification:new', role: room, payload },
+      );
+      for (const member of members) byRecipient.set(member.id, result);
+    }
+
+    const outcomes = new Map<string, DeliveryPatch>();
+    for (const row of rows) {
+      const outcome = byRecipient.get(String(row.recipient_id));
+      if (outcome) outcomes.set(String(row.id), outcome);
+    }
+    let emitted = 0;
+    for (const outcome of byRecipient.values()) {
       if (outcome.realtime === NotificationDeliveryStatus.EMITTED) emitted += 1;
     }
     return { outcomes, emitted };
@@ -1846,12 +1964,15 @@ export class NotificationInboxService {
   /**
    * `GET /notifications/types` (Eh8y21Ha) — kod katalogi, DB emas.
    * `planned` turlar (hali hech kim yubormaydi) qaytarilmaydi — sozlamalarda
-   * kelmaydigan xabar ko'rinmasin (2026-12-19 audit BE-13).
+   * kelmaydigan xabar ko'rinmasin (2026-12-19 audit BE-13). `inbox: 'none'`
+   * turlar ham qaytarilmaydi: foydalanuvchiga alohida xabar bo'lib kelmaydi.
    */
   listTypes() {
     return successRes(
       {
-        items: NOTIFICATION_TYPES.filter((type) => !type.planned),
+        items: NOTIFICATION_TYPES.filter(
+          (type) => !type.planned && type.inbox !== 'none',
+        ),
         free_prefix: FREE_NOTIFICATION_TYPE_PREFIX,
         categories: Object.values(NotificationCategory),
       },
@@ -1982,13 +2103,33 @@ export class NotificationInboxService {
     }
   }
 
+  /**
+   * O'qilmaganlar soni; `important_unread` — shundan muhimlari (critical/high):
+   * qo'ng'iroqcha muhim xabarni oddiydan ajratib ko'rsatadi. Bitta so'rov.
+   */
   async unreadCount(recipientId: string) {
     try {
       this.assertId(recipientId, 'recipient_id');
-      const unread = await this.repo.count({
-        where: { recipient_id: recipientId, isDeleted: false, is_read: false },
-      });
-      return successRes({ unread }, 200, 'Unread count');
+      const row = await this.repo
+        .createQueryBuilder('n')
+        .select('COUNT(*)', 'unread')
+        .addSelect(
+          'COUNT(*) FILTER (WHERE n.priority IN (:...important))',
+          'important_unread',
+        )
+        .where('n.recipient_id = :rid', { rid: recipientId })
+        .andWhere('n.isDeleted = false')
+        .andWhere('n.is_read = false')
+        .setParameter('important', [...IMPORTANT_PRIORITIES])
+        .getRawOne<{ unread: string; important_unread: string }>();
+      return successRes(
+        {
+          unread: Number(row?.unread ?? 0),
+          important_unread: Number(row?.important_unread ?? 0),
+        },
+        200,
+        'Unread count',
+      );
     } catch (error) {
       this.toRpcError(error);
     }
