@@ -1,5 +1,6 @@
 import { rmqSend } from '@app/common';
 import { BotTransportService } from '../bot/bot-transport.service';
+import { TelegramFilesService } from './telegram-files.service';
 import { TelegramDmService } from './telegram-dm.service';
 
 jest.mock('@app/common', () => ({
@@ -75,7 +76,7 @@ const setup = (stored: Record<string, Stored>) => {
     {} as never,
     undefined,
     transport,
-    {} as never,
+    new TelegramFilesService({} as never),
   );
   const send = (chat: string, keys: string[]) =>
     (

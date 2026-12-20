@@ -13,6 +13,7 @@ import { ActivityLogService, rmqSend, cabinetBaseUrl } from '@app/common';
 import { TelegramChat } from '../../entities/telegram-chat.entity';
 import { TelegramOrderCard } from '../../entities/telegram-order-card.entity';
 import { BotActionsService } from '../bot-actions.service';
+import { BotPasswordChangeRequiredError } from '../bot-gateway.client';
 import {
   BotOutboxService,
   isPermanentSendError,
@@ -419,8 +420,10 @@ export class OrderCardSyncService implements OnModuleDestroy {
       );
       return { outcome: outcome === 'skipped' ? null : outcome };
     } catch (error) {
+      if (!(error instanceof BotPasswordChangeRequiredError)) throw error;
+      // Kuryer parolini almashtirmaguncha buyurtmani o'qib bo'lmaydi.
       this.logger.warn(
-        `karta #${card.order_id} (courier, chat ${card.chat_id}) yangilanmadi: ${this.transport.describe(error)}`,
+        `karta #${card.order_id} (courier, chat ${card.chat_id}): parol almashtirilmagan`,
       );
       return { outcome: null };
     }

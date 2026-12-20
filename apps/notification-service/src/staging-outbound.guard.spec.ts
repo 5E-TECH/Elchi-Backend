@@ -236,6 +236,22 @@ describe('Telegram — callTelegramApi / transport darajasida', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('staging: taqiqlangan chat chegarada navbat kutmaydi va joy olmaydi', async () => {
+    setEnv({ APP_ENV: 'staging', STAGING_TELEGRAM_CHAT_ALLOWLIST: '-100' });
+    const transport = makeTransport(makeFetch());
+    const throttle = jest.spyOn(
+      transport as unknown as { throttle: () => Promise<void> },
+      'throttle',
+    );
+    await expect(transport.sendMessage('-200', 'x')).rejects.toBeInstanceOf(
+      TelegramStagingBlockedError,
+    );
+    await expect(transport.sendMedia('-200', [])).rejects.toBeInstanceOf(
+      TelegramStagingBlockedError,
+    );
+    expect(throttle).not.toHaveBeenCalled();
+  });
+
   it('staging: bo‘sh allowlist — guruhga ham, DM‘ga ham yo‘q; chat_id siz metod (getMe) — o‘tadi', async () => {
     setEnv({ APP_ENV: 'staging' });
     const fetchMock = makeFetch();

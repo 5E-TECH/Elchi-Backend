@@ -6,9 +6,10 @@ import {
   MessagePattern,
   Payload,
   RmqContext,
+  RpcException,
   Transport,
 } from '@nestjs/microservices';
-import { Test } from '@nestjs/testing';
+import { Test, TestingModule } from '@nestjs/testing';
 import { RmqService, executeAndAck } from '@app/common';
 import * as amqplib from 'amqplib';
 import { ExpiredEventServer } from './expired-event.server';
@@ -24,6 +25,8 @@ const local =
   !!uri && ['127.0.0.1', 'localhost'].includes(new URL(uri).hostname);
 const QUEUE = `elchi_rescue_test_${process.pid}`;
 const handled: string[] = [];
+/** Xabar nomi → navbatdagi urinishlar xatosi. */
+const failures = new Map<string, number[]>();
 
 @Controller()
 class ProbeController {
@@ -31,9 +34,16 @@ class ProbeController {
 
   @MessagePattern({ cmd: 'notification.dispatch' })
   dispatch(@Payload() data: { n: string }, @Ctx() context: RmqContext) {
-    return executeAndAck(this.rmq, context, () => {
-      handled.push(`dispatch:${data.n}`);
-    });
+    return executeAndAck(
+      this.rmq,
+      context,
+      () => {
+        handled.push(`dispatch:${data.n}`);
+        const statusCode = failures.get(data.n)?.shift();
+        if (statusCode) throw new RpcException({ statusCode, message: 'x' });
+      },
+      'PROBE',
+    );
   }
 
   @MessagePattern({ cmd: 'notification.send' })
@@ -56,6 +66,7 @@ class ProbeController {
   let channel: Awaited<ReturnType<typeof connection.createChannel>>;
   let client: ClientProxy;
   let app: INestMicroservice;
+  let moduleApp: TestingModule;
 
   const until = async (ready: () => boolean | Promise<boolean>) => {
     for (let i = 0; i < 100; i += 1) {
@@ -81,7 +92,7 @@ class ProbeController {
   afterAll(async () => {
     await app?.close();
     await client?.close();
-    for (const suffix of ['', '_dlq', '_rescue']) {
+    for (const suffix of ['', '_dlq', '_rescue', '_retry']) {
       await channel?.deleteQueue(`${QUEUE}${suffix}`);
     }
     await channel?.deleteExchange(`${QUEUE}_dlx`);
@@ -93,8 +104,8 @@ class ProbeController {
     client.emit({ cmd: 'notification.dispatch' }, { n: 'eski' }).subscribe();
     await until(async () => (await depth(`${QUEUE}_dlq`)) === 1);
 
-    const options = await rmq.setupRescueQueue('PROBE');
-    await rmq.setupRescueQueue('PROBE');
+    const options = await rmq.setupRescueQueue('PROBE', 300);
+    await rmq.setupRescueQueue('PROBE', 300);
     client.emit({ cmd: 'notification.dispatch' }, { n: 'yangi' }).subscribe();
     client.emit({ cmd: 'notification.send' }, { n: 'boshqa' }).subscribe();
     const request = client
@@ -116,6 +127,7 @@ class ProbeController {
       controllers: [ProbeController],
       providers: [{ provide: RmqService, useValue: rmq }],
     }).compile();
+    moduleApp = moduleRef;
     app = moduleRef.createNestMicroservice({
       strategy: new ExpiredEventServer(options.options!),
       logger: false,
@@ -134,6 +146,45 @@ class ProbeController {
     client.emit({ cmd: 'notification.dispatch' }, { n: 'jonli' }).subscribe();
     await until(() => handled.length === 2);
     expect(handled[1]).toBe('dispatch:jonli');
+  });
+
+  it('⭐ vaqtinchalik xato — keyinroq qayta bajariladi; 4xx va javob kutilayotgani — odatdagidek DLQ', async () => {
+    handled.length = 0;
+    const dead = await depth(`${QUEUE}_dlq`);
+    const consumer = moduleApp.createNestMicroservice({
+      ...rmq.getOptions('PROBE'),
+      logger: false,
+    });
+    await consumer.listen();
+    try {
+      failures.set('tiklandi', [502, 500]);
+      failures.set('xato', [400, 400]);
+      failures.set('so`rov', [502]);
+      client
+        .emit({ cmd: 'notification.dispatch' }, { n: 'tiklandi' })
+        .subscribe();
+      client.emit({ cmd: 'notification.dispatch' }, { n: 'xato' }).subscribe();
+      const request = client
+        .send({ cmd: 'notification.dispatch' }, { n: 'so`rov' })
+        .subscribe({ error: () => undefined });
+      await until(
+        () =>
+          handled.filter((item) => item === 'dispatch:tiklandi').length === 3,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      request.unsubscribe();
+      expect([...handled].sort()).toEqual([
+        'dispatch:so`rov',
+        'dispatch:tiklandi',
+        'dispatch:tiklandi',
+        'dispatch:tiklandi',
+        'dispatch:xato',
+      ]);
+      expect(await depth(`${QUEUE}_dlq`)).toBe(dead + 2);
+      expect(await depth(`${QUEUE}_retry`)).toBe(0);
+    } finally {
+      await consumer.close();
+    }
   });
 
   it('argument mos kelmasa — aniq xato (servis osilib qolmaydi)', async () => {

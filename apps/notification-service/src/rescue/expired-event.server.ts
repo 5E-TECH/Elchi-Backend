@@ -40,7 +40,8 @@ const cmdOf = (content: Buffer): string | null => {
  * `notification_queue_rescue` iste'molchisi (`RmqService.setupRescueQueue`).
  * Umumiy navbatda 60 s (`RMQ_RPC_TTL_MS`) kutib qolgan yoki servis o'chiq
  * paytda eskirgan bildirishnoma hodisasi shu yerda o'z handler'i bilan
- * bajariladi (24 soat ichida).
+ * bajariladi (24 soat ichida). Vaqtinchalik xato bergani ham
+ * (`RmqService.retryLater`) bir daqiqadan keyin shu navbatga tushadi.
  *
  * Qolgani jim tashlanadi (asl nusxasi DLQ'da turadi):
  *  - `replyTo` bor — so'ragan tomon xatoni allaqachon ko'rgan, kech bajarilgan
@@ -81,7 +82,7 @@ export class ExpiredEventServer extends ServerRMQ {
     if (Date.now() - this.loggedAt >= LOG_EVERY_MS) {
       this.loggedAt = Date.now();
       this.log.warn(
-        `navbatda eskirgan bildirishnoma bajarilmoqda: ${cmd} (ishga tushgandan beri ${this.rescued} ta)`,
+        `eskirgan yoki qayta urinilayotgan bildirishnoma bajarilmoqda: ${cmd} (ishga tushgandan beri ${this.rescued} ta)`,
       );
     }
     return super.handleMessage(message, channel);
