@@ -9,7 +9,7 @@ import { SmsProviderError } from './sms.port';
 
 /**
  * 8auPBa1O #7 / TC13 — provayder balansi chegaradan tushsa admin inboxiga
- * CRITICAL. `inbox.dispatch` mock'i dispatch'ning HAQIQIY reyestr darvozasini
+ * HIGH (2026-12-20: ilgari CRITICAL). `inbox.dispatch` mock'i dispatch'ning HAQIQIY reyestr darvozasini
  * takrorlaydi (notification-inbox.service.ts: `isKnownNotificationType` —
  * katalogda yo'q tur → 400). Real SMS/provayder yo'q: adapter soxta.
  */
@@ -69,14 +69,13 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
     };
   });
 
-  it('balans chegaradan past → admin inboxiga CRITICAL (tur katalogda — dispatch 400 bermaydi)', async () => {
+  it('balans chegaradan past → admin inboxiga HIGH (tur katalogda — dispatch 400 bermaydi)', async () => {
     const now = tashkent('2026-10-14T10:00:00');
     expect(await make().check(now)).toBe('alerted');
     expect(dispatched).toHaveLength(1);
     const [dto] = dispatched;
     expect(dto).toMatchObject({
       type: 'sms.balance_low',
-      priority: NotificationPriority.CRITICAL,
       // 2026-12-19 BE-9: superadmin ham (ilgari faqat admin).
       roles: ['superadmin', 'admin'],
       recipient_ids: ['7', '8'],
@@ -84,10 +83,11 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       data: { day: '2026-10-14', balance: 12_000, threshold: 50_000 },
     });
     expect(dto.body).toContain('eskiz');
-    // Katalog sukuti ham CRITICAL va o'chirib bo'lmaydi.
+    // Ustuvorlik va kanallar — katalogdan (yuboruvchi qattiq yozmaydi).
+    expect(dto).not.toHaveProperty('priority');
     expect(
       resolveNotificationDefaults({ type: 'sms.balance_low' }).priority,
-    ).toBe(NotificationPriority.CRITICAL);
+    ).toBe(NotificationPriority.HIGH);
   });
 
   it('Toshkent kuniga BIR marta: o‘sha kun qayta tekshiruv — already_alerted, ertasi — yana', async () => {
@@ -152,7 +152,7 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       expect(dispatched[0].body).toMatch(/OTP\) balansi: 3/);
     });
 
-    it('login/parol xato (`account`) → sms.account_error CRITICAL, logda qolib ketmaydi', async () => {
+    it('login/parol xato (`account`) → sms.account_error, logda qolib ketmaydi', async () => {
       adapter.getBalance.mockRejectedValue(
         new SmsProviderError(
           'Eskiz login: "Incorrect email or password"',
@@ -166,7 +166,6 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       expect(dispatched).toHaveLength(1);
       expect(dispatched[0]).toMatchObject({
         type: 'sms.account_error',
-        priority: NotificationPriority.CRITICAL,
         roles: ['superadmin', 'admin'],
         group_key: 'sms:account_error:2026-10-14',
       });
@@ -207,7 +206,7 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       expect(inbox.dispatch).not.toHaveBeenCalled();
     });
 
-    it('DLR kelmayapti (≥10 qabul qilingan, 0 hisobot) → sms.dlr_missing HIGH', async () => {
+    it('DLR kelmayapti (≥10 qabul qilingan, 0 hisobot) → sms.dlr_missing', async () => {
       adapter.getBalance.mockResolvedValue(900_000);
       outbox.dlrHealth.mockResolvedValue({ accepted: 25, reported: 0 });
       expect(await make().check(now)).toBe('alerted');
@@ -215,7 +214,6 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       expect(dispatched).toHaveLength(1);
       expect(dispatched[0]).toMatchObject({
         type: 'sms.dlr_missing',
-        priority: NotificationPriority.HIGH,
         group_key: 'sms:dlr_missing:2026-10-14',
         data: { accepted: 25 },
       });
@@ -244,13 +242,13 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       expect(dispatched).toHaveLength(2);
     });
 
-    it('yangi turlar katalogda: CRITICAL/HIGH, o‘chirib bo‘lmaydi', () => {
+    it('yangi turlar katalogda: HIGH / NORMAL', () => {
       expect(
         resolveNotificationDefaults({ type: 'sms.account_error' }).priority,
-      ).toBe(NotificationPriority.CRITICAL);
+      ).toBe(NotificationPriority.HIGH);
       expect(
         resolveNotificationDefaults({ type: 'sms.dlr_missing' }).priority,
-      ).toBe(NotificationPriority.HIGH);
+      ).toBe(NotificationPriority.NORMAL);
     });
   });
 

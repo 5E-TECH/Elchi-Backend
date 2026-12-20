@@ -1,5 +1,8 @@
 import { PATTERN_METADATA } from '@nestjs/microservices/constants';
-import { NotificationServiceController } from './notification-service.controller';
+import {
+  NotificationServiceController,
+  RETIRED_ESCALATE_PATTERN,
+} from './notification-service.controller';
 
 /**
  * uFmUS86e TC11 — mavjud 7 ta inbox RMQ patterni (dispatch, inbox.list,
@@ -39,6 +42,27 @@ describe('NotificationServiceController — RMQ patternlari', () => {
     ]) {
       expect(patterns.has(cmd)).toBe(true);
     }
+  });
+
+  // (ega 2026-12-20) SMS eskalatsiyasi olib tashlandi. Oldingi reliz kelajakka
+  // navbatga qo'ygan hodisalar handlersiz qolib qayta-qayta urinmasin.
+  it('notification.escalate — bir reliz no-op: ack qilinadi, hech kimga hech narsa ketmaydi', async () => {
+    expect(patternsOf().get(RETIRED_ESCALATE_PATTERN)).toBe('escalateRetired');
+    const rmq = { ack: jest.fn(), nackForError: jest.fn() };
+    // Servislar bo'sh — chaqirilsa TypeError bo'lardi.
+    const controller = new NotificationServiceController(
+      rmq as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      controller.escalateRetired({ getPattern: () => 'x' } as never),
+    ).resolves.toEqual({ escalated: 0, retired: true });
+    expect(rmq.ack).toHaveBeenCalledTimes(1);
   });
 
   it('har inbox handler servisga aynan delegatsiya qiladi va ack qiladi', async () => {

@@ -105,7 +105,6 @@ import { AudiencePreviewService } from './audience/audience-preview.service';
 import { NotificationPreference } from './entities/notification-preference.entity';
 import { NotificationPreferencesService } from './preferences/notification-preferences.service';
 import { ChannelPlannerService } from './channels/channel-planner.service';
-import { NotificationEscalationService } from './escalation/notification-escalation.service';
 // (7Vozou5x) yuborilgan xabarlar tarixi.
 import { NotificationDispatch } from './history/notification-dispatch.entity';
 import { DispatchHistoryService } from './history/dispatch-history.service';
@@ -300,10 +299,9 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
     AudiencePreviewService,
     CampaignService,
     CampaignReportService,
-    // (mP1WGG1W / 7Ec56EIw) sozlamalar, kanal rejasi, CRITICAL eskalatsiya.
+    // (mP1WGG1W / 7Ec56EIw) sozlamalar, kanal rejasi.
     NotificationPreferencesService,
     ChannelPlannerService,
-    NotificationEscalationService,
     DispatchHistoryService,
     TelegramDmService,
     BranchTelegramService,

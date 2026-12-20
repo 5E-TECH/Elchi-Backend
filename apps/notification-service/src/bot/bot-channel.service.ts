@@ -2,12 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import {
-  ActivityLogService,
-  NotificationCategory,
-  NotificationChannel,
-  NotificationPriority,
-} from '@app/common';
+import { ActivityLogService, NotificationCategory } from '@app/common';
 import { TelegramMarket } from '../entities/telegram-market.entity';
 import { NotificationInboxService } from '../notification-inbox.service';
 import { BotSessionService } from './bot-session.service';
@@ -307,11 +302,9 @@ export class BotChannelService {
       await inbox.dispatch({
         type: 'telegram.channel_inactive',
         category: NotificationCategory.SYSTEM,
-        priority: NotificationPriority.HIGH,
         title: 'Telegram guruhi nofaol',
         body: `Bot guruhdan chiqarildi yoki bloklandi (${reason}). Marketlar: ${markets.join(', ')}. Guruhni qayta ulang (Bildirishnomalar → Telegram guruhlari).`,
         roles: ['admin', 'superadmin'],
-        channels: [NotificationChannel.IN_APP, NotificationChannel.REALTIME],
         group_key: `telegram:channel_inactive:${chatId}`,
         data: { chat_id: chatId, market_ids: markets, reason },
       } as never);
@@ -341,18 +334,12 @@ export class BotChannelService {
       await inbox.dispatch({
         type: 'telegram.market_channel_inactive',
         category: NotificationCategory.SYSTEM,
-        priority: NotificationPriority.HIGH,
         title: 'Telegram guruhingiz nofaol',
         body:
           reason === 'blocked_on_send'
             ? "Bot guruhga xabar yubora olmayapti (huquqi olingan). Botga xabar yuborish huquqini qaytaring — odatda guruh bir necha daqiqada o'zi qayta yoqiladi; yoqilmasa — kabinetdan guruhni qayta ulang yoki adminga yozing."
             : "Bot guruhdan chiqarilgan — buyurtma kartalari guruhga bormaydi. Botni guruhga qo'shing va kabinetdan guruhni qayta ulang.",
         recipient_ids: markets,
-        channels: [
-          NotificationChannel.IN_APP,
-          NotificationChannel.REALTIME,
-          NotificationChannel.TELEGRAM,
-        ],
         group_key: `telegram:market_channel_inactive:${chatId}`,
         data: { chat_id: chatId, reason },
       });

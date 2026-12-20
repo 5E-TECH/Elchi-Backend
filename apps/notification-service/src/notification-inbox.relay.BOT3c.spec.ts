@@ -18,7 +18,7 @@ afterEach(() => jest.restoreAllMocks());
 
 const dto = (extra: Partial<DispatchNotificationDto> = {}) =>
   ({
-    type: 'order.cancelled',
+    type: 'order.sold_cheaper',
     title: 'Buyurtma bekor qilindi',
     data: { order_id: '81' },
     recipient_ids: ['11'],

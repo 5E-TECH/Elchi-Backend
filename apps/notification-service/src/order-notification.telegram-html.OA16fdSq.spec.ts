@@ -267,7 +267,7 @@ describe('OA16fdSq TC9 — mijoz ismida `<`, `&`, `*` — Telegram rad etmaydi (
   });
 });
 
-describe('OA16fdSq TC6/TC15 — 8 pilot hodisa: inbox qatori + /orders/edit/{id}; push havolasi ham', () => {
+describe('OA16fdSq TC6/TC15 — pilot hodisalar: inbox qatori + /orders/edit/{id}; push havolasi ham', () => {
   const fromStatus: Record<string, Order_status | null> = {
     'order.created': null,
     'order.accepted': Order_status.NEW,
@@ -279,7 +279,9 @@ describe('OA16fdSq TC6/TC15 — 8 pilot hodisa: inbox qatori + /orders/edit/{id}
     'order.not_accepted': Order_status.ON_THE_ROAD,
   };
 
-  it('har hodisa market inboxida qator yaratadi; link — frontend «Buyurtma tafsiloti» /orders/edit/{id}', async () => {
+  // (ega 2026-12-20) `order.cancelled` — istisno: bekor inboxda qator ochmaydi
+  // (Telegram guruhi va 20:00 dagi kunlik jamlanma bor).
+  it('har hodisa market inboxida qator yaratadi (order.cancelled dan tashqari); link — frontend «Buyurtma tafsiloti» /orders/edit/{id}', async () => {
     const { service, store } = makeInbox();
     let orderId = 40;
     const expected: Array<[string, string]> = [];
@@ -294,7 +296,9 @@ describe('OA16fdSq TC6/TC15 — 8 pilot hodisa: inbox qatori + /orders/edit/{id}
         ...payload,
         request_id: `req-${type}`,
       } as never);
-      expected.push([type, `/orders/edit/${orderId}`]);
+      if (type !== 'order.cancelled') {
+        expected.push([type, `/orders/edit/${orderId}`]);
+      }
     }
 
     const rows = [...store.values()].filter(
@@ -345,7 +349,7 @@ describe('OA16fdSq TC6/TC15 — 8 pilot hodisa: inbox qatori + /orders/edit/{id}
       } as never,
       { enabled: true, sendToSubscriptions } as never,
       { enqueue: jest.fn() } as never,
-      { escalate: jest.fn() } as never,
+      {} as never,
       {
         createQueryRunner: () => ({
           connect: () => Promise.resolve(),

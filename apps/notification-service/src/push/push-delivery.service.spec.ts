@@ -69,7 +69,7 @@ describe('PushDeliveryService', () => {
       sendToSubscriptions: jest.fn(),
     };
     outbox = { enqueue: jest.fn().mockResolvedValue({}) };
-    smsDispatch = { escalate: jest.fn().mockResolvedValue(1) };
+    smsDispatch = { contacts: jest.fn().mockResolvedValue(new Map()) };
     dataSource = {
       createQueryRunner: jest.fn(() => ({
         connect: jest.fn().mockResolvedValue(undefined),
@@ -174,10 +174,9 @@ describe('PushDeliveryService', () => {
     expect(webPush.sendToSubscriptions).toHaveBeenCalledTimes(1);
   });
 
-  it('CRITICAL without a successful push is flagged for SMS escalation exactly once', async () => {
+  it('CRITICAL without a successful push stays in the inbox only — no SMS escalation mark', async () => {
     notifications.find.mockResolvedValue([
       row('1', '42', { priority: NotificationPriority.CRITICAL }),
-      row('2', '43', { priority: NotificationPriority.NORMAL }),
     ]);
     webPush.sendToSubscriptions.mockResolvedValue({
       sent: 0,
@@ -186,26 +185,10 @@ describe('PushDeliveryService', () => {
       error: null,
     });
 
-    await service.deliver({ notification_ids: ['1', '2'] });
+    await service.deliver({ notification_ids: ['1'] });
 
-    const escalation = patches.find((p) =>
-      p.sql.includes('escalation_pending'),
-    );
-    expect(escalation?.ids).toEqual(['1']);
-    // guarded so a retry never escalates twice
-    const builder = notifications.createQueryBuilder.mock.results.find(
-      (r: any) =>
-        r.value.set.mock.calls[0]?.[0]
-          .delivery()
-          .includes('escalation_pending'),
-    ).value;
-    expect(builder.andWhere).toHaveBeenCalledWith(
-      expect.stringContaining('escalated_at'),
-    );
-    // (Jht84wGp TUZATISH / 7Ec56EIw #5) SMS bu yerda DARHOL ketmaydi — faqat
-    // belgi; SMS'ni N daqiqadan keyin `notification.escalate` handleri
-    // (o'qilmagan bo'lsa, ATIGI BIR MARTA) yuboradi.
-    expect(smsDispatch.escalate).not.toHaveBeenCalled();
+    expect(patchFor('1')).toEqual([{ push: 'no_subscription' }]);
+    expect(patches.some((p) => /escalat/.test(p.sql))).toBe(false);
   });
 
   it('marks push as failed (push_disabled) when VAPID is not configured', async () => {

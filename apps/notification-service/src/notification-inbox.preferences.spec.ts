@@ -2,7 +2,6 @@ import { of } from 'rxjs';
 import { NotificationCategory, NotificationPriority } from '@app/common';
 import { ChannelPlannerService } from './channels/channel-planner.service';
 import { DispatchNotificationDto } from './dto/dispatch-notification.dto';
-import { NotificationEscalationService } from './escalation/notification-escalation.service';
 import { NotificationInboxService } from './notification-inbox.service';
 import { NotificationPreferencesService } from './preferences/notification-preferences.service';
 import { withGroupRelay } from './testing/inbox-kit-spec';
@@ -30,7 +29,6 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
   let webPush: { enabled: boolean };
   let pushDelivery: any;
   let smsDispatch: any;
-  let outbox: any;
   let gatewayClient: any;
   let telegramService: any;
   let txRepo: any;
@@ -123,14 +121,6 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
       smsConfig as any,
       smsDispatch,
     );
-    outbox = { enqueue: jest.fn().mockResolvedValue({}) };
-    const escalation = new NotificationEscalationService(
-      { get: jest.fn(() => 10) } as any,
-      outbox,
-      {} as any,
-      smsDispatch,
-      smsConfig as any,
-    );
     pushDelivery = { enqueue: jest.fn().mockResolvedValue(undefined) };
     gatewayClient = { emit: jest.fn(() => of(null)) };
     telegramService = withGroupRelay({
@@ -147,7 +137,6 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
       pushDelivery,
       smsDispatch,
       planner,
-      escalation,
     );
   });
 
@@ -200,12 +189,12 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
     const plan = jest.spyOn((service as any).planner, 'plan');
     await dispatch({
       recipient_id: '42',
-      type: 'order.sold',
+      type: 'order.sold_cheaper',
       data: { order_id: 1 },
     });
     await dispatch({
       recipient_id: '42',
-      type: 'order.sold',
+      type: 'order.sold_cheaper',
       data: { order_id: 2 },
       telegram: { market_id: '5' },
     });
@@ -223,7 +212,7 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
     ];
     const res: any = await dispatch({
       recipient_ids: ['42', '43'],
-      type: 'order.sold',
+      type: 'order.exchanged',
       data: { order_id: 1 },
     });
     expect(res.data.dispatched).toBe(2);
@@ -309,7 +298,7 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
     );
     await dispatch({
       recipient_id: '42',
-      type: 'order.cancelled',
+      type: 'order.sold_cheaper',
       data: { order_id: 5 },
       telegram: { market_id: '5' },
     });
@@ -325,55 +314,18 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
     );
   });
 
-  it('7Ec56EIw TC9/TC12: critical — eskalatsiya dispatch tranzaksiyasida outbox scheduledAt (now+N) bilan', async () => {
-    const before = Date.now();
+  // (ega 2026-12-20) «Eskalatsiya degan narsa umuman kerak emas»: o'qilmagan
+  // CRITICAL endi keyinroq SMS bo'lib ketmaydi — belgi ham, navbat ham yo'q.
+  it('critical — SMS eskalatsiyasi rejalashtirilmaydi: delivery da belgi yo‘q, SMS so‘ralmaydi', async () => {
     await dispatch({
       recipient_id: '42',
       type: 'x.security.alert',
       priority: NotificationPriority.CRITICAL,
       category: NotificationCategory.ACCOUNT,
     });
-    const inserted = txRepo.insert.mock.calls[0][0];
-    expect(inserted[0].delivery).toEqual(
-      expect.objectContaining({
-        escalation: 'scheduled',
-        escalation_due_at: expect.any(String),
-      }),
-    );
-    const call = outbox.enqueue.mock.calls.find(
-      (c: any[]) => c[1] === 'notification.escalate',
-    );
-    expect(call[2]).toEqual({ notification_ids: ['100'] });
-    expect(call[3].manager).toBeDefined();
-    expect(call[3].scheduledAt.getTime()).toBeGreaterThanOrEqual(
-      before + 10 * 60_000,
-    );
-  });
-
-  it('BE-5 round-2: ai.advisor_alert (critical) — SMS eskalatsiyasi rejalashtirilmaydi (reyestr escalation:false)', async () => {
-    await dispatch({
-      recipient_ids: ['42'],
-      type: 'ai.advisor_alert',
-      priority: NotificationPriority.CRITICAL,
-      category: NotificationCategory.FINANCE,
-      channels: ['in_app', 'realtime'],
-      data: { alert_id: '1040' },
-    } as never);
-    expect(
-      outbox.enqueue.mock.calls.filter(
-        (c: any[]) => c[1] === 'notification.escalate',
-      ),
-    ).toEqual([]);
-    expect(
-      txRepo.insert.mock.calls[0][0][0].delivery.escalation,
-    ).toBeUndefined();
-  });
-
-  it('critical emas — eskalatsiya rejalashtirilmaydi', async () => {
-    await dispatch({ recipient_id: '42', type: 'x.info' });
-    expect(outbox.enqueue).not.toHaveBeenCalled();
-    expect(
-      txRepo.insert.mock.calls[0][0][0].delivery.escalation,
-    ).toBeUndefined();
+    const [row] = txRepo.insert.mock.calls[0][0];
+    expect(Object.keys(row.delivery).join(',')).not.toMatch(/escalat/);
+    expect(row.delivery.sms).toBeUndefined();
+    expect(smsDispatch.queueForNotifications).not.toHaveBeenCalled();
   });
 });

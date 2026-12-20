@@ -18,6 +18,8 @@ import { NotificationInboxService } from './notification-inbox.service';
  * (`createdAt`), `data.count`, matn o'zgarmaydi; faqat yangi kanal
  * qo'shiladi. Bayroqsiz dispatch — avvalgidek qatorni yangilaydi.
  *
+ * Oxirida — katalog `inbox` rejimlari (`quiet` / `none`, ega 2026-12-20).
+ *
  *   NOTIFICATION_PG_TEST_URI=postgres://postgres:postgres@127.0.0.1:5432/postgres \
  *     npx jest apps/notification-service/src/notification-inbox.delivery-only.pg.spec.ts
  */
@@ -425,6 +427,65 @@ const USER = '778000000001';
       expect(res.message).toMatch(/no existing inbox row/);
       expect(res.data.skipped_no_row).toBe(1);
       expect(await rows()).toHaveLength(0);
+    });
+
+    // (ega, 2026-12-20) Jim turlar: har bir holat o'zgarishi o'qilmaganlarni
+    // to'ldirib, muhim xabarni yashirmasin.
+    it('⭐ inbox `quiet` / `none`: yangi qator darhol o‘qilgan / umuman yo‘q; mavjud qator matni yangilanadi, is_read va createdAt — yo‘q', async () => {
+      const send = (type: string, order: number, title: string) =>
+        service.dispatch({
+          recipient_id: USER,
+          type,
+          title,
+          data: { order_id: order },
+        });
+      const read = () =>
+        ds.query(
+          `SELECT type, title, is_read, read_at IS NOT NULL AS has_read_at, "createdAt" AS at
+             FROM notification_schema.notifications WHERE recipient_id = $1 ORDER BY id`,
+          [USER],
+        );
+
+      await send('order.cancelled', 900, 'Bekor');
+      expect(await read()).toEqual([]);
+
+      await send('order.on_way', 901, "Yo'lda");
+      const [first] = await read();
+      expect(first).toMatchObject({
+        type: 'order.on_way',
+        is_read: true,
+        has_read_at: true,
+      });
+
+      // Shu buyurtmaning keyingi holatlari: bitta qator, joyi o'zgarmaydi.
+      await ds.query(
+        `UPDATE notification_schema.notifications
+            SET "createdAt" = now() - interval '2 days' WHERE recipient_id = $1`,
+        [USER],
+      );
+      const [{ at }] = await read();
+      await send('order.sold', 901, 'Sotildi');
+      await send('order.cancelled', 901, 'Bekor');
+      expect(await read()).toEqual([
+        {
+          type: 'order.cancelled',
+          title: 'Bekor',
+          is_read: true,
+          has_read_at: true,
+          at,
+        },
+      ]);
+
+      const unread = (await service.unreadCount(USER)) as { data: unknown };
+      expect(unread.data).toEqual({ unread: 0, important_unread: 0 });
+
+      // Oddiy (`row`) tur shu qatorni yana o'qilmagan va yangi qiladi.
+      await send('order.sold_cheaper', 901, 'Arzon sotildi');
+      const [last] = await read();
+      expect(last).toMatchObject({ title: 'Arzon sotildi', is_read: false });
+      expect(new Date(last.at).getTime()).toBeGreaterThan(
+        new Date(at).getTime(),
+      );
     });
   },
 );

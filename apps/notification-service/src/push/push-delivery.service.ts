@@ -42,11 +42,7 @@ export const PRESENCE_CHECK_PATTERN = 'realtime.presence.check';
 
 /** `delivery.push` qiymatlari. */
 export type PushDeliveryState =
-  | 'queued'
-  | 'sent'
-  | 'failed'
-  | 'no_subscription'
-  | 'skipped';
+  'queued' | 'sent' | 'failed' | 'no_subscription' | 'skipped';
 
 export interface PushDeliverInput {
   notification_ids?: string[];
@@ -153,7 +149,6 @@ export class PushDeliveryService {
         pending.map((row) => row.id),
         { push: 'failed', push_error: 'push_disabled' },
       );
-      await this.flagEscalation(pending);
       return { processed: pending.length, sent: 0 };
     }
 
@@ -262,12 +257,6 @@ export class PushDeliveryService {
       retried += retryIds.length;
       await this.scheduleRetry(retryIds, error, attempt);
     }
-    // Yuborilgan va qayta urinishga qo'yilganlar — eskalatsiya belgisi yo'q.
-    const settledOk = new Set([
-      ...sentIds,
-      ...[...retryByError.values()].flat(),
-    ]);
-    await this.flagEscalation(pending.filter((row) => !settledOk.has(row.id)));
 
     return {
       processed: pending.length,
@@ -457,40 +446,6 @@ export class PushDeliveryService {
       .setParameter('patch', JSON.stringify(patch))
       .whereInIds(ids)
       .execute();
-  }
-
-  /**
-   * CRITICAL bildirishnoma push bilan yetmasa — faqat BELGI
-   * (`delivery.escalation_pending = true`). SMS'ning o'zi bu yerda
-   * YUBORILMAYDI (Jht84wGp TUZATISH): dispatch paytida rejalashtirilgan
-   * `notification.escalate` hodisasi (NOTIF_ESCALATION_MINUTES dan keyin)
-   * qator o'qilmaganini tekshiradi va ATIGI BIR MARTA SMS'ga tushiradi
-   * (notification-escalation.service.ts). Avval push yiqilishi bilan DARHOL
-   * SMS ketardi — foydalanuvchi in-app xabarni bir daqiqada o'qisa ham pul.
-   */
-  private async flagEscalation(rows: Notification[]) {
-    const ids = rows
-      .filter((row) => row.priority === NotificationPriority.CRITICAL)
-      .map((row) => row.id);
-    if (!ids.length) return;
-    const result = await this.notifications
-      .createQueryBuilder()
-      .update(Notification)
-      .set({
-        delivery: () =>
-          `COALESCE("delivery", '{}'::jsonb) || '{"escalation_pending": true}'::jsonb`,
-      })
-      .whereInIds(ids)
-      .andWhere(`("delivery"->>'escalated_at') IS NULL`)
-      .andWhere(
-        `COALESCE(("delivery"->>'escalation_pending')::boolean, false) = false`,
-      )
-      .execute();
-    if (result.affected) {
-      this.logger.warn(
-        `CRITICAL push yetmadi — ${result.affected} ta bildirishnoma SMS eskalatsiyasini kutmoqda (notification.escalate).`,
-      );
-    }
   }
 
   private toPayload(row: Notification): PushPayload {

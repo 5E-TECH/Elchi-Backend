@@ -139,7 +139,10 @@ export class NotificationGatewayController {
   @Get('inbox/unread-count')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Current user unread notification count' })
+  @ApiOperation({
+    summary:
+      'Current user unread notification count: { unread, important_unread } — important = priority critical / high',
+  })
   unreadCount(@Req() req: AuthedRequest) {
     return this.send(
       { cmd: 'notification.inbox.unread_count' },
@@ -320,7 +323,7 @@ export class NotificationGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Notification types catalog (key, category, priority, default_channels, label_uz, user_can_mute)',
+      'Notification types catalog (key, category, priority, inbox, default_channels, label_uz, user_can_mute). `inbox`: row = unread inbox row; quiet = row is created already read (no badge, no toast). Types that never create an inbox row are not listed',
   })
   listTypes() {
     return this.send({ cmd: 'notification.types.list' }, {});
