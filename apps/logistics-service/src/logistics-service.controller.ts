@@ -8,6 +8,7 @@ import {
 } from '@nestjs/microservices';
 import { RmqService, executeAndAck } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
+import type { RejectedPostDirection } from './logistics-service.service';
 import { CreateDistrictDto } from './dto/create-district.dto';
 import { UpdateDistrictDto } from './dto/update-district.dto';
 import { UpdateDistrictNameDto } from './dto/update-district-name.dto';
@@ -158,7 +159,7 @@ export class LogisticsServiceController {
     @Payload()
     data: {
       requester?: { id?: string; roles?: string[] };
-      direction?: 'incoming' | 'outgoing';
+      direction?: RejectedPostDirection;
     },
     @Ctx() context: RmqContext,
   ) {
@@ -171,7 +172,9 @@ export class LogisticsServiceController {
     return this.executeAndAck(context, () =>
       this.logisticsService.rejectedPosts(
         requester,
-        data?.direction === 'outgoing' ? 'outgoing' : 'incoming',
+        data?.direction === 'outgoing' || data?.direction === 'branches'
+          ? data.direction
+          : 'incoming',
       ),
     );
   }

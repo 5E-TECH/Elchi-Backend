@@ -372,6 +372,9 @@ export const FOREIGN_COURIER_ORDER_FIELDS: readonly string[] = [
  */
 export type PostOrdersView = 'current' | 'all';
 
+/** `GET post/rejected`: menga kelgan / filialim jo'natgan / filiallarda kutayotgan. */
+export type RejectedPostDirection = 'incoming' | 'outgoing' | 'branches';
+
 /** `order.post_membership.find` qatori (order-service shartnomasi). */
 interface PostMembershipRow {
   order_id: string;
@@ -4536,8 +4539,11 @@ export class LogisticsServiceService implements OnModuleInit {
    */
   async rejectedPosts(
     requester?: RequesterContext,
-    direction: 'incoming' | 'outgoing' = 'incoming',
+    direction: RejectedPostDirection = 'incoming',
   ) {
+    if (direction === 'branches') {
+      return this.rejectedPostsWaitingAtBranches(requester);
+    }
     const scopedBranchId = await this.resolveScopedBranchId(requester);
     if (direction === 'outgoing') {
       const posts = scopedBranchId
@@ -4565,6 +4571,36 @@ export class LogisticsServiceService implements OnModuleInit {
       await this.enrichRejectedPosts(allPosts),
       200,
       'All rejected posts',
+    );
+  }
+
+  /**
+   * Filiallar hali qabul qilmagan bekor pochtalar (kuryer jo'natgani yoki Bosh
+   * ofis qaytargani) — faqat admin/superadmin nazorati uchun. Ilgari admin
+   * faqat Bosh ofisga kelganini ko'rardi: filialda kunlab yotib qolgan pochta
+   * hech qaysi ro'yxatda chiqmasdi. Eng ko'p kutgani tepada.
+   */
+  private async rejectedPostsWaitingAtBranches(requester?: RequesterContext) {
+    if (!this.isSystemPrivileged(requester)) {
+      this.forbidden(
+        "Filiallarda kutayotgan bekor pochtalarni faqat admin yoki superadmin ko'radi",
+      );
+    }
+    const hqBranchId = await this.findHqBranchId();
+    const posts = await this.postRepo.find({
+      // Qabul qiluvchisi yozilmagan eski pochta ham shu yerda: u boshqa hech
+      // qaysi ro'yxatda chiqmaydi.
+      where: [Not(hqBranchId), IsNull()].map((branch_id) => ({
+        status: Post_status.CANCELED,
+        branch_id,
+      })),
+      relations: ['region'],
+      order: { createdAt: 'ASC' },
+    });
+    return successRes(
+      await this.enrichRejectedPosts(posts),
+      200,
+      'Rejected posts waiting at branches',
     );
   }
 

@@ -744,12 +744,12 @@ export class LogisticsGatewayController {
   @ApiOperation({
     summary: 'List rejected posts',
     description:
-      "`direction=incoming` (sukut) — menga kelgan ochiq bekor pochtalar; `outgoing` — filialim Bosh ofisga jo'natganlari: ochiqlari va oxirgi 14 kunda qabul qilinganlari (`canceled` | `canceled_received`). Qatorda `sender`, `destination_branch`, `returned_from_post_id`.",
+      "`direction=incoming` (sukut) — menga kelgan ochiq bekor pochtalar; `outgoing` — filialim Bosh ofisga jo'natganlari: ochiqlari va oxirgi 14 kunda qabul qilinganlari (`canceled` | `canceled_received`); `branches` — filiallar hali qabul qilmaganlari, eskisi tepada (faqat admin/superadmin, boshqaga 403). Qatorda `sender`, `destination_branch`, `returned_from_post_id`.",
   })
   @ApiQuery({
     name: 'direction',
     required: false,
-    enum: ['incoming', 'outgoing'],
+    enum: ['incoming', 'outgoing', 'branches'],
   })
   getRejectedPosts(
     @Query('direction') direction?: string,
@@ -759,7 +759,10 @@ export class LogisticsGatewayController {
       .send(
         { cmd: 'logistics.post.rejected' },
         {
-          direction: direction === 'outgoing' ? 'outgoing' : 'incoming',
+          direction:
+            direction === 'outgoing' || direction === 'branches'
+              ? direction
+              : 'incoming',
           requester: {
             id: req?.user?.sub,
             roles: req?.user?.roles ?? [],
