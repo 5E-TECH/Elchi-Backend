@@ -117,7 +117,7 @@ const localTestDatabase = (() => {
       }
     });
 
-    it("order.post_totals — pochta bo'yicha son va summa (bekor: faqat jo'natilgani); light: 'post' qatorlari", async () => {
+    it("order.post_totals — pochta bo'yicha son va summa (bekor: faqat jo'natilgani, qoldiq: faqat yo'ldagisi); light: 'post' qatorlari", async () => {
       await db.query(`
         INSERT INTO order_schema.orders (
           market_id, customer_id, status, post_id, canceled_post_id,
@@ -135,6 +135,13 @@ const localTestDatabase = (() => {
       expect(
         await service.postOrderTotals({ kind: 'canceled', post_ids: ['901'] }),
       ).toEqual([{ post_id: '901', count: 1, total: 500 }]);
+      // Qisman qabul qilingan pochta: faqat hali yo'lda turgani.
+      expect(
+        await service.postOrderTotals({
+          kind: 'on_the_road',
+          post_ids: ['900'],
+        }),
+      ).toEqual([{ post_id: '900', count: 1, total: 1000 }]);
 
       const rows = await service.findAll({
         canceled_post_id: '901',

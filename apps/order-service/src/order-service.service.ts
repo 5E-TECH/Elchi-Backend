@@ -2529,11 +2529,13 @@ export class OrderServiceService {
    * `GROUP BY` (2026-12-19). Ilgari «Rad etilgan» ro'yxati har pochta uchun
    * buyurtmalarini to'liq o'qirdi: bittasi kechiksa butun ro'yxat ochilmasdi.
    * `kind: 'canceled'` — bekor pochta (`canceled_post_id`, hali qabul
-   * qilinmaganlari), `'post'` — oddiy pochta (`post_id`). Doira `findAll`
-   * bilan bir xil (o'chirilgan va yashirin hamkor posilkasi sanalmaydi).
+   * qilinmaganlari), `'post'` — oddiy pochta (`post_id`), `'on_the_road'` —
+   * oddiy pochtada hali yo'lda turganlari (qabul qilinmagan qoldiq). Doira
+   * `findAll` bilan bir xil (o'chirilgan va yashirin hamkor posilkasi
+   * sanalmaydi).
    */
   async postOrderTotals(payload: {
-    kind?: 'post' | 'canceled';
+    kind?: 'post' | 'canceled' | 'on_the_road';
     post_ids?: unknown;
   }): Promise<Array<{ post_id: string; count: number; total: number }>> {
     const postIds = [
@@ -2561,9 +2563,11 @@ export class OrderServiceService {
       .where('order.isDeleted = :isDeleted', { isDeleted: false })
       .andWhere(intakeVisibleSql('order'))
       .andWhere(`${column} IN (:...postIds)`, { postIds });
-    if (canceled) {
+    if (canceled || payload?.kind === 'on_the_road') {
       qb.andWhere('order.status = :status', {
-        status: Order_status.CANCELLED_SENT,
+        status: canceled
+          ? Order_status.CANCELLED_SENT
+          : Order_status.ON_THE_ROAD,
       });
     }
     try {

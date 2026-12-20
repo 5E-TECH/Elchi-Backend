@@ -114,6 +114,14 @@ pochta ro'yxatda ko'rinmaydi.
 `GET /post/orders/rejected/:id` — jo'natuvchining o'zi va jo'natgan filial xodimi
 ham ocha oladi (faqat ko'rish).
 
+### Yo'ldagi pochtada qolgani (2026-12-20)
+
+`GET /post` va `GET /post/on-the-road` qatorlarida ikki yangi maydon:
+`remaining_count`, `remaining_total_price` — pochtada hali qabul qilinmagan
+(yo'ldagi) buyurtmalar soni va summasi. Faqat `status: sent` pochtada; boshqa
+holatda yoki son olinmaganda `null`. `order_quantity` o'zgarmaydi: u jo'natilgandagi
+jami son va qisman qabuldan keyin kamaymaydi.
+
 ## 5. Kuryerga biriktirish — `POST /orders/assign-to-courier`
 
 Tanasi o'zgarmadi; gateway 60 s. Buyurtma allaqachon AYNI kuryerning bugungi
