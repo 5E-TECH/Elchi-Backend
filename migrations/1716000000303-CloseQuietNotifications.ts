@@ -14,6 +14,10 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * bitta so'rov uzoq ishlab `statement_timeout` ga tushmaydi. `SKIP LOCKED` —
  * shu onda o'zgarayotgan qator kutilmaydi (foydalanuvchi uni o'zi o'qiyapti
  * yoki unga yangi holat yozilyapti). O'qish va yangi qator yozish to'xtamaydi.
+ * Partiyalar qulfni ERTA BO'SHATMAYDI: prod'da `db-prepare` hamma kutayotgan
+ * migratsiyani bitta tranzaksiyada yurgizadi. Shu paytda faqat aynan shu eski
+ * qatorlarni o'zgartirish (o'qildi / o'chirish) tugashini kutadi (o'lchov:
+ * 310 ming qator — 17 soniya).
  *
  * Ro'yxat ATAYLAB shu yerda takrorlangan (katalogdan import qilinmaydi):
  * migratsiya keyingi katalog o'zgarishiga qarab boshqacha ishlamasin.
