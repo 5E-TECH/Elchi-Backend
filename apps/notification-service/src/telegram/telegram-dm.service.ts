@@ -13,7 +13,6 @@ import {
   cabinetBaseUrl,
   NotificationChannel,
   NotificationDeliveryStatus,
-  OutboxService,
   escapeTelegramHtml,
   maskPhonesForLog,
   rmqSend,
@@ -24,40 +23,23 @@ import { SmsDispatchService } from '../sms/sms-dispatch.service';
 import { TelegramLinkService } from '../bot/telegram-link.service';
 import { BotActionsService } from '../bot/bot-actions.service';
 import { BotTransportService } from '../bot/bot-transport.service';
+import { TelegramFilesService, mediaCaption } from './telegram-files.service';
+import type { MediaFile } from './telegram-files.service';
 import { botDmDeliveryTotal } from '../bot/bot-metrics';
 import type {
   InlineKeyboardButton,
   InlineKeyboardMarkup,
 } from '../bot/telegram.types';
 
-/** Outbox hodisasi: shaxsiy Telegram xabarlari (rCFZAmOz #2). */
+/**
+ * Eski navbat hodisasi (2026-12-20 gacha DM shu orqali ketardi). Yangisi
+ * chiqarilmaydi; deploy paytida navbatda qolganlari `telegram_dm_jobs` ga
+ * ko'chiriladi. Keyingi relizdan keyin handler bilan olib tashlanadi.
+ */
 export const TELEGRAM_DM_DELIVER_PATTERN = 'notification.telegram.deliver';
-const TELEGRAM_DM_OUTBOX_TARGET = 'NOTIFICATION';
-/** Bitta outbox hodisasidagi qatorlar (Telegram ~30 xabar/s chegarasi). */
-export const TELEGRAM_DM_CHUNK = 25;
 /** Bir vaqtda yuboriladigan DM'lar. */
 const DM_CONCURRENCY = 5;
 const REASON_MAX = 200;
-
-const MB = 1024 * 1024;
-/** Bitta xabardagi fayllar JAMI: Telegram so'rovi 50 MB gacha. */
-export const MEDIA_MAX_BYTES = 49 * MB;
-/** Telegram rasmni shundan katta bo'lsa rad etadi (butun albom bilan). */
-const PHOTO_MAX_BYTES = 10 * MB;
-/** Shundan katta xabarlar navbat bilan bittadan yuboriladi. */
-const LARGE_MEDIA_BYTES = 4 * MB;
-/**
- * Navbatdagi katta xabarlar. Har biri RMQ'ning 20 ta joyidan (prefetch) birini
- * band qiladi: hammasi band bo'lsa, xizmatning qolgan so'rovlari 504 bo'lardi.
- */
-const LARGE_MEDIA_QUEUE = 5;
-/** Birinchi bo'lak kichik: hajmni bilish uchun (siqilgan rasm shunga sig'adi). */
-const FIRST_READ_BYTES = MB;
-const READ_BYTES = 4 * MB;
-
-type MediaFile = { buffer: Buffer; mime: string; name: string };
-/** Boshi o'qilgan, hajmi ma'lum fayl. */
-type OpenedFile = MediaFile & { key: string; total: number; etag?: string };
 
 /** `delivery.telegram` uchun qabul qiluvchi rejasi. */
 export type TelegramDmPlan = Map<string, Record<string, string>>;
@@ -82,6 +64,11 @@ const short = (error: unknown) =>
 /** Shaxsiy chat id si musbat; guruh / kanal id lari manfiy. */
 const isPrivateChat = (chat: string) => /^\d{1,20}$/.test(chat);
 
+const notificationIdsOf = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : [])
+    .map((id) => str(id).trim())
+    .filter((id) => /^\d+$/.test(id));
+
 /** Metrika yorlig'i — faqat katalog ko'rinishidagi tur (kardinallik cheklangan). */
 const metricType = (type: unknown) => {
   const value = str(type).trim();
@@ -94,11 +81,9 @@ const metricType = (type: unknown) => {
  *
  * Oqim: dispatch → `plan` (identity'dan telegram_id, BULK) → qator
  * `delivery.telegram = queued | skipped(no_telegram_id) | no_provider` →
- * shu tranzaksiyada `enqueue` (outbox) → `deliver` yuboradi va natijani
- * `delivery.telegram = sent | failed (+telegram_error)` ga yozadi.
- *
- * Idempotent: `deliver` qatorni avval `queued → sending` bilan DA'VO qiladi
- * (shartli UPDATE) — outbox qayta yetkazsa ham bitta xabar ikki marta ketmaydi.
+ * shu tranzaksiyada `enqueue` (`telegram_dm_jobs`) → `TelegramDmWorker` ishni
+ * da'vo qilib `deliver` ni chaqiradi → natija
+ * `delivery.telegram = sent | failed (+telegram_error)` ga yoziladi.
  */
 /** (BOT-3c) Shundan eski blok — bitta sinov xabari (403 → blok yangilanadi). */
 export const TELEGRAM_BLOCK_PROBE_DAYS = 30;
@@ -106,14 +91,10 @@ export const TELEGRAM_BLOCK_PROBE_DAYS = 30;
 @Injectable()
 export class TelegramDmService {
   private readonly logger = new Logger(TelegramDmService.name);
-  /** Katta faylli xabarlar navbati (`withFiles`). */
-  private largeMedia: Promise<unknown> = Promise.resolve();
-  private largeQueued = 0;
 
   constructor(
     @InjectRepository(Notification)
     private readonly notifications: Repository<Notification>,
-    private readonly outbox: OutboxService,
     private readonly contacts: SmsDispatchService,
     // ⚠️ Aylanma import (notification-service.service ↔ inbox ↔ telegram-dm):
     // forwardRef bo'lmasa servis BOOT'da yiqiladi.
@@ -124,7 +105,7 @@ export class TelegramDmService {
     private readonly links: TelegramLinkService,
     @Optional() private readonly actions?: BotActionsService,
     @Optional() private readonly transport?: BotTransportService,
-    @Optional() @Inject('FILE') private readonly fileClient?: ClientProxy,
+    @Optional() private readonly files?: TelegramFilesService,
   ) {}
 
   private get botToken(): string {
@@ -151,13 +132,14 @@ export class TelegramDmService {
     try {
       chats = await this.chatIds(recipientIds);
     } catch (error) {
-      this.logger.warn(`telegram DM: identity javob bermadi — ${short(error)}`);
+      // Chat hozir noma'lum — xabar yo'qolmasin: navbatga, chatni `deliver`
+      // yuborish paytida o'zi so'raydi (javob bo'lmasa keyinroq yana).
+      this.logger.warn(
+        `telegram DM: identity javob bermadi, navbatga — ${short(error)}`,
+      );
       for (const id of recipientIds)
-        plan.set(id, {
-          telegram: NotificationDeliveryStatus.FAILED,
-          telegram_error: 'contacts_unavailable',
-        });
-      count('failed', recipientIds.length);
+        plan.set(id, { telegram: NotificationDeliveryStatus.QUEUED });
+      count('planned', recipientIds.length);
       return plan;
     }
     const blocked = await this.blockedChats([...chats.values()]);
@@ -194,8 +176,8 @@ export class TelegramDmService {
   /**
    * (TgYRqaTk #1) Qabul qiluvchi → shaxsiy chat: `identity.telegram.resolve_many`
    * (`user_ids`). Identity fail-closed: faol emas / ulanmagan / noaniq chat →
-   * yo'q (xabar yuborilmaydi). Xato — chaqiruvchiga (plan: `failed`,
-   * deliver: navbatga qaytariladi).
+   * yo'q (xabar yuborilmaydi). Xato — chaqiruvchiga (ikkalasida ham xabar
+   * navbatda qoladi).
    */
   private async chatIds(userIds: string[]): Promise<Map<string, string>> {
     const ids = [...new Set(userIds)];
@@ -240,28 +222,80 @@ export class TelegramDmService {
     }
   }
 
-  /** Inbox qatorlari bilan BITTA tranzaksiyada navbatga (rollback → DM yo'q). */
+  /**
+   * Inbox qatorlari bilan BITTA tranzaksiyada navbatga (rollback → DM yo'q).
+   * Guruhlangan qator yangilanib qayta kelsa — ish yangidan boshlanadi
+   * (hozir yuborilayotgan bo'lsa ham yangi matn ketadi).
+   */
   async enqueue(manager: EntityManager, notificationIds: string[]) {
-    for (let i = 0; i < notificationIds.length; i += TELEGRAM_DM_CHUNK) {
-      await this.outbox.enqueue(
-        TELEGRAM_DM_OUTBOX_TARGET,
-        TELEGRAM_DM_DELIVER_PATTERN,
-        { notification_ids: notificationIds.slice(i, i + TELEGRAM_DM_CHUNK) },
-        { manager },
-      );
-    }
+    await this.insertJobs(
+      manager,
+      notificationIds,
+      '',
+      `DO UPDATE SET "has_media" = EXCLUDED."has_media", "attempts" = 0,
+              "claimed_at" = NULL, "next_attempt_at" = now(),
+              "created_at" = now()`,
+    );
   }
 
-  /** Outbox iste'molchisi: da'vo qilingan qatorlarga shaxsiy xabar. */
-  async deliver(input: { notification_ids?: unknown }) {
-    const ids = (
-      Array.isArray(input?.notification_ids) ? input.notification_ids : []
-    )
-      .map((id) => String(id ?? '').trim())
-      .filter((id) => /^\d+$/.test(id));
+  /** Eski navbat hodisasi (`TELEGRAM_DM_DELIVER_PATTERN`) → ishchi navbati. */
+  async adopt(input: { notification_ids?: unknown }) {
+    const ids = notificationIdsOf(input?.notification_ids);
+    if (ids.length) {
+      await this.insertJobs(
+        this.notifications,
+        ids,
+        `AND "delivery"->>'telegram' = 'queued'`,
+        'DO NOTHING',
+      );
+    }
+    return { accepted: ids.length };
+  }
+
+  private insertJobs(
+    runner: Pick<EntityManager, 'query'>,
+    ids: string[],
+    where: string,
+    onConflict: string,
+  ) {
+    return runner.query(
+      `INSERT INTO "notification_schema"."telegram_dm_jobs"
+              ("notification_id", "recipient_id", "has_media")
+       SELECT "id", "recipient_id",
+              CASE WHEN jsonb_typeof("data"->'telegram_media') = 'array'
+                   THEN jsonb_array_length("data"->'telegram_media') > 0
+                   ELSE false END
+         FROM "notification_schema"."notifications"
+        WHERE "id" = ANY($1::bigint[]) ${where}
+       ON CONFLICT ("notification_id") ${onConflict}`,
+      [ids],
+    );
+  }
+
+  /** Yetkazib bo'lmadi va boshqa urinilmaydi. */
+  async giveUp(ids: string[], reason: string) {
+    if (!ids.length) return;
+    await this.patch(ids, {
+      telegram: NotificationDeliveryStatus.FAILED,
+      telegram_error: reason,
+    });
+    botDmDeliveryTotal.inc({ type: 'other', status: 'failed' }, ids.length);
+    this.logger.warn(`telegram DM yuborilmadi (${reason}): ${ids.join(', ')}`);
+  }
+
+  /**
+   * Ishchi da'vo qilgan qatorlarga shaxsiy xabar. Takror yuborishdan ish
+   * da'vosi saqlaydi (`telegram_dm_jobs.claimed_at`). `reclaimed_ids` — oldingi
+   * jarayon yuborish paytida o'lgan: yakunlangani qayta yuborilmaydi.
+   * Xato faqat birinchi xabardan OLDIN tashlanadi (ishchi qayta uradi).
+   */
+  async deliver(input: {
+    notification_ids?: unknown;
+    reclaimed_ids?: unknown;
+  }) {
+    const ids = notificationIdsOf(input?.notification_ids);
     if (!ids.length) return { processed: 0, sent: 0, failed: 0 };
 
-    // Da'vo: faqat `queued` qatorlar `sending` ga — qayta yetkazishda takror yo'q.
     const claimed: Array<{
       id: string;
       recipient_id: string;
@@ -274,9 +308,10 @@ export class TelegramDmService {
       `UPDATE "notification_schema"."notifications"
           SET "delivery" = COALESCE("delivery", '{}'::jsonb) || '{"telegram":"sending"}'::jsonb
         WHERE "id" = ANY($1::bigint[])
-          AND "delivery"->>'telegram' = 'queued'
+          AND ("id" <> ALL($2::bigint[])
+               OR "delivery"->>'telegram' IN ('queued', 'sending'))
       RETURNING "id", "recipient_id", "title", "body", "data", "type", "link"`,
-      [ids],
+      [ids, notificationIdsOf(input?.reclaimed_ids)],
     );
     const rows = Array.isArray(claimed[0])
       ? (claimed[0] as typeof claimed)
@@ -287,7 +322,7 @@ export class TelegramDmService {
     try {
       chats = await this.chatIds(rows.map((row) => String(row.recipient_id)));
     } catch (error) {
-      // Navbatga qaytariladi — outbox qayta uradi.
+      // Navbatga qaytariladi — ishchi keyinroq qayta uradi.
       await this.patch(
         rows.map((row) => String(row.id)),
         { telegram: NotificationDeliveryStatus.QUEUED },
@@ -371,7 +406,12 @@ export class TelegramDmService {
           type: metricType(result.type),
           status: result.patch.telegram,
         });
-        await this.patch([result.id], result.patch);
+        // Xabar ketgan: holat yozilmasa ham qayta yuborilmasin.
+        await this.patch([result.id], result.patch).catch((error: unknown) =>
+          this.logger.warn(
+            `telegram DM #${result.id}: holat yozilmadi — ${short(error)}`,
+          ),
+        );
       }
     }
     return { processed: rows.length, sent, failed };
@@ -485,8 +525,8 @@ export class TelegramDmService {
         notificationId,
         files,
       );
-    if (!keys.length || !this.transport || !this.fileClient) return send([], 0);
-    return this.withFiles(keys, (files) =>
+    if (!keys.length || !this.transport || !this.files) return send([], 0);
+    return this.files.withFiles(keys, (files) =>
       send(files, keys.length - files.length),
     );
   }
@@ -566,24 +606,6 @@ export class TelegramDmService {
     return status;
   }
 
-  /**
-   * Fayllarni (file-service kalitlari) chatga yuborish — filial kassasi
-   * guruhiga smena hisoboti Excel'i (relay matnidan keyin). Best-effort:
-   * o'qilmagan / yuborilmagan fayl — faqat WARN.
-   */
-  async sendFiles(
-    chat: string,
-    keys: string[],
-    caption?: string | null,
-  ): Promise<boolean> {
-    if (!this.transport || !this.fileClient || !keys.length) return false;
-    return this.withFiles(keys, (files) =>
-      files.length
-        ? this.sendFileList(chat, files, mediaCaption(caption))
-        : Promise.resolve(false),
-    );
-  }
-
   private async sendFileList(
     chat: string,
     files: MediaFile[],
@@ -599,116 +621,6 @@ export class TelegramDmService {
       this.logger.warn(`telegram fayl yuborilmadi: ${short(error)}`);
       return false;
     }
-  }
-
-  /**
-   * Fayllarni o'qib, `send` ga beradi. Isbot videosi 80 MB gacha, bitta
-   * so'rovda 5 ta, so'rovlar esa bir vaqtda keladi: hammasini butunlay o'qish
-   * xotirani tugatib, butun xizmatni o'chirardi (o'lchangan: bitta 80 MB fayl
-   * +700 MB). Shuning uchun:
-   *  - avval hajmi bilinadi, sig'maydigani umuman o'qilmaydi;
-   *  - katta xabarlar bittadan: oldingisi ketmaguncha keyingisi o'qilmaydi;
-   *    navbat to'la bo'lsa — faylsiz ketadi (`send([])`, matn ilovaga yo'llaydi).
-   */
-  private async withFiles<T>(
-    keys: string[],
-    send: (files: MediaFile[]) => Promise<T>,
-  ): Promise<T> {
-    const opened: OpenedFile[] = [];
-    let total = 0;
-    for (const key of keys.slice(0, 10)) {
-      const file = await this.openFile(key);
-      if (!file) continue;
-      const fits =
-        total + file.total <= MEDIA_MAX_BYTES &&
-        (!file.mime.startsWith('image/') || file.total <= PHOTO_MAX_BYTES);
-      if (!fits) continue;
-      total += file.total;
-      opened.push(file);
-    }
-    const run = async () => {
-      const files: MediaFile[] = [];
-      for (const file of opened) {
-        const buffer = await this.readRest(file);
-        if (buffer) files.push({ buffer, mime: file.mime, name: file.name });
-      }
-      return send(files);
-    };
-    if (total <= LARGE_MEDIA_BYTES) return run();
-    if (this.largeQueued >= LARGE_MEDIA_QUEUE) return send([]);
-    this.largeQueued += 1;
-    const turn = this.largeMedia.then(run).finally(() => {
-      this.largeQueued -= 1;
-    });
-    this.largeMedia = turn.catch(() => undefined);
-    return turn;
-  }
-
-  private async openFile(key: string): Promise<OpenedFile | null> {
-    try {
-      const part = await this.readPart(key, 0, FIRST_READ_BYTES);
-      if (!part.buffer.length) return null;
-      return {
-        key,
-        buffer: part.buffer,
-        mime: part.mime || 'application/octet-stream',
-        name: telegramFileName(key),
-        total: Math.max(part.total, part.buffer.length),
-        etag: part.etag,
-      };
-    } catch (error) {
-      this.logger.warn(`isbot fayli o'qilmadi: ${short(error)}`);
-      return null;
-    }
-  }
-
-  private async readRest(file: OpenedFile): Promise<Buffer | null> {
-    if (file.buffer.length >= file.total) return file.buffer;
-    try {
-      const whole = Buffer.allocUnsafe(file.total);
-      let offset = file.buffer.copy(whole);
-      while (offset < file.total) {
-        const { buffer } = await this.readPart(
-          file.key,
-          offset,
-          READ_BYTES,
-          file.etag,
-        );
-        if (!buffer.length) throw new Error("fayl oxirigacha o'qilmadi");
-        offset += buffer.copy(whole, offset);
-      }
-      return whole;
-    } catch (error) {
-      this.logger.warn(`isbot fayli o'qilmadi: ${short(error)}`);
-      return null;
-    }
-  }
-
-  private async readPart(
-    key: string,
-    offset: number,
-    length: number,
-    etag?: string,
-  ) {
-    const res = await rmqSend<{
-      data?: {
-        body_base64?: string;
-        mime_type?: string;
-        total_size?: number;
-        etag?: string;
-      };
-    }>(
-      this.fileClient!,
-      { cmd: 'file.read' },
-      { key, offset, length, etag },
-      { timeoutMs: 20_000 },
-    );
-    return {
-      buffer: Buffer.from(res?.data?.body_base64 ?? '', 'base64'),
-      mime: str(res?.data?.mime_type),
-      total: Number(res?.data?.total_size) || 0,
-      etag: res?.data?.etag,
-    };
   }
 
   /** `title\n\nbody` — HTML-escape (relayTelegram bilan bir xil qoida). */
@@ -990,22 +902,3 @@ export class TelegramDmService {
 
 /** Izoh shu uzunlikdan oshsa — matn alohida xabarda (Telegram chegarasi 1024). */
 export const MEDIA_CAPTION_SAFE_CHARS = 1000;
-
-/** Fayl izohi — oddiy matn (HTML escape), ≤200 belgi; berilmasa sukut. */
-function mediaCaption(value: unknown): string {
-  const text = typeof value === 'string' ? value.trim().slice(0, 200) : '';
-  return escapeTelegramHtml(text || '📎 Ilova');
-}
-
-/**
- * file-service kaliti `<folder>-<vaqt>-<uuid>-<asl nom>` — Telegram'da asl
- * nom ko'rinadi (masalan `smena-77-hisobot.xlsx`).
- */
-export function telegramFileName(key: string): string {
-  const last = key.split('/').pop() ?? key;
-  const original = last.replace(
-    /^.*?-\d{10,}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i,
-    '',
-  );
-  return (original || last).slice(-60) || 'file';
-}

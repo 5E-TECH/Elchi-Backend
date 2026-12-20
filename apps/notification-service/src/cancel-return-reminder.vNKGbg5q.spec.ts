@@ -138,6 +138,7 @@ describe('vNKGbg5q — D+3 eslatma marketning «bekor» guruhiga yetadi', () => 
     )!;
 
     const res: any = await chain.service.dispatch(payload as never);
+    await chain.telegramService.relayed();
 
     expect(chain.relay.sendNotification).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -160,7 +161,7 @@ describe('vNKGbg5q — D+3 eslatma marketning «bekor» guruhiga yetadi', () => 
     expect(call.plain).toContain('⏳ Qaytarishlaringiz markazda kutmoqda');
     expect(call.plain).toContain('• Urgut <filiali> & Co — 1 ta');
     expect(call.plain).toContain('posilkalarni olib keting.');
-    expect(res.data.by_channel.telegram).toBe(1);
+    expect(res.data.delivery.telegram_status).toBe('queued');
 
     const rows = [...chain.store.values()];
     expect(rows).toHaveLength(1);

@@ -74,7 +74,10 @@ xabarlar rad etiladi.
 - **Gateway'ning o'z iste'molchisi** (`gateway_queue`, realtime) tekshirilmaydi:
   u `RmqTraceInterceptor` dan o'tmaydi va requester olmaydi.
 - **DLQ'dan qayta yuborish.** Asl sarlavha bilan qaytarilgan xabar `expired`
-  bo'ladi. DLQ'ni avtomatik qayta o'ynatuvchi vosita hozir yo'q.
+  bo'ladi. DLQ'ni avtomatik qayta o'ynatuvchi vosita yo'q. Faqat
+  `notification_queue_rescue` (muddati o'tgan yoki vaqtinchalik xato bergan
+  bildirishnoma hodisalari, 24 soat) o'z iste'molchisida bajariladi: bu hodisalarda requester da'vosi bo'lmaydi,
+  shuning uchun imzo talab qilinmaydi.
 
 ## 4. Servis bo'yicha foydalanuvchilar (qo'lda)
 
@@ -107,7 +110,7 @@ Nega bunday:
 | `svc_logistics` | `logistics_queue` | branch, catalog, identity, notification, order, search |
 | `svc_catalog` | `catalog_queue` | branch, identity, logistics, search |
 | `svc_branch` | `branch_queue` | file, finance, identity, logistics, order |
-| `svc_notification` | `notification_queue\|notification_bot_queue` | file, gateway, identity, notification, order |
+| `svc_notification` | `notification_queue\|notification_bot_queue\|notification_queue_rescue\|notification_queue_retry` | file, gateway, identity, notification, order |
 | `svc_integration` | `integration_queue` | catalog, finance, identity, logistics, notification, order |
 | `svc_analytics` | `analytics_queue` | branch, finance, identity, order |
 | `svc_investor` | `investor_queue` | finance |
@@ -118,6 +121,11 @@ Nega bunday:
 
 `svc_gateway` da `notification_bot_queue`: gateway `ensureQueue('NOTIFICATION_BOT')`
 bilan navbatni publisher tomonida ham e'lon qiladi.
+
+`svc_notification` uchun `write` ga `notification_queue_rescue` ham qo'shiladi
+(navbat `notification_queue_dlx` ga bog'lanadi). Ruxsat yetmasa servis ishlaydi,
+lekin muddati o'tgan va vaqtinchalik xato bergan bildirishnomalar qayta
+bajarilmaydi (logda xato).
 
 Misol (parol stdin orqali, faylga yozilmaydi):
 

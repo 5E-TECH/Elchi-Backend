@@ -64,7 +64,7 @@ const DB = 'elchi_telegram_chats_test';
         type: 'postgres',
         url: urlFor(),
         schema: 'notification_schema',
-        // (BOT-3 #4) telegram_outbox — yetim band qilishni qayta olish uni o'qiydi.
+        // (BOT-3 #4) telegram_outbox — karta ishchisi navbatdagi xabarni shundan ko'radi.
         entities: [TelegramMarket, TelegramOrderCard, TelegramOutbox],
       });
       await base.initialize();
@@ -194,7 +194,10 @@ const DB = 'elchi_telegram_chats_test';
         {} as never,
         { send } as never,
         {
-          editMessage: jest.fn(() => Promise.resolve(true)),
+          defaultToken: 'token',
+          now: Date.now,
+          backgroundDelayMs: () => 0,
+          editMessageOrThrow: jest.fn(() => Promise.resolve()),
           describe: String,
         } as never,
         { refreshCardForChat: jest.fn() } as never,
@@ -215,6 +218,9 @@ const DB = 'elchi_telegram_chats_test';
           market_id: '5',
         }),
       ]);
+      // Ikki aylanish ustma-ust tushsa ham (2 s interval) — bitta karta.
+      await Promise.all([sync.processDue(), sync.processDue()]);
+      await sync.processDue();
       expect(send).toHaveBeenCalledTimes(1);
       const cards: Array<{ chat_id: string; kind: string }> = await db.query(
         `SELECT chat_id, kind FROM notification_schema.telegram_order_cards WHERE order_id = 81`,

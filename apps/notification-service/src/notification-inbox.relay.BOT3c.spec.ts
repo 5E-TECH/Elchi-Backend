@@ -27,6 +27,8 @@ const dto = (extra: Partial<DispatchNotificationDto> = {}) =>
     ...extra,
   }) as DispatchNotificationDto;
 
+const ADMIN = { id: '1', roles: ['superadmin'] };
+
 describe('BOT-3c — guruh relay outbox dispatch tranzaksiyasida', () => {
   it('⭐ outbox qatori inbox qatorlari bilan AYNI tranzaksiyada; qatorlar `queued`; commit’dan keyin darhol yuboriladi', async () => {
     const { service, telegramService, store } = makeInbox();
@@ -61,7 +63,34 @@ describe('BOT-3c — guruh relay outbox dispatch tranzaksiyasida', () => {
       'RELEASE SAVEPOINT "telegram_relay"',
     ]);
     expect(telegramService.flushGroupRelay).toHaveBeenCalledTimes(1);
-    expect(res.data.by_channel.telegram).toBe(1);
+    // Ichki hodisa: yuborilgani emas, navbatdagisi ma'lum (yakuni — outbox'da).
+    expect(res.data.by_channel.telegram).toBe(0);
+    expect([...store.values()][0].delivery).toMatchObject({
+      telegram: 'queued',
+    });
+  });
+
+  it('⭐ (2026-12-20) ichki hodisa Telegram`ni KUTMAYDI: guruh javob bermasa ham dispatch tugaydi, bildirishnoma ro`yxatda', async () => {
+    const { service, telegramService, store } = makeInbox();
+    telegramService.flushGroupRelay.mockImplementation(
+      () => new Promise(() => undefined),
+    );
+    const res = (await service.dispatch(dto())) as {
+      data: { dispatched: number; delivery: { telegram_status: string } };
+    };
+    expect(res.data.dispatched).toBe(1);
+    expect(res.data.delivery.telegram_status).toBe('queued');
+    expect(store.size).toBe(1);
+  });
+
+  it('ichki hodisa: fondagi yuborish yiqilsa — faqat log, dispatch natijasi o`zgarmaydi', async () => {
+    const { service, telegramService, store } = makeInbox();
+    telegramService.flushGroupRelay.mockRejectedValue(new Error('db'));
+    await service.dispatch(dto());
+    await telegramService.relayed();
+    expect([...store.values()][0].delivery).toMatchObject({
+      telegram: 'queued',
+    });
   });
 
   it('⭐ tranzaksiya yiqilsa (rollback) — relay YUBORILMAYDI', async () => {
@@ -81,7 +110,9 @@ describe('BOT-3c — guruh relay outbox dispatch tranzaksiyasida', () => {
     telegramService.sendNotification.mockResolvedValue({
       data: { success: 0, failed: 0, queued: 1, results: [{ queued: true }] },
     });
-    const res = (await service.dispatch(dto())) as {
+    const res = (await service.dispatch(
+      dto({ requester: ADMIN } as never),
+    )) as {
       data: { by_channel: Record<string, number> };
     };
     const [row] = [...store.values()];
@@ -94,9 +125,9 @@ describe('BOT-3c — guruh relay outbox dispatch tranzaksiyasida', () => {
     expect(res.data.by_channel.telegram).toBe(0);
   });
 
-  it('⭐ sent bo‘lsa — recordDelivery `telegram: sent` yozadi (guard faqat queued uchun)', async () => {
+  it('⭐ qo`lda yuborilganda (admin kutadi) sent bo‘lsa — recordDelivery `telegram: sent` yozadi (guard faqat queued uchun)', async () => {
     const { service, store, deliveryPatches } = makeInbox();
-    await service.dispatch(dto());
+    await service.dispatch(dto({ requester: ADMIN } as never));
     expect(deliveryPatches.some(({ patch }) => patch.telegram === 'sent')).toBe(
       true,
     );

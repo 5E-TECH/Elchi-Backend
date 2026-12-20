@@ -11,6 +11,7 @@ import { TelegramOrderCards1716000000122 } from '../../../../migrations/17160000
 import { TelegramOrderCardsPending1716000000191 } from '../../../../migrations/1716000000191-TelegramOrderCardsPending';
 import { TelegramOutboxDeliveryBlocks1716000000192 } from '../../../../migrations/1716000000192-TelegramOutboxDeliveryBlocks';
 import { TelegramOutboxPartsSent1716000000199 } from '../../../../migrations/1716000000199-TelegramOutboxPartsSent';
+import { TelegramCardSyncQueue1716000000301 } from '../../../../migrations/1716000000301-TelegramCardSyncQueue';
 import { TelegramCashierDrafts1716000000285 } from '../../../../migrations/1716000000285-TelegramCashierDrafts';
 import { TelegramBotAction } from '../entities/telegram-bot-action.entity';
 import { TelegramMarket } from '../entities/telegram-market.entity';
@@ -24,7 +25,10 @@ import { BotOutboxService } from './bot-outbox.service';
 import { BotRateLimiterService } from './bot-rate-limiter.service';
 import { BotSessionService } from './bot-session.service';
 import { ChatSequencer } from './chat-sequencer';
-import { OrderCardSyncService } from './cards/order-card-sync.service';
+import {
+  OrderCardSyncService,
+  OrderStatusEvent,
+} from './cards/order-card-sync.service';
 import { TelegramChat } from '../entities/telegram-chat.entity';
 import { TelegramOrderCard } from '../entities/telegram-order-card.entity';
 import { of } from 'rxjs';
@@ -145,6 +149,33 @@ const migration = new TelegramBotCore1716000000120();
         await new TelegramOrderCards1716000000122().up(reasonRunner);
         await new TelegramOrderCardsPending1716000000191().up(reasonRunner);
         await new TelegramOrderCardsPending1716000000191().up(reasonRunner);
+        // (2026-12-20) karta ishchisi navbati: down → up, ikki marta — xatosiz;
+        // kutayotgan `resync_pending` belgilari yo'qolmaydi.
+        const cardQueue = new TelegramCardSyncQueue1716000000301();
+        await reasonRunner.query(`
+          INSERT INTO notification_schema.telegram_order_cards
+            (order_id, chat_id, message_id, kind, resync_pending)
+          VALUES (1, '-1', NULL, 'group', true), (2, '-1', '7', 'group', false)`);
+        await cardQueue.up(reasonRunner);
+        await cardQueue.up(reasonRunner);
+        const marks = () =>
+          reasonRunner.query(`
+            SELECT order_id::int AS id, resync_pending AS old,
+                   sync_requested_at IS NOT NULL AS marked, sync_attempts AS n
+              FROM notification_schema.telegram_order_cards ORDER BY order_id`);
+        expect(await marks()).toEqual([
+          { id: 1, old: false, marked: true, n: 0 },
+          { id: 2, old: false, marked: false, n: 0 },
+        ]);
+        await cardQueue.down(reasonRunner);
+        await cardQueue.up(reasonRunner);
+        expect(await marks()).toEqual([
+          { id: 1, old: false, marked: true, n: 0 },
+          { id: 2, old: false, marked: false, n: 0 },
+        ]);
+        await reasonRunner.query(
+          `DELETE FROM notification_schema.telegram_order_cards`,
+        );
       } finally {
         await reasonRunner.release();
       }
@@ -400,9 +431,98 @@ const migration = new TelegramBotCore1716000000120();
         const runner = db.createQueryRunner();
         try {
           await new TelegramOrderCardsPending1716000000191().up(runner);
+          await new TelegramCardSyncQueue1716000000301().up(runner);
         } finally {
           await runner.release();
         }
+      });
+
+      it('⭐ (2026-12-20) chegarasi to`lgan guruh boshqa chatlarni to`xtatmaydi; har chatda tartib saqlanadi; qolgani navbatda', async () => {
+        await db.query(`DELETE FROM notification_schema.telegram_outbox`);
+        await db.query(`
+          INSERT INTO notification_schema.telegram_outbox
+            (bot_slug, chat_id, payload, status)
+          SELECT 'elchi', '-100901', jsonb_build_object('text', 'band ' || n), 'pending'
+            FROM generate_series(1, 100) n`);
+        await db.query(`
+          INSERT INTO notification_schema.telegram_outbox
+            (bot_slug, chat_id, payload, status)
+          VALUES ('elchi', '-100902', '{"text":"boshqa guruh"}', 'pending'),
+                 ('elchi', '5550077', '{"text":"shaxsiy"}', 'pending')`);
+        const fetchMock = makeFetch();
+        const env = {
+          TELEGRAM_BOT_TOKEN: '1234567890:ENV_TOKEN_aaaaaaaaaaaaaaaaaaaaaaaaa',
+        };
+        const transport = makeTransport(fetchMock, env);
+        let clock = Date.now();
+        transport.now = () => clock;
+        const outbox = new BotOutboxService(
+          db.getRepository(TelegramOutbox),
+          transport,
+          makeChannels() as never,
+          {
+            get: (key: string) => (env as Record<string, unknown>)[key],
+          } as never,
+        );
+        const sentTo = (chatId: string) =>
+          sentBodies(fetchMock).filter((body) => body.chat_id === chatId);
+        await outbox.processDue();
+        expect(sentTo('-100902')).toHaveLength(1);
+        expect(sentTo('5550077')).toHaveLength(1);
+        // 20 ta/daqiqa chegarasining bir qismi (javoblar uchun) bo'sh qoladi.
+        const first = sentTo('-100901').length;
+        expect(first).toBeGreaterThan(10);
+        expect(first).toBeLessThan(20);
+        // Ishchi Telegram'ni kutib uxlamaydi — chat tinadi, jarayon bo'sh.
+        expect(transport.sleep).not.toHaveBeenCalled();
+        expect(await outbox.processDue()).toBe(0);
+        for (let i = 0; i < 400 && sentTo('-100901').length < 100; i += 1) {
+          clock += 3_000;
+          await outbox.processDue();
+        }
+        expect(sentTo('-100901').map((body) => body.text)).toEqual(
+          Array.from({ length: 100 }, (_, i) => `band ${i + 1}`),
+        );
+      });
+
+      it('⭐ (2026-12-20) band chatga `queueIfBusy` va sendNow kutmaydi — navbatda, ishchi yuboradi', async () => {
+        await db.query(`DELETE FROM notification_schema.telegram_outbox`);
+        const fetchMock = makeFetch();
+        const env = {
+          TELEGRAM_BOT_TOKEN: '1234567890:ENV_TOKEN_aaaaaaaaaaaaaaaaaaaaaaaaa',
+        };
+        const transport = makeTransport(fetchMock, env);
+        const outbox = new BotOutboxService(
+          db.getRepository(TelegramOutbox),
+          transport,
+          makeChannels() as never,
+          {
+            get: (key: string) => (env as Record<string, unknown>)[key],
+          } as never,
+        );
+        const busy = jest
+          .spyOn(transport, 'backgroundDelayMs')
+          .mockImplementation((chatId) => (chatId === '-100903' ? 3_000 : 0));
+        const message = { chatId: '-100903', text: 'x', source: 'test' };
+        const sent = await outbox.send({ ...message, queueIfBusy: true });
+        expect(sent.status).toBe('queued');
+        const free = { ...message, chatId: '-100904' };
+        expect((await outbox.send({ ...free, queueIfBusy: true })).status).toBe(
+          'sent',
+        );
+        const ids = [
+          await outbox.enqueue(db.manager, message),
+          await outbox.enqueue(db.manager, free),
+        ];
+        const results = await outbox.sendNow(ids);
+        expect(results.map((item) => item.status).sort()).toEqual([
+          'queued',
+          'sent',
+        ]);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        busy.mockReturnValue(0);
+        expect(await outbox.processDue()).toBe(2);
+        expect(fetchMock).toHaveBeenCalledTimes(4);
       });
 
       it('⭐ 429 → pending (retry_count++), worker keyin yuboradi → sent', async () => {
@@ -476,9 +596,10 @@ const migration = new TelegramBotCore1716000000120();
         const env = {
           TELEGRAM_BOT_TOKEN: '1234567890:ENV_TOKEN_aaaaaaaaaaaaaaaaaaaaaaaaa',
         };
+        const transport = makeTransport(fetchMock, env);
         const outbox = new BotOutboxService(
           db.getRepository(TelegramOutbox),
-          makeTransport(fetchMock, env),
+          transport,
           makeChannels() as never,
           {
             get: (key: string) => (env as Record<string, unknown>)[key],
@@ -500,6 +621,7 @@ const migration = new TelegramBotCore1716000000120();
           [first.id],
         );
         fetchMock.mockResolvedValueOnce(okResponse({ message_id: 2 }));
+        transport.now = () => Date.now() + 5_000;
         expect(await outbox.processDue()).toBe(1);
         const texts = fetchMock.mock.calls.map(
           ([, init]) =>
@@ -876,7 +998,8 @@ const migration = new TelegramBotCore1716000000120();
       const cardFor = (orderId: string, status = 'new') => ({
         id: orderId,
         order_number: `EL-${orderId}`,
-        market_id: '11',
+        // 98 — supergroup testi, boshqa market.
+        market_id: orderId === '98' ? '16' : '11',
         status,
         total_price: 1000,
         district_name: 'Asaka',
@@ -917,8 +1040,12 @@ const migration = new TelegramBotCore1716000000120();
           { log: jest.fn().mockResolvedValue(undefined) } as never,
           { get: () => undefined } as never,
         );
-        sync.onModuleInit();
-        return { sync, outbox, fetchMock, current };
+        /** Hodisa + karta ishchisining bitta aylanishi. */
+        const run = async (event: OrderStatusEvent) => {
+          await sync.sync(event);
+          return sync.processDue();
+        };
+        return { sync, run, outbox, transport, fetchMock, current };
       };
       const creation = (orderId: string) => ({
         order_id: orderId,
@@ -929,10 +1056,10 @@ const migration = new TelegramBotCore1716000000120();
       const cardRow = async (orderId: string) => {
         const rows: Array<{
           message_id: string | null;
-          resync_pending: boolean;
+          waiting: boolean;
           status: string | null;
         }> = await db.query(
-          `SELECT message_id, resync_pending, status
+          `SELECT message_id, sync_requested_at IS NOT NULL AS waiting, status
              FROM notification_schema.telegram_order_cards
             WHERE order_id = $1 AND chat_id = '-100111'`,
           [orderId],
@@ -976,40 +1103,34 @@ const migration = new TelegramBotCore1716000000120();
             description: 'Bad Request: chat not found',
           }),
         );
-        const { sync, outbox } = make(fetchMock);
-        await sync.sync(creation('91'));
+        const { run, outbox } = make(fetchMock);
+        await run(creation('91'));
         expect(await cardRow('91')).toMatchObject({ message_id: null });
         await due();
         expect(await outbox.processDue()).toBe(1);
         expect(await cardRow('91')).toBeUndefined();
       });
 
-      it('⭐ navbatda turganda holat o`zgardi — resync_pending; worker yuborgach karta OXIRGI holatga tahrirlanadi', async () => {
+      it('⭐ navbatda turganda holat o`zgardi — belgi qoladi; outbox yuborgach karta OXIRGI holatga tahrirlanadi', async () => {
         const fetchMock = makeFetch();
         fetchMock.mockResolvedValueOnce(rateLimited());
-        const { sync, outbox, current } = make(fetchMock);
-        await sync.sync(creation('92'));
+        const { sync, run, outbox, transport, current } = make(fetchMock);
+        await run(creation('92'));
         current.status = 'sold';
-        await sync.sync({
-          order_id: '92',
-          from_status: 'new',
-          to_status: 'sold',
-        });
+        const sold = { order_id: '92', from_status: 'new', to_status: 'sold' };
+        expect(await run(sold)).toMatchObject({ sent: 0, edited: 0 });
         expect(await cardRow('92')).toMatchObject({
           message_id: null,
-          resync_pending: true,
+          waiting: true,
         });
         await due();
+        // 429 dan keyin karta navbati ham shu guruhda tinadi.
+        transport.now = () => Date.now() + 10_000;
         expect(await outbox.processDue()).toBe(1);
-        // onCardSent → resync (fonda) — kutib turamiz.
-        for (let i = 0; i < 50; i += 1) {
-          const row = await cardRow('92');
-          if (row?.status === 'sold' && !row.resync_pending) break;
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
+        expect((await sync.processDue()).edited).toBe(1);
         expect(await cardRow('92')).toMatchObject({
           status: 'sold',
-          resync_pending: false,
+          waiting: false,
         });
         const methods = fetchMock.mock.calls.map(([url]) =>
           String(url).split('/').pop(),
@@ -1021,32 +1142,79 @@ const migration = new TelegramBotCore1716000000120();
         ]);
       });
 
-      it('⭐ yetim band qilish (5 daqiqadan eski, outbox navbati yo`q) qayta olinadi; yangisi olinmaydi', async () => {
+      it('⭐ yuborish boshlanmay qolgan band qilish (jarayon o`lgan) — keyingi hodisada karta yuboriladi', async () => {
         await db.query(`
           INSERT INTO notification_schema.telegram_order_cards
-            (order_id, chat_id, message_id, kind, updated_at)
-          VALUES (93, '-100111', NULL, 'group', now() - interval '10 minutes'),
-                 (94, '-100111', NULL, 'group', now())`);
-        const { sync, fetchMock } = make();
-        expect((await sync.sync(creation('93'))).sent).toBe(1);
+            (order_id, chat_id, message_id, kind)
+          VALUES (93, '-100111', NULL, 'group')`);
+        const { run, fetchMock } = make();
+        expect((await run(creation('93'))).sent).toBe(1);
         expect((await cardRow('93'))?.message_id).not.toBeNull();
-        expect((await sync.sync(creation('94'))).sent).toBe(0);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect((await run(creation('93'))).sent).toBe(0);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
       });
 
-      it('⭐ eski band qilish, lekin outbox`da navbati BOR (pending) — qayta olinmaydi, ikkinchi karta yuborilmaydi', async () => {
+      it.each(['pending', 'sending', 'sent'])(
+        '⭐ karta xabari outbox`da `%s` (message_id hali yo`q) — ikkinchi karta yuborilmaydi',
+        async (status) => {
+          await db.query(`
+            DELETE FROM notification_schema.telegram_order_cards WHERE order_id = 97`);
+          await db.query(`
+            INSERT INTO notification_schema.telegram_order_cards
+              (order_id, chat_id, message_id, kind, updated_at)
+            VALUES (97, '-100111', NULL, 'group', now() - interval '10 minutes')`);
+          await db.query(
+            `INSERT INTO notification_schema.telegram_outbox
+               (bot_slug, chat_id, payload, status, card_order_id, next_attempt_at)
+             VALUES ('elchi', '-100111', '{"text":"k"}', $1, 97, now() + interval '1 hour')`,
+            [status],
+          );
+          const { run, fetchMock } = make();
+          expect((await run(creation('97'))).sent).toBe(0);
+          expect(fetchMock).not.toHaveBeenCalled();
+          expect(await cardRow('97')).toMatchObject({ message_id: null });
+        },
+      );
+
+      it('⭐ (2026-12-20, staging 504) 83 ta karta birdan o`zgardi — hodisalar Telegram`siz tugaydi, ikkinchi guruh darhol yangilanadi, hammasi oxir-oqibat yetadi', async () => {
+        await db.query(`DELETE FROM notification_schema.telegram_order_cards`);
+        await db.query(`
+          INSERT INTO notification_schema.telegram_markets (market_id, group_id, group_type)
+          VALUES (11, '-100112', 'create')`);
         await db.query(`
           INSERT INTO notification_schema.telegram_order_cards
-            (order_id, chat_id, message_id, kind, updated_at)
-          VALUES (97, '-100111', NULL, 'group', now() - interval '10 minutes')`);
-        await db.query(`
-          INSERT INTO notification_schema.telegram_outbox
-            (bot_slug, chat_id, payload, status, card_order_id, next_attempt_at)
-          VALUES ('elchi', '-100111', '{"text":"k"}', 'pending', 97, now() + interval '1 hour')`);
-        const { sync, fetchMock } = make();
-        expect((await sync.sync(creation('97'))).sent).toBe(0);
+            (order_id, chat_id, message_id, kind)
+          SELECT 5000 + n, '-100111', n, 'group' FROM generate_series(1, 83) n
+          UNION ALL SELECT 5900, '-100112', 900, 'group'`);
+        const { sync, transport, fetchMock } = make(makeFetch(), 'cancelled');
+        let clock = Date.now();
+        transport.now = () => clock;
+        const ids = [...Array.from({ length: 83 }, (_, i) => 5001 + i), 5900];
+        await Promise.all(
+          ids.map((id) =>
+            sync.sync({ order_id: String(id), to_status: 'cancelled' }),
+          ),
+        );
         expect(fetchMock).not.toHaveBeenCalled();
-        expect(await cardRow('97')).toMatchObject({ message_id: null });
+        const edited = (chatId: string) =>
+          sentBodies(fetchMock).filter((body) => body.chat_id === chatId);
+        await sync.processDue();
+        expect(edited('-100112')).toHaveLength(1);
+        expect(edited('-100111').length).toBeLessThan(20);
+        expect(transport.sleep).not.toHaveBeenCalled();
+        for (let i = 0; i < 400 && edited('-100111').length < 83; i += 1) {
+          clock += 3_000;
+          await sync.processDue();
+        }
+        expect(
+          new Set(edited('-100111').map((body) => String(body.message_id)))
+            .size,
+        ).toBe(83);
+        const [left]: Array<{ n: number }> = await db.query(
+          `SELECT count(*)::int AS n FROM notification_schema.telegram_order_cards
+            WHERE sync_requested_at IS NOT NULL`,
+        );
+        expect(left.n).toBe(0);
       });
 
       it('⭐ #599: yuborilmagan karta (band qilish) supergroup migratsiyasiga uriladi — message_id YANGI chat ostida, takror yaratish hodisasi hech narsa yubormaydi', async () => {
@@ -1070,14 +1238,14 @@ const migration = new TelegramBotCore1716000000120();
           { log: jest.fn().mockResolvedValue(undefined) } as never,
           {} as never,
         );
-        const { sync } = make(fetchMock, 'new', channels);
+        const { run } = make(fetchMock, 'new', channels);
         const event = {
           order_id: '98',
           from_status: 'created',
           to_status: 'new',
           market_id: '16',
         };
-        expect((await sync.sync(event)).sent).toBe(1);
+        expect((await run(event)).sent).toBe(1);
         const cards: Array<{ chat_id: string; message_id: string | null }> =
           await db.query(
             `SELECT chat_id, message_id FROM notification_schema.telegram_order_cards
@@ -1085,27 +1253,31 @@ const migration = new TelegramBotCore1716000000120();
           );
         expect(cards).toEqual([{ chat_id: '-1001609', message_id: '5151' }]);
         // Takror yaratish hodisasi (telegram_chats ham yangi id'da) — yuborilmaydi.
-        expect((await sync.sync(event)).sent).toBe(0);
+        expect((await run(event)).sent).toBe(0);
         const sends = fetchMock.mock.calls.filter(([url]) =>
           String(url).endsWith('/sendMessage'),
         );
         expect(sends).toHaveLength(2);
       });
 
-      it('tozalovchi: 1 soatdan eski yetim band qilish o`chadi, outbox navbatidagisi qoladi', async () => {
+      it('tozalovchi: 1 soatdan eski yetim band qilish o`chadi; navbatdagisi (outbox yoki karta ishchisi) qoladi', async () => {
         await db.query(`
           INSERT INTO notification_schema.telegram_order_cards
-            (order_id, chat_id, message_id, kind, updated_at)
-          VALUES (95, '-100111', NULL, 'group', now() - interval '2 hours'),
-                 (96, '-100111', NULL, 'group', now() - interval '2 hours')`);
+            (order_id, chat_id, message_id, kind, updated_at, sync_requested_at)
+          SELECT id, '-100111', NULL, 'group', now() - interval '2 hours', mark
+            FROM (VALUES (95, NULL::timestamptz), (96, NULL), (98, now()), (99, now())) t(id, mark)`);
+        // 96 — hali yuborilmagan; 99 — yuborilgan, lekin message_id yozilmagan.
         await db.query(`
           INSERT INTO notification_schema.telegram_outbox
             (bot_slug, chat_id, payload, status, card_order_id)
-          VALUES ('elchi', '-100111', '{"text":"k"}', 'pending', 96)`);
+          VALUES ('elchi', '-100111', '{"text":"k"}', 'pending', 96),
+                 ('elchi', '-100111', '{}', 'sent', 99)`);
         const result = await new BotMaintenanceService(db).prune();
-        expect(result.cardClaims).toBe(1);
+        expect(result.cardClaims).toBe(2);
         expect(await cardRow('95')).toBeUndefined();
+        expect(await cardRow('99')).toBeUndefined();
         expect(await cardRow('96')).toBeDefined();
+        expect(await cardRow('98')).toBeDefined();
       });
     });
 

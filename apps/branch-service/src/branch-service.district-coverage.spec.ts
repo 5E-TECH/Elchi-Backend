@@ -343,7 +343,7 @@ describe('Tuman ↔ filial qamrovi — branch-service', () => {
 
       expect(err.statusCode).toBe(409);
       expect(err.message).toContain(
-        "Boshqa viloyat buyurtmasi — bu filialga jo'natilmaydi: #1001",
+        "Boshqa viloyat buyurtmasi — bu filialga jo'natilmaydi: №EL-101001",
       );
       expect(err.message).toContain("Hech narsa jo'natilmadi");
       // Admin rehome'ni qaysi tuman uchun chaqirishini bilsin.
@@ -371,8 +371,8 @@ describe('Tuman ↔ filial qamrovi — branch-service', () => {
       const err = await rpcErrorOf(dispatch(['1001', '1002']));
 
       expect(err.statusCode).toBe(409);
-      expect(err.message).toContain('#1002');
-      expect(err.message).not.toContain('#1001');
+      expect(err.message).toContain('№EL-101002');
+      expect(err.message).not.toContain('EL-101001');
       expect(err.data?.order_ids).toEqual(['1002']);
       expectNothingWritten();
     });

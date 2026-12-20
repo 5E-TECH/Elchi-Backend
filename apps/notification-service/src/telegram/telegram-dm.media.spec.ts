@@ -1,5 +1,6 @@
 import { rmqSend } from '@app/common';
 import { BotTransportService } from '../bot/bot-transport.service';
+import { TelegramFilesService } from './telegram-files.service';
 import { TelegramDmService } from './telegram-dm.service';
 
 jest.mock('@app/common', () => ({
@@ -64,7 +65,6 @@ const setup = (stored: Record<string, Stored>) => {
   const dm = new TelegramDmService(
     {} as never,
     {} as never,
-    {} as never,
     {
       sendDirectToGroup: (input: { message: string }) => {
         texts.push(input.message);
@@ -76,7 +76,7 @@ const setup = (stored: Record<string, Stored>) => {
     {} as never,
     undefined,
     transport,
-    {} as never,
+    new TelegramFilesService({} as never),
   );
   const send = (chat: string, keys: string[]) =>
     (
@@ -183,31 +183,18 @@ describe('Telegram isbot fayllari — xotira chegarasi', () => {
     await second;
   });
 
-  it("navbat to'la bo'lsa kutmaydi — matn ketadi, keyin yana qabul qiladi", async () => {
+  it('⭐ ko`p katta video birga kelsa ham hammasi FAYLI bilan ketadi, bittadan', async () => {
     const { requests, texts, send } = setup({ a: video(5 * MB) });
-    const queued = [1, 2, 3, 4, 5].map((chat) => send(String(chat), ['a']));
-    await flush(() => requests.length > 0);
-    await send('6', ['a']);
-    expect(texts).toEqual([
-      "Xarajat\n\n📎 1 ta fayl bu yerga sig'madi — uni ilovada oching.",
-    ]);
-    for (let i = 0; i < 5; i++) {
+    const queued = [1, 2, 3, 4, 5, 6, 7].map((chat) =>
+      send(String(chat), ['a']),
+    );
+    for (let i = 0; i < 7; i++) {
       await flush(() => requests.length > i);
+      expect(requests).toHaveLength(i + 1);
       requests[i].done();
     }
     await Promise.all(queued);
-    const next = send('7', ['a']);
-    await flush(() => requests.length > 5);
-    requests[5].done();
-    await next;
-    expect(requests.map(({ form }) => form.get('chat_id'))).toEqual([
-      '1',
-      '2',
-      '3',
-      '4',
-      '5',
-      '7',
-    ]);
+    expect(texts).toEqual([]);
   });
 
   it("o'qish o'rtasida fayl almashsa: matn ketadi, navbat qotmaydi", async () => {

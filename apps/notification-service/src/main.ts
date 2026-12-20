@@ -10,6 +10,7 @@ import {
   registerMetrics,
 } from '@app/common';
 import { BOT_METRICS } from './bot/bot-metrics';
+import { ExpiredEventServer } from './rescue/expired-event.server';
 
 async function bootstrap() {
   initSentry({ serviceName: 'notification-service' });
@@ -57,6 +58,22 @@ async function bootstrap() {
   app.connectMicroservice(rmqService.getOptions('NOTIFICATION_BOT'), {
     inheritAppConfig: true,
   });
+
+  // Umumiy navbatda 60 s dan ko'p kutib qolgan bildirishnoma hodisalari
+  // yo'qolmasin. Qo'shimcha himoya: ulanmasa servis baribir ishga tushadi.
+  try {
+    const rescue = await rmqService.setupRescueQueue('NOTIFICATION');
+    app.connectMicroservice(
+      { strategy: new ExpiredEventServer(rescue.options!) },
+      { inheritAppConfig: true },
+    );
+  } catch (error) {
+    app
+      .get(Logger)
+      .error(
+        `notification_queue_rescue ulanmadi — muddati o'tgan bildirishnomalar qayta bajarilmaydi: ${(error as Error)?.message ?? String(error)}`,
+      );
+  }
 
   await app.startAllMicroservices();
   registerLiveness(app, 'notification-service');

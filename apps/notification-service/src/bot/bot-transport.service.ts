@@ -44,6 +44,18 @@ export const TELEGRAM_LIMITS = {
 /** Xotirada saqlanadigan chat bucket'lari chegarasi (eskilari tashlanadi). */
 export const MAX_CHAT_BUCKETS = 10_000;
 
+/**
+ * Fon ishlari chegaraning shuncha ulushini bo'sh qoldiradi: odam bosgan tugma
+ * yoki yozgan buyruqqa javob navbat kutmasin. Yangi xabar karta tahriridan
+ * oldin ketadi (tahrir — eng oxirgi holat, kechiksa ham bir xil).
+ */
+const BACKGROUND_RESERVE = { message: 0.25, edit: 0.5 } as const;
+export type BackgroundSend = keyof typeof BACKGROUND_RESERVE;
+
+/** Blob mazmunni o'zi nusxalaydi — katta videoda ortiqcha nusxa olinmaydi. */
+const blobOf = (file: { buffer: Buffer; mime: string }) =>
+  new Blob([file.buffer as Uint8Array<ArrayBuffer>], { type: file.mime });
+
 /** Yagona joy — boshqa fayllar (spec'lar ham) shu doimiydan foydalanadi. */
 export const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -517,17 +529,33 @@ export class TokenBucket {
 
   /** Token bo'lsa 0, aks holda keyingisigacha kutish (ms). */
   take(): number {
+    this.refill();
+    if (this.tokens >= 1) {
+      this.tokens -= 1;
+      return 0;
+    }
+    return Math.ceil((1 - this.tokens) / this.refillPerMs);
+  }
+
+  /**
+   * Token OLMASDAN: bittasini olgandan keyin ham sig'imning `reserve` ulushi
+   * qoladigan paytgacha kutish (ms).
+   */
+  delayLeaving(reserve: number): number {
+    this.refill();
+    const needed = 1 + Math.ceil((this.capacity - 1) * reserve);
+    return this.tokens >= needed
+      ? 0
+      : Math.ceil((needed - this.tokens) / this.refillPerMs);
+  }
+
+  private refill(): void {
     const now = this.now();
     this.tokens = Math.min(
       this.capacity,
       this.tokens + (now - this.last) * this.refillPerMs,
     );
     this.last = now;
-    if (this.tokens >= 1) {
-      this.tokens -= 1;
-      return 0;
-    }
-    return Math.ceil((1 - this.tokens) / this.refillPerMs);
   }
 }
 
@@ -541,6 +569,12 @@ export interface BotCallOptions {
   /** 429 va 5xx da umumiy urinishlar soni (sukut 4). */
   maxAttempts?: number;
   timeoutMs?: number;
+}
+
+export interface MessageEdit {
+  text?: string;
+  reply_markup?: InlineKeyboardMarkup;
+  parse_mode?: TelegramParseMode;
 }
 
 @Injectable()
@@ -600,6 +634,8 @@ export class BotTransportService {
         null,
       );
     }
+    // Taqiqlangan chat (staging) chegaradan joy olmasin, kutib ham turmasin.
+    assertTelegramChatAllowedInEnv(method, payload.chat_id);
     const maxAttempts = Math.max(1, options.maxAttempts ?? 4);
     for (let attempt = 1; ; attempt += 1) {
       const isSend = SEND_METHODS.has(method);
@@ -849,6 +885,7 @@ export class BotTransportService {
           : 'document';
     const caption = options.caption?.slice(0, CAPTION_MAX_CHARS);
     const list = files.slice(0, 10);
+    assertTelegramChatAllowedInEnv('sendMedia', chatId);
     await this.throttle(chatId);
     if (list.length === 1) {
       const [file] = list;
@@ -861,11 +898,7 @@ export class BotTransportService {
             : 'sendDocument';
       const form = new FormData();
       form.append('chat_id', chatId);
-      form.append(
-        kind,
-        new Blob([new Uint8Array(file.buffer)], { type: file.mime }),
-        file.name,
-      );
+      form.append(kind, blobOf(file), file.name);
       if (caption) form.append('caption', caption);
       if (options.parse_mode) form.append('parse_mode', options.parse_mode);
       if (options.reply_markup) {
@@ -883,11 +916,7 @@ export class BotTransportService {
     form.append('chat_id', chatId);
     const media = list.map((file, index) => {
       const field = `file${index}`;
-      form.append(
-        field,
-        new Blob([new Uint8Array(file.buffer)], { type: file.mime }),
-        file.name,
-      );
+      form.append(field, blobOf(file), file.name);
       const kind = kindOf(file.mime);
       return {
         type: kind === 'document' ? 'document' : kind,
@@ -909,12 +938,27 @@ export class BotTransportService {
   async editMessage(
     chatId: string,
     messageId: number | string,
-    edit: {
-      text?: string;
-      reply_markup?: InlineKeyboardMarkup;
-      parse_mode?: TelegramParseMode;
-    },
+    edit: MessageEdit,
   ): Promise<boolean> {
+    try {
+      await this.editMessageOrThrow(chatId, messageId, edit);
+      return true;
+    } catch (error) {
+      this.logger.warn(`editMessage: ${this.describe(error)}`);
+      return false;
+    }
+  }
+
+  /**
+   * `editMessage`, lekin xato chaqiruvchiga: fon ishchisi vaqtinchalik xatoda
+   * keyinroq qayta uradi, doimiyida (xabar o'chirilgan) to'xtaydi.
+   */
+  async editMessageOrThrow(
+    chatId: string,
+    messageId: number | string,
+    edit: MessageEdit,
+    maxAttempts = 2,
+  ): Promise<void> {
     assertCallbackDataFits(edit.reply_markup);
     const payload: Record<string, unknown> = {
       chat_id: chatId,
@@ -930,25 +974,23 @@ export class BotTransportService {
             text: edit.text.slice(0, TELEGRAM_LIMITS.MESSAGE_MAX_CHARS),
             ...(edit.parse_mode ? { parse_mode: edit.parse_mode } : {}),
           },
-          { chatId, maxAttempts: 2 },
+          { chatId, maxAttempts },
         );
       } else {
         await this.call('editMessageReplyMarkup', payload, {
           chatId,
-          maxAttempts: 2,
+          maxAttempts,
         });
       }
-      return true;
     } catch (error) {
       // "message is not modified" — holat allaqachon shu.
       if (
         error instanceof TelegramApiError &&
         /not modified/i.test(error.description)
       ) {
-        return true;
+        return;
       }
-      this.logger.warn(`editMessage: ${this.describe(error)}`);
-      return false;
+      throw error;
     }
   }
 
@@ -985,6 +1027,22 @@ export class BotTransportService {
     return redactToken(
       error instanceof Error ? error.message : String(error),
       this.envToken,
+    );
+  }
+
+  /**
+   * Shu chatga hozir fon xabari yuborsa bo'ladimi: 0 — ha, aks holda qancha
+   * kutish (ms). Hech narsa band qilmaydi — kutishni chaqiruvchi hal qiladi
+   * (ishchi boshqa chatga o'tadi, RMQ joyi yoki bo'lagi band turmaydi).
+   */
+  backgroundDelayMs(chatId: string, kind: BackgroundSend = 'message'): number {
+    const reserve = BACKGROUND_RESERVE[kind];
+    const bucket = (
+      chatId.startsWith('-') ? this.groupBuckets : this.privateBuckets
+    ).get(chatId);
+    return Math.max(
+      this.globalBucket.delayLeaving(reserve),
+      bucket?.delayLeaving(reserve) ?? 0,
     );
   }
 

@@ -214,7 +214,7 @@ describe('9HIaV80X — sendMessage xato turlari va outbox', () => {
       const fetchMock = makeFetch();
       fetchMock.mockResolvedValue(response);
       const repo = makeOutboxRepo();
-      const { outbox, channels } = makeOutbox(fetchMock, { repo });
+      const { outbox, channels, transport } = makeOutbox(fetchMock, { repo });
 
       const first = await outbox.send({
         chatId: '-100555',
@@ -231,7 +231,11 @@ describe('9HIaV80X — sendMessage xato turlari va outbox', () => {
       expect(row.status).toBe('pending');
       expect(row.retry_count).toBe(2);
 
+      // Xatodan keyin chat qisqa tinadi: darhol qayta urilmaydi.
       row.next_attempt_at = new Date(0);
+      await outbox.processDue();
+      expect(row.retry_count).toBe(2);
+      transport.now = () => Date.now() + 10_000;
       await outbox.processDue();
       expect(row.status).toBe('dead');
       expect(row.retry_count).toBe(3);
@@ -424,6 +428,8 @@ describe('9HIaV80X — readiness va metrikalar', () => {
         'bot_send_total',
         'bot_token_healthy',
         'bot_updates_total',
+        // navbatda muddati o'tib qayta bajarilgan bildirishnomalar.
+        'notification_rescued_total',
       ].sort(),
     );
     botTokenHealthy.set({ bot: 'elchi' }, 0);

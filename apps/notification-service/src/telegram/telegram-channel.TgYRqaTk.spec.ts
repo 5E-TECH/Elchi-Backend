@@ -74,18 +74,17 @@ const makeDm = () => {
       return qb;
     }),
   };
-  const outbox = { enqueue: jest.fn().mockResolvedValue({}) };
   const telegram = { sendDirectToGroup: jest.fn().mockResolvedValue({}) };
   const dm = new TelegramDmService(
     notifications as never,
-    outbox as never,
     { contacts: jest.fn() } as never,
     telegram as never,
     { get: (key: string) => ({ TELEGRAM_BOT_TOKEN: 'x:y' })[key] } as never,
     {} as never,
     {} as never,
   );
-  return { dm, notifications, outbox, telegram, patches };
+  const enqueue = jest.spyOn(dm, 'enqueue').mockResolvedValue(undefined);
+  return { dm, notifications, enqueue, telegram, patches };
 };
 
 const dto = (extra: Partial<DispatchNotificationDto> = {}) =>
@@ -101,7 +100,7 @@ const dto = (extra: Partial<DispatchNotificationDto> = {}) =>
 
 describe('TgYRqaTk #1 — recipients → shaxsiy chat (market_id/group_id siz)', () => {
   it('⭐ dispatch faqat recipients bilan → DM navbatga, deliver shaxsiy chat_id ga yuboradi', async () => {
-    const { dm, notifications, outbox, telegram, patches } = makeDm();
+    const { dm, notifications, enqueue, telegram, patches } = makeDm();
     const { service, store } = makeInbox({ dm, dedup: makeMemoryDedup() });
     const res = (await service.dispatch(dto())) as {
       data: { dispatched: number };
@@ -113,14 +112,12 @@ describe('TgYRqaTk #1 — recipients → shaxsiy chat (market_id/group_id siz)',
       { user_ids: ['11', '12'] },
     );
     // Guruh relay'i (telegram_markets) chaqirilmaydi.
-    expect(outbox.enqueue).toHaveBeenCalledTimes(1);
-    const [queuedId] = (
-      outbox.enqueue.mock.calls[0][2] as { notification_ids: string[] }
-    ).notification_ids;
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    const [queuedId] = enqueue.mock.calls[0][1];
     const row = store.get(queuedId)!;
     expect(row.recipient_id).toBe('11');
 
-    // Outbox iste'molchisi: da'vo → yuborish → `delivery.telegram = sent`.
+    // Ishchi (`TelegramDmWorker`): da'vo → yuborish → `delivery.telegram = sent`.
     notifications.query.mockResolvedValueOnce([
       {
         id: queuedId,
@@ -167,20 +164,17 @@ describe('TgYRqaTk #1 — recipients → shaxsiy chat (market_id/group_id siz)',
     );
   });
 
-  it('identity javob bermasa — telegram = failed(contacts_unavailable), in_app baribir', async () => {
+  it('identity javob bermasa — telegram navbatda qoladi (chatni ishchi so‘raydi), in_app baribir', async () => {
     rmqSendMock.mockRejectedValue(new Error('timeout'));
-    const { dm } = makeDm();
+    const { dm, enqueue } = makeDm();
     const { service, store } = makeInbox({ dm, dedup: makeMemoryDedup() });
     await service.dispatch(dto());
     for (const row of store.values()) {
       expect(row.delivery).toEqual(
-        expect.objectContaining({
-          in_app: 'sent',
-          telegram: 'failed',
-          telegram_error: 'contacts_unavailable',
-        }),
+        expect.objectContaining({ in_app: 'sent', telegram: 'queued' }),
       );
     }
+    expect(enqueue).toHaveBeenCalledTimes(1);
   });
 
   it('DM faqat shaxsiy chatga: manfiy (guruh) chat id → skipped(not_private_chat)', async () => {

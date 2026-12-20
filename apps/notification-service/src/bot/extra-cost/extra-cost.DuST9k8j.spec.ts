@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ValidationPipe } from '@nestjs/common';
 import { ExtraCostApprovalDecisionDto } from '../../../../api-gateway/src/dto/order.swagger.dto';
+import { TelegramFilesService } from '../../telegram/telegram-files.service';
 import { TelegramDmService } from '../../telegram/telegram-dm.service';
 import {
   callbackUpdate,
@@ -234,7 +235,6 @@ describe('DuST9k8j — isbot fayllari DM’da', () => {
     );
     const dm = new TelegramDmService(
       notifications as never,
-      { enqueue: jest.fn() } as never,
       {
         contacts: jest.fn(() => new Map([['501', { telegram_id: '5550501' }]])),
       } as never,
@@ -244,7 +244,7 @@ describe('DuST9k8j — isbot fayllari DM’da', () => {
       {} as never,
       actions as never,
       transport as never,
-      {} as never,
+      new TelegramFilesService({} as never),
     );
     return { dm, telegram, transport, actions };
   };

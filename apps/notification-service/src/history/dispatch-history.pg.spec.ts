@@ -9,7 +9,6 @@ import { DispatchNotificationDto } from '../dto/dispatch-notification.dto';
 import { Notification } from '../entities/notification.entity';
 import { NotificationInboxService } from '../notification-inbox.service';
 import { DispatchHistoryService } from './dispatch-history.service';
-import { TelegramDmService } from '../telegram/telegram-dm.service';
 import { NotificationDispatch } from './notification-dispatch.entity';
 
 const rmqSendMock = jest.fn();
@@ -347,56 +346,6 @@ const CLIENT_ID = '7a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
       await expect(history.detail("x'; DROP")).rejects.toMatchObject({
         error: { statusCode: 400 },
       });
-    });
-
-    it('rCFZAmOz (haqiqiy SQL): Telegram DM da’vosi — queued → sending → sent, qayta yetkazishda IKKINCHI xabar yo‘q', async () => {
-      const [row] = await db.query(
-        `INSERT INTO notification_schema.notifications
-           (recipient_id, type, title, body, delivery)
-         VALUES (21, 'system.manual', 'DM', 'matn', '{"in_app":"sent","telegram":"queued"}')
-         RETURNING id::text AS id`,
-      );
-      const sendDirectToGroup = jest.fn().mockResolvedValue({});
-      // (TgYRqaTk #1) chat — identity.telegram.resolve_many (user_ids).
-      rmqSendMock
-        .mockReset()
-        .mockImplementation((_client: unknown, pattern: { cmd?: string }) =>
-          Promise.resolve(
-            pattern?.cmd === 'identity.telegram.resolve_many'
-              ? { data: { '21': '777' } }
-              : { data: null },
-          ),
-        );
-      const dm = new TelegramDmService(
-        db.getRepository(Notification),
-        {} as never,
-        {
-          contacts: jest.fn(
-            async () => new Map([['21', { id: '21', telegram_id: '777' }]]),
-          ),
-        } as never,
-        { sendDirectToGroup } as never,
-        { get: () => 'bot' } as never,
-        {} as never,
-        {} as never,
-      );
-      const [first, second] = await Promise.all([
-        dm.deliver({ notification_ids: [row.id] }),
-        dm.deliver({ notification_ids: [row.id] }),
-      ]);
-      expect(first.processed + second.processed).toBe(1);
-      expect(sendDirectToGroup).toHaveBeenCalledTimes(1);
-      expect(sendDirectToGroup).toHaveBeenCalledWith(
-        expect.objectContaining({ group_id: '777' }),
-      );
-      const [after] = await db.query(
-        `SELECT delivery FROM notification_schema.notifications WHERE id = $1`,
-        [row.id],
-      );
-      expect(after.delivery).toMatchObject({ telegram: 'sent' });
-      expect((await dm.deliver({ notification_ids: [row.id] })).processed).toBe(
-        0,
-      );
     });
 
     it('down(): jadval va ustun olib tashlanadi, up qayta ishlaydi', async () => {

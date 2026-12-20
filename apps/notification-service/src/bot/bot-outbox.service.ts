@@ -1,5 +1,5 @@
 import { botOutboxDeadTotal } from './bot-metrics';
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -12,13 +12,23 @@ import {
   assertCallbackDataFits,
 } from './bot-transport.service';
 import { BotChannelService } from './bot-channel.service';
+import { ChatLanes } from './chat-lanes';
+import {
+  TelegramFilesService,
+  mediaCaption,
+} from '../telegram/telegram-files.service';
 import type { InlineKeyboardMarkup, TelegramParseMode } from './telegram.types';
 
 /** Sukut: 5 urinish, keyin dead-letter. */
 export const OUTBOX_MAX_ATTEMPTS = 5;
 /** `sending` holatida qolib ketgan qator (jarayon yiqildi) qayta olinadi. */
 const STALE_SENDING_MS = 2 * 60_000;
-const BATCH = 25;
+/** Ishchi bir vaqtda shuncha chatga yuboradi. */
+const WORKER_CHATS = 10;
+/** Bitta aylanishda olinadigan chatlar. */
+const DUE_CHATS = 200;
+/** Vaqtinchalik xatodan keyin shu chatga qayta urinishgacha kutish. */
+const CHAT_PAUSE_MS = 5_000;
 const ERROR_MAX = 300;
 
 export interface OutboxMessage {
@@ -53,11 +63,29 @@ export interface OutboxMessage {
    * `delivery.telegram` iga yoziladi — `queued` / `retrying` jim qolmaydi.
    */
   notificationIds?: string[];
+
+  /**
+   * Chat chegarasi to'lgan bo'lsa kutmasdan navbatga qo'yish (`queued`,
+   * ishchi yuboradi). Umumiy RMQ navbatidagi handler'lar uchun: band guruhni
+   * kutib turgan so'rov boshqa bildirishnomalarning joyini egallamasin.
+   */
+  queueIfBusy?: boolean;
 }
+
+/** Matndan keyin boradigan fayllar (file-service kalitlari). */
+export interface OutboxFiles {
+  keys: string[];
+  caption?: string | null;
+}
+
+const SEND_FILES = 'sendFiles';
+/** Fayl servisi vaqtincha javob bermasa ~30 daqiqagacha kutiladi. */
+const FILES_MAX_ATTEMPTS = 10;
 
 type OutboxRow = {
   id: string;
   chat_id: string;
+  method?: string;
   payload: Record<string, unknown>;
   retry_count: number;
   max_attempts: number;
@@ -80,6 +108,8 @@ export interface OutboxSendResult {
    * aylangan bo'lsa YANGI id (karta shu id ostida yoziladi).
    */
   chat_id?: string;
+  /** Navbatda qoldi: shu chatga qancha vaqtdan keyin urinish mantiqli. */
+  retryInMs?: number;
 }
 
 /** Keyingi urinish vaqti: 429 → `retry_after`, aks holda 5s × 2^n (≤10 daqiqa). */
@@ -107,7 +137,7 @@ export function isPermanentSendError(error: unknown): boolean {
  * yuboriladi:
  *  - muvaffaqiyat → `sent`;
  *  - 429 / 5xx / tarmoq → `pending`, `retry_count + 1`, `next_attempt_at`
- *    (429 da `retry_after`) — worker (har 5 s) qayta yuboradi; `max_attempts`
+ *    (429 da `retry_after`) — worker (har 2 s) qayta yuboradi; `max_attempts`
  *    tugasa `dead`;
  *  - 403 (bloklangan / chiqarilgan) va 400 → darhol `dead`, QAYTA URINILMAYDI;
  *    403 da kanal nofaol qilinadi (`BotChannelService`).
@@ -118,8 +148,16 @@ export function isPermanentSendError(error: unknown): boolean {
 export class BotOutboxService implements OnModuleDestroy {
   private readonly logger = new Logger(BotOutboxService.name);
   private readonly botSlug: string;
-  private draining = false;
-  private cardSent?: (orderId: string) => Promise<unknown>;
+  private readonly lanes = new ChatLanes(WORKER_CHATS, () =>
+    this.transport.now(),
+  );
+  /** Hozir yuborilayotgan qatorlar — sekin bo'lsa ham «qotgan» emas. */
+  private readonly inFlight = new Set<string>();
+  /**
+   * Telegram qabul qilgan, lekin `sent` deb yozilmagan (DB uzildi) qatorlar.
+   * Yozilguncha `inFlight` da turadi — qayta yuborilmaydi.
+   */
+  private readonly unsaved = new Map<string, () => Promise<void>>();
   private stopped = false;
 
   constructor(
@@ -128,6 +166,7 @@ export class BotOutboxService implements OnModuleDestroy {
     private readonly transport: BotTransportService,
     private readonly channels: BotChannelService,
     config: ConfigService,
+    @Optional() private readonly files?: TelegramFilesService,
   ) {
     this.botSlug = resolveBotConfig((key) => config.get(key)).slug;
   }
@@ -138,6 +177,13 @@ export class BotOutboxService implements OnModuleDestroy {
 
   /** Yozish + darhol bitta urinish. Throw qilmaydi (natija holatda). */
   async send(message: OutboxMessage): Promise<OutboxSendResult> {
+    if (
+      message.queueIfBusy &&
+      this.transport.backgroundDelayMs(message.chatId) > 0
+    ) {
+      const queued = await this.insertRow(this.outbox, message, 'pending');
+      return { id: queued.id, status: 'queued', chat_id: message.chatId };
+    }
     const row = await this.insertRow(this.outbox, message, 'sending');
     return this.attempt(row);
   }
@@ -160,33 +206,81 @@ export class BotOutboxService implements OnModuleDestroy {
   }
 
   /**
+   * Fayllarni navbatga — `enqueue` qilingan matndan keyin (chat ichida tartib
+   * `id` bo'yicha). Fayl yuborish paytida o'qiladi: servis o'chsa ham, fayl
+   * servisi vaqtincha javob bermasa ham yo'qolmaydi.
+   */
+  async enqueueFiles(
+    manager: EntityManager,
+    chatId: string,
+    files: OutboxFiles,
+    source: string,
+  ): Promise<string> {
+    const inserted = await manager.getRepository(TelegramOutbox).insert({
+      bot_slug: this.botSlug,
+      chat_id: chatId,
+      method: SEND_FILES,
+      payload: { ...files } as never,
+      status: 'pending',
+      max_attempts: FILES_MAX_ATTEMPTS,
+      source: source.slice(0, 48),
+    });
+    return String((inserted.identifiers[0] as { id: string }).id);
+  }
+
+  private async sendFiles(row: OutboxRow): Promise<{ message_id?: number }> {
+    const { keys, caption } = row.payload as unknown as OutboxFiles;
+    if (!this.files) throw new Error('fayl servisi ulanmagan');
+    return this.files.withFiles(keys, async (files) => {
+      if (!files.length) throw new Error("fayl o'qilmadi");
+      const messageId = await this.transport.sendMedia(row.chat_id, files, {
+        caption: mediaCaption(caption),
+        parse_mode: 'HTML',
+      });
+      return messageId ? { message_id: messageId } : {};
+    });
+  }
+
+  /**
    * (BOT-3c) `enqueue` qilingan qatorlarni darhol bir marta yuborish (worker
    * kutmasdan). Faqat hali urinilmagan `pending` qatorlar da'vo qilinadi —
    * worker allaqachon olgan yoki 429 dan keyin qayta urinish navbatidagi
-   * qator takror yuborilmaydi (natija `queued`).
+   * qator takror yuborilmaydi (natija `queued`). Chegarasi to'lgan chat
+   * kutilmaydi: qator `pending` qoladi, ishchi yuboradi.
    */
   async sendNow(ids: string[]): Promise<OutboxSendResult[]> {
     if (!ids.length) return [];
-    let rows: OutboxRow[] = [];
+    const results: OutboxSendResult[] = [];
     try {
-      const claimed: unknown = await this.outbox.query(
-        `UPDATE "notification_schema"."telegram_outbox"
-            SET "status" = 'sending', "updated_at" = now()
-          WHERE "id" = ANY($1::bigint[]) AND "status" = 'pending'
-            AND "retry_count" = 0
-        RETURNING "id", "chat_id", "payload", "retry_count", "max_attempts",
-                  "notification_ids", "parts_sent"`,
-        [ids],
+      const chats = rowsOf<{ chat_id: string }>(
+        await this.outbox.query(
+          `SELECT DISTINCT "chat_id" FROM "notification_schema"."telegram_outbox"
+            WHERE "id" = ANY($1::bigint[]) AND "status" = 'pending'`,
+          [ids],
+        ),
       );
-      rows = rowsOf<OutboxRow>(claimed);
+      for (const { chat_id: chatId } of chats) {
+        if (this.transport.backgroundDelayMs(chatId) > 0) continue;
+        const rows = rowsOf<OutboxRow>(
+          await this.outbox.query(
+            `UPDATE "notification_schema"."telegram_outbox"
+                SET "status" = 'sending', "updated_at" = now()
+              WHERE "id" = ANY($1::bigint[]) AND "chat_id" = $2
+                AND "status" = 'pending' AND "retry_count" = 0
+            RETURNING ${OUTBOX_COLUMNS}`,
+            [ids, chatId],
+          ),
+        );
+        // RETURNING tartibi kafolatlanmagan; fayl o'z matnidan keyin ketsin.
+        rows.sort((a, b) => Number(a.id) - Number(b.id));
+        for (const row of rows) {
+          results.push(await this.attempt({ ...row, id: String(row.id) }));
+        }
+      }
     } catch (error) {
       this.logger.warn(
         `telegram_outbox sendNow: ${this.transport.describe(error)} — worker yuboradi`,
       );
-    }
-    const results: OutboxSendResult[] = [];
-    for (const row of rows) {
-      results.push(await this.attempt({ ...row, id: String(row.id) }));
     }
     const done = new Set(results.map((result) => result.id));
     for (const id of ids) {
@@ -246,113 +340,187 @@ export class BotOutboxService implements OnModuleDestroy {
     };
   }
 
-  /** Worker: muddati kelgan `pending` va qolib ketgan `sending` qatorlar. */
-  @Interval('telegram-outbox', 5_000)
+  /**
+   * Worker: muddati kelgan `pending` va qolib ketgan `sending` qatorlar.
+   * Har chat o'z navbatida: chegarasi to'lgan yoki 429 bergan guruh faqat
+   * o'zini kechiktiradi. Yuborilgan (urinilgan) qatorlar sonini qaytaradi.
+   */
+  @Interval('telegram-outbox', 2_000)
   async processDue(): Promise<number> {
-    if (this.draining || this.stopped) return 0;
-    this.draining = true;
+    if (this.stopped) return 0;
+    let attempted = 0;
     try {
-      const claimed: OutboxRow[] = await this.outbox.query(
-        `UPDATE "notification_schema"."telegram_outbox" o
-            SET "status" = 'sending', "updated_at" = now()
-          WHERE o."id" IN (
-                SELECT "id" FROM "notification_schema"."telegram_outbox"
-                 WHERE ("status" = 'pending' AND "next_attempt_at" <= now())
-                    OR ("status" = 'sending' AND "updated_at" < now() - ($1::int * interval '1 millisecond'))
-                 ORDER BY "id"
-                 LIMIT ${BATCH}
-                 FOR UPDATE SKIP LOCKED)
-        RETURNING o."id", o."chat_id", o."payload", o."retry_count", o."max_attempts",
-                  o."card_order_id", o."notification_ids", o."parts_sent"`,
-        [STALE_SENDING_MS],
+      await this.saveUnsaved();
+      const chats = rowsOf<{ chat_id: string }>(
+        await this.outbox.query(
+          `SELECT "chat_id" FROM "notification_schema"."telegram_outbox"
+            WHERE ${DUE_ROWS} AND "chat_id" <> ALL($3::varchar[])
+            GROUP BY "chat_id"
+            ORDER BY min("id")
+            LIMIT ${DUE_CHATS}`,
+          [STALE_SENDING_MS, [...this.inFlight], this.lanes.unavailable()],
+        ),
       );
-      const rows = Array.isArray(claimed[0])
-        ? (claimed[0] as unknown as typeof claimed)
-        : claimed;
-      for (const row of rows) {
-        await this.attempt({ ...row, id: String(row.id) });
-      }
-      return rows.length;
+      await this.lanes.run(
+        chats.map((row) => row.chat_id),
+        async (chatId) => {
+          for (;;) {
+            const delay = this.transport.backgroundDelayMs(chatId);
+            if (delay > 0) return this.lanes.pause(chatId, delay);
+            const row = await this.claimNext(chatId);
+            if (!row) return;
+            const result = await this.attempt(row);
+            attempted += 1;
+            if (result.retryInMs) {
+              return this.lanes.pause(chatId, result.retryInMs);
+            }
+          }
+        },
+        (chatId, error) =>
+          this.logger.error(
+            `telegram_outbox worker (chat ${chatId}): ${this.transport.describe(error)}`,
+          ),
+      );
     } catch (error) {
       this.logger.error(
         `telegram_outbox worker: ${this.transport.describe(error)}`,
       );
-      return 0;
+    }
+    return attempted;
+  }
+
+  /** Chatning eng eski muddati kelgan qatori (`sending` qilib olinadi). */
+  private async claimNext(chatId: string): Promise<OutboxRow | null> {
+    if (this.stopped) return null;
+    const [row] = rowsOf<OutboxRow>(
+      await this.outbox.query(
+        `UPDATE "notification_schema"."telegram_outbox"
+            SET "status" = 'sending', "updated_at" = now()
+          WHERE "id" = (
+                SELECT "id" FROM "notification_schema"."telegram_outbox"
+                 WHERE ${DUE_ROWS} AND "chat_id" = $3
+                 ORDER BY "id"
+                 LIMIT 1
+                 FOR UPDATE SKIP LOCKED)
+        RETURNING ${OUTBOX_COLUMNS}`,
+        [STALE_SENDING_MS, [...this.inFlight], chatId],
+      ),
+    );
+    return row ? { ...row, id: String(row.id) } : null;
+  }
+
+  private async attempt(row: OutboxRow): Promise<OutboxSendResult> {
+    this.inFlight.add(row.id);
+    try {
+      return await this.deliver(row);
     } finally {
-      this.draining = false;
+      if (!this.unsaved.has(row.id)) this.inFlight.delete(row.id);
     }
   }
 
-  private async attempt(
+  private async saveUnsaved(): Promise<void> {
+    for (const [id, save] of [...this.unsaved]) {
+      // Aylanishlar ustma-ust tushishi mumkin — bitta qator bir marta yozilsin.
+      if (!this.unsaved.delete(id)) continue;
+      try {
+        await save();
+      } catch (error) {
+        this.unsaved.set(id, save);
+        throw error;
+      }
+      this.inFlight.delete(id);
+    }
+  }
+
+  private async sendText(
     row: OutboxRow,
-    migratedOnce = false,
-  ): Promise<OutboxSendResult> {
+  ): Promise<{ message_id?: number } | null> {
     const payload = row.payload as {
       text?: string;
       parse_mode?: TelegramParseMode;
       reply_markup?: InlineKeyboardMarkup;
       disable_web_page_preview?: boolean;
       reply_to_message_id?: number;
-      cashier_draft_id?: string;
     };
-    try {
-      const result = (await this.transport.sendMessage(
-        row.chat_id,
-        String(payload.text ?? ''),
-        {
-          parse_mode: payload.parse_mode,
-          reply_markup: payload.reply_markup,
-          disable_web_page_preview: payload.disable_web_page_preview,
-          ...(payload.reply_to_message_id
-            ? { reply_to_message_id: payload.reply_to_message_id }
-            : {}),
-        },
-        {
-          // Outbox o'zi qayta uradi — so'rov ichida 60 s kutib turilmaydi.
-          maxAttempts: 1,
-          // (BOT-3d) Uzun xabar: yetkazilgan bo'laklar qayta yuborilmaydi.
-          // Har bo'lakdan KEYIN `parts_sent` yoziladi. Bo'lak Telegram'ga
-          // yetib, lekin DB yangilanishi yiqilsa (yoki jarayon shu orada
-          // o'lsa) — qayta urinishda o'sha bo'lak YANA yuboriladi: bitta
-          // takroriy bo'lak mumkin, bu QABUL QILINGAN (bo'lak yo'qolishidan
-          // yaxshiroq; Telegram sendMessage'da idempotent kalit yo'q).
-          skipParts: Number(row.parts_sent ?? 0),
-          onPartSent: async (sent) => {
-            row.parts_sent = sent;
-            await this.outbox.update(
+    return (await this.transport.sendMessage(
+      row.chat_id,
+      String(payload.text ?? ''),
+      {
+        parse_mode: payload.parse_mode,
+        reply_markup: payload.reply_markup,
+        disable_web_page_preview: payload.disable_web_page_preview,
+        ...(payload.reply_to_message_id
+          ? { reply_to_message_id: payload.reply_to_message_id }
+          : {}),
+      },
+      {
+        // Outbox o'zi qayta uradi — so'rov ichida 60 s kutib turilmaydi.
+        maxAttempts: 1,
+        // (BOT-3d) Uzun xabar: yetkazilgan bo'laklar qayta yuborilmaydi.
+        // Jarayon bo'lak yuborilgach, `parts_sent` yozilmasdan o'lsa — o'sha
+        // bo'lak YANA ketadi: bitta takroriy bo'lak mumkin, bu QABUL QILINGAN
+        // (yo'qolishidan yaxshiroq; sendMessage'da idempotent kalit yo'q).
+        skipParts: Number(row.parts_sent ?? 0),
+        onPartSent: async (sent) => {
+          row.parts_sent = sent;
+          await this.outbox
+            .update(
               { id: row.id },
               { parts_sent: sent, updated_at: new Date() },
+            )
+            .catch((error: unknown) =>
+              this.logger.warn(
+                `telegram_outbox #${row.id}: parts_sent yozilmadi — ${this.transport.describe(error)}`,
+              ),
             );
-          },
         },
-      )) as { message_id?: number } | null;
-      await this.outbox.update(
-        { id: row.id },
-        {
-          status: 'sent',
-          sent_at: new Date(),
-          updated_at: new Date(),
-          last_error: null,
-          // (BOT-2 #4) Yuborilgan xabar matni (mijoz PII, summalar) bazada
-          // saqlanmaydi — qator faqat holat / vaqt uchun qoladi.
-          payload: {},
-        },
-      );
-      if (row.card_order_id && result?.message_id) {
-        await this.recordCard(
-          row.card_order_id,
-          row.chat_id,
-          result.message_id,
+      },
+    )) as { message_id?: number } | null;
+  }
+
+  private async saveSent(
+    row: OutboxRow,
+    result: { message_id?: number } | null,
+  ): Promise<void> {
+    await this.outbox.update(
+      { id: row.id },
+      {
+        status: 'sent',
+        sent_at: new Date(),
+        updated_at: new Date(),
+        last_error: null,
+        // (BOT-2 #4) Yuborilgan xabar matni (mijoz PII, summalar) bazada
+        // saqlanmaydi — qator faqat holat / vaqt uchun qoladi.
+        payload: {},
+      },
+    );
+    const messageId = result?.message_id;
+    if (row.card_order_id && messageId) {
+      await this.recordCard(row.card_order_id, row.chat_id, messageId);
+    }
+    const draftId = row.payload.cashier_draft_id;
+    if (typeof draftId === 'string' && messageId) {
+      await this.recordCashierWorking(draftId, row.chat_id, messageId);
+    }
+    await this.settle(row.notification_ids, 'sent', null);
+  }
+
+  private async deliver(
+    row: OutboxRow,
+    migratedOnce = false,
+  ): Promise<OutboxSendResult> {
+    try {
+      const result =
+        row.method === SEND_FILES
+          ? await this.sendFiles(row)
+          : await this.sendText(row);
+      const save = () => this.saveSent(row, result);
+      await save().catch((error: unknown) => {
+        this.unsaved.set(row.id, save);
+        this.logger.error(
+          `telegram_outbox #${row.id} yuborildi, holati yozilmadi: ${this.transport.describe(error)}`,
         );
-      }
-      if (payload.cashier_draft_id && result?.message_id) {
-        await this.recordCashierWorking(
-          String(payload.cashier_draft_id),
-          row.chat_id,
-          result.message_id,
-        );
-      }
-      await this.settle(row.notification_ids, 'sent', null);
+      });
       return { id: row.id, status: 'sent', result, chat_id: row.chat_id };
     } catch (error) {
       const reason = this.transport.describe(error).slice(0, ERROR_MAX);
@@ -391,7 +559,7 @@ export class BotOutboxService implements OnModuleDestroy {
               chat_id: target,
             };
           }
-          return this.attempt({ ...row, chat_id: target }, true);
+          return this.deliver({ ...row, chat_id: target }, true);
         }
       }
       const retryCount = row.retry_count + 1;
@@ -404,6 +572,7 @@ export class BotOutboxService implements OnModuleDestroy {
         {
           status: dead ? 'dead' : 'pending',
           retry_count: retryCount,
+          parts_sent: Number(row.parts_sent ?? 0),
           last_error: reason,
           next_attempt_at: new Date(
             Date.now() + nextAttemptDelayMs(error, row.retry_count),
@@ -448,18 +617,21 @@ export class BotOutboxService implements OnModuleDestroy {
         status: dead ? 'dead' : 'queued',
         error: reason,
         chat_id: row.chat_id,
+        ...(dead
+          ? {}
+          : {
+              // 429 butun chatga tegishli; boshqa xato faqat shu xabarniki
+              // bo'lishi mumkin — navbatdagisi uzoq kutib qolmasin.
+              retryInMs: Math.min(
+                nextAttemptDelayMs(error, 0),
+                error instanceof TelegramApiError &&
+                  error.kind === 'rate_limited'
+                  ? Number.POSITIVE_INFINITY
+                  : CHAT_PAUSE_MS,
+              ),
+            }),
       };
     }
-  }
-
-  /**
-   * (BOT-3 #4) Karta yuborilgach chaqiriladi (`OrderCardSyncService`):
-   * navbatda turganda holat o'zgargan bo'lsa (`resync_pending`) karta
-   * oxirgi holatga qayta sinxronlanadi. Kutilmaydi — buyurtma navbati
-   * (sync ichidagi darhol yuborish) o'zini kutib qolmasin.
-   */
-  onCardSent(listener: (orderId: string) => Promise<unknown>): void {
-    this.cardSent = listener;
   }
 
   /**
@@ -492,34 +664,23 @@ export class BotOutboxService implements OnModuleDestroy {
     }
   }
 
-  /** (BOT-3 #4) Kechikib yuborilgan guruh kartasi — message_id yoziladi. */
+  /**
+   * (BOT-3 #4) Guruh kartasi yuborildi — message_id yoziladi. Shu orada holat
+   * o'zgargan bo'lsa (`sync_requested_at`), kartani `OrderCardSyncService`
+   * ishchisi oxirgi holatga keltiradi.
+   */
   private async recordCard(
     orderId: string,
     chatId: string,
     messageId: number,
   ): Promise<void> {
     try {
-      const updated: unknown = await this.outbox.query(
+      await this.outbox.query(
         `UPDATE "notification_schema"."telegram_order_cards"
             SET "message_id" = $3, "updated_at" = now()
-          WHERE "order_id" = $1 AND "chat_id" = $2 AND "message_id" IS NULL
-        RETURNING "resync_pending"`,
+          WHERE "order_id" = $1 AND "chat_id" = $2 AND "message_id" IS NULL`,
         [orderId, chatId, String(messageId)],
       );
-      const rows = (
-        Array.isArray(updated) && Array.isArray(updated[0])
-          ? updated[0]
-          : Array.isArray(updated)
-            ? updated
-            : []
-      ) as Array<{ resync_pending?: boolean }>;
-      if (rows[0]?.resync_pending && this.cardSent) {
-        void this.cardSent(orderId).catch((error: unknown) =>
-          this.logger.warn(
-            `karta #${orderId} qayta sinxronlanmadi: ${this.transport.describe(error)}`,
-          ),
-        );
-      }
     } catch (error) {
       this.logger.warn(
         `karta #${orderId} message_id yozilmadi: ${this.transport.describe(error)}`,
@@ -576,6 +737,15 @@ export class BotOutboxService implements OnModuleDestroy {
     }
   }
 }
+
+/** Muddati kelgan qator ($1 — qotgan `sending` ms, $2 — shu jarayonda ketayotganlar). */
+const DUE_ROWS = `(("status" = 'pending' AND "next_attempt_at" <= now())
+                OR ("status" = 'sending'
+                    AND "updated_at" < now() - ($1::int * interval '1 millisecond')
+                    AND "id" <> ALL($2::bigint[])))`;
+
+const OUTBOX_COLUMNS = `"id", "chat_id", "method", "payload", "retry_count", "max_attempts",
+                  "card_order_id", "notification_ids", "parts_sent"`;
 
 const rowsOf = <T>(result: unknown): T[] => {
   if (!Array.isArray(result)) return [];

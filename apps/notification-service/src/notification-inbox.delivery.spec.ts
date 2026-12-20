@@ -255,6 +255,10 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
       );
     });
 
+    // Guruh natijasi faqat admin qo'lda yuborganda kutiladi; ichki hodisada
+    // `queued` (notification-inbox.relay.BOT3c.spec.ts).
+    const ADMIN = { id: '1', roles: ['superadmin'] };
+
     it('TC4/TC8: Telegram relay yiqilsa delivery.telegram=failed + sabab ≤200 belgi, telefon maskalangan, xom javob yo‘q', async () => {
       const longError = `Bad Request: chat not found for +998901234567 ${'x'.repeat(400)}`;
       telegramService.sendNotification.mockResolvedValue({
@@ -272,6 +276,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
         title: 'Bekor',
         channels: ['in_app', 'telegram'],
         telegram: { market_id: '5', group_type: 'cancel' },
+        requester: ADMIN,
       } as any);
 
       const patch = deliveryUpdates[0].patch;
@@ -297,6 +302,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
         title: 'Bekor',
         channels: ['in_app', 'telegram'],
         telegram: { market_id: '5' },
+        requester: ADMIN,
       } as any);
       expect(deliveryUpdates[0].patch).toEqual({
         telegram: 'not_eligible',
@@ -329,6 +335,7 @@ describe('NotificationInboxService — delivery, fan-out, types', () => {
         body: 'c < d',
         channels: ['in_app', 'telegram'],
         telegram: { market_id: '5', token: 'EVIL:TOKEN' },
+        requester: ADMIN,
       } as any);
 
       const arg = telegramService.sendNotification.mock.calls[0][0];

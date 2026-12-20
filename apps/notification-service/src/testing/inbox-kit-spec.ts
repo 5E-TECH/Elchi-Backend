@@ -191,7 +191,11 @@ export function makeInbox(
  */
 export function withGroupRelay<T extends { sendNotification: jest.Mock }>(
   service: T,
-): T & { enqueueGroupRelay: jest.Mock; flushGroupRelay: jest.Mock } {
+): T & {
+  enqueueGroupRelay: jest.Mock;
+  flushGroupRelay: jest.Mock;
+  relayed: () => Promise<unknown>;
+} {
   const pending = new Map<string, Record<string, unknown>>();
   let seq = 0;
   const enqueueGroupRelay = jest.fn(
@@ -219,5 +223,13 @@ export function withGroupRelay<T extends { sendNotification: jest.Mock }>(
     delete payload.notification_ids;
     return (await service.sendNotification(payload)) as unknown;
   });
-  return Object.assign(service, { enqueueGroupRelay, flushGroupRelay });
+  return Object.assign(service, {
+    enqueueGroupRelay,
+    flushGroupRelay,
+    /** Ichki hodisada relay fonda ketadi — tugashini kutish. */
+    relayed: () =>
+      Promise.allSettled(
+        flushGroupRelay.mock.results.map((item) => item.value as unknown),
+      ),
+  });
 }

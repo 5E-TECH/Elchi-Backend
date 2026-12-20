@@ -39,7 +39,8 @@ const rowCount = (result: unknown): number => {
  *  - `telegram_ai_drafts`: `expires_at` (24 soat) o'tgan qoralamalar (PII);
  *  - `telegram_cashier_drafts`: `expires_at` (24 soat) o'tgan kassir qoralamalari;
  *  - `telegram_order_cards`: 1 soatdan eski `message_id` NULL band qilishlar,
- *    outbox'da navbati yo'q (jarayon claim va yuborish orasida o'lgan).
+ *    outbox'da navbati yo'q. Karta ishchisida kutayotgani (`sync_requested_at`)
+ *    tegilmaydi, faqat yuborilib `message_id` si yozilmay qolgani o'chadi.
  * DELETE idempotent — ko'p replikada ham xavfsiz.
  */
 @Injectable()
@@ -111,6 +112,12 @@ export class BotMaintenanceService {
         `DELETE FROM "notification_schema"."telegram_order_cards" c
           WHERE c."message_id" IS NULL
             AND c."updated_at" < now() - interval '1 hour'
+            AND (c."sync_requested_at" IS NULL
+                 OR EXISTS (
+                      SELECT 1 FROM "notification_schema"."telegram_outbox" s
+                       WHERE s."card_order_id" = c."order_id"
+                         AND s."chat_id" = c."chat_id"
+                         AND s."status" = 'sent'))
             AND NOT EXISTS (
                   SELECT 1 FROM "notification_schema"."telegram_outbox" o
                    WHERE o."card_order_id" = c."order_id"

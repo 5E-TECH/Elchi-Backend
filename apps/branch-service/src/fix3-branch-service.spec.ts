@@ -725,10 +725,10 @@ describe('fix3 — branch-service', () => {
 
       expect(err.statusCode).toBe(409);
       expect(err.message).toContain(
-        "Tanlangan 1 ta buyurtma bu pochtada yo'q: #64",
+        "Tanlangan 1 ta buyurtma bu pochtada yo'q: №EL-100064",
       );
       expect(err.message).toContain("Hech narsa jo'natilmadi");
-      expect(err.message).not.toContain('#56');
+      expect(err.message).not.toContain('EL-100056');
       expect(err.data).toEqual(
         expect.objectContaining({ missing_order_ids: ['64'] }),
       );
@@ -740,7 +740,7 @@ describe('fix3 — branch-service', () => {
 
       expect(err.statusCode).toBe(409);
       expect(err.message).toContain('Tanlangan 2 ta buyurtma');
-      expect(err.message).toContain('#90, #91');
+      expect(err.message).toContain('№EL-100090, №EL-100091');
       expectNothingWritten();
     });
 
@@ -1010,13 +1010,13 @@ describe('fix3 — branch-service', () => {
 
       expect(err.statusCode).toBe(400);
       expect(err.message).toContain(
-        "manba filialga (bosh ofis) tegishli bo'lmagan 1 ta buyurtma bor: #57",
+        "manba filialga (bosh ofis) tegishli bo'lmagan 1 ta buyurtma bor: №EL-100057",
       );
       // fix3b CODE-11: tekshiruv TANLOV bo'yicha — operatorga tanlovdan olib
       // tashlash aytiladi (pochtadan chiqarish yo'li yo'q).
       expect(err.message).toContain('Ularni tanlovdan olib tashlang');
       expect(err.message).not.toContain('pochtadan chiqaring');
-      expect(err.message).not.toContain('#56');
+      expect(err.message).not.toContain('EL-100056');
       expectNothingWritten();
     });
   });

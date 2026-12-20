@@ -190,7 +190,6 @@ describe('2crjWf7v / VICfJuoi — DM yetkazish (faqat shaxsiy chat, tugmalar, me
     };
     const dm = new TelegramDmService(
       notifications as never,
-      { enqueue: jest.fn() } as never,
       { contacts: jest.fn() } as never,
       telegram as never,
       {
