@@ -16,6 +16,7 @@ import {
 import { TelegramMarket } from './entities/telegram-market.entity';
 import { Notification } from './entities/notification.entity';
 import { PushSubscription } from './entities/push-subscription.entity';
+import { WebPushVapidKey } from './entities/web-push-vapid-key.entity';
 import { NotificationInboxService } from './notification-inbox.service';
 // (ZlpXb4Wh, ega qarori) eski notification-bot.update.ts va order-bot.update.ts
 // O'CHIRILDI — o'rniga yagona `bot/` yadrosi (bitta bot, bitta token).
@@ -69,6 +70,7 @@ import { TelegramSession } from './entities/telegram-session.entity';
 import { TelegramBotAction } from './entities/telegram-bot-action.entity';
 import { TelegramRateLimit } from './entities/telegram-rate-limit.entity';
 import { TelegramOutbox } from './entities/telegram-outbox.entity';
+import { VapidKeysService } from './push/vapid-keys.service';
 import { WebPushService } from './push/web-push.service';
 import { PushSubscriptionService } from './push/push-subscription.service';
 import { PushDeliveryService } from './push/push-delivery.service';
@@ -160,6 +162,8 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
       TelegramMarket,
       Notification,
       PushSubscription,
+      // Web push kaliti (migratsiya 304).
+      WebPushVapidKey,
       SmsOutbox,
       SmsProviderAccount,
       SmsTemplate,
@@ -279,6 +283,7 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
     BotRouterService,
     BotRuntimeService,
     BotMaintenanceService,
+    VapidKeysService,
     WebPushService,
     PushSubscriptionService,
     PushDeliveryService,

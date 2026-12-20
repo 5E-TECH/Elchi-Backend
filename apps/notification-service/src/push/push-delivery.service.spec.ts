@@ -20,6 +20,8 @@ const row = (
     priority: NotificationPriority.NORMAL,
     group_key: null,
     delivery: { push: 'queued' },
+    is_read: false,
+    createdAt: new Date(),
     ...extra,
   }) as any;
 
@@ -63,13 +65,31 @@ describe('PushDeliveryService', () => {
       find: jest.fn().mockResolvedValue([]),
       createQueryBuilder: jest.fn(qb),
     };
+    // `claimRows`: navbatdagi qator `sending` ga o'tadi (haqiqiy SQL — pg spec).
+    notifications.query = jest.fn(
+      async (_sql: string, [ids, claim]: [string[], string]) => {
+        for (const item of await notifications.find()) {
+          if (!ids.includes(item.id) || item.delivery?.push !== 'queued')
+            continue;
+          item.delivery = {
+            ...item.delivery,
+            push: 'sending',
+            push_claim: claim,
+          };
+        }
+      },
+    );
     subscriptions = { find: jest.fn().mockResolvedValue([]) };
     webPush = {
       enabled: true,
       sendToSubscriptions: jest.fn(),
     };
     outbox = { enqueue: jest.fn().mockResolvedValue({}) };
-    smsDispatch = { contacts: jest.fn().mockResolvedValue(new Map()) };
+    smsDispatch = {
+      contacts: jest.fn((ids: string[]) =>
+        Promise.resolve(new Map(ids.map((id) => [id, { id }]))),
+      ),
+    };
     dataSource = {
       createQueryRunner: jest.fn(() => ({
         connect: jest.fn().mockResolvedValue(undefined),
@@ -101,7 +121,10 @@ describe('PushDeliveryService', () => {
       1,
       PUSH_OUTBOX_TARGET,
       PUSH_DELIVER_PATTERN,
-      { notification_ids: ids.slice(0, 100) },
+      {
+        notification_ids: ids.slice(0, 100),
+        queued_at: expect.any(String),
+      },
       { manager },
     );
     expect(outbox.enqueue.mock.calls[2][2].notification_ids).toHaveLength(50);
@@ -191,6 +214,116 @@ describe('PushDeliveryService', () => {
     expect(patches.some((p) => /escalat/.test(p.sql))).toBe(false);
   });
 
+  it('o‘qilgan xabar telefonga yuborilmaydi (skipped / read)', async () => {
+    notifications.find.mockResolvedValue([
+      row('1', '42', { is_read: true }),
+      row('2', '42'),
+    ]);
+    subscriptions.find.mockResolvedValue([{ id: 's1', user_id: '42' }]);
+    webPush.sendToSubscriptions.mockResolvedValue({
+      sent: 1,
+      failed: 0,
+      gone: 0,
+      error: null,
+    });
+
+    const res = await service.deliver({ notification_ids: ['1', '2'] });
+
+    expect(res).toMatchObject({ sent: 1, skipped_read: 1 });
+    expect(patchFor('1')).toEqual([{ push: 'skipped', push_reason: 'read' }]);
+    expect(webPush.sendToSubscriptions).toHaveBeenCalledTimes(1);
+    expect(webPush.sendToSubscriptions.mock.calls[0][1].id).toBe('2');
+  });
+
+  it('nofaol va o‘chirilgan foydalanuvchiga push yo‘q (skipped / inactive)', async () => {
+    notifications.find.mockResolvedValue([
+      row('1', '42'),
+      row('2', '43'),
+      row('3', '44'),
+    ]);
+    subscriptions.find.mockResolvedValue(
+      ['42', '43', '44'].map((id) => ({ id: `s${id}`, user_id: id })),
+    );
+    // 44 identity javobida yo'q — o'chirilgan.
+    smsDispatch.contacts.mockResolvedValue(
+      new Map([
+        ['42', { id: '42', status: 'active' }],
+        ['43', { id: '43', status: 'inactive' }],
+      ]),
+    );
+    webPush.sendToSubscriptions.mockResolvedValue({
+      sent: 1,
+      failed: 0,
+      gone: 0,
+      error: null,
+    });
+
+    const res = await service.deliver({ notification_ids: ['1', '2', '3'] });
+
+    expect(res).toMatchObject({ sent: 1, skipped_inactive: 2 });
+    for (const id of ['2', '3']) {
+      expect(patchFor(id)).toEqual([
+        { push: 'skipped', push_reason: 'inactive' },
+      ]);
+    }
+    expect(webPush.sendToSubscriptions).toHaveBeenCalledTimes(1);
+  });
+
+  describe('navbatda qolib ketgan eski push telefonga yog‘ilmaydi', () => {
+    const hoursAgo = (hours: number) =>
+      new Date(Date.now() - hours * 60 * 60_000);
+
+    beforeEach(() => {
+      subscriptions.find.mockResolvedValue([{ id: 's1', user_id: '42' }]);
+      webPush.sendToSubscriptions.mockResolvedValue({
+        sent: 1,
+        failed: 0,
+        gone: 0,
+        error: null,
+      });
+    });
+
+    it('2 soatdan ko‘p kutgan hodisa — skipped / too_late', async () => {
+      notifications.find.mockResolvedValue([row('1', '42')]);
+
+      const res = await service.deliver({
+        notification_ids: ['1'],
+        queued_at: hoursAgo(3).toISOString(),
+      });
+
+      expect(res).toMatchObject({ sent: 0, skipped_late: 1 });
+      expect(patchFor('1')).toEqual([
+        { push: 'skipped', push_reason: 'too_late' },
+      ]);
+      expect(webPush.sendToSubscriptions).not.toHaveBeenCalled();
+    });
+
+    it('vaqtsiz eski hodisa — qator vaqti bo‘yicha', async () => {
+      notifications.find.mockResolvedValue([
+        row('1', '42', { createdAt: hoursAgo(5) }),
+        row('2', '42', { createdAt: hoursAgo(1) }),
+      ]);
+
+      await service.deliver({ notification_ids: ['1', '2'] });
+
+      expect(patchFor('1')[0]).toMatchObject({ push_reason: 'too_late' });
+      expect(patchFor('2')[0]).toMatchObject({ push: 'sent' });
+    });
+
+    it('eski qatorga hozir qo‘yilgan push ketadi (navbat vaqti muhim)', async () => {
+      notifications.find.mockResolvedValue([
+        row('1', '42', { createdAt: hoursAgo(20) }),
+      ]);
+
+      await service.deliver({
+        notification_ids: ['1'],
+        queued_at: new Date().toISOString(),
+      });
+
+      expect(patchFor('1')[0]).toMatchObject({ push: 'sent' });
+    });
+  });
+
   it('marks push as failed (push_disabled) when VAPID is not configured', async () => {
     webPush.enabled = false;
     notifications.find.mockResolvedValue([row('1', '42')]);
@@ -207,6 +340,28 @@ describe('PushDeliveryService', () => {
   it('ignores an empty payload', async () => {
     expect(await service.deliver({})).toEqual({ processed: 0 });
     expect(notifications.find).not.toHaveBeenCalled();
+  });
+
+  it('qatorni hozir boshqa hodisa yuboryapti — ikkinchi push yo‘q, outbox keyin qayta uradi', async () => {
+    notifications.find.mockResolvedValue([
+      row('1', '42', { delivery: { push: 'sending', push_claim: 'boshqa' } }),
+    ]);
+
+    await expect(service.deliver({ notification_ids: ['1'] })).rejects.toThrow(
+      /band/,
+    );
+    expect(webPush.sendToSubscriptions).not.toHaveBeenCalled();
+    expect(patches).toHaveLength(0);
+  });
+
+  it('yuborishdan oldin baza xato bersa — qator navbatga qaytadi', async () => {
+    notifications.find.mockResolvedValue([row('1', '42')]);
+    subscriptions.find.mockRejectedValue(new Error('db down'));
+
+    await expect(service.deliver({ notification_ids: ['1'] })).rejects.toThrow(
+      'db down',
+    );
+    expect(patchFor('1')).toEqual([{ push: 'queued' }]);
   });
 
   it('retries a duplicate event when another replica holds its delivery lock', async () => {

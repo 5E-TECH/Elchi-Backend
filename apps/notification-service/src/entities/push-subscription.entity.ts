@@ -58,6 +58,14 @@ export class PushSubscription {
   @Column({ type: 'text', nullable: true })
   last_error!: string | null;
 
+  /**
+   * Obuna saqlanganda serverda turgan VAPID public kalitining qisqa izi
+   * (migratsiya 1716000000304). Push xizmati rad etsa va iz hozirgi kalitniki
+   * bo'lmasa — obuna eski kalitga ochilgan, o'chiriladi.
+   */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  vapid_key_fp!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   created_at!: Date;
 

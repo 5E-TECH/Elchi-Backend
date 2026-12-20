@@ -1,10 +1,16 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Agent } from 'node:https';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import * as webpush from 'web-push';
-import { checkStagingOutbound } from '@app/common';
+import { checkStagingOutbound, createPinnedLookup } from '@app/common';
 import { PushSubscription } from '../entities/push-subscription.entity';
+import { VapidKeysService, vapidKeyFingerprint } from './vapid-keys.service';
 
 /** Brauzerga boradigan push matni (sw.js `push` hodisasi shuni o'qiydi). */
 export interface PushPayload {
@@ -23,7 +29,7 @@ export interface PushSendResult {
   sent: number;
   /** Provayder rad etgan (o'lik bo'lmagan) obunalar soni. */
   failed: number;
-  /** 404/410 — o'chirib tashlangan o'lik obunalar soni. */
+  /** O'chirib tashlangan o'lik obunalar soni (404/410 yoki eski kalitdagi). */
   gone: number;
   /** Birinchi xato matni (delivery.push_error uchun). */
   error: string | null;
@@ -57,6 +63,16 @@ const BATCH_PAUSE_MS = 50;
 const SEND_TIMEOUT_MS = 5_000;
 /** Qurilma oflayn bo'lsa provayder xabarni shuncha saqlaydi (sekund). */
 const PUSH_TTL_SECONDS = 24 * 60 * 60;
+/** Kalitni olib bo'lmasa (baza) shuncha vaqtdan keyin yana urinamiz. */
+export const VAPID_RELOAD_MS = 60_000;
+/** Push xizmati «kalit mos emas» deganda shu kodlardan birini qaytaradi. */
+const KEY_REJECTED_STATUSES = [400, 401, 403];
+/**
+ * Muhimligi oddiy, lekin telefonga darhol chiqishi kerak bo'lgan turlar:
+ * `normal` push'ni telefon quvvat tejash uchun kechiktirishi mumkin, kunlik
+ * jamlanma esa kuniga bitta va vaqti bilan.
+ */
+const URGENT_TYPES: readonly string[] = ['order.cancel_daily_digest'];
 /** Push matni ~4 KB chegarasidan oshmasin. */
 const MAX_BODY_LENGTH = 1_000;
 const MAX_ERROR_LENGTH = 500;
@@ -75,36 +91,59 @@ const errorMessage = (error: unknown): string => {
 /**
  * `web-push` kutubxonasi ustidagi yupqa qatlam.
  *
- * VAPID kalitlari bo'lmasa servis baribir ishlaydi — push o'chiq bo'ladi va
- * startda aniq WARN yoziladi. PRIVATE kalit faqat shu yerda o'qiladi va hech
- * qachon javobga chiqmaydi (`publicKey` faqat public qismni beradi).
+ * Kalitni `VapidKeysService` beradi (env → baza → o'zi yaratadi). Startda
+ * kutiladi: RMQ iste'molchilari undan keyin ochiladi. Baza javob bermasa
+ * `loading` — push navbatda qoladi, har daqiqada qayta urinamiz; sozlama xato
+ * bo'lsa push o'chiq, servis baribir ishlaydi. PRIVATE kalit hech qachon
+ * javobga chiqmaydi (`publicKey` faqat public qismni beradi).
  */
 @Injectable()
-export class WebPushService implements OnModuleInit {
+export class WebPushService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebPushService.name);
+  /**
+   * Endpoint'ni foydalanuvchi brauzeri beradi: ulanish faqat tekshirilgan
+   * ochiq manzilga (nom obunadan keyin ichki IP'ga ko'chirilsa ham).
+   */
+  private readonly agent = new Agent({ lookup: createPinnedLookup() });
   private vapidPublicKey: string | null = null;
+  private keyFp: string | null = null;
+  private keyPending = true;
+  private reloadTimer?: NodeJS.Timeout;
 
   constructor(
-    private readonly config: ConfigService,
+    private readonly vapidKeys: VapidKeysService,
     @InjectRepository(PushSubscription)
     private readonly subscriptions: Repository<PushSubscription>,
   ) {}
 
-  onModuleInit(): void {
-    const publicKey = this.config.get<string>('VAPID_PUBLIC_KEY')?.trim();
-    const privateKey = this.config.get<string>('VAPID_PRIVATE_KEY')?.trim();
-    const subject = this.config.get<string>('VAPID_SUBJECT')?.trim();
+  async onModuleInit(): Promise<void> {
+    await this.loadKeys();
+  }
 
-    if (!publicKey || !privateKey || !subject) {
-      this.logger.warn(
-        "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT berilmagan — web push O'CHIQ (obuna va yuborish ishlamaydi).",
+  onModuleDestroy(): void {
+    if (this.reloadTimer) clearTimeout(this.reloadTimer);
+  }
+
+  private async loadKeys(): Promise<void> {
+    const result = await this.vapidKeys.load();
+    if (result.status === 'retry') {
+      this.logger.error(
+        `Web push kaliti hali olinmadi, ${VAPID_RELOAD_MS / 1000} s dan keyin qayta urinamiz: ${result.reason}`,
       );
+      this.reloadTimer = setTimeout(
+        () => void this.loadKeys(),
+        VAPID_RELOAD_MS,
+      );
+      this.reloadTimer.unref();
       return;
     }
-
+    this.keyPending = false;
+    if (result.status === 'disabled') return;
+    const { subject, publicKey, privateKey } = result.keys;
     try {
       webpush.setVapidDetails(subject, publicKey, privateKey);
       this.vapidPublicKey = publicKey;
+      this.keyFp = vapidKeyFingerprint(publicKey);
       this.logger.log('Web push yoqildi (VAPID kalitlari yuklandi).');
     } catch (error) {
       this.logger.error(
@@ -117,9 +156,19 @@ export class WebPushService implements OnModuleInit {
     return this.vapidPublicKey !== null;
   }
 
+  /** Kalit hali olinmagan, lekin olinadi — push navbatda kutsin. */
+  get loading(): boolean {
+    return this.keyPending;
+  }
+
   /** Faqat PUBLIC kalit — frontend `applicationServerKey` uchun. */
   get publicKey(): string | null {
     return this.vapidPublicKey;
+  }
+
+  /** Hozirgi kalitning izi — `push_subscriptions.vapid_key_fp`. */
+  get keyFingerprint(): string | null {
+    return this.keyFp;
   }
 
   /** Foydalanuvchining barcha obunalariga yuboradi. */
@@ -137,8 +186,10 @@ export class WebPushService implements OnModuleInit {
    * ⚠️ notification-inbox.service.ts dagi `pushRealtime` ketma-ket loop
    * naqshini NUSXALAMANG — u har qabul qiluvchini alohida kutadi.
    *
-   * Natija DB'ga yoziladi: muvaffaqiyat → `last_used_at`; 404/410 → qator
-   * darhol o'chiriladi; boshqa xato → `last_error`, qator qoladi.
+   * Natija DB'ga yoziladi: muvaffaqiyat → `last_used_at`; 404/410 yoki eski
+   * kalitdagi obuna rad etildi → qator darhol o'chiriladi (qurilma ilova
+   * ochilganda yangi kalit bilan qayta obuna bo'ladi); boshqa xato →
+   * `last_error`, qator qoladi.
    */
   async sendToSubscriptions(
     subs: PushSubscription[],
@@ -179,12 +230,15 @@ export class WebPushService implements OnModuleInit {
       body: payload.body ? payload.body.slice(0, MAX_BODY_LENGTH) : null,
     });
     const urgency: webpush.Urgency =
-      payload.priority === 'high' || payload.priority === 'critical'
+      payload.priority === 'high' ||
+      payload.priority === 'critical' ||
+      URGENT_TYPES.includes(payload.type)
         ? 'high'
         : 'normal';
 
     const okIds: string[] = [];
     const goneIds: string[] = [];
+    let keyRejected = 0;
     const failures: Array<{ id: string; error: string; retryable: boolean }> =
       [];
 
@@ -199,7 +253,12 @@ export class WebPushService implements OnModuleInit {
               keys: { p256dh: sub.p256dh, auth: sub.auth },
             },
             body,
-            { TTL: PUSH_TTL_SECONDS, urgency, timeout: SEND_TIMEOUT_MS },
+            {
+              TTL: PUSH_TTL_SECONDS,
+              urgency,
+              timeout: SEND_TIMEOUT_MS,
+              agent: this.agent,
+            },
           ),
         ),
       );
@@ -215,6 +274,13 @@ export class WebPushService implements OnModuleInit {
           goneIds.push(sub.id);
           return;
         }
+        if (statusCode && KEY_REJECTED_STATUSES.includes(statusCode)) {
+          if (sub.vapid_key_fp !== this.keyFp) {
+            goneIds.push(sub.id);
+            return;
+          }
+          if (statusCode !== 400) keyRejected += 1;
+        }
         failures.push({
           id: sub.id,
           error: errorMessage(outcome.reason),
@@ -223,21 +289,12 @@ export class WebPushService implements OnModuleInit {
       });
     }
 
-    if (okIds.length) {
-      await this.subscriptions.update(
-        { id: In(okIds) },
-        { last_used_at: new Date(), last_error: null },
+    if (keyRejected) {
+      this.logger.error(
+        `Push xizmati serverning o'z kalitini rad etdi (${keyRejected} obuna) — VAPID kaliti yoki VAPID_SUBJECT noto'g'ri`,
       );
     }
-    if (goneIds.length) {
-      await this.subscriptions.delete({ id: In(goneIds) });
-    }
-    for (const failure of failures) {
-      await this.subscriptions.update(
-        { id: failure.id },
-        { last_error: failure.error },
-      );
-    }
+    await this.recordOutcome(okIds, goneIds, failures);
 
     result.sent = okIds.length;
     result.gone = goneIds.length;
@@ -247,5 +304,37 @@ export class WebPushService implements OnModuleInit {
     result.retryable = failures.some((failure) => failure.retryable);
     if (stagingBlocked) result.staging_blocked = stagingBlocked;
     return result;
+  }
+
+  /**
+   * Natijani obunalarga yozadi. Baza shu paytda javob bermasa xato YUTILADI:
+   * push allaqachon ketgan — xato qaytsa yetkazish uni yana bir marta yuborardi.
+   */
+  private async recordOutcome(
+    okIds: string[],
+    goneIds: string[],
+    failures: Array<{ id: string; error: string }>,
+  ): Promise<void> {
+    try {
+      if (okIds.length) {
+        await this.subscriptions.update(
+          { id: In(okIds) },
+          { last_used_at: new Date(), last_error: null },
+        );
+      }
+      if (goneIds.length) {
+        await this.subscriptions.delete({ id: In(goneIds) });
+      }
+      for (const failure of failures) {
+        await this.subscriptions.update(
+          { id: failure.id },
+          { last_error: failure.error },
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Push natijasi obunalarga yozilmadi: ${errorMessage(error)}`,
+      );
+    }
   }
 }

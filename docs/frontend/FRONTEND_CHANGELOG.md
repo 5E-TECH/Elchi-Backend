@@ -23,6 +23,20 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-20 — Push bildirishnomalar ishlaydi: kalitni server o'zi yaratadi (ega: «push notificationlar ishlaydigan qilish kerak»)
+
+Deploy: **migration-runner** (304), **notification-service**, **identity-service**, **api-gateway** (faqat swagger). Yangi env
+yo'q: `VAPID_*` bo'sh qoladi, `INTEGRATION_CREDENTIAL_SECRET` (kamida 32 belgi) allaqachon bor.
+
+- 🟢 [notif] `GET /notifications/push/public-key` — shakli o'zgarmagan, lekin endi `enabled: true` va kalit qaytadi (avval
+  prod'da doim `enabled: false` edi). Kalit almashsa `public_key` o'zgaradi.
+  → **Frontendda:** ilova ochilganda obunaning `applicationServerKey` i shu kalit bilan solishtiriladi, farq qilsa qayta obuna.
+- ✏️ [notif] `POST /notifications/push/subscriptions` — `endpoint` faqat ochiq internetdagi oddiy https manzil (aks holda 400);
+  server push'ni qo'llamasa 503. Bir odamda ko'pi bilan 10 ta qurilma: 11-si qo'shilsa eng uzoq ishlatilmagani o'chadi.
+- ✏️ [notif] Push yuborilmagan sabablar (`reason_code`) qatoriga qo'shildi: `read` — ilovada allaqachon o'qilgan,
+  `inactive` — foydalanuvchi faol emas, `too_late` — navbatda 2 soatdan ko'p qolib ketgan. Yangi oraliq holat `sending` — «jarayonda».
+  → **Frontendda:** kampaniya hisobotidagi sabablar xaritasiga shu uchta kodga matn kerak (matnsiz faqat umumiy holat ko'rinadi).
+
 ### 2026-12-20 — Bildirishnomalar: kunlik bekor jamlanmasi, eskalatsiya yo'q, muhimlik qayta ko'rildi (ega)
 
 Deploy: **migration-runner** (303), **notification-service**, **order-service**, **finance-service**,

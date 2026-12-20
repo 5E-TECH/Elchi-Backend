@@ -312,10 +312,10 @@ describe('Telegram — callTelegramApi / transport darajasida', () => {
 });
 
 describe('Web push — WebPushService.sendToSubscriptions', () => {
-  const VAPID = {
-    VAPID_PUBLIC_KEY: 'BPUBLIC-key-for-tests',
-    VAPID_PRIVATE_KEY: 'private-key-for-tests',
-    VAPID_SUBJECT: 'mailto:admin@elchipochta.uz',
+  const keys = {
+    publicKey: 'BPUBLIC-key-for-tests',
+    privateKey: 'private-key-for-tests',
+    subject: 'mailto:admin@elchipochta.uz',
   };
   const payload = {
     id: '1',
@@ -336,12 +336,12 @@ describe('Web push — WebPushService.sendToSubscriptions', () => {
     }) as never;
   let repo: { find: jest.Mock; update: jest.Mock; delete: jest.Mock };
 
-  const build = () => {
+  const build = async () => {
     const service = new WebPushService(
-      { get: (key: string) => (VAPID as Record<string, string>)[key] } as never,
+      { load: () => Promise.resolve({ status: 'ready', keys }) } as never,
       repo as never,
     );
-    service.onModuleInit();
+    await service.onModuleInit();
     return service;
   };
 
@@ -356,10 +356,9 @@ describe('Web push — WebPushService.sendToSubscriptions', () => {
 
   it('staging: allowlist‘da yo‘q foydalanuvchi — push YO‘Q, sabab qaytadi, DB‘ga tegilmaydi', async () => {
     setEnv({ APP_ENV: 'staging', STAGING_PUSH_USER_ALLOWLIST: '25' });
-    const result = await build().sendToSubscriptions(
-      [sub('1', '99'), sub('2', '99')],
-      payload,
-    );
+    const result = await (
+      await build()
+    ).sendToSubscriptions([sub('1', '99'), sub('2', '99')], payload);
     expect(sendNotification).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       sent: 0,
@@ -376,17 +375,18 @@ describe('Web push — WebPushService.sendToSubscriptions', () => {
 
   it('staging: bo‘sh allowlist — FAIL-CLOSED', async () => {
     setEnv({ APP_ENV: 'staging' });
-    const result = await build().sendToSubscriptions([sub('1', '25')], payload);
+    const result = await (
+      await build()
+    ).sendToSubscriptions([sub('1', '25')], payload);
     expect(sendNotification).not.toHaveBeenCalled();
     expect(result.error).toMatch(/bo'sh/);
   });
 
   it('staging: allowlist‘dagi foydalanuvchi — yuboriladi (aralash ro‘yxatda faqat u)', async () => {
     setEnv({ APP_ENV: 'staging', STAGING_PUSH_USER_ALLOWLIST: '25,26' });
-    const result = await build().sendToSubscriptions(
-      [sub('1', '25'), sub('2', '99')],
-      payload,
-    );
+    const result = await (
+      await build()
+    ).sendToSubscriptions([sub('1', '25'), sub('2', '99')], payload);
     expect(sendNotification).toHaveBeenCalledTimes(1);
     expect(sendNotification.mock.calls[0][0].endpoint).toBe(
       'https://push.example/1',
@@ -396,10 +396,9 @@ describe('Web push — WebPushService.sendToSubscriptions', () => {
 
   it('production: hamma obunaga — o‘zgarishsiz (staging_blocked kaliti yo‘q)', async () => {
     setEnv({});
-    const result = await build().sendToSubscriptions(
-      [sub('1', '25'), sub('2', '99')],
-      payload,
-    );
+    const result = await (
+      await build()
+    ).sendToSubscriptions([sub('1', '25'), sub('2', '99')], payload);
     expect(sendNotification).toHaveBeenCalledTimes(2);
     expect(result).toEqual({
       sent: 2,

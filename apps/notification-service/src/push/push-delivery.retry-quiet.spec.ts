@@ -28,6 +28,8 @@ const row = (
     channels: ['in_app', 'push'],
     delivery: { push: 'queued' },
     isDeleted: false,
+    is_read: false,
+    createdAt: new Date(),
     ...extra,
   }) as any;
 
@@ -76,8 +78,12 @@ describe('PushDeliveryService — retry / quiet hours / presence', () => {
           return builder;
         }),
         andWhere: jest.fn(() => builder),
-        execute: jest.fn(() => {
+        execute: jest.fn(async () => {
           patches.push(state);
+          for (const item of await notifications.find()) {
+            if (state.ids.includes(item.id))
+              item.delivery = { ...item.delivery, ...state.patch };
+          }
           return Promise.resolve({ affected: state.ids.length });
         }),
       };
@@ -95,6 +101,20 @@ describe('PushDeliveryService — retry / quiet hours / presence', () => {
         ),
       },
     };
+    // `claimRows`: navbatdagi qator `sending` ga o'tadi (haqiqiy SQL — pg spec).
+    notifications.query = jest.fn(
+      async (_sql: string, [ids, claim]: [string[], string]) => {
+        for (const item of await notifications.find()) {
+          if (!ids.includes(item.id) || item.delivery?.push !== 'queued')
+            continue;
+          item.delivery = {
+            ...item.delivery,
+            push: 'sending',
+            push_claim: claim,
+          };
+        }
+      },
+    );
     subscriptions = {
       find: jest.fn().mockResolvedValue([
         { id: 's42', user_id: '42' },
@@ -109,7 +129,9 @@ describe('PushDeliveryService — retry / quiet hours / presence', () => {
     };
     outbox = { enqueue: jest.fn().mockResolvedValue({}) };
     smsDispatch = {
-      contacts: jest.fn().mockResolvedValue(new Map()),
+      contacts: jest.fn((ids: string[]) =>
+        Promise.resolve(new Map(ids.map((id) => [id, { id }]))),
+      ),
     };
     config = { get: jest.fn(() => undefined) };
     gatewayClient = { send: jest.fn(() => of({ online: [] })) };
@@ -207,6 +229,40 @@ describe('PushDeliveryService — retry / quiet hours / presence', () => {
     });
   });
 
+  describe('server kaliti hali olinmagan (baza vaqtincha yo‘q)', () => {
+    beforeEach(() => {
+      webPush.enabled = false;
+      webPush.loading = true;
+      notifications.find.mockResolvedValue([row('1', '42')]);
+    });
+
+    it('push yo‘qolmaydi: navbatda qoladi va keyinroq qayta keladi', async () => {
+      const queuedAt = new Date().toISOString();
+      await service.deliver({ notification_ids: ['1'], queued_at: queuedAt });
+
+      expect(patchFor('1')).toEqual([{ push: 'queued' }]);
+      const [, , payload, options] = outbox.enqueue.mock.calls[0];
+      expect(payload).toEqual({
+        notification_ids: ['1'],
+        attempt: 1,
+        queued_at: queuedAt,
+      });
+      expect(options.scheduledAt.getTime()).toBeGreaterThan(Date.now());
+      expect(webPush.sendToSubscriptions).not.toHaveBeenCalled();
+    });
+
+    it('2 soatdan keyin kutish tugaydi — hodisalar cheksiz ko‘paymaydi', async () => {
+      await service.deliver({
+        notification_ids: ['1'],
+        queued_at: new Date(Date.now() - 2.1 * 60 * 60_000).toISOString(),
+      });
+      expect(patchFor('1')).toEqual([
+        { push: 'skipped', push_reason: 'too_late' },
+      ]);
+      expect(outbox.enqueue).not.toHaveBeenCalled();
+    });
+  });
+
   describe('mP1WGG1W TC8/TC9 — tinch soatlar (Toshkent vaqti)', () => {
     const QUIET = { quiet_hours: { from: '22:00', to: '08:00' } };
 
@@ -241,6 +297,7 @@ describe('PushDeliveryService — retry / quiet hours / presence', () => {
         notification_ids: ['1'],
         attempt: 1,
         quiet_checked: true,
+        queued_at: '2026-10-15T03:00:00.000Z',
       });
       expect(options.scheduledAt.toISOString()).toBe(
         '2026-10-15T03:00:00.000Z',
@@ -267,11 +324,32 @@ describe('PushDeliveryService — retry / quiet hours / presence', () => {
       expect(webPush.sendToSubscriptions).toHaveBeenCalledTimes(1);
     });
 
-    it('surilgan hodisa (quiet_checked) qayta tekshirilmaydi va identity chaqirilmaydi', async () => {
-      notifications.find.mockResolvedValue([row('1', '42')]);
-      await service.deliver({ notification_ids: ['1'], quiet_checked: true });
-      expect(smsDispatch.contacts).not.toHaveBeenCalled();
+    it('surilgan hodisa (quiet_checked) yana surilmaydi; surilgan vaqtidan hisoblanadi, tunda o‘qilgani ketmaydi', async () => {
+      jest.useFakeTimers({ now: new Date('2026-10-15T03:00:05.000Z') });
+      smsDispatch.contacts.mockResolvedValue(
+        new Map([
+          ['42', { id: '42', quiet_hours: { from: '00:00', to: '23:59' } }],
+        ]),
+      );
+      const night = new Date('2026-10-14T18:00:00.000Z');
+      notifications.find.mockResolvedValue([
+        row('1', '42', { createdAt: night }),
+        row('2', '42', { createdAt: night, is_read: true }),
+      ]);
+
+      await service.deliver({
+        notification_ids: ['1', '2'],
+        quiet_checked: true,
+        queued_at: '2026-10-15T03:00:00.000Z',
+      });
+
+      expect(outbox.enqueue).not.toHaveBeenCalled();
       expect(webPush.sendToSubscriptions).toHaveBeenCalledTimes(1);
+      expect(patchFor('1')[0].push).toBe('sent');
+      expect(patchFor('2')[0]).toEqual({
+        push: 'skipped',
+        push_reason: 'read',
+      });
     });
 
     it('identity javob bermasa — push hozir yuboriladi (yo‘qolmaydi)', async () => {

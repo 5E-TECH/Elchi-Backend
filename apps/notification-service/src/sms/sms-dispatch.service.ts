@@ -33,6 +33,8 @@ export interface UserContact {
   language: string | null;
   /** (rCFZAmOz) Shaxsiy Telegram chat id — bot orqali ulangan bo'lsa. */
   telegram_id?: string | null;
+  /** `active` / `inactive` — nofaolga push yuborilmaydi. */
+  status?: string | null;
 }
 
 /**
