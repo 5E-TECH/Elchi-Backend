@@ -17,12 +17,13 @@ describe('order.sold_for_courier — kuryerga xabar', () => {
     dedupe_key: 'sell:81:req:abc',
   };
 
-  it('katalogda: kuryerga, ilova + realtime + Telegram (guruh nishonisiz → shaxsiy chat)', () => {
+  it('katalogda: kuryerga, ilova + realtime + push + Telegram (guruh nishonisiz → shaxsiy chat)', () => {
     const entry = findNotificationType(ORDER_SOLD_FOR_COURIER_TYPE);
     expect(entry).toBeDefined();
     expect(entry?.default_channels).toEqual([
       NotificationChannel.IN_APP,
       NotificationChannel.REALTIME,
+      NotificationChannel.PUSH,
       NotificationChannel.TELEGRAM,
     ]);
     expect(entry?.default_audience).toEqual(['courier']);
@@ -39,7 +40,7 @@ describe('order.sold_for_courier — kuryerga xabar', () => {
       title: '💵 Buyurtma siz nomingizdan sotildi',
       recipient_ids: ['501'],
       link: '/orders/edit/81',
-      channels: ['in_app', 'realtime', 'telegram'],
+      channels: ['in_app', 'realtime', 'push', 'telegram'],
     });
     expect(payload?.body).toBe(
       'Menejer Aziz EL-100081 buyurtmani sizning nomingizdan sotdi.\n' +

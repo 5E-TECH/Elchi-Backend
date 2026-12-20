@@ -25,15 +25,17 @@ describe('AiConfigNotifier', () => {
     expect(payload).toMatchObject({
       roles: ['superadmin', 'admin'],
       type: 'ai.key_alert',
-      priority: 'high',
       title: 'AI kaliti almashtirildi',
       group_key: 'ai.key_alert:55',
       data: { action: 'ai.key.replace', audit_id: '55', hint: 'sk-ant-…abcd' },
     });
     expect(String(payload.body)).toContain('Kim: Ega');
+    // Ustuvorlik va kanallar (push ham) — katalogdan.
+    expect(payload).not.toHaveProperty('priority');
+    expect(payload).not.toHaveProperty('channels');
   });
 
-  it('runtime_failure → critical; model → ai.model_alert; verify/attempt → yuborilmaydi', async () => {
+  it('runtime_failure → ai.key_alert; model → ai.model_alert; verify/attempt → yuborilmaydi', async () => {
     const send = jest.fn().mockReturnValue(of({}));
     const n = new AiConfigNotifier({ send } as unknown as ClientProxy);
     await n.notify({ action: 'ai.key.runtime_failure', auditId: '1' });
@@ -43,7 +45,6 @@ describe('AiConfigNotifier', () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[0][1]).toMatchObject({
       type: 'ai.key_alert',
-      priority: 'critical',
     });
     expect(send.mock.calls[1][1]).toMatchObject({ type: 'ai.model_alert' });
   });

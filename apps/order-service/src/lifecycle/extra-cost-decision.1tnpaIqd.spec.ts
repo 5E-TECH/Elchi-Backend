@@ -476,7 +476,7 @@ describe('DuST9k8j — so‘rov yaratilganda market egasiga xabar', () => {
       expect.objectContaining({
         type: 'order.extra_cost_requested',
         recipient_id: '501',
-        channels: ['in_app', 'realtime', 'telegram'],
+        channels: ['in_app', 'realtime', 'push', 'telegram'],
         body: expect.stringContaining("Summa: 12 000 so'm"),
         data: expect.objectContaining({
           approval_id: '7',

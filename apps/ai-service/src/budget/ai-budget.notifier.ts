@@ -1,17 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import {
-  NotificationCategory,
-  NotificationPriority,
-  rmqSend,
-} from '@app/common';
+import { NotificationCategory, rmqSend } from '@app/common';
 
 /** Kunlik shift bildirishnomasi turlari (`notification.dispatch.type`). */
 export type AiCapNotificationType = 'ai.cap_warning' | 'ai.cap_exceeded';
 
 export interface AiCapNotification {
   type: AiCapNotificationType;
-  priority: NotificationPriority;
   title: string;
   body: string;
   periodKey: string;
@@ -28,7 +23,7 @@ export const AI_CAP_NOTIFY_ROLES = ['superadmin', 'admin'];
 /**
  * Global kunlik shift bildirishnomalari (wFSMEIIy #7/#17) —
  * notification-service `notification.dispatch` orqali superadmin va
- * admin'larga (in-app + realtime).
+ * admin'larga; ustuvorlik va kanallar — katalogdan (notification-types.ts).
  *
  * ⚠️ `retries: 0` — bildirishnoma ikki marta ketmasin; "kuniga bir marta"
  * kafolatini `warned_at`/`exceeded_at` beradi, qayta yuborish emas.
@@ -52,7 +47,6 @@ export class AiBudgetNotifier {
           roles: AI_CAP_NOTIFY_ROLES,
           type: n.type,
           category: NotificationCategory.SYSTEM,
-          priority: n.priority,
           title: n.title,
           body: n.body,
           data: {

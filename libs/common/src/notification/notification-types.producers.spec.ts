@@ -90,3 +90,59 @@ describe('Bildirishnoma turlari: yuboruvchilar ↔ katalog (2026-12-19 audit)', 
     }
   });
 });
+
+/**
+ * (ega 2026-12-20) Ustuvorlik va kanallar — FAQAT katalogda. Dispatch'dagi
+ * qiymat katalogdan ustun: yuboruvchi `priority: HIGH` yoki
+ * `channels: ['in_app', …]` ni qattiq yozsa, katalog o'zgarganda u eskisida
+ * qolib ketadi (push shu sabab hech bir turda yo'q edi).
+ *
+ * Kanal/ustuvorlikni ATAYLAB o'zi tanlaydiganlar — pastdagi ro'yxatda, sababi
+ * bilan. Ro'yxatdagi fayl tuzatilsa test yiqiladi — yozuvni olib tashlang.
+ */
+describe('Yuboruvchilarda qattiq yozilgan priority / kanal yo‘q (ega 2026-12-20)', () => {
+  /** Qabul qiluvchi tomon (dispatch dvigateli, kampaniya, sozlama) — yuboruvchi emas. */
+  const ENGINE =
+    /^apps\/(?:api-gateway|notification-service\/src\/(?:audience|campaign|channels|entities|history|preferences|push|templates|testing|dto|notification-inbox\.service\.ts))/;
+  const EXCEPTIONS: Record<string, string> = {
+    'apps/ai-service/src/advisor/advisor-notify.ts':
+      'kanallar — superadmin sozlamasi (docs §9.2)',
+    'apps/finance-service/src/notification/finance-notification.service.ts':
+      'finance.shift_late kanallari — «Kun tartibi» sozlamasi',
+    'apps/finance-service/src/shift-report/shift-report.service.ts':
+      'smena hisoboti kanallari — hisobot sozlamasi',
+    'apps/order-service/src/courier-hold/courier-hold.ts':
+      'market — kuzatuvchi: shu turning o‘zi kuryerga HIGH, marketga NORMAL',
+  };
+  const HARD_PRIORITY =
+    /\bpriority:\s*(?:NotificationPriority\.[A-Z]+|['"](?:low|normal|high|critical)['"])/;
+  const HARD_CHANNELS =
+    /\bchannels(?:\s*[:=]|\.push\()[^;]{0,80}?(?:NotificationChannel\.(?:IN_APP|REALTIME|SMS)|['"](?:in_app|realtime|push|sms)['"])/;
+
+  const offenders = walk(join(ROOT, 'apps'), [])
+    .map((file) => ({
+      path: relative(ROOT, file).split('\\').join('/'),
+      source: readFileSync(file, 'utf8'),
+    }))
+    .filter(({ path }) => !ENGINE.test(path) && !path.endsWith('-spec.ts'))
+    .filter(
+      ({ source }) => HARD_PRIORITY.test(source) || HARD_CHANNELS.test(source),
+    )
+    .map(({ path }) => path)
+    .sort();
+
+  it('namuna: qoida qattiq yozilgan qiymatni taniydi', () => {
+    expect(HARD_PRIORITY.test('priority: NotificationPriority.HIGH,')).toBe(
+      true,
+    );
+    expect(HARD_CHANNELS.test("channels: ['in_app', 'telegram'],")).toBe(true);
+    expect(HARD_PRIORITY.test('priority: entry.priority,')).toBe(false);
+    expect(HARD_CHANNELS.test('channels: [...entry.default_channels],')).toBe(
+      false,
+    );
+  });
+
+  it('faqat ochiq istisnolar ro‘yxatidagi fayllar', () => {
+    expect(offenders).toEqual(Object.keys(EXCEPTIONS).sort());
+  });
+});

@@ -6,11 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import {
-  NotificationCategory,
-  NotificationPriority,
-  rmqSend,
-} from '@app/common';
+import { NotificationCategory, rmqSend } from '@app/common';
 import {
   AiKeyStoreService,
   type AiKeyChangeEvent,
@@ -40,7 +36,6 @@ const TITLES: Record<string, string> = {
   'ai.models.auto_revert': 'AI modeli avtomatik qaytarildi',
   'ai.models.unavailable': 'AI modeli mavjud emas',
 };
-const CRITICAL = new Set(['ai.key.runtime_failure', 'ai.key.unreadable']);
 
 export interface AiConfigNotice {
   action: string;
@@ -85,9 +80,6 @@ export class AiConfigNotifier implements OnModuleInit {
           roles: AI_CONFIG_NOTIFY_ROLES,
           type,
           category: NotificationCategory.SYSTEM,
-          priority: CRITICAL.has(n.action)
-            ? NotificationPriority.CRITICAL
-            : NotificationPriority.HIGH,
           title,
           body: parts.join('\n'),
           data: { action: n.action, audit_id: n.auditId, hint: n.hint ?? null },

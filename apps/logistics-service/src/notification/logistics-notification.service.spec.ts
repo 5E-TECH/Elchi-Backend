@@ -80,7 +80,7 @@ describe('buildBatchArrivedPayload', () => {
       link: '/mails/40',
       recipient_ids: ['198', '199'],
       group_key: 'logistics:post:40',
-      channels: ['in_app', 'realtime'],
+      channels: ['in_app', 'realtime', 'push'],
     });
   });
 

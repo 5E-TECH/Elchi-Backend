@@ -15,14 +15,19 @@ describe('T6 finance.payment_corrected', () => {
     payment_date: '2026-10-20T07:00:00.000Z',
   };
 
-  it('katalog: FINANCE, HIGH, o`chirib bo`lmaydi, in_app+realtime+telegram, faqat DM', () => {
+  it('katalog: FINANCE, HIGH, o`chirib bo`lmaydi, in_app+realtime+push+telegram, faqat DM', () => {
     const entry = findNotificationType('finance.payment_corrected');
     expect(entry).toMatchObject({
       category: 'finance',
       priority: 'high',
       user_can_mute: false,
     });
-    expect(entry?.default_channels).toEqual(['in_app', 'realtime', 'telegram']);
+    expect(entry?.default_channels).toEqual([
+      'in_app',
+      'realtime',
+      'push',
+      'telegram',
+    ]);
     expect(TELEGRAM_DM_DELIVERY_TYPES).toContain('finance.payment_corrected');
   });
 
