@@ -74,7 +74,6 @@ const makeDm = (body: string, data: Record<string, unknown>) => {
   );
   const dm = new TelegramDmService(
     notifications as never,
-    { enqueue: jest.fn() } as never,
     {
       contacts: jest.fn(() => new Map([['501', { telegram_id: '5550501' }]])),
     } as never,

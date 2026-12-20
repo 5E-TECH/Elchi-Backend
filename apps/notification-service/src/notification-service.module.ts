@@ -112,6 +112,7 @@ import { DispatchHistoryService } from './history/dispatch-history.service';
 import { DispatchHistoryController } from './history/dispatch-history.controller';
 // (rCFZAmOz) shaxsiy Telegram xabari (users.telegram_id).
 import { TelegramDmService } from './telegram/telegram-dm.service';
+import { TelegramDmWorker } from './telegram/telegram-dm.worker';
 import { TelegramDmController } from './telegram/telegram-dm.controller';
 // (2crjWf7v) DM yetkazish hisoboti (GET /telegram/dm-delivery).
 import { TelegramDmDeliveryReportService } from './telegram/telegram-dm-delivery-report.service';
@@ -306,6 +307,7 @@ import { RecipientDirectoryService } from './recipients/recipient-directory.serv
     NotificationEscalationService,
     DispatchHistoryService,
     TelegramDmService,
+    TelegramDmWorker,
     BranchTelegramService,
     TelegramDmDeliveryReportService,
     NotificationTemplateService,
