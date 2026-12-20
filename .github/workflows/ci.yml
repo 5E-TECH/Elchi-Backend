@@ -493,7 +493,7 @@ jobs:
           # o'z vaqtinchalik bazasi, elchi_e_test faqat ulanish uchun.
           AI_ADVISOR_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # BE-5 #655 N1: dispatch delivery_only (notification_schema elchi_e_test ichida).
-          # Migratsiya 301 (jim turlarning eski o'qilmaganlari) — o'z vaqtinchalik bazasi.
+          # Migratsiya 303 (jim turlarning eski o'qilmaganlari) — o'z vaqtinchalik bazasi.
           NOTIFICATION_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # «AI kalit va modellar» (migratsiya 228): kalit saqlash va runtime
           # provayderi — o'z vaqtinchalik bazalari, elchi_e_test faqat ulanish uchun.

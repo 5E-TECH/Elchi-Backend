@@ -25,7 +25,7 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 ### 2026-12-20 — Bildirishnomalar: kunlik bekor jamlanmasi, eskalatsiya yo'q, muhimlik qayta ko'rildi (ega)
 
-Deploy: **migration-runner** (301), **notification-service**, **order-service**, **finance-service**,
+Deploy: **migration-runner** (303), **notification-service**, **order-service**, **finance-service**,
 **logistics-service**, **ai-service**, **api-gateway**. Majburiy env yo'q; ixtiyoriy (order-service):
 `CANCEL_DAILY_DIGEST_ENABLED` (sukut yoqiq), `CANCEL_DAILY_DIGEST_TIME` (sukut `20:00`, Toshkent).
 Olib tashlandi: `CANCEL_RETURN_REMINDER_*`, `CANCEL_RETURN_REMIND_AFTER_DAYS`, `CANCEL_RETURN_ESCALATE_AFTER_DAYS`,
@@ -52,7 +52,7 @@ Olib tashlandi: `CANCEL_RETURN_REMINDER_*`, `CANCEL_RETURN_REMIND_AFTER_DAYS`, `
   Buyurtmadagi `handover_escalated_at` yangi yozilmaydi (eski qiymat qaytadi); `handover_notified_at` — jamlanmada
   birinchi marta aytilgan payt. Muhim xabar 10 daqiqada o'qilmasa ketadigan SMS ham olib tashlandi.
   → **Frontendda:** «admin navbatida» belgisini `handover_escalated_at` ga bog'lamang.
-- 🟢 [notif] Migratsiya 301: yuqoridagi turlarning eski o'qilmagan qatorlari «o'qilgan» bo'ladi, hech narsa o'chirilmaydi.
+- 🟢 [notif] Migratsiya 303: yuqoridagi turlarning eski o'qilmagan qatorlari «o'qilgan» bo'ladi, hech narsa o'chirilmaydi.
 
 ### 2026-12-20 — Katta isbot fayllari: bo'laklab yuklash, video serverda siqiladi (ega: «BeePost'dagidek»)
 

@@ -34,8 +34,8 @@ export const CLOSED_NOTIFICATION_TYPES: readonly string[] = [
 const TABLE = '"notification_schema"."notifications"';
 const BATCH = 5000;
 
-export class CloseQuietNotifications1716000000301 implements MigrationInterface {
-  name = 'CloseQuietNotifications1716000000301';
+export class CloseQuietNotifications1716000000303 implements MigrationInterface {
+  name = 'CloseQuietNotifications1716000000303';
 
   constructor(private readonly batch: number = BATCH) {}
 

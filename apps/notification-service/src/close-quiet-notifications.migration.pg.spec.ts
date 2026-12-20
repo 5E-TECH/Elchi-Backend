@@ -3,11 +3,11 @@ import { DataSource } from 'typeorm';
 import { NOTIFICATION_TYPES } from '@app/common';
 import {
   CLOSED_NOTIFICATION_TYPES,
-  CloseQuietNotifications1716000000301,
-} from '../../../migrations/1716000000301-CloseQuietNotifications';
+  CloseQuietNotifications1716000000303,
+} from '../../../migrations/1716000000303-CloseQuietNotifications';
 
 /**
- * Migratsiya 301 — endi o'qilmagan qator ochmaydigan turlarning eski
+ * Migratsiya 303 — endi o'qilmagan qator ochmaydigan turlarning eski
  * o'qilmaganlari «o'qilgan» bo'ladi; qolgan hamma narsa joyida. HAQIQIY
  * Postgres, o'z vaqtinchalik bazasi (oxirida o'chiriladi);
  * `NOTIFICATION_PG_TEST_URI` faqat ulanish uchun.
@@ -24,7 +24,7 @@ it('ro‘yxat katalog bilan mos: hamma quiet / none tur va olib tashlangan eslat
   );
 });
 
-describePg('Migratsiya 301 — eski o‘qilmaganlarni yopish', () => {
+describePg('Migratsiya 303 — eski o‘qilmaganlarni yopish', () => {
   const dbName = `spec_nquiet_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
   let admin: DataSource;
   let db: DataSource;
@@ -32,7 +32,7 @@ describePg('Migratsiya 301 — eski o‘qilmaganlarni yopish', () => {
   const run = async (batch?: number) => {
     const runner = db.createQueryRunner();
     try {
-      await new CloseQuietNotifications1716000000301(batch).up(runner);
+      await new CloseQuietNotifications1716000000303(batch).up(runner);
     } finally {
       await runner.release();
     }
