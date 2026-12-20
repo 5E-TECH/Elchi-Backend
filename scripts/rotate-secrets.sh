@@ -47,12 +47,30 @@ set_uri_password() {
     echo "  ✓ rotated ${key} (embedded password)"
   fi
 }
+# Keep the old integration secret as *_PREVIOUS: rows in the DB (partner
+# credentials, the web push key) are encrypted with it and would be unreadable
+# without it. Values shorter than 32 chars are skipped — the config validation
+# rejects them. The value is never printed.
+keep_previous_integration_secret() {
+  local key="INTEGRATION_CREDENTIAL_SECRET" old
+  old="$(sed -n "s/^${key}=//p" "$SRC" | tail -n 1)"
+  if [ "${#old}" -lt 32 ]; then
+    echo "  ⚠️  ${key} is missing or shorter than 32 chars — ${key}_PREVIOUS not written"
+    return 0
+  fi
+  grep -vE "^${key}_PREVIOUS=" "$SRC" > "$NEW"
+  # The file may not end with a newline.
+  [ -z "$(tail -c 1 "$NEW")" ] || echo >> "$NEW"
+  printf '%s\n' "${key}_PREVIOUS=${old}" >> "$NEW"
+  echo "  ✓ kept the old ${key} as ${key}_PREVIOUS"
+}
 
 echo "🎲 Generating fresh random secrets into $NEW ..."
 # One password per datastore, reused in both the standalone key and its URI.
 PG_PASS="$(openssl rand -hex 24)"
 MQ_PASS="$(openssl rand -hex 16)"
 
+keep_previous_integration_secret    # must stay first: it rebuilds $NEW from $SRC
 set_key ACCESS_TOKEN_KEY            "$(openssl rand -hex 32)"
 set_key REFRESH_TOKEN_KEY           "$(openssl rand -hex 32)"
 set_key INTEGRATION_CREDENTIAL_SECRET "$(openssl rand -hex 32)"
@@ -82,5 +100,7 @@ echo "   4. Recreate the services, then swap the gateway (no API gap):"
 # list leaves it alone. cloudflared is rolled by hand (docs/ops/secret-rotation.md §8).
 echo "      docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate postgres minio db-backup backup-offsite identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service"
 echo "      bash scripts/rotate-datastore-secrets.sh gateway-swap --execute"
+echo "   5. Keep INTEGRATION_CREDENTIAL_SECRET_PREVIOUS until every integration was saved again and"
+echo "      notification-service logged the web push key as re-encrypted, then remove it."
 echo ""
 echo "⚠️  $NEW and $BAK are git-ignored — never commit them. Delete backups once verified."

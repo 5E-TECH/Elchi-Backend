@@ -335,16 +335,29 @@ describe('OA16fdSq TC6/TC15 — pilot hodisalar: inbox qatori + /orders/edit/{id
       andWhere: () => qb,
       execute: () => Promise.resolve({ affected: 1 }),
     };
+    // Servis qatorni avval egallaydi (`push_claim`), keyin o'qiydi.
+    let claim = '';
     const push = new PushDeliveryService(
       {
-        find: jest.fn().mockResolvedValue([
-          {
-            ...row,
-            priority: NotificationPriority.NORMAL,
-            delivery: { ...(row.delivery ?? {}), push: 'queued' },
-            isDeleted: false,
-          },
-        ]),
+        query: (_sql: string, [, token]: [string[], string]) => {
+          claim = token;
+          return Promise.resolve([]);
+        },
+        find: () =>
+          Promise.resolve([
+            {
+              ...row,
+              priority: NotificationPriority.NORMAL,
+              delivery: {
+                ...(row.delivery ?? {}),
+                push: 'sending',
+                push_claim: claim,
+              },
+              is_read: false,
+              createdAt: new Date(),
+              isDeleted: false,
+            },
+          ]),
         createQueryBuilder: () => qb,
       } as never,
       {
@@ -352,7 +365,12 @@ describe('OA16fdSq TC6/TC15 — pilot hodisalar: inbox qatori + /orders/edit/{id
       } as never,
       { enabled: true, sendToSubscriptions } as never,
       { enqueue: jest.fn() } as never,
-      {} as never,
+      {
+        contacts: () =>
+          Promise.resolve(
+            new Map([[MARKET, { id: MARKET, status: 'active' }]]),
+          ),
+      } as never,
       {
         createQueryRunner: () => ({
           connect: () => Promise.resolve(),

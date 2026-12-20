@@ -171,6 +171,22 @@ Almashtirish — gigiyena, qaror Dilshodniki. Qadamlar:
 5. Tekshiruv: botga `/start` → javob; Mini App ochiladi; eski token bilan
    `getMe` → 401/404.
 
+## 6a. `INTEGRATION_CREDENTIAL_SECRET` va web push kaliti
+
+Shu sir bilan bazada ikki narsa shifrlangan: hamkor kredensiallari
+(integration-service) va serverning web push kaliti
+(`notification_schema.web_push_vapid_keys`, notification-service birinchi startda
+o'zi yaratadi — env'da `VAPID_*` kerak emas).
+
+- Almashtirganda eski qiymat **albatta** `INTEGRATION_CREDENTIAL_SECRET_PREVIOUS`
+  ga qo'yiladi (`scripts/rotate-secrets.sh` o'zi yozadi). Aks holda push o'chadi:
+  logda «Bazadagi web push kaliti ochilmadi», servisning qolgan qismi ishlayveradi.
+- notification-service qayta ishga tushganda kalit yangi sir bilan o'zi qayta
+  shifrlanadi («Web push kaliti yangi sir bilan qayta shifrlandi»).
+- Eski sir butunlay yo'qolgan bo'lsa: faol qatorga `retired_at = now()` qo'yib
+  notification-service qayta ishga tushiriladi — yangi kalit yaratiladi, qurilmalar
+  ilova ochilganda o'zi qayta obuna bo'ladi.
+
 ## 7. Market Telegram tokenlari — `ROTATE_ALL` (chaqirilmagan)
 
 `POST /markets/tg-token/rotate-all` (`{ "confirm": "ROTATE_ALL" }`, faqat

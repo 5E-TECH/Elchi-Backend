@@ -441,6 +441,9 @@ jobs:
           apps/ai-service/src/advisor/advisor-explain.BE5.pg.spec.ts
           apps/notification-service/src/notification-inbox.delivery-only.pg.spec.ts
           apps/notification-service/src/close-quiet-notifications.migration.pg.spec.ts
+          apps/notification-service/src/push/vapid-keys.pg.spec.ts
+          apps/notification-service/src/push/push-delivery.pg.spec.ts
+          apps/notification-service/src/push/push-subscriptions.pg.spec.ts
           apps/ai-service/src/ai-config/ai-key-store.pg.spec.ts
           apps/ai-service/src/ai-config/ai-runtime.provider.pg.spec.ts
           apps/finance-service/src/advisor/advisor-inputs.BE5.pg.spec.ts
@@ -494,6 +497,8 @@ jobs:
           AI_ADVISOR_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # BE-5 #655 N1: dispatch delivery_only (notification_schema elchi_e_test ichida).
           # Migratsiya 303 (jim turlarning eski o'qilmaganlari) — o'z vaqtinchalik bazasi.
+          # Push (migratsiya 304): server kaliti, obuna va «bitta hodisa — bitta push» —
+          # elchi_e_test ichida notification_schema (jadvallarni o'zi yaratadi).
           NOTIFICATION_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # «AI kalit va modellar» (migratsiya 228): kalit saqlash va runtime
           # provayderi — o'z vaqtinchalik bazalari, elchi_e_test faqat ulanish uchun.

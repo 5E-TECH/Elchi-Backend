@@ -1264,6 +1264,7 @@ export class NotificationInboxService {
     }
 
     if (rowIdByRecipient.size) {
+      await this.lockCounts(manager, rowIdByRecipient, countByRecipient);
       // Bir xil rol + bir xil boshlang'ich `delivery` — BITTA UPDATE.
       const groups = new Map<
         string,
@@ -1369,6 +1370,39 @@ export class NotificationInboxService {
     return rows.sort(
       (a, b) => (order.get(String(a.id)) ?? 0) - (order.get(String(b.id)) ?? 0),
     );
+  }
+
+  /**
+   * Yangilanadigan qatorlarni qulflab, `data.count` ni QAYTA o'qiydi. Navbat
+   * 20 tagacha hodisani parallel bajaradi: yuqoridagi o'qish bilan UPDATE
+   * orasida qo'shni hodisa sonni oshirgan bo'lsa, eski son ustiga yozilib
+   * «N ta yangilanish» kam chiqardi (2026-12-20, staging ommaviy sinovi). Id
+   * tartibida — ikki dispatch bir-birini kutib qolmaydi (deadlock yo'q).
+   */
+  private async lockCounts(
+    manager: EntityManager,
+    rowIdByRecipient: Map<string, string>,
+    countByRecipient: Map<string, number>,
+  ): Promise<void> {
+    const locked: unknown = await manager.query(
+      `SELECT "id"::text AS "id", "data" ->> 'count' AS "count"
+         FROM "notification_schema"."notifications"
+        WHERE "id" = ANY($1::bigint[])
+        ORDER BY "id"
+          FOR UPDATE`,
+      [[...rowIdByRecipient.values()]],
+    );
+    if (!Array.isArray(locked)) return;
+    const counts = new Map(
+      (locked as Array<{ id: string; count: string | null }>).map((row) => [
+        String(row.id),
+        eventCount({ count: row.count }),
+      ]),
+    );
+    for (const [recipientId, rowId] of rowIdByRecipient) {
+      const count = counts.get(String(rowId));
+      if (count) countByRecipient.set(recipientId, count);
+    }
   }
 
   /**

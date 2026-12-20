@@ -113,7 +113,7 @@ describe('matn', () => {
       market({ cancelled: 0 }),
       SLOT,
     );
-    expect(arrived?.title).toBe('Ofisga 8 ta bekor buyurtma keldi');
+    expect(arrived?.title).toBe('Ofis yoki filialga 8 ta bekor buyurtma keldi');
     expect(arrived?.body).not.toContain("bekor bo'ldi");
   });
 

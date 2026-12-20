@@ -79,7 +79,15 @@ describe('ChannelPlannerService', () => {
     expect(subsQb.getRawMany).toHaveBeenCalledTimes(1);
   });
 
-  it('VAPID yo‘q (prod hozircha) — push `no_provider`, obuna so‘rovi ham yo‘q; boshqa kanallar ishlaydi', async () => {
+  it('push kaliti hali olinmagan (loading) — push navbatga qo‘yiladi, yo‘qolmaydi', async () => {
+    webPush.enabled = false;
+    webPush.loading = true;
+    const res = await plan(['in_app', 'push']);
+    expect(subscriptions.createQueryBuilder).toHaveBeenCalled();
+    expect(res.byRecipient.get('1')?.delivery.push).not.toBe('no_provider');
+  });
+
+  it('push o‘chiq — push `no_provider`, obuna so‘rovi ham yo‘q; boshqa kanallar ishlaydi', async () => {
     webPush.enabled = false;
     const res = await plan(['in_app', 'realtime', 'push']);
     expect(res.byRecipient.get('1')?.active).toEqual(['in_app', 'realtime']);

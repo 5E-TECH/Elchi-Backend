@@ -1,9 +1,18 @@
 import { RpcException } from '@nestjs/microservices';
 import { DataSource } from 'typeorm';
 import { CreatePushSubscriptions1716000000052 } from '../../../../migrations/1716000000052-CreatePushSubscriptions';
+import { WebPushVapidKeys1716000000304 } from '../../../../migrations/1716000000304-WebPushVapidKeys';
 import { PushSubscription } from '../entities/push-subscription.entity';
-import { PushSubscriptionService } from './push-subscription.service';
+import {
+  MAX_SUBSCRIPTIONS_PER_USER,
+  PushSubscriptionService,
+} from './push-subscription.service';
 import { ChannelPlannerService } from '../channels/channel-planner.service';
+
+// Endpoint tekshiruvi tarmoqqa chiqmasin.
+jest.mock('node:dns/promises', () => ({
+  lookup: jest.fn().mockResolvedValue([{ address: '142.250.1.95', family: 4 }]),
+}));
 
 /**
  * (kf0uVbyg TC1/TC2/TC3/TC6/TC7/TC8) HAQIQIY Postgres — migratsiya 052 va
@@ -45,6 +54,7 @@ const rpcStatus = async (promise: Promise<unknown>) => {
     let ds: DataSource;
     let service: PushSubscriptionService;
     const migration = new CreatePushSubscriptions1716000000052();
+    const keysMigration = new WebPushVapidKeys1716000000304();
 
     beforeAll(async () => {
       ds = new DataSource({
@@ -61,12 +71,17 @@ const rpcStatus = async (promise: Promise<unknown>) => {
       const runner = ds.createQueryRunner();
       try {
         await migration.up(runner);
+        await keysMigration.up(runner);
       } finally {
         await runner.release();
       }
       service = new PushSubscriptionService(
         ds.getRepository(PushSubscription),
-        { enabled: true, publicKey: 'BPUBLIC' } as never,
+        {
+          enabled: true,
+          publicKey: 'BPUBLIC',
+          keyFingerprint: 'abcdef0123456789',
+        } as never,
       );
     });
 
@@ -74,6 +89,7 @@ const rpcStatus = async (promise: Promise<unknown>) => {
       if (!ds?.isInitialized) return;
       const runner = ds.createQueryRunner();
       try {
+        await keysMigration.down(runner);
         await migration.down(runner);
       } finally {
         await runner.release();
@@ -192,6 +208,37 @@ const rpcStatus = async (promise: Promise<unknown>) => {
         [ENDPOINT],
       );
       expect(rows).toHaveLength(1);
+    });
+
+    it('11-qurilma: eng uzoq ishlatilmagani o‘chadi, boshqa odamnikiga tegilmaydi', async () => {
+      await ds.query('TRUNCATE notification_schema.push_subscriptions');
+      await service.subscribe(
+        input({ user_id: '77', endpoint: `${ENDPOINT}x` }),
+      );
+      for (let i = 0; i <= MAX_SUBSCRIPTIONS_PER_USER; i += 1) {
+        await service.subscribe(input({ endpoint: `${ENDPOINT}${i}` }));
+        // 0 — eng eskisi, 3 — hech qachon ishlatilmagan (NULL, undan ham oldin).
+        await ds.query(
+          `UPDATE notification_schema.push_subscriptions
+              SET last_used_at = CASE WHEN $2 = 3 THEN NULL
+                    ELSE now() - ((100 - $2) * interval '1 hour') END
+            WHERE endpoint = $1`,
+          [`${ENDPOINT}${i}`, i],
+        );
+      }
+      const rows: Array<{ endpoint: string; vapid_key_fp: string }> =
+        await ds.query(
+          `SELECT endpoint, vapid_key_fp FROM notification_schema.push_subscriptions
+            WHERE user_id = 42 ORDER BY id`,
+        );
+      expect(rows).toHaveLength(MAX_SUBSCRIPTIONS_PER_USER);
+      expect(rows.map((row) => row.endpoint)).not.toContain(`${ENDPOINT}3`);
+      expect(rows.map((row) => row.endpoint)).toContain(`${ENDPOINT}0`);
+      expect(rows[0].vapid_key_fp).toBe('abcdef0123456789');
+      const others: unknown[] = await ds.query(
+        'SELECT id FROM notification_schema.push_subscriptions WHERE user_id = 77',
+      );
+      expect(others).toHaveLength(1);
     });
   },
 );

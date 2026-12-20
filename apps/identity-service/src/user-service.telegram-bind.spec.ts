@@ -250,6 +250,7 @@ describe('identity — Telegram ulash (rCFZAmOz / td89SKXQ)', () => {
         language: 'uz',
         settings: null,
         telegram_id: '5550007',
+        status: 'active',
       },
       {
         id: '8',
@@ -258,6 +259,7 @@ describe('identity — Telegram ulash (rCFZAmOz / td89SKXQ)', () => {
         language: 'ru',
         settings: null,
         telegram_id: null,
+        status: 'inactive',
       },
     ]);
     const res = (await svc.contactsByIds(['7', '8'])) as {
@@ -265,6 +267,9 @@ describe('identity — Telegram ulash (rCFZAmOz / td89SKXQ)', () => {
     };
     expect(svc.usersMock.find.mock.calls[0][0].select).toContain('telegram_id');
     expect(res.data.map((row) => row.telegram_id)).toEqual(['5550007', null]);
+    // Push nofaol odamga ketmasligi uchun.
+    expect(svc.usersMock.find.mock.calls[0][0].select).toContain('status');
+    expect(res.data.map((row) => row.status)).toEqual(['active', 'inactive']);
   });
 
   it('RMQ patternlari: telegram_bind / telegram_unbind / telegram.link / telegram.unlink / resolve_many / stats', () => {
@@ -274,8 +279,7 @@ describe('identity — Telegram ulash (rCFZAmOz / td89SKXQ)', () => {
     >;
     const cmds = Object.getOwnPropertyNames(proto).flatMap((name) => {
       const meta = Reflect.getMetadata(PATTERN_METADATA, proto[name]) as
-        | Array<{ cmd?: string }>
-        | undefined;
+        Array<{ cmd?: string }> | undefined;
       return (meta ?? []).map((pattern) => pattern.cmd);
     });
     expect(cmds).toEqual(

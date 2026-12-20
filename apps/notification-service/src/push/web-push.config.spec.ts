@@ -2,8 +2,7 @@ import { notificationValidationSchema } from '@app/common';
 
 /**
  * (kf0uVbyg TC5) VAPID kalitlarisiz ham notification-service config
- * validatsiyasidan o'tadi — prod'da kalit yo'q (`enabled:false`), servis
- * ko'tarilishi SHART, faqat push o'chiq bo'ladi (WARN — web-push.service.spec).
+ * validatsiyasidan o'tadi — kalitni server o'zi yaratadi (vapid-keys.service).
  */
 describe('notificationValidationSchema — VAPID ixtiyoriy (kf0uVbyg TC5)', () => {
   const base = {
@@ -33,6 +32,21 @@ describe('notificationValidationSchema — VAPID ixtiyoriy (kf0uVbyg TC5)', () =
     );
     expect(error).toBeUndefined();
   });
+
+  it.each([undefined, '', 'qisqa'])(
+    'shifrlash siri %p — servis baribir ko‘tariladi (faqat push o‘chiq)',
+    (secret) => {
+      const { error } = notificationValidationSchema.validate(
+        {
+          ...base,
+          INTEGRATION_CREDENTIAL_SECRET: secret,
+          INTEGRATION_CREDENTIAL_SECRET_PREVIOUS: secret,
+        },
+        { allowUnknown: true },
+      );
+      expect(error).toBeUndefined();
+    },
+  );
 
   it('VAPID_SUBJECT faqat mailto: yoki https:// bo‘lishi mumkin', () => {
     const { error } = notificationValidationSchema.validate(

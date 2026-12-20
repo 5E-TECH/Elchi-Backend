@@ -656,15 +656,20 @@ export const notificationValidationSchema = Joi.object({
     .pattern(/^[A-Za-z0-9_-]{16,256}$/)
     .allow('')
     .optional(),
-  // Web Push (VAPID). Hammasi ixtiyoriy: kalitsiz servis baribir ko'tariladi,
-  // faqat push o'chiq bo'ladi (startda WARN). Juftlik BIR MARTA yaratiladi —
-  // qayta yaratilsa barcha mavjud obunalar o'ladi.
+  // Web Push (VAPID). Hammasi ixtiyoriy: berilmasa notification-service kalitni
+  // o'zi yaratib, bazada shifrlab saqlaydi (vapid-keys.service.ts). Env'ga boshqa
+  // juftlik qo'yilsa eski kalitga ochilgan obunalar ishlamay qoladi.
   VAPID_PUBLIC_KEY: Joi.string().allow('').optional(),
   VAPID_PRIVATE_KEY: Joi.string().allow('').optional(),
   VAPID_SUBJECT: Joi.string()
     .pattern(/^(mailto:|https:\/\/)/)
     .allow('')
     .optional(),
+  // Web push kalitini shifrlash siri — integration-service bilan bitta. Bu
+  // yerda ATAYLAB qat'iy tekshirilmaydi: yo'q yoki qisqa bo'lsa servis
+  // ko'tariladi, faqat push o'chiq (ERROR log).
+  INTEGRATION_CREDENTIAL_SECRET: Joi.string().allow('').optional(),
+  INTEGRATION_CREDENTIAL_SECRET_PREVIOUS: Joi.string().allow('').optional(),
   // ── SMS (3fRbyadQ, 8auPBa1O, sVByLMnt). Sukutlar XAVFSIZ: SMS_ENABLED=false.
   SMS_ENABLED: Joi.boolean()
     .truthy('true', '1')
@@ -724,8 +729,9 @@ export const notificationValidationSchema = Joi.object({
     .uri({ scheme: ['https'] })
     .allow('')
     .optional(),
-  // (7Ec56EIw #4) Onlayn (socket ulangan) foydalanuvchiga push yubormaslik —
-  // gateway `realtime.presence.check` patterni deploy qilinguncha false.
+  // (7Ec56EIw #4) Onlayn (socket ulangan) foydalanuvchiga push yubormaslik.
+  // YOQILMASIN: onlaynlik qurilma emas, odam bo'yicha — kompyuterdagi ochiq
+  // tab telefondagi push'ni ham o'chirardi.
   NOTIF_PUSH_PRESENCE_CHECK: Joi.boolean()
     .truthy('true', '1')
     .falsy('false', '0')

@@ -69,7 +69,10 @@ describe('NotificationInboxService', () => {
         );
       }),
     };
-    const manager = { getRepository: jest.fn(() => txRepo) };
+    const manager = {
+      getRepository: jest.fn(() => txRepo),
+      query: jest.fn().mockResolvedValue([]),
+    };
     repo = {
       findOne: jest.fn(),
       findAndCount: jest.fn(),

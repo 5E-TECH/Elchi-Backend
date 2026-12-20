@@ -261,6 +261,8 @@ ma'lumot bo'ladi.
   sukuti — faqat test hisoblari (`docker-compose.staging.yml`); `.env.staging`
   da bo'sh qolsa ham shu ro'yxat ishlaydi, to'ldirilsa — o'sha qiymat. `*`
   push'da ataylab ishlamaydi. Yangi test hisobi — shu ro'yxatga (PR).
+  Push kalitini staging birinchi startda o'zi yaratadi (`VAPID_*` bo'sh
+  qoladi); prod nusxasidagi kalit anonimlashda o'chiriladi.
 - `TUNNEL_TOKEN`, `R2_*`, `BACKUP_S3_TARGET` staging'da e'tiborga olinmaydi —
   faqat `STAGING_TUNNEL_TOKEN`, `STAGING_R2_*`, `STAGING_BACKUP_S3_TARGET`.
   R2 off-site nusxa sukut o'chiq; yoqilsa — alohida bucket va token.

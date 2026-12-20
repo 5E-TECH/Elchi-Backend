@@ -153,6 +153,16 @@ const USER = '778000000001';
       expect(after.data.count).toBe(2);
     });
 
+    it('bitta qatorga bir vaqtda 20 ta hodisa — count hech birini yo‘qotmaydi', async () => {
+      await service.dispatch(base());
+      await Promise.all(
+        Array.from({ length: 20 }, () => service.dispatch(base())),
+      );
+      const all = await rows();
+      expect(all).toHaveLength(1);
+      expect(all[0].data.count).toBe(21);
+    });
+
     it('delivery_only, foydalanuvchi qatorni o‘chirgan — tiriltirilmaydi, faqat yetkazish holati yoziladi', async () => {
       await service.dispatch(base());
       const [first] = await rows();

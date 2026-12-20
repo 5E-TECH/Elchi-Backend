@@ -1,5 +1,14 @@
+import { Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { PushSubscriptionService } from './push-subscription.service';
+import { lookup } from 'node:dns/promises';
+import {
+  MAX_SUBSCRIPTIONS_PER_USER,
+  PushSubscriptionService,
+} from './push-subscription.service';
+
+// Tarmoqsiz: nomlar shu yerda «yechiladi».
+jest.mock('node:dns/promises', () => ({ lookup: jest.fn() }));
+const dns = lookup as unknown as jest.Mock;
 
 const validInput = {
   user_id: '42',
@@ -30,6 +39,7 @@ describe('PushSubscriptionService', () => {
   let service: PushSubscriptionService;
 
   beforeEach(() => {
+    dns.mockReset().mockResolvedValue([{ address: '142.250.1.95', family: 4 }]);
     qb = {
       insert: jest.fn().mockReturnThis(),
       into: jest.fn().mockReturnThis(),
@@ -44,9 +54,14 @@ describe('PushSubscriptionService', () => {
         platform: 'android',
         is_standalone: false,
       }),
+      find: jest.fn().mockResolvedValue([]),
       delete: jest.fn().mockResolvedValue({ affected: 1 }),
     };
-    webPush = { enabled: true, publicKey: 'BPUBLIC' };
+    webPush = {
+      enabled: true,
+      publicKey: 'BPUBLIC',
+      keyFingerprint: 'abcdef0123456789',
+    };
     service = new PushSubscriptionService(repo, webPush);
   });
 
@@ -70,6 +85,79 @@ describe('PushSubscriptionService', () => {
     expect(qb.values).toHaveBeenLastCalledWith(
       expect.objectContaining({ user_id: '77', endpoint: validInput.endpoint }),
     );
+  });
+
+  it('obuna qaysi kalit bilan ochilgani saqlanadi (qayta obunada ham yangilanadi)', async () => {
+    await service.subscribe(validInput);
+    expect(qb.values.mock.calls[0][0].vapid_key_fp).toBe('abcdef0123456789');
+    expect(qb.orUpdate.mock.calls[0][0]).toContain('vapid_key_fp');
+  });
+
+  describe('endpoint — server so‘rov yuboradigan manzil (SSRF)', () => {
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    });
+    afterEach(() => warn.mockRestore());
+
+    it.each([
+      'https://fcm.googleapis.com/fcm/send/abc',
+      'https://updates.push.services.mozilla.com/wpush/v2/abc',
+      'https://web.push.apple.com/QGuQ',
+      'https://wns2-par02p.notify.windows.com/w/?token=BQ',
+      'https://fcm.googleapis.com:443/fcm/send/abc',
+    ])('brauzer push xizmati qabul qilinadi: %s', async (endpoint) => {
+      await expect(
+        service.subscribe({ ...validInput, endpoint }),
+      ).resolves.toMatchObject({ statusCode: 201 });
+    });
+
+    it.each([
+      'http://fcm.googleapis.com/fcm/send/abc',
+      'https://fcm.googleapis.com:8443/x',
+      'https://user:pass@fcm.googleapis.com/x',
+      'https://127.0.0.1/x',
+      'https://10.0.0.5/x',
+      'https://169.254.169.254/latest/meta-data',
+      'https://[::1]/x',
+      'file:///etc/passwd',
+      'manzil emas',
+    ])('rad etiladi (400), saqlanmaydi: %s', async (endpoint) => {
+      const error = await rpcError(
+        service.subscribe({ ...validInput, endpoint }),
+      );
+      expect(error.statusCode).toBe(400);
+      expect(qb.execute).not.toHaveBeenCalled();
+    });
+
+    it.each(['172.18.0.4', '127.0.0.1'])(
+      'ichki IP‘ga (%s) yechiladigan nom — 400, javobda IP yo‘q',
+      async (address) => {
+        dns.mockResolvedValue([{ address, family: 4 }]);
+        const error = await rpcError(
+          service.subscribe({
+            ...validInput,
+            endpoint: 'https://evil.example/x',
+          }),
+        );
+        expect(error.statusCode).toBe(400);
+        expect(error.message).not.toContain(address);
+        expect(qb.execute).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  it('eng ko‘pi 10 qurilma: eng uzoq ishlatilmagani o‘chadi, hozirgisi doim qoladi', async () => {
+    repo.find.mockResolvedValue([{ id: '1' }, { id: '2' }]);
+    await service.subscribe(validInput);
+
+    const query = repo.find.mock.calls[0][0];
+    expect(query.where.user_id).toBe('42');
+    expect(query.where.id).toMatchObject({ _type: 'not', _value: '5' });
+    expect(query.skip).toBe(MAX_SUBSCRIPTIONS_PER_USER - 1);
+    expect(repo.delete).toHaveBeenCalledWith({
+      id: expect.objectContaining({ value: ['1', '2'] }),
+    });
   });
 
   it('cuts user_agent to 256 characters instead of failing', async () => {

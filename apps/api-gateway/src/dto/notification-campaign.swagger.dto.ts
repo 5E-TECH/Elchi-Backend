@@ -503,7 +503,7 @@ export class CampaignUndeliveredFailureDto {
     nullable: true,
     example: 'subscription_expired',
     description:
-      "(lkQiuyQu) Sabab kodi — UI shu bo'yicha matn tanlaydi. Push: no_subscription, push_disabled, subscription_expired, payload_too_large, rate_limited, push_rejected, push_service_error, network_error, push_failed, online, quiet_hours, muted. Boshqa kanallar: `<kanal>_reason` kodi (bot_blocked, no_phone, ...) yoki null.",
+      "(lkQiuyQu) Sabab kodi — UI shu bo'yicha matn tanlaydi. Push: no_subscription, push_disabled, subscription_expired, payload_too_large, rate_limited, push_rejected, push_service_error, network_error, push_failed, online, quiet_hours, read, inactive, too_late, muted. Boshqa kanallar: `<kanal>_reason` kodi (bot_blocked, no_phone, ...) yoki null.",
   })
   reason_code!: string | null;
 }

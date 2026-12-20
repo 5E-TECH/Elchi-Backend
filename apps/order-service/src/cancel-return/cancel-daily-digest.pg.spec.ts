@@ -244,7 +244,7 @@ const slotAt = (now: Date) => cancelDailyDigestSlot(now, CONFIG)!;
       // Telegram — HTML: joy nomi escape qilinadi.
       expect(m37.telegram.text).toContain('• Bosh ofis &lt;HQ&gt;: 2 ta');
       expect(m39).toMatchObject({
-        title: 'Ofisga 1 ta bekor buyurtma keldi',
+        title: 'Ofis yoki filialga 1 ta bekor buyurtma keldi',
         recipient_ids: ['39'],
         data: { cancelled: 0, arrived: 1, waiting: 1 },
       });

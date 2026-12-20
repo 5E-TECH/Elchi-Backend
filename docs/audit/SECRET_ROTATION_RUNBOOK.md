@@ -23,7 +23,7 @@ openssl rand -hex 32   # ACCESS_TOKEN_KEY
 openssl rand -hex 32   # REFRESH_TOKEN_KEY
 
 # Integration credential encryption secret (Joi requires >= 32 chars)
-openssl rand -hex 32   # INTEGRATION_CREDENTIAL_SECRET
+openssl rand -hex 32   # INTEGRATION_CREDENTIAL_SECRET (eskisini ..._PREVIOUS ga: docs/ops/secret-rotation.md §6a)
 
 # Datastore / object-store / broker credentials
 openssl rand -hex 24   # POSTGRES_PASSWORD
