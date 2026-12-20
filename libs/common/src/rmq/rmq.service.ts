@@ -14,6 +14,15 @@ export const RMQ_BOOTSTRAP_CONNECT_TIMEOUT_MS = 5_000;
 export const RMQ_ENSURE_QUEUE_TIMEOUT_MS = 15_000;
 
 /**
+ * `<navbat>_rescue` dagi xabar yashash muddati. ⚠️ Mavjud navbat argumentini
+ * RabbitMQ o'zgartirmaydi: qiymatni almashtirish uchun avval navbat
+ * o'chiriladi (`setupRescueQueue` aks holda xato beradi).
+ */
+export const RMQ_RESCUE_TTL_MS = 24 * 60 * 60_000;
+/** Qutqarish — fon ishi: asosiy navbatdan kam joy oladi. */
+const RMQ_RESCUE_PREFETCH = 5;
+
+/**
  * DLX'siz, saqlanmaydigan navbatlar (AI kalit/model sozlamasi, be-brief
  * §6.1). Bu navbatdagi xabarda muhrlangan kalit konverti bo'lishi mumkin —
  * u DLQ'da yoki diskda (persistent) QOLMASLIGI kerak: TTL tugasa xabar
@@ -146,6 +155,50 @@ export class RmqService {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * `<navbat>_rescue` — asosiy navbatda muddati o'tgan xabarlarning NUSXASI
+   * (mavjud DLX'ga ikkinchi bog'lanish, DLQ o'zgarmaydi). Ulangan paytdan
+   * boshlab tushganlari keladi: DLQ'dagi eski xabarlarga tegilmaydi.
+   *
+   * Navbat shu yerda e'lon qilinadi: argument yoki ruxsat xatosi shu chaqiruvda
+   * ko'rinadi, Nest transportida esa u servis ishga tushishini osiltirardi.
+   * Qaysi xabar qayta bajarilishini iste'molchi hal qiladi.
+   */
+  async setupRescueQueue(queueId: string): Promise<RmqOptions> {
+    const url = this.configService.get<string>('RABBITMQ_URI')!;
+    const { main, dlq, dlx } = this.getQueueNames(queueId);
+    const queue = `${main}_rescue`;
+    const queueOptions = { durable: true, messageTtl: RMQ_RESCUE_TTL_MS };
+    const connection = await this.connect(url);
+    try {
+      const channel = await connection.createChannel();
+      channel.on('error', () => undefined);
+      await channel.assertExchange(dlx, 'direct', { durable: true });
+      await channel.assertQueue(queue, queueOptions);
+      await channel.bindQueue(queue, dlx, dlq);
+      await channel.close().catch(() => undefined);
+    } finally {
+      await connection.close().catch(() => undefined);
+    }
+    return {
+      transport: Transport.RMQ,
+      options: {
+        urls: [url],
+        queue,
+        queueOptions,
+        // Broker tozalansa qayta ulanishda bog'lanish ham tiklanadi.
+        exchange: dlx,
+        exchangeType: 'direct',
+        routingKey: dlq,
+        socketOptions: { connectionOptions: { noDelay: true } },
+        prefetchCount: RMQ_RESCUE_PREFETCH,
+        isGlobalPrefetchCount: false,
+        noAck: false,
+        persistent: true,
+      },
+    };
   }
 
   private async declareMainQueue(queueId: string, main: string) {
