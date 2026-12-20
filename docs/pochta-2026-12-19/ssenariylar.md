@@ -46,7 +46,7 @@ Topilib, tuzatilgan kamchiliklar:
   buyurtma raqami yo'q edi; bir zumda ikki marta bosilsa ikkita so'rov ketardi (zararsiz) —
   `fix/pochta-xabar-el-raqam` (BE) va `fix/pochta-staging-kamchiliklar` (FE).
 
-Uchinchi bosqich (17:28–17:50 UTC, filial 4, 578 / 573 / 328 hisoblari) — P13, P24, P38, P39, P40, P62, P67
+Uchinchi bosqich (17:28–17:50 UTC, filial 4, 578 / 573 / 328 hisoblari; P49 — 721) — P13, P24, P38, P39, P40, P49, P62, P66, P67
 ekrandan o'tkazildi. Topilgani:
 
 - **P39:** pochtani jo'natgan menejer boshqa filialga o'tgach, Bosh ofis oynasi va xabari uning YANGI filialini
@@ -60,8 +60,7 @@ Sinalmagani va sababi:
 - P05 (bitta kuryerda 150+), 100 talik hajm P53 va P63 da, P70 ning 150+ jurnali — staging'da bildirishnoma
   navbati tuzatilgach;
 - P37 — tayyorlangan: №315 (kuryer 328) va 295 ning bugungi Bosh ofis pochtasi, 04:00 dan keyin yana bittadan
-  jo'natiladi; P64 — №302, ertasi ish kuni;
-- P49 — Bosh ofis kuryerining sinov hisobi yo'q (tugma yo'qligi ko'rilgan).
+  jo'natiladi; P64 — №302, ertasi ish kuni.
 
 ## Jadval
 
@@ -115,7 +114,7 @@ Sinalmagani va sababi:
 | P46 | P2 | HQ registrator | Universal qabul rad etadigan holatlar | ✅ 7 xil holat, har biri aniq sabab bilan |
 | P47 | P1 | HQ registrator + filial menejeri | Menejer jo'natayotgan paytda HQ shu posilkani skan qiladi | ✅ takror yo'q |
 | P48 | P1 | HQ registrator / admin | Ro'yxatda pochta qaysi filialdan kelgani ko'rinadi | ✅ |
-| P49 | P2 | HQ registrator | HQ kuryeri pochtasida «Filialga qaytarish» yo'q | ⚠️ tugma yo'qligi ✅ (№133, faqat ko'rildi); qabul qilinmadi — begona pochta |
+| P49 | P2 | HQ registrator | HQ kuryeri pochtasida «Filialga qaytarish» yo'q | ✅ kuryer 721, №319: tugma yo'q; 1 tasi qabul qilindi, kelmagani kuryerga «Qabul qilinmadi» belgisi bilan qaytdi, qayta jo'natildi (№320) |
 | P50 | P1 | Admin / superadmin | Eskirib qolgan va filiallarda qabul qilinmagan pochtalar ko'zga tashlanadi | ⚠️ kutgan kuni ko'rinadi; admin filialda kutayotganini ko'rmasdi → BE #1043 + FE #620 (dev) |
 | P51 | P1 | HQ registrator | Skan bilan bo'shagan pochta | ✅ |
 | P52 | P1 | Admin va HQ registrator | «Bugungi» tabi tez ochiladi va to'g'ri | ✅ 1,2–2 s |
@@ -132,7 +131,7 @@ Sinalmagani va sababi:
 | P63 | P2 | HQ registrator / filial menejeri | 100 ta qaytarish so'rovini birdan tasdiqlash va takrorlash | ⚠️ 8 ta birdan ✅, ikkinchi oynada «avval ko'rib chiqilgan» ✅; 100 talik hajm — sinalmagan |
 | P64 | P2 | Filial kuryeri va menejeri | Kechagi, yarmi qabul qilingan pochta «Bugungi»da qanday ko'rinadi | ⚠️ bo'shagan pochta ✅; kechagi yarim qabul qilingani — ertasi kuni ko'riladi (№302) |
 | P65 | P1 | Kuryer, menejer, registrator, HQ registrator, admin | Tab sonlari ichidagi ro'yxatga teng va sahifa bir qismi ishlamasa ham ochiladi | ✅ 4 rolda |
-| P66 | P1 | Kuryer va menejer | Matnlar uch tilda va xato xabarlari tushunarli | ⚠️ ru/en sahifalar ✅; tasdiq va xato oynalari ru/en da — sinalmagan |
+| P66 | P1 | Kuryer va menejer | Matnlar uch tilda va xato xabarlari tushunarli | ✅ ru/en: sahifalar, jo'natish / qabul / qaytarish / «Kelmadi» / «Hech biri kelmadi» oynalari va aloqa xatosi matnlari |
 | P67 | P1 | Admin / superadmin | Ochiq pochtasi bor kuryerni ko'chirish yoki faolsizlantirish | ✅ ko'chirish rad etildi (pul, 9 buyurtma, №307); nofaol kuryer pochtasi qabul qilindi, qolgan 5 bekori ko'rinadi |
 | P68 | P2 | Logist | Logist pochta amallarini bajara olmaydi | ✅ ruxsat yo'q |
 | P69 | P2 | Market | Market o'z bekor buyurtmasining yo'lini to'g'ri ko'radi | ⚠️ yo'li to'g'ri; tarixda «branch ID: 6» chiqardi → BE #1043 + FE #620 (dev) |
