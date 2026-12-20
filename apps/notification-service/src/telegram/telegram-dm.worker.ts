@@ -3,8 +3,6 @@ import { Interval } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { TelegramDmService } from './telegram-dm.service';
 
-/** Jarayon o'lib qolgan bo'lsa ish shuncha vaqtdan keyin qayta olinadi. */
-const STALE_CLAIM_MS = 2 * 60_000;
 /** Identity / baza shuncha urinishda (~35 daqiqa) javob bermasa — `failed`. */
 export const DM_MAX_ATTEMPTS = 12;
 /** Xabar jarayonni qayta-qayta yiqitsa (masalan fayl) — tezroq to'xtaydi. */
@@ -24,6 +22,8 @@ interface DmJob {
 interface Lane {
   media: boolean;
   batch: number;
+  /** Jarayon o'lib qolgan bo'lsa ish shuncha vaqtdan keyin qayta olinadi. */
+  staleMs: number;
   runners: number;
   running: number;
 }
@@ -49,8 +49,8 @@ const rowsOf = <T>(result: unknown): T[] => {
 export class TelegramDmWorker implements OnModuleDestroy {
   private readonly logger = new Logger(TelegramDmWorker.name);
   private readonly lanes: Lane[] = [
-    { media: false, batch: 25, runners: 2, running: 0 },
-    { media: true, batch: 1, runners: 3, running: 0 },
+    { media: false, batch: 25, staleMs: 2 * 60_000, runners: 2, running: 0 },
+    { media: true, batch: 1, staleMs: 5 * 60_000, runners: 3, running: 0 },
   ];
   /** Shu jarayonda yuborilayotganlar — uzoq ketsa ham «qotgan» emas. */
   private readonly inFlight = new Set<string>();
@@ -127,7 +127,7 @@ export class TelegramDmWorker implements OnModuleDestroy {
          RETURNING j."notification_id", j."attempts",
                    j."claimed_at"::text AS "version",
                    p."claimed_at" IS NOT NULL AS "stale"`,
-        [lane.media, STALE_CLAIM_MS, [...this.inFlight], lane.batch],
+        [lane.media, lane.staleMs, [...this.inFlight], lane.batch],
       ),
     );
   }
@@ -141,21 +141,26 @@ export class TelegramDmWorker implements OnModuleDestroy {
     const [{ version }] = jobs;
     for (const id of ids) this.inFlight.add(id);
     try {
-      await this.dm.giveUp(pick(spent), 'delivery_unavailable');
-      await this.dm.deliver({
-        notification_ids: pick((job) => !spent(job)),
-        reclaimed_ids: pick((job) => job.stale),
-      });
-      // Shu orada qator yangi xabar bilan qayta navbatga tushgan bo'lsa
-      // (`claimed_at` NULL bo'lgan) — ish qoladi.
+      try {
+        await this.dm.giveUp(pick(spent), 'delivery_unavailable');
+        await this.dm.deliver({
+          notification_ids: pick((job) => !spent(job)),
+          reclaimed_ids: pick((job) => job.stale),
+        });
+      } catch (error) {
+        await this.retryLater(ids, version, error);
+        return;
+      }
+      // Xabarlar ketdi: bu DELETE yiqilsa ish da'voda qoladi va keyin holati
+      // tekshirilib yopiladi (`retryLater` uni qayta yuborardi). Shu orada
+      // qator yangi xabar bilan qayta navbatga tushgan bo'lsa (`claimed_at`
+      // NULL bo'lgan) — ish qoladi.
       await this.dataSource.query(
         `DELETE FROM "notification_schema"."telegram_dm_jobs"
           WHERE "notification_id" = ANY($1::bigint[])
             AND "claimed_at" = $2::timestamptz`,
         [ids, version],
       );
-    } catch (error) {
-      await this.retryLater(ids, version, error);
     } finally {
       for (const id of ids) this.inFlight.delete(id);
     }
