@@ -35,6 +35,7 @@ import {
   startOfBusinessMonth,
   startOfBusinessWeek,
   transferBatchCancelBlock,
+  formatOrderRef,
 } from '@app/common';
 import { successRes } from '../../../../libs/common/helpers/response';
 import { OrderCustodyService } from '../custody/order-custody.service';
@@ -128,28 +129,32 @@ export class BranchTransferBatchService {
     for (const id of missingIds) {
       const row = byId.get(id);
       if (!row) {
-        throw rejection('ORDER_NOT_FOUND', `Buyurtma #${id} topilmadi`, {
-          order_id: id,
-        });
+        throw rejection(
+          'ORDER_NOT_FOUND',
+          `Buyurtma ${formatOrderRef(id)} topilmadi`,
+          {
+            order_id: id,
+          },
+        );
       }
       if (String(row.branch_id ?? '') !== String(sourceBranchId)) {
         throw rejection(
           'ORDER_OTHER_BRANCH',
-          `Buyurtma #${id} boshqa filialga tegishli — paketga qo'shilmadi`,
+          `Buyurtma ${formatOrderRef(id)} boshqa filialga tegishli — paketga qo'shilmadi`,
           { order_id: id },
         );
       }
       if (row.current_batch_id) {
         throw rejection(
           'ORDER_ALREADY_IN_BATCH',
-          `Buyurtma #${id} allaqachon paketga qo'shilgan`,
+          `Buyurtma ${formatOrderRef(id)} allaqachon paketga qo'shilgan`,
           { order_id: id, batch_id: String(row.current_batch_id) },
         );
       }
       if (row.status !== Order_status.NEW) {
         throw rejection(
           'ORDER_NOT_NEW',
-          `Buyurtma #${id} yangi holatda emas (${row.status}) — paketga qo'shilmadi`,
+          `Buyurtma ${formatOrderRef(id)} yangi holatda emas (${row.status}) — paketga qo'shilmadi`,
           { order_id: id, status: row.status },
         );
       }
@@ -844,7 +849,7 @@ export class BranchTransferBatchService {
       const destinationBranchId = resolveReturnDestination(order);
       if (!destinationBranchId) {
         this.badRequest(
-          `Buyurtma #${String(order.id)} uchun asosiy filial (branch_id) aniqlanmagan`,
+          `Buyurtma ${formatOrderRef(order.id)} uchun asosiy filial (branch_id) aniqlanmagan`,
         );
       }
       const list = groupedByDestinationBranch.get(destinationBranchId) ?? [];

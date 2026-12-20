@@ -46,6 +46,7 @@ import {
   dispatchNoteBranchId,
   FULFILLMENT_SOURCES,
   formatOrderNumber,
+  formatOrderRef,
   ORDER_NUMBER_OFFSET,
   WAREHOUSE_KINDS,
   Order_status,
@@ -2753,7 +2754,7 @@ export class OrderServiceService {
       (requester &&
         (order.intake_hidden === true || !orderVisibleTo(order, requester)))
     ) {
-      this.notFound(`Buyurtma #${id} topilmadi`);
+      this.notFound(`Buyurtma ${formatOrderRef(id)} topilmadi`);
     }
     return order;
   }

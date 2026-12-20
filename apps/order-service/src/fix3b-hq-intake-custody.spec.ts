@@ -157,7 +157,7 @@ describe('fix3b — HQ qabuli filialda turgan buyurtmani rad etadi', () => {
       expect(error.message).toContain(
         "Bu buyurtma filialda turibdi — uni o'sha filial qabul qiladi",
       );
-      expect(error.message).toContain('#65');
+      expect(error.message).toContain('№EL-100065');
       expect(h.sentCmds()).toEqual([]);
       expect(h.queryRunner.startTransaction).not.toHaveBeenCalled();
     },
@@ -169,8 +169,8 @@ describe('fix3b — HQ qabuli filialda turgan buyurtmani rad etadi', () => {
     const error = await rpcError(h.receive(SUPERADMIN));
 
     expect(error.statusCode).toBe(400);
-    expect(error.message).toContain('#65');
-    expect(error.message).not.toContain('#66');
+    expect(error.message).toContain('№EL-100065');
+    expect(error.message).not.toContain('EL-100066');
     expect(h.sentCmds()).not.toContain('logistics.post.receive_orders');
   });
 

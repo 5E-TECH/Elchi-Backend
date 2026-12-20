@@ -15,3 +15,14 @@ export function formatOrderNumber(id: unknown): string | null {
     ? `EL-${numeric + ORDER_NUMBER_OFFSET}`
     : null;
 }
+
+/**
+ * Xodimga chiqadigan xabar matnidagi raqam: «№EL-100081» — yorliq va ekrandagi
+ * bilan bir xil. Ichki «#81» yozilmaydi: odam uni qo'lidagi posilkadan topa
+ * olmaydi. Noto'g'ri id — o'zi («№abc»).
+ */
+export function formatOrderRef(id: unknown): string {
+  const raw =
+    typeof id === 'string' || typeof id === 'number' ? String(id).trim() : '';
+  return `№${formatOrderNumber(id) ?? raw}`;
+}

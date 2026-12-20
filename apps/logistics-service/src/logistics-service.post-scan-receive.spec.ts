@@ -750,7 +750,7 @@ describe('skan-qabul — qabul qilinmadi / qayta o‘qish', () => {
       },
     ]);
     expect(res.message).toBe(
-      "Buyurtma #101 qabul qilinmadi: Buyurtma #101 shu orada pochtadan chiqdi yoki holati o'zgardi — sahifani yangilang",
+      "Buyurtma №EL-100101 qabul qilinmadi: Buyurtma #101 shu orada pochtadan chiqdi yoki holati o'zgardi — sahifani yangilang",
     );
     expect(res.data).toEqual([]);
     expect(res.post_status).toBe(Post_status.SENT);

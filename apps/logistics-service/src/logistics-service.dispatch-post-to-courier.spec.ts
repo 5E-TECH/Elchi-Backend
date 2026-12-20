@@ -935,7 +935,7 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
 
     expect(error.statusCode).toBe(409);
     expect(error.message).toBe(
-      "Tanlangan 2 ta buyurtma bu pochtada yo'q: #201, #999. Sahifani yangilab, qayta tanlang. Hech narsa berilmadi",
+      "Tanlangan 2 ta buyurtma bu pochtada yo'q: №EL-100201, №EL-100999. Sahifani yangilab, qayta tanlang. Hech narsa berilmadi",
     );
     expect(publicErrorData(error)).toEqual({
       reason: 'order_not_in_post',
@@ -1019,7 +1019,7 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
 
     expect(error.statusCode).toBe(409);
     expect(error.message).toBe(
-      '1 ta buyurtma boshqa viloyatniki: #103. Hech narsa berilmadi',
+      '1 ta buyurtma boshqa viloyatniki: №EL-100103. Hech narsa berilmadi',
     );
     expect(publicErrorData(error)).toEqual({
       reason: 'order_region_mismatch',
