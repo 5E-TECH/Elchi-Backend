@@ -296,6 +296,32 @@ const DB = 'elchi_dm_jobs_test';
       expect(await jobs()).toEqual([]);
     });
 
+    it('⭐ xabar ketdi, ishni yopish yiqildi — ikkinchi marta yuborilmaydi', async () => {
+      const { dm, worker, texts } = make();
+      const id = await insert(1, 'Salom');
+      await dm.enqueue(db.manager, [id]);
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const query = db.query.bind(db) as typeof db.query;
+      const spy = jest
+        .spyOn(db, 'query')
+        .mockImplementation((sql: string, params?: unknown[]) =>
+          /^\s*DELETE/.test(sql)
+            ? Promise.reject(new Error('baza uzildi'))
+            : query(sql, params),
+        );
+      await worker.processDue();
+      spy.mockRestore();
+      expect(await jobs()).toEqual([{ id, claimed: true, attempts: 1 }]);
+      expect(await worker.processDue()).toBe(0);
+      await db.query(
+        `UPDATE notification_schema.telegram_dm_jobs SET claimed_at = now() - interval '3 minutes'`,
+      );
+      await worker.processDue();
+      expect(texts).toEqual(['Salom']);
+      expect(await status(id)).toMatchObject({ telegram: 'sent' });
+      expect(await jobs()).toEqual([]);
+    });
+
     it('⭐ yuborilayotganda qator yangi matn bilan qayta navbatga tushdi — yangisi ham ketadi', async () => {
       const { dm, worker, texts, sendDirectToGroup } = make();
       const id = await insert(1, 'eski');
