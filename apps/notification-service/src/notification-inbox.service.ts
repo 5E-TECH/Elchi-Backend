@@ -744,10 +744,25 @@ export class NotificationInboxService {
             this.enqueueGroupRelay(manager, dto, []),
           );
         }
-        const relayed = await this.relayTelegram(dto, relay);
-        telegram = relayed.result;
-        telegramOutcome = relayed.outcome;
-        await this.relayGroupFiles(dto, telegramOutcome);
+        const send = async () => {
+          const relayed = await this.relayTelegram(dto, relay);
+          await this.relayGroupFiles(dto, relayed.outcome);
+          return relayed;
+        };
+        if (actor?.id || !relay?.ids) {
+          const relayed = await send();
+          telegram = relayed.result;
+          telegramOutcome = relayed.outcome;
+        } else {
+          // Ichki hodisa: natijani hech kim kutmaydi, xabar esa outbox'da —
+          // yakunini u yozadi. Kutib turilsa, guruhga ketayotgan xabarlar
+          // umumiy RMQ navbatining joylarini egallab, qolgan
+          // bildirishnomalarni to'sardi (2026-12-20, staging 504).
+          telegramOutcome = { telegram: NotificationDeliveryStatus.QUEUED };
+          void send().catch((error: unknown) =>
+            this.logger.warn(`telegram relay (fon): ${shortReason(error)}`),
+          );
+        }
       }
 
       // 4) Kanal natijalari dispatch oxirida BITTA bulk UPDATE bilan (sikl
