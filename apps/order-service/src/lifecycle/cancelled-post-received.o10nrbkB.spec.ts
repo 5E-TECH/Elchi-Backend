@@ -160,6 +160,9 @@ describe('o10nrbkB (BG5) — cancelled_post_received manbasi va custody', () => 
       received_by_hq: true,
       received_by: '1',
     });
+    // Nom tizim nomidan olinadi: HQ registratori jo'natuvchi filialni o'qiy
+    // olmaydi va tarixda «branch ID: 10» qolardi.
+    expect(service.resolveBranchTrackingLabel).toHaveBeenCalledWith('10', null);
     expect(service.identityClient.send).not.toHaveBeenCalled();
     expect(service.custody.createCustodyEvent).toHaveBeenCalledTimes(1);
     expect(service.custody.createCustodyEvent.mock.calls[0][0]).toMatchObject({

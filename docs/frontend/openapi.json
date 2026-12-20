@@ -7045,7 +7045,7 @@
     },
     "/post/rejected": {
       "get": {
-        "description": "`direction=incoming` (sukut) — menga kelgan ochiq bekor pochtalar; `outgoing` — filialim Bosh ofisga jo'natganlari: ochiqlari va oxirgi 14 kunda qabul qilinganlari (`canceled` | `canceled_received`). Qatorda `sender`, `destination_branch`, `returned_from_post_id`.",
+        "description": "`direction=incoming` (sukut) — menga kelgan ochiq bekor pochtalar; `outgoing` — filialim Bosh ofisga jo'natganlari: ochiqlari va oxirgi 14 kunda qabul qilinganlari (`canceled` | `canceled_received`); `branches` — filiallar hali qabul qilmaganlari, eskisi tepada (faqat admin/superadmin, boshqaga 403). Qatorda `sender`, `destination_branch`, `returned_from_post_id`.",
         "operationId": "LogisticsGatewayController_getRejectedPosts",
         "parameters": [
           {
@@ -7055,7 +7055,8 @@
             "schema": {
               "enum": [
                 "incoming",
-                "outgoing"
+                "outgoing",
+                "branches"
               ],
               "type": "string"
             }

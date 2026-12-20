@@ -662,7 +662,8 @@ describePg(
         const c1 = byRecipient.get('501');
         expect(c1.body).toContain("400 000 so'm (2 ta to'lov)");
         expect(JSON.stringify(c1)).not.toContain('300 000');
-        expect(JSON.stringify(c1)).not.toContain('502');
+        // `closed_at` millisekundi ham «.502Z» bo'lishi mumkin — faqat butun son qidiriladi.
+        expect(JSON.stringify(c1)).not.toMatch(/(?<![\d.])502(?!\d)/);
         // Kuryer 502 — Telegram ulanmagan: faqat tizim.
         const c2 = byRecipient.get('502');
         expect(c2.channels).toEqual(['in_app', 'realtime']);

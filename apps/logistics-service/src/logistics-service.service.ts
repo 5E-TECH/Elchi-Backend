@@ -372,6 +372,9 @@ export const FOREIGN_COURIER_ORDER_FIELDS: readonly string[] = [
  */
 export type PostOrdersView = 'current' | 'all';
 
+/** `GET post/rejected`: menga kelgan / filialim jo'natgan / filiallarda kutayotgan. */
+export type RejectedPostDirection = 'incoming' | 'outgoing' | 'branches';
+
 /** `order.post_membership.find` qatori (order-service shartnomasi). */
 interface PostMembershipRow {
   order_id: string;
@@ -1854,7 +1857,7 @@ export class LogisticsServiceService implements OnModuleInit {
    * chaqiruvchi pochtadagi saqlangan hisoblagichni ko'rsatadi.
    */
   private async findPostTotals(
-    kind: 'post' | 'canceled',
+    kind: 'post' | 'canceled' | 'on_the_road',
     postIds: string[],
   ): Promise<Map<string, { count: number; total: number }> | null> {
     if (!postIds.length) {
@@ -3717,7 +3720,9 @@ export class LogisticsServiceService implements OnModuleInit {
     ]);
     // 4YZcTTDQ: kuryer nomi (rejectedPosts naqshi) — sahifa uchun BITTA
     // identity so'rovi.
-    const data = await this.attachPostCouriers(rows);
+    const data = await this.attachRemainingOrders(
+      await this.attachPostCouriers(rows),
+    );
 
     return successRes(
       postListPage(data, total, paging, totals),
@@ -3857,6 +3862,44 @@ export class LogisticsServiceService implements OnModuleInit {
       ...post,
       courier: this.toPostCourierRef(post.courier_id, courierMap),
     }));
+  }
+
+  /**
+   * Yo'ldagi (SENT) pochta kartasiga hali qabul qilinmagan qoldiq:
+   * `remaining_count`, `remaining_total_price` (2026-12-20). `order_quantity`
+   * jo'natilgandagi jami — qisman qabuldan keyin kamaymaydi, shuning uchun
+   * 11 tasi qolgan pochta «26 ta» ko'rinardi. Boshqa holatdagi pochtada va son
+   * olinmaganda ikkalasi `null` (ekran jami sonni ko'rsatadi).
+   */
+  private async attachRemainingOrders<
+    T extends { id: string; status: Post_status },
+  >(
+    posts: T[],
+  ): Promise<
+    Array<
+      T & {
+        remaining_count: number | null;
+        remaining_total_price: number | null;
+      }
+    >
+  > {
+    const totals = await this.findPostTotals(
+      'on_the_road',
+      posts
+        .filter((post) => post.status === Post_status.SENT)
+        .map((post) => String(post.id)),
+    );
+    return posts.map((post) => {
+      const live =
+        post.status === Post_status.SENT && totals
+          ? (totals.get(String(post.id)) ?? { count: 0, total: 0 })
+          : null;
+      return {
+        ...post,
+        remaining_count: live?.count ?? null,
+        remaining_total_price: live?.total ?? null,
+      };
+    });
   }
 
   /**
@@ -4496,8 +4539,11 @@ export class LogisticsServiceService implements OnModuleInit {
    */
   async rejectedPosts(
     requester?: RequesterContext,
-    direction: 'incoming' | 'outgoing' = 'incoming',
+    direction: RejectedPostDirection = 'incoming',
   ) {
+    if (direction === 'branches') {
+      return this.rejectedPostsWaitingAtBranches(requester);
+    }
     const scopedBranchId = await this.resolveScopedBranchId(requester);
     if (direction === 'outgoing') {
       const posts = scopedBranchId
@@ -4525,6 +4571,36 @@ export class LogisticsServiceService implements OnModuleInit {
       await this.enrichRejectedPosts(allPosts),
       200,
       'All rejected posts',
+    );
+  }
+
+  /**
+   * Filiallar hali qabul qilmagan bekor pochtalar (kuryer jo'natgani yoki Bosh
+   * ofis qaytargani) — faqat admin/superadmin nazorati uchun. Ilgari admin
+   * faqat Bosh ofisga kelganini ko'rardi: filialda kunlab yotib qolgan pochta
+   * hech qaysi ro'yxatda chiqmasdi. Eng ko'p kutgani tepada.
+   */
+  private async rejectedPostsWaitingAtBranches(requester?: RequesterContext) {
+    if (!this.isSystemPrivileged(requester)) {
+      this.forbidden(
+        "Filiallarda kutayotgan bekor pochtalarni faqat admin yoki superadmin ko'radi",
+      );
+    }
+    const hqBranchId = await this.findHqBranchId();
+    const posts = await this.postRepo.find({
+      // Qabul qiluvchisi yozilmagan eski pochta ham shu yerda: u boshqa hech
+      // qaysi ro'yxatda chiqmaydi.
+      where: [Not(hqBranchId), IsNull()].map((branch_id) => ({
+        status: Post_status.CANCELED,
+        branch_id,
+      })),
+      relations: ['region'],
+      order: { createdAt: 'ASC' },
+    });
+    return successRes(
+      await this.enrichRejectedPosts(posts),
+      200,
+      'Rejected posts waiting at branches',
     );
   }
 
@@ -4750,7 +4826,11 @@ export class LogisticsServiceService implements OnModuleInit {
       relations: ['region'],
       order: { createdAt: 'DESC' },
     });
-    return successRes(allPosts, 200, 'All on-the-road posts');
+    return successRes(
+      await this.attachRemainingOrders(allPosts),
+      200,
+      'All on-the-road posts',
+    );
   }
 
   async oldPostsForCourier(
