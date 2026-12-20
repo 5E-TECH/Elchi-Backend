@@ -237,6 +237,16 @@ export interface HistoryDetailCard {
   holder_name: string | null;
 }
 
+/**
+ * (2026-12-21) Kuryer / market qatoridagi karta qaysi MAIN qatordan olingani
+ * (`card_leg`): `operation_type` — o'sha MAIN qator yo'nalishi (`expense` —
+ * pul kartadan chiqdi, `income` — kartaga tushdi).
+ */
+export interface HistoryDetailCardLeg {
+  id: string;
+  operation_type: Operation_type;
+}
+
 interface MarketPayableOrder {
   id: string;
   status?: Order_status | string | null;
@@ -3528,6 +3538,11 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       include_receipts?: boolean;
       /** (2026-12-17) «Marketga o'tkazma» qarshi tomoni — faqat xodimlarga (gateway). */
       include_market_transfer?: boolean;
+      /**
+       * (2026-12-21, Dilshod) Kuryer / market kassasi qatorida o'tkazmaning
+       * HQ kartasi (`card` + `card_leg`) — faqat superadmin / admin (gateway).
+       */
+      include_transfer_card?: boolean;
     } = {},
   ) {
     try {
@@ -3581,7 +3596,9 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
         options.include_correctable
           ? this.correctableBlock(history)
           : Promise.resolve(undefined),
-        this.historyDetailParties(history),
+        this.historyDetailParties(history, {
+          transferCard: options.include_transfer_card === true,
+        }),
         // (2026-11-26) O'tkazma izi — tafsilotda belgi va juft qator.
         this.passThroughOf([history]),
         // J2LZT8tG — kechikkan tuzatishdan keyingi qayta hisoblangan qoldiq.
@@ -3685,13 +3702,22 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
    *  - `card` — CLICK pul shu kassaning qaysi kartasiga tushdi / qaysi
    *    kartasidan chiqdi: `card_id` bo'lsa — o'sha nomli karta, `null` bo'lsa
    *    — kassaning Asosiy kartasi (faqat MAIN / BRANCH kassada, kartalar faqat
-   *    ularda). Naqd, «Marketga o'tkazma» va kuryer/market kassasida — `null`.
+   *    ularda). Naqd, «Marketga o'tkazma» va kuryer/market kassasida — `null`;
+   *  - (2026-12-21, Dilshod) `transferCard` (faqat superadmin / admin) bo'lsa
+   *    kuryer / market kassasi qatorida — o'sha o'tkazmaning asosiy kassa
+   *    qatoridagi karta (`transferLegCard`) va `card_leg` — kartani bergan
+   *    MAIN qator `{ id, operation_type }` (boshqa qatorda `card_leg: null`).
+   *    Flag yo'q bo'lsa `card_leg` kaliti ham yo'q.
    * Hammasi fail-open: xato / topilmadi — `null`, tafsilot baribir chiqadi.
    */
-  private async historyDetailParties(history: HistoryWithCashbox): Promise<{
+  private async historyDetailParties(
+    history: HistoryWithCashbox,
+    options: { transferCard?: boolean } = {},
+  ): Promise<{
     source_branch: { id: string; name: string | null } | null;
     transfer_source_user: PublicUserSummary | null;
     card: HistoryDetailCard | null;
+    card_leg?: HistoryDetailCardLeg | null;
   }> {
     const branchId =
       history.source_user_id != null &&
@@ -3704,13 +3730,17 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       history.transfer_source_user_id != null
         ? String(history.transfer_source_user_id)
         : null;
-    const [branchName, users, card] = await Promise.all([
+    const [branchName, users, ownCard, viaTransfer] = await Promise.all([
       branchId ? this.transferBranchName(branchId) : Promise.resolve(null),
       transferUserId
         ? this.loadUsersByIds([transferUserId]).catch(() => null)
         : Promise.resolve(null),
       this.historyDetailCard(history),
+      options.transferCard
+        ? this.transferLegCard(history)
+        : Promise.resolve(null),
     ]);
+    const card = ownCard ?? viaTransfer?.card ?? null;
     return {
       source_branch: branchId ? { id: branchId, name: branchName } : null,
       transfer_source_user:
@@ -3723,7 +3753,74 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
             })
           : null,
       card,
+      ...(options.transferCard
+        ? { card_leg: ownCard ? null : (viaTransfer?.leg ?? null) }
+        : {}),
     };
+  }
+
+  /**
+   * (2026-12-21, Dilshod) Kuryer / market kassasi qatori (`click`) — pul
+   * qaysi HQ kartasidan chiqqani / qaysi HQ kartasiga tushgani: o'sha
+   * o'tkazmaning (`transfer_id`) asosiy kassa qatoridagi karta. KRN902pg
+   * «Karta» filtri bilan bir qoida (u ham kuryer / market qatorini shu
+   * o'tkazmaning MAIN qatori kartasi bilan topadi). Misol: HQ market A ga
+   * «Humo» kartadan 5 000 000 o'tkazdi — market kassasidagi −5 000 000
+   * qatorida «Humo».
+   *  - Qaytarish (`payment_reversal`) ham qamraladi: teskari oyoqlar o'z
+   *    `transfer_id` sida, MAIN teskari qatori asl kartani saqlaydi.
+   *  - Kartani MAIN qatorning o'zi beradi (`historyDetailCard`): Bosh kassa
+   *    tafsilotidagi karta bilan AYNAN bir xil (Asosiy karta — MAIN
+   *    kassaniki).
+   *  - O'tkazmada aynan bitta MAIN `click` qatori bo'lishi shart; bo'lmasa
+   *    (filial orqali, «Marketga o'tkazma», buzilgan guruh) — `null`.
+   *  - `leg.operation_type` — MAIN qator yo'nalishi: oyna «Qaysi kartadan» /
+   *    «Qaysi kartaga» ni shundan oladi (kuryer qatori chiqim, lekin pul HQ
+   *    kartasiga TUSHGAN).
+   * Fail-open: xato — `null`.
+   */
+  private async transferLegCard(history: HistoryWithCashbox): Promise<{
+    card: HistoryDetailCard;
+    leg: HistoryDetailCardLeg;
+  } | null> {
+    try {
+      const cashboxType = history.cashbox?.cashbox_type;
+      if (
+        history.payment_method !== PaymentMethod.CLICK ||
+        !history.transfer_id ||
+        (cashboxType !== Cashbox_type.FOR_MARKET &&
+          cashboxType !== Cashbox_type.FOR_COURIER)
+      ) {
+        return null;
+      }
+      const legs = await loadTransferLegs(
+        this.dataSource.manager,
+        String(history.transfer_id),
+      );
+      const mainLegs = legs.filter(
+        (leg) =>
+          String(leg.id) !== String(history.id) &&
+          leg.cashbox?.cashbox_type === Cashbox_type.MAIN &&
+          leg.payment_method === PaymentMethod.CLICK,
+      );
+      if (mainLegs.length !== 1) return null;
+      const [mainLeg] = mainLegs;
+      const card = await this.historyDetailCard(mainLeg);
+      return card
+        ? {
+            card,
+            leg: {
+              id: String(mainLeg.id),
+              operation_type: mainLeg.operation_type,
+            },
+          }
+        : null;
+    } catch (error) {
+      this.logger.warn(
+        `o'tkazma kartasi olinmadi (history=${String(history.id)}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
   }
 
   /**

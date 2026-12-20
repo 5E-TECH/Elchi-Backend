@@ -671,6 +671,67 @@ describe('FinanceGatewayController', () => {
     );
   });
 
+  it('(2026-12-21) history/:id — `include_transfer_card` (kuryer / market qatorida HQ kartasi) FAQAT superadmin va admin; menejer, registrator, kuryer, market — false', async () => {
+    const cases: Array<
+      [Record<string, unknown>, Record<string, unknown>, boolean]
+    > = [
+      [
+        { sub: '1', roles: ['superadmin'] },
+        { user_id: '37', cashbox_type: 'for_market' },
+        true,
+      ],
+      [
+        { sub: '3', roles: ['admin'] },
+        { user_id: '37', cashbox_type: 'for_market' },
+        true,
+      ],
+      [
+        { sub: '3', role: 'ADMIN' },
+        { user_id: '26', cashbox_type: 'for_courier' },
+        true,
+      ],
+      [
+        { sub: '2', roles: ['manager'], branch_id: '16' },
+        { user_id: '16', cashbox_type: 'branch' },
+        false,
+      ],
+      [
+        { sub: '16', roles: ['market'] },
+        { user_id: '16', cashbox_type: 'for_market' },
+        false,
+      ],
+      [
+        { sub: '26', roles: ['courier'] },
+        { user_id: '26', cashbox_type: 'for_courier' },
+        false,
+      ],
+    ];
+    for (const [user, cashbox, expected] of cases) {
+      const { controller, financeClient } = setup();
+      financeClient.send.mockReturnValue(of({ data: { id: '9', cashbox } }));
+      await controller.findHistoryById('9', { user } as any);
+      expect(financeClient.send).toHaveBeenCalledWith(
+        { cmd: 'finance.history.find_by_id' },
+        expect.objectContaining({ id: '9', include_transfer_card: expected }),
+      );
+    }
+
+    const { controller, financeClient } = setup();
+    jest.spyOn(controller as any, 'resolveOwnBranchId').mockResolvedValue('16');
+    financeClient.send.mockReturnValue(
+      of({
+        data: { id: '9', cashbox: { user_id: '16', cashbox_type: 'branch' } },
+      }),
+    );
+    await controller.findHistoryById('9', {
+      user: { sub: '7', roles: ['registrator'] },
+    });
+    expect(financeClient.send).toHaveBeenCalledWith(
+      { cmd: 'finance.history.find_by_id' },
+      expect.objectContaining({ include_transfer_card: false }),
+    );
+  });
+
   it('forbids market users from opening non-market cashbox history details', async () => {
     const { controller, financeClient } = setup();
     const req = {
