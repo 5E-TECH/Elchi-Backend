@@ -55,12 +55,15 @@ ekrandan o'tkazildi. Topilgani:
 - kuryerni ko'chirish va filialga jo'natish rad xabarlarida ichki «#352» — shu BE va `fix/pochta-raqam-va-izoh` (FE);
 - qaytarish so'rovini tasdiqlash oynasida «№1224», registratorga «skanerlab qabul qiling» izohi — shu FE.
 
-Sinalmagani va sababi:
+Hajm sinovi (2026-12-20, 18:50–20:20 UTC, filial 6, kuryer 319, 151 ta TEST buyurtma): P05, P37, P39, P53, P63,
+P64, P70 — o'tdi. Har amalda bildirishnoma hisoblagichi (unread-count) eng uzun 1,2 s, 5xx yo'q; bildirishnomalar
+151/151 yetdi. Filial qabuli va bitta biriktirish admin nomidan qilingan (admin ekranida filial pochtasini qabul qilish
+tugmasi yo'q). Topilgani:
 
-- P05 (bitta kuryerda 150+), 100 talik hajm P53 va P63 da, P70 ning 150+ jurnali — staging'da bildirishnoma
-  navbati tuzatilgach;
-- P37 — tayyorlangan: №315 (kuryer 328) va 295 ning bugungi Bosh ofis pochtasi, 04:00 dan keyin yana bittadan
-  jo'natiladi; P64 — №302, ertasi ish kuni.
+- «Faqat bekorlar» tugagach xabar «Kun yakunlandi» deydi — kun yopilmagan;
+- faoliyat jurnalida filialga jo'natma yozuvi buyurtmalarning faqat birinchi 20 tasida ko'rinadi (soni to'liq),
+  jurnalda raqamlar ichki («Buyurtma №1448», «Pochta #328»);
+- 150 ta buyurtmani «Tezkor amal»da bekor qilish 48 s davom etadi.
 
 ## Jadval
 
@@ -70,7 +73,7 @@ Sinalmagani va sababi:
 | P02 | P1 | Filial kuryeri (telefon 390 px) | Telefonda 10 tasini tanlab jo'natish | ✅ telefonda 10 ta |
 | P03 | P0 | Filial kuryeri | 50 ta bekorni bir bosishda xatosiz jo'natish (ega shikoyati) | ✅ 50 ta, 1 so'rov |
 | P04 | P0 | Filial kuryeri (telefon) | «Hammasini filialga jo'natish» — 100 ta, boshqa sahifalardagilar bilan birga | ✅ 100 ta, 2,6 s |
-| P05 | P1 | Filial kuryeri | 150 dan ko'p bekorni bir martada jo'natish | — 150+ kuryerda sinalmagan; menejerda 183 ta o'tdi (P32) |
+| P05 | P1 | Filial kuryeri | 150 dan ko'p bekorni bir martada jo'natish | ✅ kuryerda 150 ta: «Tezkor amal» bilan bekor (48 s), keyin «Hammasini jo'natish» 3 marta bosildi — bitta so'rov, 5 s, yangi №328 (150 ta), o'tkazib yuborilgan va xato 0; kechagi №282 o'zgarmadi. Kamchilik: tugagach «Kun yakunlandi» deydi |
 | P06 | P0 | Filial kuryeri | Jo'natish tugmasini ketma-ket 3 marta tez bosish | ✅ 3 marta bosish = 1 so'rov |
 | P07 | P0 | Filial kuryeri + menejer | Aralash tanlov: ichida jo'natib bo'lmaydigan buyurtma bor | ✅ |
 | P08 | P2 | Filial kuryeri + menejer | Tanlanganlarning hammasi endi jo'natib bo'lmaydigan | ✅ har buyurtma sababi bilan oyna |
@@ -135,7 +138,7 @@ Sinalmagani va sababi:
 | P67 | P1 | Admin / superadmin | Ochiq pochtasi bor kuryerni ko'chirish yoki faolsizlantirish | ✅ ko'chirish rad etildi (pul, 9 buyurtma, №307); nofaol kuryer pochtasi qabul qilindi, qolgan 5 bekori ko'rinadi |
 | P68 | P2 | Logist | Logist pochta amallarini bajara olmaydi | ✅ ruxsat yo'q |
 | P69 | P2 | Market | Market o'z bekor buyurtmasining yo'lini to'g'ri ko'radi | ⚠️ yo'li to'g'ri; tarixda «branch ID: 6» chiqardi → BE #1043 + FE #620 (dev) |
-| P70 | P2 | Superadmin | Pochta tarixi, jurnal va bitta buyurtma ikki joyda bo'lmasligi | ⚠️ jurnalda to'liq ro'yxat ✅; 150+ talik bosqich — sinalmagan |
+| P70 | P2 | Superadmin | Pochta tarixi, jurnal va bitta buyurtma ikki joyda bo'lmasligi | ✅ jurnalda №328: 150 ta id va son 150; №328 dagi buyurtma filial bekorlariga tushmaydi. Kuzatuv: filialga jo'natma yozuvida id ro'yxati 20 ta bilan kesilgan (soni to'liq) |
 | P71 | P0 | HQ registrator + HQ kuryeri | Kuryer pochtasida kelmagani kuryerning bekorlariga qaytadi | ✅ №276, №277 |
 | P72 | P0 | HQ registrator + filial menejeri | Filial pochtasida kelmagani filial bekorlariga qaytadi | ✅ |
 | P73 | P1 | HQ registrator | Pochtaning hech biri kelmagan | ✅ |
