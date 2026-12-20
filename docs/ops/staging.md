@@ -257,6 +257,10 @@ ma'lumot bo'ladi.
   shift `STAGING_AI_DAILY_USD_CAP`, sukut 2 USD). `.env.staging` dagi shu
   ikki qiymat endi e'tiborga olinmaydi. Yopish — compose'dagi qatorni olib
   tashlash (PR). Test boti tokeni prod tokeni bilan almashtirilmasin (§4.3).
+- (2026-12-20) Web push: notification-service'da `STAGING_PUSH_USER_ALLOWLIST`
+  sukuti — faqat test hisoblari (`docker-compose.staging.yml`); `.env.staging`
+  da bo'sh qolsa ham shu ro'yxat ishlaydi, to'ldirilsa — o'sha qiymat. `*`
+  push'da ataylab ishlamaydi. Yangi test hisobi — shu ro'yxatga (PR).
 - `TUNNEL_TOKEN`, `R2_*`, `BACKUP_S3_TARGET` staging'da e'tiborga olinmaydi —
   faqat `STAGING_TUNNEL_TOKEN`, `STAGING_R2_*`, `STAGING_BACKUP_S3_TARGET`.
   R2 off-site nusxa sukut o'chiq; yoqilsa — alohida bucket va token.
