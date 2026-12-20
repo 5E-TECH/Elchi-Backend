@@ -6,6 +6,7 @@ import {
 } from '../testing/bot-kit-spec';
 import { ACTION_FOREIGN_TEXT } from '../bot-router.service';
 import { BotPasswordChangeRequiredError } from '../bot-gateway.client';
+import { TelegramApiError } from '../bot-transport.service';
 import { TelegramChat } from '../../entities/telegram-chat.entity';
 import { TelegramOrderCard } from '../../entities/telegram-order-card.entity';
 import { NotificationServiceService } from '../../notification-service.service';
@@ -15,7 +16,11 @@ import {
   groupCardKeyboard,
   groupCardText,
 } from './group-card';
-import { OrderCardSyncService } from './order-card-sync.service';
+import {
+  CARD_SYNC_MAX_ATTEMPTS,
+  OrderCardSyncService,
+  OrderStatusEvent,
+} from './order-card-sync.service';
 import {
   CourierService,
   ORDER_NOT_YOURS_NOTE,
@@ -183,34 +188,86 @@ function makeSync(
   };
   const queries: string[] = [];
   /**
-   * (BOT-3 #4) Tranzaksiyada faqat qulf + band qilish (`INSERT … message_id
-   * NULL … ON CONFLICT DO NOTHING`); tarmoq — tashqarida (`dataSource`).
+   * (BOT-3 #4) Tranzaksiyada faqat qulf, belgi va band qilish (`INSERT …
+   * message_id NULL`); tarmoq — tashqarida, fon ishchisida (`dataSource`).
    */
   let inTransaction = false;
+  /** Outbox navbatida turgan kartalar (`send` → queued; `cardSent` da chiqadi). */
+  const inOutbox = new Set<string>();
+  let mark = 0;
+  const marked = (row: Partial<TelegramOrderCard>) =>
+    Object.assign(row, {
+      sync_requested_at: String((mark += 1)),
+      sync_attempts: 0,
+    });
+  const asDue = (row: Partial<TelegramOrderCard>) => ({
+    ...row,
+    message_id: row.message_id ?? null,
+    actor_user_id: row.actor_user_id ?? null,
+    version: row.sync_requested_at,
+  });
+  const dueCards = () =>
+    [...cards.entries()]
+      .filter(
+        ([key, row]) =>
+          row.sync_requested_at && (row.message_id || !inOutbox.has(key)),
+      )
+      .map(([, row]) => row);
   const sqlQuery = jest.fn((sql: string, params: unknown[] = []) => {
     queries.push(sql);
+    const list = params as string[];
     if (/INSERT INTO "notification_schema"."telegram_order_cards"/.test(sql)) {
-      const [orderId, chatId] = params as [string, string];
-      const key = `${orderId}:${chatId}`;
-      if (cards.has(key)) return Promise.resolve([]);
-      cards.set(key, {
-        order_id: orderId,
-        chat_id: chatId,
-        message_id: null,
-        kind: 'group',
-      });
-      return Promise.resolve([{ chat_id: chatId }]);
+      const [orderId, chatId] = list;
+      cards.set(
+        `${orderId}:${chatId}`,
+        marked({
+          order_id: orderId,
+          chat_id: chatId,
+          message_id: null,
+          kind: 'group',
+        }),
+      );
+      return Promise.resolve([]);
     }
-    if (/SET "resync_pending" = true/.test(sql)) {
-      const [orderId, chatId] = params as [string, string];
-      const row = cards.get(`${orderId}:${chatId}`);
-      if (!row || row.message_id != null) return Promise.resolve([]);
-      row.resync_pending = true;
-      return Promise.resolve([{ chat_id: chatId }]);
+    if (/SET "sync_requested_at" = clock_timestamp\(\)/.test(sql)) {
+      const rows = [...cards.values()].filter(
+        (row) => row.order_id === list[0],
+      );
+      return Promise.resolve([rows.map((row) => asDue(marked(row))), 1]);
+    }
+    if (/GROUP BY c\."chat_id"/.test(sql)) {
+      const skip = params[0] as string[];
+      const chats = new Set(dueCards().map((row) => row.chat_id));
+      return Promise.resolve(
+        [...chats]
+          .filter((chatId) => !skip.includes(String(chatId)))
+          .map((chat_id) => ({ chat_id })),
+      );
+    }
+    if (/ORDER BY c\."sync_attempts"/.test(sql)) {
+      const [row] = dueCards()
+        .filter((item) => item.chat_id === list[0])
+        .sort(
+          (x, y) =>
+            (x.sync_attempts ?? 0) - (y.sync_attempts ?? 0) ||
+            Number(x.sync_requested_at) - Number(y.sync_requested_at),
+        );
+      return Promise.resolve(row ? [asDue(row)] : []);
+    }
+    if (/SET "sync_(requested_at" = NULL|attempts" = "sync)/.test(sql)) {
+      const row = cards.get(`${list[0]}:${list[1]}`);
+      if (String(row?.sync_requested_at) === list[2]) {
+        Object.assign(
+          row!,
+          /= NULL/.test(sql)
+            ? { sync_requested_at: null, sync_attempts: 0 }
+            : { sync_attempts: (row!.sync_attempts ?? 0) + 1 },
+        );
+      }
+      return Promise.resolve([[], 1]);
     }
     if (/DELETE FROM "notification_schema"."telegram_order_cards"/.test(sql)) {
-      const [orderId, chatId] = params as [string, string];
-      const key = `${orderId}:${chatId}`;
+      const key = `${list[0]}:${list[1]}`;
       if (cards.get(key)?.message_id == null) cards.delete(key);
       return Promise.resolve([[], 1]);
     }
@@ -236,27 +293,36 @@ function makeSync(
   };
   let seq = 900;
   const networkInTransaction: string[] = [];
-  let cardSent: ((orderId: string) => Promise<unknown>) | undefined;
+  const deliver =
+    options.send ??
+    jest.fn(() => {
+      if (inTransaction) networkInTransaction.push('send');
+      return Promise.resolve({
+        id: '1',
+        status: 'sent',
+        result: { message_id: ++seq },
+      });
+    });
   const outbox = {
-    onCardSent: jest.fn((listener: (orderId: string) => Promise<unknown>) => {
-      cardSent = listener;
+    send: jest.fn(async (message: { chatId: string; cardOrderId: string }) => {
+      const sent = (await deliver(message)) as { status: string };
+      if (sent.status === 'queued') {
+        inOutbox.add(`${message.cardOrderId}:${message.chatId}`);
+      }
+      return sent;
     }),
-    send:
-      options.send ??
-      jest.fn(() => {
-        if (inTransaction) networkInTransaction.push('send');
-        return Promise.resolve({
-          id: '1',
-          status: 'sent',
-          result: { message_id: ++seq },
-        });
-      }),
   };
+  const clock = { now: Date.now() };
   const transport = {
-    editMessage: jest.fn(() => {
-      if (inTransaction) networkInTransaction.push('edit');
-      return Promise.resolve(true);
-    }),
+    defaultToken: 'token',
+    now: () => clock.now,
+    backgroundDelayMs: jest.fn<number, [string, string?]>(() => 0),
+    editMessageOrThrow: jest.fn<Promise<void>, [string, string, unknown]>(
+      () => {
+        if (inTransaction) networkInTransaction.push('edit');
+        return Promise.resolve();
+      },
+    ),
     describe: (error: unknown) =>
       error instanceof Error ? error.message : String(error),
   };
@@ -286,6 +352,12 @@ function makeSync(
   );
   return {
     service,
+    /** Hodisa + fon ishchisining bitta aylanishi. */
+    sync: async (event: OrderStatusEvent) => {
+      await service.sync(event);
+      return service.processDue();
+    },
+    clock,
     cards,
     cardRepo,
     chatRepo,
@@ -295,8 +367,12 @@ function makeSync(
     activityLog,
     queries,
     networkInTransaction,
-    /** Outbox navbatdagi kartani yubordi (recordCard → onCardSent). */
-    cardSent: (orderId: string) => cardSent?.(orderId),
+    /** Outbox navbatdagi kartani yubordi (recordCard message_id yozadi). */
+    cardSent: (key: string, messageId: string) => {
+      inOutbox.delete(key);
+      cards.get(key)!.message_id = messageId;
+      return service.processDue();
+    },
   };
 }
 
@@ -312,7 +388,7 @@ const group = (chatId: string): Partial<TelegramChat> => ({
 describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
   it('⭐ yaratilish — market "create" guruhlariga karta, message_id saqlanadi, audit izi', async () => {
     const env = makeSync({ groups: [group('-1001'), group('-1002')] });
-    const result = await env.service.sync({
+    const result = await env.sync({
       order_id: '81',
       from_status: null,
       to_status: 'new',
@@ -369,14 +445,14 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
       groups: [{ chat_id: '-1001' }],
       card: cardData({ status: 'cancelled' }),
     });
-    const result = await env.service.sync({
+    const result = await env.sync({
       order_id: '81',
       from_status: 'waiting',
       to_status: 'cancelled',
     });
     expect(result.edited).toBe(1);
     expect(env.outbox.send).not.toHaveBeenCalled();
-    expect(env.transport.editMessage).toHaveBeenCalledWith(
+    expect(env.transport.editMessageOrThrow).toHaveBeenCalledWith(
       '-1001',
       '901',
       expect.objectContaining({
@@ -392,6 +468,7 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
           ],
         },
       }),
+      1,
     );
   });
 
@@ -404,13 +481,13 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
       groups: [],
       card: cardData({ status: 'cancelled' }),
     });
-    const result = await env.service.sync({
+    const result = await env.sync({
       order_id: '81',
       from_status: 'waiting',
       to_status: 'cancelled',
     });
     expect(result.edited).toBe(0);
-    expect(env.transport.editMessage).not.toHaveBeenCalled();
+    expect(env.transport.editMessageOrThrow).not.toHaveBeenCalled();
   });
 
   it('⭐ BOT-2: chat hamon faol, lekin BOSHQA marketga ulangan — eski karta tahrirlanmaydi (market_id hodisada yo`q)', async () => {
@@ -430,13 +507,13 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
       ],
       card: cardData({ status: 'cancelled', market_id: '5' }),
     });
-    const result = await env.service.sync({
+    const result = await env.sync({
       order_id: '81',
       from_status: 'waiting',
       to_status: 'cancelled',
     });
     expect(result.edited).toBe(0);
-    expect(env.transport.editMessage).not.toHaveBeenCalled();
+    expect(env.transport.editMessageOrThrow).not.toHaveBeenCalled();
   });
 
   it('BOT-2: o`z marketining create guruhi — tahrirlanadi (market_id kartadan)', async () => {
@@ -455,7 +532,7 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
       ],
       card: cardData({ status: 'cancelled', market_id: '5' }),
     });
-    const result = await env.service.sync({
+    const result = await env.sync({
       order_id: '81',
       from_status: 'waiting',
       to_status: 'cancelled',
@@ -465,20 +542,20 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
 
   it('created → new ketma-ket — guruhda allaqachon karta bor: ikkinchi karta YUBORILMAYDI', async () => {
     const env = makeSync({ groups: [group('-1001')] });
-    await env.service.sync({
+    await env.sync({
       order_id: '81',
       from_status: null,
       to_status: 'created',
       market_id: '5',
     });
-    await env.service.sync({
+    await env.sync({
       order_id: '81',
       from_status: 'created',
       to_status: 'new',
       market_id: '5',
     });
     expect(env.outbox.send).toHaveBeenCalledTimes(1);
-    expect(env.transport.editMessage).toHaveBeenCalledTimes(1);
+    expect(env.transport.editMessageOrThrow).toHaveBeenCalledTimes(1);
   });
 
   it('⭐ BOT-3 #6: guruh supergroup`ga aylandi (outbox yangi id`ga yubordi) — karta YANGI id ostida; created → new — Telegram`ga bitta xabar', async () => {
@@ -500,7 +577,7 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
     });
     const env = makeSync({ groups, send });
     holder.cards = env.cards;
-    await env.service.sync({
+    await env.sync({
       order_id: '81',
       from_status: null,
       to_status: 'created',
@@ -512,16 +589,17 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
     );
     // migrateChat telegram_chats ni ham yangiladi.
     groups[0] = group('-1009999');
-    await env.service.sync({
+    await env.sync({
       order_id: '81',
       from_status: 'created',
       to_status: 'new',
       market_id: '5',
     });
     expect(send).toHaveBeenCalledTimes(1);
-    expect(env.transport.editMessage).toHaveBeenCalledWith(
+    expect(env.transport.editMessageOrThrow).toHaveBeenCalledWith(
       '-1009999',
       '4242',
+      expect.anything(),
       expect.anything(),
     );
   });
@@ -534,7 +612,7 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
       ),
     });
     await expect(
-      env.service.sync({
+      env.sync({
         order_id: '81',
         from_status: null,
         to_status: 'new',
@@ -555,7 +633,7 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
         },
       ],
     });
-    const result = await env.service.sync({
+    const result = await env.sync({
       order_id: '81',
       from_status: 'waiting',
       to_status: 'cancelled',
@@ -573,7 +651,7 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
   it('kartasi yo‘q buyurtma — hech narsa (so‘rovsiz)', async () => {
     const env = makeSync();
     expect(
-      await env.service.sync({
+      await env.sync({
         order_id: '81',
         from_status: 'received',
         to_status: 'on the road',
@@ -585,13 +663,11 @@ describe('ysBqD9Nx #4 / h9newLsd #5 — karta sinxroni', () => {
 
   it('yaroqsiz hodisa — e’tiborsiz', async () => {
     const env = makeSync();
-    expect(await env.service.sync({ order_id: 'x', to_status: 'new' })).toEqual(
-      {
-        sent: 0,
-        edited: 0,
-        revoked: 0,
-      },
-    );
+    expect(await env.sync({ order_id: 'x', to_status: 'new' })).toEqual({
+      sent: 0,
+      edited: 0,
+      revoked: 0,
+    });
   });
 });
 
@@ -626,7 +702,7 @@ describe('ega 2026-12-09 — guruhda tasdiq (`created`)', () => {
       card: cardData({ status: 'created' }),
       actions,
     });
-    await env.service.sync({
+    await env.sync({
       order_id: '81',
       from_status: null,
       to_status: 'created',
@@ -675,14 +751,16 @@ describe('ega 2026-12-09 — guruhda tasdiq (`created`)', () => {
       card: cardData({ status: 'new' }),
       actions,
     });
-    await env.service.sync({
+    await env.sync({
       order_id: '81',
       from_status: 'created',
       to_status: 'new',
       market_id: '5',
     });
-    expect(env.transport.editMessage).toHaveBeenCalledTimes(1);
-    const edit = (env.transport.editMessage.mock.calls[0] as unknown[])[2];
+    expect(env.transport.editMessageOrThrow).toHaveBeenCalledTimes(1);
+    const edit = (
+      env.transport.editMessageOrThrow.mock.calls[0] as unknown[]
+    )[2];
     expect((edit as { text: string }).text).not.toContain(
       'Tasdiqlash kutilmoqda',
     );
@@ -801,10 +879,48 @@ describe('ysBqD9Nx DIQQAT — guruhga yangi a’zo → market ogohlantiriladi', 
   });
 });
 
+describe('kuryer kartasi — vaqtinchalik xato', () => {
+  it('⭐ 5xx / 429 da belgi qoladi va keyingi urinishda yangilanadi; parol almashtirilmagan — to‘xtaydi', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const env = makeSync({
+      groups: [],
+      cards: [
+        {
+          order_id: '81',
+          chat_id: '5550025',
+          message_id: '77',
+          kind: 'courier',
+          actor_user_id: '25',
+        },
+      ],
+    });
+    env.courier.refreshCardForChat.mockRejectedValueOnce(new Error('HTTP 502'));
+    const event = { order_id: '81', from_status: 'new', to_status: 'sold' };
+    expect(await env.sync(event)).toEqual({ sent: 0, edited: 0, revoked: 0 });
+    env.clock.now += 60_000;
+    expect(await env.service.processDue()).toEqual({
+      sent: 0,
+      edited: 1,
+      revoked: 0,
+    });
+
+    env.courier.refreshCardForChat.mockRejectedValueOnce(
+      new BotPasswordChangeRequiredError(),
+    );
+    await env.sync(event);
+    env.clock.now += 60_000;
+    await env.service.processDue();
+    expect(env.courier.refreshCardForChat).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
   const make = (response: { status: number; body: unknown }) => {
     const gateway = { request: jest.fn(() => Promise.resolve(response)) };
-    const transport = { editMessage: jest.fn(() => Promise.resolve(true)) };
+    const transport = {
+      editMessage: jest.fn(() => Promise.resolve(true)),
+      editMessageOrThrow: jest.fn(() => Promise.resolve()),
+    };
     const cards = {
       findOne: jest.fn(() =>
         Promise.resolve({
@@ -844,12 +960,13 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
       'GET',
       '/orders/81',
     );
-    expect(env.transport.editMessage).toHaveBeenCalledWith(
+    expect(env.transport.editMessageOrThrow).toHaveBeenCalledWith(
       '5550025',
       '77',
       expect.objectContaining({
         text: expect.stringContaining('Bekor qilindi'),
       }),
+      1,
     );
   });
 
@@ -890,19 +1007,50 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
     expect(await env.courier.refreshCardForChat('5550025', '81', '25')).toBe(
       'revoked',
     );
-    expect(env.transport.editMessage).toHaveBeenCalledWith('5550025', '77', {
-      text: expect.stringContaining(ORDER_NOT_YOURS_NOTE),
-      parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [] },
-    });
+    expect(env.transport.editMessageOrThrow).toHaveBeenCalledWith(
+      '5550025',
+      '77',
+      {
+        text: expect.stringContaining(ORDER_NOT_YOURS_NOTE),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [] },
+      },
+      1,
+    );
   });
 
-  it('tarmoq/5xx — karta tegilmaydi', async () => {
-    const env = make({ status: 502, body: null });
+  it('⭐ 5xx / tarmoq / Telegram xatosi — chaqiruvchiga (ishchi qayta uradi), yangi holat yozilmaydi', async () => {
+    const down = make({ status: 502, body: null });
+    await expect(
+      down.courier.refreshCardForChat('5550025', '81', '25'),
+    ).rejects.toThrow('502');
+    expect(down.transport.editMessageOrThrow).not.toHaveBeenCalled();
+
+    const busy = make({
+      status: 200,
+      body: {
+        data: { id: '81', status: 'cancelled', total_price: 1000, market: {} },
+      },
+    });
+    const flood = new TelegramApiError(
+      'editMessageText',
+      429,
+      'Too Many Requests',
+      7,
+    );
+    busy.transport.editMessageOrThrow.mockRejectedValueOnce(flood);
+    await expect(
+      busy.courier.refreshCardForChat('5550025', '81', '25'),
+    ).rejects.toBe(flood);
+    expect(busy.cards.update).not.toHaveBeenCalled();
+  });
+
+  it('boshqa 4xx — karta tegilmaydi', async () => {
+    const env = make({ status: 400, body: null });
     expect(await env.courier.refreshCardForChat('5550025', '81', '25')).toBe(
       'skipped',
     );
-    expect(env.transport.editMessage).not.toHaveBeenCalled();
+    expect(env.transport.editMessageOrThrow).not.toHaveBeenCalled();
   });
 
   describe('BOT-3 #4 — tarmoq tranzaksiyadan tashqarida, kechikkan karta', () => {
@@ -927,12 +1075,13 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
           },
         ],
       });
-      const result = await env.service.sync(creationEvent);
+      const result = await env.sync(creationEvent);
       expect(result.sent).toBe(1);
       expect(result.edited).toBe(2);
-      expect(env.transport.editMessage).toHaveBeenCalledWith(
+      expect(env.transport.editMessageOrThrow).toHaveBeenCalledWith(
         '-1009',
         '5',
+        expect.anything(),
         expect.anything(),
       );
       expect(rmqSendMock).toHaveBeenCalled();
@@ -944,40 +1093,39 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
       );
     });
 
-    it('⭐ 429 (navbatda) — band qilish qoladi, takror hodisada ikkinchi karta yo`q; holat o`zgarishi TASHLANMAYDI (resync_pending), outbox yuborgach karta oxirgi holatga tahrirlanadi', async () => {
+    it('⭐ 429 (navbatda) — band qilish qoladi, takror hodisada ikkinchi karta yo`q; holat o`zgarishi TASHLANMAYDI (belgi qoladi), outbox yuborgach karta oxirgi holatga tahrirlanadi', async () => {
       const send = jest.fn(() =>
         Promise.resolve({ id: '7', status: 'queued', result: null }),
       );
       const env = makeSync({ groups: [group('-1001')], send });
-      env.service.onModuleInit();
-      await env.service.sync(creationEvent);
+      await env.sync(creationEvent);
       expect(env.cards.get('81:-1001')).toEqual(
-        expect.objectContaining({ message_id: null }),
+        expect.objectContaining({ message_id: null, sync_requested_at: null }),
       );
       expect(send).toHaveBeenCalledWith(
         expect.objectContaining({ cardOrderId: '81' }),
       );
-      await env.service.sync(creationEvent);
-      await env.service.sync({
+      await env.sync(creationEvent);
+      await env.sync({
         order_id: '81',
         from_status: 'new',
         to_status: 'received',
       });
       expect(send).toHaveBeenCalledTimes(1);
-      expect(env.transport.editMessage).not.toHaveBeenCalled();
-      expect(env.cards.get('81:-1001')?.resync_pending).toBe(true);
-      // Worker kartani yubordi (recordCard message_id yozdi) → qayta sinxron.
-      env.cards.get('81:-1001')!.message_id = '777';
+      expect(env.transport.editMessageOrThrow).not.toHaveBeenCalled();
+      expect(env.cards.get('81:-1001')?.sync_requested_at).toBeTruthy();
+      // Outbox kartani yubordi (recordCard message_id yozdi) → ishchi oladi.
       rmqSendMock.mockResolvedValue({ data: cardData({ status: 'sold' }) });
-      await env.cardSent('81');
-      expect(env.transport.editMessage).toHaveBeenCalledTimes(1);
-      expect(env.transport.editMessage).toHaveBeenCalledWith(
+      await env.cardSent('81:-1001', '777');
+      expect(env.transport.editMessageOrThrow).toHaveBeenCalledTimes(1);
+      expect(env.transport.editMessageOrThrow).toHaveBeenCalledWith(
         '-1001',
         '777',
         expect.anything(),
+        1,
       );
       expect(env.cards.get('81:-1001')).toEqual(
-        expect.objectContaining({ status: 'sold', resync_pending: false }),
+        expect.objectContaining({ status: 'sold', sync_requested_at: null }),
       );
     });
 
@@ -988,7 +1136,7 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
           { order_id: '81', chat_id: '-1009', message_id: '5', kind: 'group' },
         ],
       });
-      const result = await env.service.sync({
+      const result = await env.sync({
         order_id: '81',
         from_status: 'new',
         to_status: 'received',
@@ -998,56 +1146,151 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
       expect(env.networkInTransaction).toEqual([]);
     });
 
-    it('⭐ tahrir o`tmadi (editMessage false) — holat / resync_pending yozilmaydi, audit `edited` yo`q', async () => {
-      const env = makeSync({
-        groups: [group('-1009')],
-        cards: [
-          {
-            order_id: '81',
-            chat_id: '-1009',
-            message_id: '5',
-            kind: 'group',
-            status: 'new',
-            resync_pending: true,
-          },
-        ],
-      });
-      env.transport.editMessage.mockResolvedValue(false);
-      const result = await env.service.sync({
-        order_id: '81',
-        from_status: 'new',
-        to_status: 'received',
-      });
-      expect(result.edited).toBe(0);
+    const editCard = {
+      order_id: '81',
+      chat_id: '-1009',
+      message_id: '5',
+      kind: 'group',
+      status: 'new',
+    } as const;
+    const received = {
+      order_id: '81',
+      from_status: 'new',
+      to_status: 'received',
+    };
+    const rateLimited = () =>
+      new TelegramApiError('editMessageText', 429, 'Too Many Requests', 3);
+
+    it('⭐ tahrirda vaqtinchalik xato (429) — belgi qoladi, guruh tinadi, keyin karta yangilanadi; audit faqat o`tganda', async () => {
+      const env = makeSync({ groups: [group('-1009')], cards: [editCard] });
+      env.transport.editMessageOrThrow.mockRejectedValueOnce(rateLimited());
+      expect((await env.sync(received)).edited).toBe(0);
       expect(env.cards.get('81:-1009')).toEqual(
-        expect.objectContaining({ status: 'new', resync_pending: true }),
+        expect.objectContaining({ status: 'new', sync_attempts: 1 }),
       );
       expect(env.activityLog.log).not.toHaveBeenCalled();
+      // retry_after (3 s) tugamaguncha urinilmaydi.
+      await env.service.processDue();
+      expect(env.transport.editMessageOrThrow).toHaveBeenCalledTimes(1);
+      env.clock.now += 4_000;
+      expect((await env.service.processDue()).edited).toBe(1);
+      expect(env.cards.get('81:-1009')).toEqual(
+        expect.objectContaining({ sync_requested_at: null, sync_attempts: 0 }),
+      );
     });
 
-    it('⭐ navbatdagi karta + order RPC yiqildi — resync belgisi baribir qo`yiladi', async () => {
-      const env = makeSync({
-        groups: [group('-1001')],
-        cards: [
-          { order_id: '81', chat_id: '-1001', message_id: null, kind: 'group' },
-        ],
-      });
+    it('⭐ doimiy xato (xabar o`chirilgan) — qayta urinilmaydi', async () => {
+      const env = makeSync({ groups: [group('-1009')], cards: [editCard] });
+      env.transport.editMessageOrThrow.mockRejectedValue(
+        new TelegramApiError(
+          'editMessageText',
+          400,
+          'Bad Request: message to edit not found',
+          null,
+        ),
+      );
+      await env.sync(received);
+      env.clock.now += 3_600_000;
+      await env.service.processDue();
+      expect(env.transport.editMessageOrThrow).toHaveBeenCalledTimes(1);
+      expect(env.cards.get('81:-1009')?.sync_requested_at).toBeNull();
+    });
+
+    it('⭐ order-service javob bermadi — karta yo`qolmaydi, tiklangach yangilanadi; cheksiz urinilmaydi', async () => {
+      const env = makeSync({ groups: [group('-1009')], cards: [editCard] });
+      const healthy = rmqSendMock.getMockImplementation();
       rmqSendMock.mockRejectedValue(new Error('order-service down'));
-      await env.service.sync({
-        order_id: '81',
-        from_status: 'new',
-        to_status: 'received',
-      });
-      expect(env.cards.get('81:-1001')?.resync_pending).toBe(true);
+      await env.sync(received);
+      expect(env.cards.get('81:-1009')?.sync_requested_at).toBeTruthy();
+      env.clock.now += 3_600_000;
+      rmqSendMock.mockReset();
+      rmqSendMock.mockImplementation(healthy!);
+      expect((await env.service.processDue()).edited).toBe(1);
+
+      rmqSendMock.mockRejectedValue(new Error('order-service down'));
+      rmqSendMock.mockClear();
+      await env.service.sync(received);
+      for (let i = 0; i < CARD_SYNC_MAX_ATTEMPTS + 5; i += 1) {
+        env.clock.now += 3_600_000;
+        await env.service.processDue();
+      }
+      expect(rmqSendMock).toHaveBeenCalledTimes(CARD_SYNC_MAX_ATTEMPTS);
+      expect(env.cards.get('81:-1009')?.sync_requested_at).toBeNull();
     });
 
-    it('⭐ bir buyurtmaning ikki parallel hodisasi — kechroq tugagan ERTA o`qish yangi holatni bosib ketmaydi', async () => {
+    it('⭐ ishlash paytida yangi hodisa keldi — belgi o`chib ketmaydi, oxirgi holat yoziladi', async () => {
+      const env = makeSync({ groups: [group('-1009')], cards: [editCard] });
+      env.transport.editMessageOrThrow.mockImplementationOnce(async () => {
+        rmqSendMock.mockResolvedValue({ data: cardData({ status: 'sold' }) });
+        await env.service.sync({
+          order_id: '81',
+          from_status: 'received',
+          to_status: 'sold',
+        });
+      });
+      expect((await env.sync(received)).edited).toBe(2);
+      expect(env.cards.get('81:-1009')).toEqual(
+        expect.objectContaining({ status: 'sold', sync_requested_at: null }),
+      );
+    });
+
+    it('⭐ ketma-ket 5 hodisa — bitta tahrir, oxirgi holat bilan', async () => {
       const env = makeSync({
         groups: [group('-1009')],
+        cards: [editCard],
+        card: cardData({ status: 'sold' }),
+      });
+      for (const to of ['received', 'on the road', 'waiting', 'sold', 'paid']) {
+        await env.service.sync({ order_id: '81', to_status: to });
+      }
+      expect((await env.service.processDue()).edited).toBe(1);
+      expect(env.transport.editMessageOrThrow).toHaveBeenCalledTimes(1);
+      expect(env.cards.get('81:-1009')?.status).toBe('sold');
+    });
+
+    it('⭐ (2026-12-20, staging 504) 100 ta hodisa: handler Telegram`ni kutmaydi; chegarasi to`lgan guruh boshqa guruhni to`xtatmaydi', async () => {
+      const env = makeSync({
+        groups: [group('-1009'), group('-1001')],
         cards: [
-          { order_id: '81', chat_id: '-1009', message_id: '5', kind: 'group' },
+          ...Array.from({ length: 100 }, (_, i) => ({
+            ...editCard,
+            order_id: String(1000 + i),
+            message_id: String(i + 1),
+          })),
+          { ...editCard, order_id: '81', chat_id: '-1001' },
         ],
       });
+      for (let i = 0; i < 100; i += 1) {
+        await env.service.sync({ ...received, order_id: String(1000 + i) });
+      }
+      await env.service.sync(received);
+      expect(env.transport.editMessageOrThrow).not.toHaveBeenCalled();
+      expect(rmqSendMock).not.toHaveBeenCalled();
+
+      // Band guruhda 10 tadan keyin chegara to'ladi.
+      let busy = 0;
+      env.transport.backgroundDelayMs.mockImplementation((chatId: string) =>
+        chatId === '-1009' && (busy += 1) > 10 ? 3_000 : 0,
+      );
+      expect((await env.service.processDue()).edited).toBe(11);
+      expect(env.cards.get('81:-1001')?.sync_requested_at).toBeNull();
+      // Pauza tugamaguncha band guruhga tegilmaydi, qolganlari yo'qolmagan.
+      expect((await env.service.processDue()).edited).toBe(0);
+      env.clock.now += 3_001;
+      env.transport.backgroundDelayMs.mockImplementation(() => 0);
+      expect((await env.service.processDue()).edited).toBe(90);
+    });
+
+    it('⭐ tugma bosildi (resync) — guruh navbatini kutmaydi, darhol tahrirlanadi', async () => {
+      const env = makeSync({ groups: [group('-1009')], cards: [editCard] });
+      env.transport.backgroundDelayMs.mockReturnValue(60_000);
+      await env.service.resync('81');
+      expect(env.transport.editMessageOrThrow).toHaveBeenCalledTimes(1);
+      expect(env.cards.get('81:-1009')?.sync_requested_at).toBeNull();
+    });
+
+    it('⭐ bir kartaga ishchi va tugma bir vaqtda — kechroq tugagan ERTA o`qish yangi holatni bosib ketmaydi', async () => {
+      const env = makeSync({ groups: [group('-1009')], cards: [editCard] });
       let releaseFirst: () => void = () => undefined;
       rmqSendMock
         .mockImplementationOnce(
@@ -1060,22 +1303,14 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
         .mockImplementation(() =>
           Promise.resolve({ data: cardData({ status: 'sold' }) }),
         );
-      const first = env.service.sync({
-        order_id: '81',
-        from_status: 'on the road',
-        to_status: 'waiting',
-      });
-      const second = env.service.sync({
-        order_id: '81',
-        from_status: 'waiting',
-        to_status: 'sold',
-      });
+      const worker = env.sync(received);
+      await new Promise((resolve) => setImmediate(resolve));
+      const button = env.service.resync('81');
       await new Promise((resolve) => setImmediate(resolve));
       releaseFirst();
-      await Promise.all([first, second]);
+      await Promise.all([worker, button]);
       // Ketma-ket: oxirgi tahrir — oxirgi holat.
       expect(env.cards.get('81:-1009')?.status).toBe('sold');
-      expect(env.transport.editMessage).toHaveBeenCalledTimes(2);
     });
 
     it('yuborib bo`lmadi (dead / xato) — band qilish bo`shatiladi', async () => {
@@ -1083,7 +1318,7 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
         Promise.resolve({ id: '7', status: 'dead', error: 'blocked' }),
       );
       const env = makeSync({ groups: [{ chat_id: '-1001' }], send });
-      await env.service.sync(creationEvent);
+      await env.sync(creationEvent);
       expect(env.cards.has('81:-1001')).toBe(false);
     });
   });

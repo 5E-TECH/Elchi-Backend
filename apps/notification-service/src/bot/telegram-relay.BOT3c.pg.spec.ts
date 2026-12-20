@@ -5,6 +5,7 @@ import { TelegramMarketInactiveReason1716000000150 } from '../../../../migration
 import { TelegramOutboxDeliveryBlocks1716000000192 } from '../../../../migrations/1716000000192-TelegramOutboxDeliveryBlocks';
 import { TelegramOutboxPartsSent1716000000199 } from '../../../../migrations/1716000000199-TelegramOutboxPartsSent';
 import { TelegramOrderCards1716000000122 } from '../../../../migrations/1716000000122-TelegramOrderCards';
+import { TelegramCardSyncQueue1716000000301 } from '../../../../migrations/1716000000301-TelegramCardSyncQueue';
 import { TelegramOrderCardsPending1716000000191 } from '../../../../migrations/1716000000191-TelegramOrderCardsPending';
 import { TelegramMarket } from '../entities/telegram-market.entity';
 import { TelegramOutbox } from '../entities/telegram-outbox.entity';
@@ -64,7 +65,7 @@ const env = {
       }
     };
 
-    const makeOutbox = (fetchMock = makeFetch()) => {
+    const makeOutbox = (fetchMock = makeFetch(), files?: unknown) => {
       const outbox = new BotOutboxService(
         db.getRepository(TelegramOutbox),
         makeTransport(fetchMock, env),
@@ -72,6 +73,7 @@ const env = {
         {
           get: (key: string) => (env as Record<string, unknown>)[key],
         } as never,
+        files as never,
       );
       const notifications = new NotificationServiceService(
         db.getRepository(TelegramMarket),
@@ -146,6 +148,7 @@ const env = {
       // (BOT-3 #4, #594) telegram_outbox.card_order_id — outbox entity'sida bor.
       await run(new TelegramOrderCards1716000000122());
       await run(new TelegramOrderCardsPending1716000000191());
+      await run(new TelegramCardSyncQueue1716000000301());
       // Migratsiyadan OLDIN bloklagan chat (eski 24 soatlik sessiya belgisi).
       await db.query(`
         INSERT INTO notification_schema.telegram_sessions
@@ -244,6 +247,86 @@ const env = {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(await deliveryOf(id)).toEqual({ telegram: 'sent' });
       expect(await outbox.processDue()).toBe(0);
+    });
+
+    it('⭐ ilova (smena Excel): matndan KEYIN, fayl o‘qilmasa keyinroq qayta, servis qayta tursa ham yo‘qolmaydi', async () => {
+      const read = jest
+        .fn<Promise<unknown[]>, [string[]]>()
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([
+          { buffer: Buffer.from('x'), mime: 'application/x', name: 'a.xlsx' },
+        ]);
+      const files = {
+        withFiles: async (keys: string[], send: (f: unknown) => unknown) =>
+          send(await read(keys)),
+      };
+      const { notifications } = makeOutbox();
+      const ids = await db.transaction((manager) =>
+        notifications.enqueueGroupRelay(
+          manager,
+          { group_id: '-100700' },
+          'Smena hisoboti',
+          [],
+          { keys: ['k1'], caption: 'Excel' },
+        ),
+      );
+      expect(ids).toHaveLength(2);
+
+      // Jarayon shu yerda o'ldi: yangi nusxa faqat bazadagi qatorlarni biladi.
+      const after = makeOutbox(makeFetch(), files);
+      const methods = () =>
+        after.fetchMock.mock.calls.map(([url]) => String(url).split('/').pop());
+      await after.outbox.processDue();
+      expect(methods()).toEqual(['sendMessage']);
+      await db.query(
+        `UPDATE notification_schema.telegram_outbox SET next_attempt_at = now()`,
+      );
+      const next = makeOutbox(after.fetchMock, files);
+      await next.outbox.processDue();
+      expect(methods()).toEqual(['sendMessage', 'sendDocument']);
+      expect(read).toHaveBeenCalledWith(['k1']);
+      const rows: Array<{ status: string }> = await db.query(
+        `SELECT status, payload FROM notification_schema.telegram_outbox ORDER BY id`,
+      );
+      expect(rows).toEqual([
+        { status: 'sent', payload: {} },
+        { status: 'sent', payload: {} },
+      ]);
+    });
+
+    it('⭐ xabar ketdi, `sent` yozilmadi (DB uzildi) — qayta YUBORILMAYDI, keyin yoziladi', async () => {
+      const { outbox, fetchMock } = makeOutbox();
+      const repo = (
+        outbox as unknown as {
+          outbox: { update: (...a: unknown[]) => Promise<unknown> };
+        }
+      ).outbox;
+      const id = await db.transaction((manager) =>
+        outbox.enqueue(manager, {
+          chatId: '-100701',
+          text: 'x',
+          source: 'notification.relay',
+        }),
+      );
+      const update = jest
+        .spyOn(repo, 'update')
+        .mockRejectedValue(new Error('connection terminated'));
+      expect(await outbox.sendNow([id])).toEqual([
+        expect.objectContaining({ id, status: 'sent' }),
+      ]);
+      await outbox.processDue();
+      update.mockRestore();
+      // 2 daqiqadan oshgan `sending` odatda qayta olinadi — bu esa ketgan.
+      await db.query(
+        `UPDATE notification_schema.telegram_outbox SET updated_at = now() - interval '5 minutes'`,
+      );
+      await outbox.processDue();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [row]: Array<{ status: string }> = await db.query(
+        `SELECT status FROM notification_schema.telegram_outbox WHERE id = $1`,
+        [id],
+      );
+      expect(row.status).toBe('sent');
     });
 
     it('DM `retrying` → dead (400) → inbox `failed` + sabab; yakunlangan qator qayta yozilmaydi', async () => {

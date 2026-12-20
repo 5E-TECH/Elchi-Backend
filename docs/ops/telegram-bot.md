@@ -18,7 +18,42 @@ notification-service  BotController → BotRouterService
         ├─ ChatSequencer: chat bo'yicha ketma-ket (BOT-3b: `telegram_chat_locks` lease, ulanish ushlanmaydi)
         └─ handlerlar: start / group / market (+ `a:<id>` tugmalar → telegram_bot_actions)
 Chiquvchi: BotOutboxService (telegram_outbox) → BotTransportService (yagona api.telegram.org nuqtasi)
+Kartalar:  OrderCardSyncService (telegram_order_cards.sync_requested_at) → BotTransportService
 ```
+
+**Telegram chegarasi umumiy RMQ navbatida KUTILMAYDI (2026-12-20).** Guruhga
+daqiqasiga 20 ta xabar/tahrir ketadi. `notification_queue` handler'i shu
+chegarani kutib tursa, navbatning 20 ta joyi band bo'ladi va butun xizmat
+504 beradi (staging 2026-12-19: bitta marketda 83 karta, ~7 daqiqa). Shuning
+uchun handler faqat bazaga yozadi, Telegram'ga fon ishchilari yuboradi
+(`ChatLanes`, har 2 s, har chat o'z navbatida — band guruh boshqalarni
+kechiktirmaydi). Ishchilar chegaraning bir qismini odamga javob uchun bo'sh
+qoldiradi (`BotTransportService.backgroundDelayMs`: xabar — 25%, karta
+tahriri — 50%).
+
+Shaxsiy xabarlar (DM) ham shunday: dispatch tranzaksiyasi
+`telegram_dm_jobs` ga yozadi (migratsiya `1716000000302`), `TelegramDmWorker`
+yuboradi. Matn va faylli xabarlar alohida yo'lakda (katta video matnni
+kuttirmaydi), bitta partiyada bir odamga bitta xabar. Identity javob bermasa
+5 s … 5 daqiqa oraliq bilan qayta (12 urinish), jarayon o'lsa ish 2 daqiqadan
+(faylli — 5) keyin qaytadi (bunda bitta xabar takror ketishi mumkin, lekin yo'qolmaydi).
+Kutayotganlar: `SELECT has_media, count(*), min(created_at), max(attempts)
+FROM notification_schema.telegram_dm_jobs GROUP BY 1`.
+
+Umumiy navbat baribir 60 s dan ko'p kechiksa yoki servis o'chiq bo'lsa,
+`notification.dispatch` va `notification.telegram.order_status` hodisalari
+yo'qolmaydi: muddati o'tgan nusxa `notification_queue_rescue` ga tushadi (24
+soat saqlanadi) va o'z handler'i bilan bajariladi (`ExpiredEventServer`).
+Shu ikki hodisa vaqtinchalik xato bersa (5xx, identity yoki baza javob
+bermadi), `notification_queue_retry` da bir daqiqa kutib, yana bajariladi (30
+martagacha, keyin DLQ). Takrorni `notification_dispatch_keys` to'sadi. Javob
+kutilgan so'rovlar va 4xx xatolar qayta bajarilmaydi. DLQ o'zgarmaydi: u yerda
+asl nusxa qoladi, uni qo'lda qayta yubormang. Metrika:
+`notification_rescued_total{pattern}`.
+
+Filial guruhiga ketadigan fayl (smena hisoboti Excel) ham `telegram_outbox` da
+(`method = 'sendFiles'`, matn qatoridan keyin): fayl servisi javob bermasa ~30
+daqiqagacha qayta uriniladi.
 
 | Jadval (notification_schema) | Vazifa |
 |---|---|
@@ -293,8 +328,10 @@ bazasiga o'zi yozmaydi, doira/holat mashinasi/isbot/extra-cost — serverda.
   eski kalitlar soatlik tozalashda.
 - (BOT-3c) Guruh relay'i (bekor / market guruhi xabari) — dispatch
   TRANZAKSIYASI ichida `telegram_outbox` ga (`pending`) + inbox qatorlari
-  `delivery.telegram = queued`; commit'dan keyin darhol bir urinish, servis
-  yiqilsa ham worker (har 5 s) yuboradi. Rollback → xabar yo'q. Relay
+  `delivery.telegram = queued`; commit'dan keyin darhol bir urinish (ichki
+  hodisada — fonda, dispatch kutmaydi va `queued` qaytaradi; admin qo'lda
+  yuborganda natija kutiladi), guruh band bo'lsa yoki servis yiqilsa ham
+  worker (har 2 s) yuboradi. Rollback → xabar yo'q. Relay
   navbatga qo'yish SAVEPOINT ichida: uning DB xatosi (timeout va h.k.) faqat
   relay'ni bekor qiladi (`delivery.telegram = failed`), dispatch'ni emas.
 - (BOT-3c) `delivery.telegram`: `queued` (relay navbatda) / `retrying` (DM,
@@ -353,13 +390,24 @@ bazasiga o'zi yozmaydi, doira/holat mashinasi/isbot/extra-cost — serverda.
 
 ## 11. Market guruhi kartalari va kartalarni yangilash (ysBqD9Nx, h9newLsd #5)
 
-> BOT-3 #4: karta sinxronining tranzaksiyasi faqat qisqa — buyurtma qulfi,
-> kartalarni o'qish va yangi guruh kartasiga JOY BAND QILISH
-> (`telegram_order_cards.message_id` NULL). Telegram'ga yuborish / tahrir va
-> `order.telegram_card` RPC tranzaksiyadan TASHQARIDA. Karta 429 bilan
-> navbatga tushsa, outbox (`card_order_id`) yuborilganda `message_id` ni
-> o'zi yozadi — keyingi holat hodisasi uni tahrirlaydi; yuborib bo'lmasa
-> band qilish bo'shatiladi. Migratsiya `1716000000191`. notification-service
+> Karta sinxroni ikki qadam (2026-12-20, migratsiya `1716000000301`):
+> 1. Hodisa (`OrderCardSyncService.sync`) — qisqa tranzaksiya: buyurtma
+>    qulfi, kartalarga `sync_requested_at` belgisi, yangi guruh kartasiga JOY
+>    BAND QILISH (`message_id` NULL). Telegram va RPC yo'q, RMQ darhol ack.
+> 2. Fon ishchisi (`processDue`, har 2 s) — `order.telegram_card` RPC va
+>    yuborish / tahrir. Ma'lumot navbati kelganda o'qiladi: ketma-ket
+>    hodisalardan faqat oxirgi holat ketadi. Belgi o'z versiyasi bilan
+>    o'chadi (ishlash paytidagi yangi hodisa yo'qolmaydi). Vaqtinchalik
+>    xatoda (429, 5xx, order-service javobsiz) `sync_attempts` + pauza,
+>    `CARD_SYNC_MAX_ATTEMPTS` (10) dan keyin WARN bilan to'xtaydi.
+>
+> Kutayotgan kartalar: `SELECT chat_id, count(*), min(sync_requested_at) FROM
+> notification_schema.telegram_order_cards WHERE sync_requested_at IS NOT NULL
+> GROUP BY 1 ORDER BY 2 DESC`.
+>
+> Karta 429 bilan outbox'ga tushsa (`card_order_id`), yuborilganda
+> `message_id` ni outbox yozadi va belgilangan bo'lsa ishchi uni oxirgi
+> holatga keltiradi; yuborib bo'lmasa band qilish bo'shatiladi. notification-service
 > `DB_POOL_MAX=20` (docker-compose.prod.yml).
 >
 > BOT-2: karta faqat guruh `telegram_chats` da hamon FAOL bo'lsa tahrirlanadi

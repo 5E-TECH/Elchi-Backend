@@ -121,15 +121,47 @@ export function makeOutboxRepo() {
         return Promise.resolve({ affected: matches ? 1 : 0 });
       },
     ),
-    /** Worker da'vosi: muddati kelgan `pending` qatorlar. */
-    query: jest.fn(() => {
+    /** `BotOutboxService` so'rovlari: muddati kelgan chatlar va qator da'vosi. */
+    query: jest.fn((sql: string, params: unknown[] = []) => {
       const due = [...rows.values()].filter(
         (row) =>
           row.status === 'pending' &&
           (!row.next_attempt_at || row.next_attempt_at.getTime() <= Date.now()),
       );
-      for (const row of due) row.status = 'sending';
-      return Promise.resolve(due.map((row) => ({ ...row })));
+      const claim = (list: OutboxRow[]) => {
+        for (const row of list) row.status = 'sending';
+        return list.map((row) => ({ ...row }));
+      };
+      const chatsOf = (list: OutboxRow[]) =>
+        [...new Set(list.map((row) => row.chat_id))].map((chat_id) => ({
+          chat_id,
+        }));
+      // sendNow: ids bo'yicha.
+      if (/"id" = ANY\(\$1/.test(sql)) {
+        const ids = params[0] as string[];
+        const list = [...rows.values()].filter(
+          (row) => row.status === 'pending' && ids.includes(row.id),
+        );
+        return Promise.resolve(
+          /^\s*SELECT/.test(sql)
+            ? chatsOf(list)
+            : claim(
+                list.filter(
+                  (row) => row.chat_id === params[1] && row.retry_count === 0,
+                ),
+              ),
+        );
+      }
+      // Ishchi: band bo'lmagan chatlar, so'ng chatning eng eski qatori.
+      if (/GROUP BY "chat_id"/.test(sql)) {
+        const skip = params[2] as string[];
+        return Promise.resolve(
+          chatsOf(due.filter((row) => !skip.includes(row.chat_id))),
+        );
+      }
+      return Promise.resolve(
+        claim(due.filter((row) => row.chat_id === params[2]).slice(0, 1)),
+      );
     }),
   };
 }

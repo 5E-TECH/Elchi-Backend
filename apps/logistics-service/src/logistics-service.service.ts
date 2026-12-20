@@ -2406,6 +2406,9 @@ export class LogisticsServiceService implements OnModuleInit {
    * filial `{ id, name }`. `post.branch_id` ko'p hollarda MANZIL (HQ →
    * filial o'tkazmasi, bekorlar HQ'ga) yoki bo'sh (filial kuryeri pochtasi),
    * shuning uchun jo'natuvchi pochta turidan aniqlanadi:
+   *   - pochtada jo'natgan filial yozilgan bo'lsa (`source_branch_id`, bekor
+   *     pochtalar) — aynan shu filial: odam keyin boshqa filialga o'tgan yoki
+   *     filialsiz qolgan bo'lsa ham qaytarish shu yerga boradi;
    *   - kuryerli pochta (`courier_id` — haqiqiy foydalanuvchi: kuryer yoki
    *     bekorlarni HQ'ga yuborgan menejer) — shu foydalanuvchining filial
    *     biriktiruvi (`branch.user.find_by_user`; qabul tracking'idagi
@@ -2421,12 +2424,16 @@ export class LogisticsServiceService implements OnModuleInit {
    * HQ `{ id, name }` 5 daqiqa keshlanadi.
    */
   private async findPostSenderBranch(
-    post: Pick<Post, 'courier_id' | 'branch_id' | 'status'>,
+    post: Pick<
+      Post,
+      'courier_id' | 'branch_id' | 'source_branch_id' | 'status'
+    >,
   ): Promise<{ id: string; name: string } | null> {
     const courierId = String(post.courier_id ?? '').trim();
     const branchId = String(post.branch_id ?? '').trim();
+    const recordedBranchId = String(post.source_branch_id ?? '').trim();
     try {
-      if (courierId && courierId !== '0') {
+      if (!recordedBranchId && courierId && courierId !== '0') {
         const response = (await lastValueFrom(
           this.branchClient
             .send(
@@ -2440,12 +2447,14 @@ export class LogisticsServiceService implements OnModuleInit {
         )) as { data?: { branch?: unknown } | null } | null;
         return branchSummaryOf(response?.data?.branch);
       }
-      if (post.status === Post_status.NEW && branchId) {
+      const knownBranchId =
+        recordedBranchId || (post.status === Post_status.NEW ? branchId : '');
+      if (knownBranchId) {
         const response = (await lastValueFrom(
           this.branchClient
             .send(
               { cmd: 'branch.find_by_id' },
-              { id: branchId, requester: SENDER_BRANCH_SYSTEM_REQUESTER },
+              { id: knownBranchId, requester: SENDER_BRANCH_SYSTEM_REQUESTER },
             )
             .pipe(timeout(SENDER_BRANCH_TIMEOUT_MS)),
         )) as { data?: unknown } | null;
@@ -5722,6 +5731,7 @@ export class LogisticsServiceService implements OnModuleInit {
         ? this.findPostSenderBranch({
             courier_id: post.courier_id,
             branch_id: post.branch_id,
+            source_branch_id: post.source_branch_id,
             status: post.status,
           })
         : Promise.resolve(null);

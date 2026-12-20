@@ -16,6 +16,7 @@ import {
   Cashbox_type,
   CoverageDistrict,
   fetchScanOrderSummaries,
+  formatOrderRef,
   isOrderServedByBranch,
   Order_status,
   Post_status,
@@ -1806,13 +1807,17 @@ export class BranchServiceService implements OnModuleInit {
   }
 
   /** " (#101, #102 va yana K ta)"; namuna bo'sh bo'lsa — bo'sh satr. */
-  private formatHoldingsSample(ids: string[], total: number): string {
+  private formatHoldingsSample(
+    ids: string[],
+    total: number,
+    format: (id: string) => string,
+  ): string {
     const shown = ids.slice(0, COURIER_HOLDINGS_SAMPLE_LIMIT);
     if (!shown.length) {
       return '';
     }
     const rest = total - shown.length;
-    return ` (${shown.map((id) => `#${id}`).join(', ')}${rest > 0 ? ` va yana ${rest} ta` : ''})`;
+    return ` (${shown.map(format).join(', ')}${rest > 0 ? ` va yana ${rest} ta` : ''})`;
   }
 
   /**
@@ -2069,6 +2074,7 @@ export class BranchServiceService implements OnModuleInit {
       const sample = this.formatHoldingsSample(
         holdings.orders_sample.map((row) => row.id),
         holdings.orders_in_hand,
+        formatOrderRef,
       );
       reasons.push(
         `kuryer qo'lida ${holdings.orders_in_hand} ta yakunlanmagan buyurtma bor${sample} — avval ularni yetkazing yoki filialga qaytaring.`,
@@ -2079,6 +2085,7 @@ export class BranchServiceService implements OnModuleInit {
       const sample = this.formatHoldingsSample(
         holdings.return_posts_sample.map((row) => row.id),
         holdings.open_return_posts,
+        (id) => `№${id}`,
       );
       reasons.push(
         `kuryer topshirgan ${holdings.open_return_posts} ta bekor qilingan pochta hali qabul qilinmagan${sample} — avval filial ularni qabul qilsin.`,
@@ -2445,13 +2452,16 @@ export class BranchServiceService implements OnModuleInit {
       : normalized;
   }
 
-  /** Buyurtma id'lari xabar uchun: "#1, #2 … (+N ta)". */
-  private formatOrderIdsForMessage(orderIds: string[]): string {
-    const shown = orderIds
+  /** Ro'yxat xabar uchun: "№EL-100001, №EL-100002 … (+N ta)" (tuman — o'z `format` i bilan). */
+  private formatOrderIdsForMessage(
+    ids: string[],
+    format: (id: string) => string = formatOrderRef,
+  ): string {
+    const shown = ids
       .slice(0, DISPATCH_MESSAGE_ORDER_ID_LIMIT)
-      .map((id) => `#${id}`)
+      .map((id) => format(id))
       .join(', ');
-    const rest = orderIds.length - DISPATCH_MESSAGE_ORDER_ID_LIMIT;
+    const rest = ids.length - DISPATCH_MESSAGE_ORDER_ID_LIMIT;
     return rest > 0 ? `${shown} (+${rest} ta)` : shown;
   }
 
@@ -5212,7 +5222,7 @@ export class BranchServiceService implements OnModuleInit {
         `Boshqa viloyat buyurtmasi — bu filialga jo'natilmaydi: ${this.formatOrderIdsForMessage(notServedOrderIds)}. ` +
           "Ularni o'z viloyatidagi filialga jo'nating yoki tanlovdan olib tashlang. " +
           (notServedDistrictIds.length
-            ? `Tuman(lar): ${this.formatOrderIdsForMessage(notServedDistrictIds)}. `
+            ? `Tuman(lar): ${this.formatOrderIdsForMessage(notServedDistrictIds, (id) => `#${id}`)}. `
             : '') +
           "Agar tuman boshqa viloyatga o'tkazilgan bo'lsa, admin bunday buyurtmalarni POST /district/:id/rehome-open-orders bilan tumanning yangi viloyati pochtasiga ko'chira oladi. " +
           "Hech narsa jo'natilmadi",

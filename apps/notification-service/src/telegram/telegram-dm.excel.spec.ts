@@ -1,11 +1,13 @@
 import { Logger } from '@nestjs/common';
-import { NotificationDeliveryStatus } from '@app/common';
 import { NotificationInboxService } from '../notification-inbox.service';
 import {
   MEDIA_CAPTION_SAFE_CHARS,
   TelegramDmService,
-  telegramFileName,
 } from './telegram-dm.service';
+import {
+  TelegramFilesService,
+  telegramFileName,
+} from './telegram-files.service';
 
 const rmqSendMock = jest.fn();
 jest.mock('@app/common', () => {
@@ -74,7 +76,6 @@ const makeDm = (body: string, data: Record<string, unknown>) => {
   );
   const dm = new TelegramDmService(
     notifications as never,
-    { enqueue: jest.fn() } as never,
     {
       contacts: jest.fn(() => new Map([['501', { telegram_id: '5550501' }]])),
     } as never,
@@ -84,7 +85,7 @@ const makeDm = (body: string, data: Record<string, unknown>) => {
     {} as never,
     { create: jest.fn(), attachMessage: jest.fn() } as never,
     transport as never,
-    {} as never,
+    new TelegramFilesService({} as never),
   );
   return { dm, telegram, transport, order };
 };
@@ -133,27 +134,12 @@ describe('smena hisoboti — xabar + Excel (shaxsiy chat)', () => {
 });
 
 describe('smena hisoboti — filial guruhiga Excel (relay)', () => {
-  const setup = () => {
-    const service = Object.create(NotificationInboxService.prototype) as Record<
-      string,
-      unknown
-    >;
-    const sendFiles = jest.fn().mockResolvedValue(true);
-    const activeBranchGroupChats = jest.fn().mockResolvedValue(['-100777']);
-    Object.assign(service, {
-      telegramDm: { sendFiles },
-      telegramService: { activeBranchGroupChats },
-      repo: { manager: {} },
-      logger: { warn: jest.fn() },
-    });
-    const relay = (dto: Record<string, unknown>, status: string) =>
-      (
-        service as unknown as {
-          relayGroupFiles: (d: unknown, o: unknown) => Promise<void>;
-        }
-      ).relayGroupFiles(dto, { telegram: status });
-    return { relay, sendFiles, activeBranchGroupChats };
-  };
+  const relayFiles = (dto: Record<string, unknown>) =>
+    (
+      NotificationInboxService.prototype as unknown as {
+        relayFiles: (dto: unknown) => unknown;
+      }
+    ).relayFiles(dto);
   const dto = {
     telegram: { branch_id: '12', text: 'hisobot' },
     data: {
@@ -162,28 +148,18 @@ describe('smena hisoboti — filial guruhiga Excel (relay)', () => {
     },
   };
 
-  it('⭐ ichki dispatch (finance), matn yuborilgan — Excel guruhga', async () => {
-    const fx = setup();
-    await fx.relay(dto, NotificationDeliveryStatus.SENT);
-    expect(fx.activeBranchGroupChats).toHaveBeenCalledWith({}, '12');
-    expect(fx.sendFiles).toHaveBeenCalledWith(
-      '-100777',
-      [KEY],
-      "📎 To'liq hisobot (Excel)",
-    );
+  it('⭐ ichki dispatch (finance) — Excel matn bilan birga navbatga', () => {
+    expect(relayFiles(dto)).toEqual({
+      keys: [KEY],
+      caption: "📎 To'liq hisobot (Excel)",
+    });
   });
 
-  it('HTTP (requester bor), market guruhi yoki matn yuborilmagan — fayl YO‘Q', async () => {
-    const fx = setup();
-    await fx.relay(
-      { ...dto, requester: { id: '1' } },
-      NotificationDeliveryStatus.SENT,
-    );
-    await fx.relay(
-      { ...dto, telegram: { market_id: '601', text: 'x' } },
-      NotificationDeliveryStatus.SENT,
-    );
-    await fx.relay(dto, NotificationDeliveryStatus.FAILED);
-    expect(fx.sendFiles).not.toHaveBeenCalled();
+  it('HTTP (requester bor) yoki market guruhi — fayl YO‘Q', () => {
+    expect(relayFiles({ ...dto, requester: { id: '1' } })).toBeNull();
+    expect(
+      relayFiles({ ...dto, telegram: { market_id: '601', text: 'x' } }),
+    ).toBeNull();
+    expect(relayFiles({ ...dto, data: {} })).toBeNull();
   });
 });

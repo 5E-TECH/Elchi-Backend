@@ -55,8 +55,9 @@ export class NotificationServiceController {
   private executeAndAck<T>(
     context: RmqContext,
     handler: () => Promise<T> | T,
+    retryQueueId?: string,
   ): Promise<T> {
-    return executeAndAck(this.rmqService, context, handler);
+    return executeAndAck(this.rmqService, context, handler, retryQueueId);
   }
 
   /**
@@ -218,13 +219,21 @@ export class NotificationServiceController {
 
   // ==================== In-app notification inbox ====================
 
-  /** Generic entry point any service calls to raise a notification. */
+  /**
+   * Generic entry point any service calls to raise a notification. Outbox
+   * hodisasi (javob kutilmaydi) vaqtinchalik xatoda yo'qolmaydi — keyinroq
+   * qayta bajariladi; takrorni `notification_dispatch_keys` to'sadi.
+   */
   @MessagePattern({ cmd: 'notification.dispatch' })
   dispatch(
     @Payload() data: DispatchNotificationDto,
     @Ctx() context: RmqContext,
   ) {
-    return this.executeAndAck(context, () => this.inboxService.dispatch(data));
+    return this.executeAndAck(
+      context,
+      () => this.inboxService.dispatch(data),
+      'NOTIFICATION',
+    );
   }
 
   /** Bildirishnoma turlari reyestri (Eh8y21Ha) — `GET /notifications/types`. */

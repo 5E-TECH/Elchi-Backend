@@ -2318,8 +2318,8 @@ describe('BranchServiceService', () => {
       );
 
       expect(err.statusCode).toBe(400);
-      expect(err.message).toContain('#1001');
-      expect(err.message).not.toContain('#1000');
+      expect(err.message).toContain('№EL-101001');
+      expect(err.message).not.toContain('EL-101000');
       expect(err.message).toContain("holati 'received'");
       expect(err.message).not.toContain("'new'");
       expect((err as any).data).toEqual(
@@ -2354,8 +2354,8 @@ describe('BranchServiceService', () => {
       );
 
       expect(err.statusCode).toBe(400);
-      expect(err.message).toContain('#1002');
-      expect(err.message).not.toContain('#1001');
+      expect(err.message).toContain('№EL-101002');
+      expect(err.message).not.toContain('EL-101001');
       expect(err.message).toContain("jo'natib bo'lmaydi");
       expect((err as any).data).toEqual(
         expect.objectContaining({
@@ -2395,7 +2395,7 @@ describe('BranchServiceService', () => {
         );
 
         expect(err.statusCode).toBe(400);
-        expect(err.message).toContain('#1003');
+        expect(err.message).toContain('№EL-101003');
         expect((err as any).data.reasons).toEqual({
           wrong_status_count: wrongStatusCount,
           courier_held_count: 1,
@@ -2419,7 +2419,7 @@ describe('BranchServiceService', () => {
       );
 
       expect(err.statusCode).toBe(400);
-      expect(err.message).toContain('#1004');
+      expect(err.message).toContain('№EL-101004');
       expect((err as any).data).toEqual(
         expect.objectContaining({
           non_dispatchable_order_ids: ['1004'],
@@ -2445,7 +2445,7 @@ describe('BranchServiceService', () => {
         );
 
         expect(err.statusCode).toBe(400);
-        expect(err.message).toContain('#1004, #1005');
+        expect(err.message).toContain('№EL-101004, №EL-101005');
         expectNothingMoved();
       },
     );
@@ -2594,8 +2594,8 @@ describe('BranchServiceService', () => {
 
       expect(err.statusCode).toBe(400);
       expect(err.message).toContain('23 ta buyurtmani');
-      expect(err.message).toContain('#2019 (+3 ta)');
-      expect(err.message).not.toContain('#2020');
+      expect(err.message).toContain('№EL-102019 (+3 ta)');
+      expect(err.message).not.toContain('EL-102020');
       expect((err as any).data.non_dispatchable_order_ids).toEqual(soldIds);
       expectNothingMoved();
     });

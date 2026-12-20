@@ -31,6 +31,7 @@ import { CreateNotificationDto } from './dto/create-notification.dto';
 import { UpdateNotificationDto } from './dto/update-notification.dto';
 import { SendNotificationDto } from './dto/send-notification.dto';
 import { BotOutboxService } from './bot/bot-outbox.service';
+import type { OutboxFiles } from './bot/bot-outbox.service';
 import { TelegramLinkService } from './bot/telegram-link.service';
 import { BranchTelegramService } from './telegram/branch-telegram.service';
 import { NotificationInboxService } from './notification-inbox.service';
@@ -165,15 +166,6 @@ export class NotificationServiceService {
       throw new Error('BranchTelegramService mavjud emas (moduleRef yo‘q)');
     }
     return this.moduleRef.get(BranchTelegramService, { strict: false });
-  }
-
-  /** Filial kassasi guruhining faol chat'lari (relay ilovasi uchun). */
-  async activeBranchGroupChats(
-    manager: EntityManager,
-    branchId: string,
-  ): Promise<string[]> {
-    if (!/^\d{1,19}$/.test(branchId)) return [];
-    return this.branchTelegram().activeGroupChats(manager, branchId);
   }
 
   private toPublic(row: TelegramMarket) {
@@ -1011,6 +1003,7 @@ export class NotificationServiceService {
     },
     message: string,
     notificationIds: string[],
+    files?: OutboxFiles | null,
   ): Promise<string[] | null> {
     let chats: string[];
     if (target.group_id) {
@@ -1050,6 +1043,16 @@ export class NotificationServiceService {
           notificationIds,
         }),
       );
+      if (files) {
+        ids.push(
+          await this.botOutbox.enqueueFiles(
+            manager,
+            chatId,
+            files,
+            'notification.relay',
+          ),
+        );
+      }
     }
     return ids;
   }
@@ -1175,6 +1178,7 @@ export class NotificationServiceService {
           parse_mode: parseModeOf(dto.parse_mode),
           disable_web_page_preview: dto.disable_web_page_preview,
           source: 'notification.send',
+          queueIfBusy: true,
         });
         results.push({
           id: target.id,

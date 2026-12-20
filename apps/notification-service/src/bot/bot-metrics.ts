@@ -68,6 +68,14 @@ export const botDmDeliveryTotal = new Counter({
   registers: [],
 });
 
+/** Umumiy navbatda muddati o'tib, `notification_queue_rescue` dan bajarilgan hodisalar. */
+export const notificationRescuedTotal = new Counter({
+  name: 'notification_rescued_total',
+  help: "Navbatda muddati o'tib qayta bajarilgan bildirishnoma hodisalari",
+  labelNames: ['pattern'],
+  registers: [],
+});
+
 export const BOT_METRICS = [
   botUpdatesTotal,
   botSendTotal,
@@ -76,4 +84,5 @@ export const BOT_METRICS = [
   botLinkedUsers,
   botTokenHealthy,
   botDmDeliveryTotal,
+  notificationRescuedTotal,
 ];

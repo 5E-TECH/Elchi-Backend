@@ -202,13 +202,15 @@ describe('BOT-3d — outbox bo`laklarni eslaydi', () => {
         }),
       )
       .mockResolvedValue(okResponse({ message_id: 2 }));
-    const { outbox, repo } = makeOutbox(fetchMock);
+    const { outbox, repo, transport } = makeOutbox(fetchMock);
     const text = `${'a'.repeat(4000)}\n${'b'.repeat(500)}`;
     const first = await outbox.send({ chatId: '5550044', text, source: 't' });
     expect(first.status).toBe('queued');
     const [row] = [...repo.rows.values()];
     expect(row.parts_sent).toBe(1);
     row.next_attempt_at = new Date(0);
+    // Fon ishchisi shaxsiy chatda javob uchun joy qoldiradi (1 xabar/s).
+    transport.now = () => Date.now() + 5_000;
     expect(await outbox.processDue()).toBe(1);
     const texts = fetchMock.mock.calls.map(
       ([, init]) =>

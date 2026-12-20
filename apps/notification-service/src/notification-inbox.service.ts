@@ -65,6 +65,7 @@ import {
 } from './history/dispatch-history.service';
 import type { NotificationDispatch } from './history/notification-dispatch.entity';
 import { TelegramDmService } from './telegram/telegram-dm.service';
+import type { OutboxFiles } from './bot/bot-outbox.service';
 import { InboxPolicyService } from './retention/inbox-policy.service';
 import { RecipientDirectoryService } from './recipients/recipient-directory.service';
 import { DispatchDedupService } from './dedup/dispatch-dedup.service';
@@ -739,10 +740,20 @@ export class NotificationInboxService {
             this.enqueueGroupRelay(manager, dto, []),
           );
         }
-        const relayed = await this.relayTelegram(dto, relay);
-        telegram = relayed.result;
-        telegramOutcome = relayed.outcome;
-        await this.relayGroupFiles(dto, telegramOutcome);
+        if (actor?.id || !relay?.ids) {
+          const relayed = await this.relayTelegram(dto, relay);
+          telegram = relayed.result;
+          telegramOutcome = relayed.outcome;
+        } else {
+          // Ichki hodisa: natijani hech kim kutmaydi, xabar esa outbox'da —
+          // yakunini u yozadi. Kutib turilsa, guruhga ketayotgan xabarlar
+          // umumiy RMQ navbatining joylarini egallab, qolgan
+          // bildirishnomalarni to'sardi (2026-12-20, staging 504).
+          telegramOutcome = { telegram: NotificationDeliveryStatus.QUEUED };
+          void this.relayTelegram(dto, relay).catch((error: unknown) =>
+            this.logger.warn(`telegram relay (fon): ${shortReason(error)}`),
+          );
+        }
       }
 
       // 4) Kanal natijalari dispatch oxirida BITTA bulk UPDATE bilan (sikl
@@ -1651,6 +1662,7 @@ export class NotificationInboxService {
         },
         this.relayMessage(dto),
         notificationIds,
+        this.relayFiles(dto),
       );
       if (ids && notificationIds.length) {
         await manager.query(
@@ -1675,51 +1687,29 @@ export class NotificationInboxService {
   }
 
   /**
-   * Filial kassasi guruhi relay'idan keyin ilova (smena hisoboti Excel) —
+   * Filial kassasi guruhi relay'ining ilovasi (smena hisoboti Excel) —
    * `data.telegram_media` (file-service kalitlari). Faqat ICHKI dispatch
    * (finance outbox; HTTP so'rovida `requester` bor — u fayl kalitini
    * guruhga uzata olmaydi) va faqat `branch_id` nishoni (market guruhiga pul
-   * fayli YUBORILMAYDI). Matn yuborilgan / navbatda bo'lsa; best-effort —
-   * xato dispatch'ni yiqitmaydi.
+   * fayli YUBORILMAYDI). Matn bilan bir tranzaksiyada navbatga tushadi.
    */
-  private async relayGroupFiles(
-    dto: DispatchNotificationDto,
-    outcome: TelegramOutcome | undefined,
-  ): Promise<void> {
-    const branchId = dto.telegram?.branch_id;
-    if (!branchId || !this.telegramDm) return;
-    if ((dto as { requester?: unknown }).requester) return;
-    if (
-      outcome?.telegram !== NotificationDeliveryStatus.SENT &&
-      outcome?.telegram !== NotificationDeliveryStatus.QUEUED
-    ) {
-      return;
-    }
+  private relayFiles(dto: DispatchNotificationDto): OutboxFiles | null {
+    if (!dto.telegram?.branch_id || dto.telegram.group_id) return null;
+    if ((dto as { requester?: unknown }).requester) return null;
     const data: Record<string, unknown> = dto.data ?? {};
     const keys = Array.isArray(data.telegram_media)
       ? data.telegram_media.filter(
           (key): key is string => typeof key === 'string' && key.length > 0,
         )
       : [];
-    if (!keys.length) return;
-    try {
-      const chats = await this.telegramService.activeBranchGroupChats(
-        this.repo.manager,
-        String(branchId),
-      );
-      if (!chats?.length) return;
-      const caption =
+    if (!keys.length) return null;
+    return {
+      keys,
+      caption:
         typeof data.telegram_media_caption === 'string'
           ? data.telegram_media_caption
-          : null;
-      for (const chat of chats) {
-        await this.telegramDm.sendFiles(chat, keys, caption);
-      }
-    } catch (error) {
-      this.logger.warn(
-        `filial guruhiga ilova yuborilmadi: ${shortReason(error)}`,
-      );
-    }
+          : null,
+    };
   }
 
   private relayMessage(dto: DispatchNotificationDto): string {

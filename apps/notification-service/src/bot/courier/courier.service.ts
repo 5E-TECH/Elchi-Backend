@@ -270,7 +270,8 @@ export class CourierService {
    * kartasi (shaxsiy chat: chat_id = kuryerning telegram id si) kuryerning
    * O'Z JWT'si bilan qayta o'qiladi va TAHRIRLANADI (yangi xabar emas).
    * Buyurtma endi unga ko'rinmasa (boshqa kuryerga o'tgan — 403/404) —
-   * tugmalar olinadi va izoh qo'yiladi. Tarmoq xatosi — tegilmaydi.
+   * tugmalar olinadi va izoh qo'yiladi. Tarmoq / server / Telegram xatosi —
+   * chaqiruvchiga: karta ishchisi keyinroq qayta uradi.
    */
   async refreshCardForChat(
     chatId: string,
@@ -283,28 +284,30 @@ export class CourierService {
     // (BOT-3 #4) message_id'siz qator — faqat guruh kartasi «yuborilmoqda».
     if (!card?.message_id || !actorUserId) return 'skipped';
     const messageId = card.message_id;
-    let res: { status: number; body: unknown };
-    try {
-      res = await this.gateway.request<unknown>(
-        chatId,
-        'GET',
-        `/orders/${encodeURIComponent(orderId)}`,
-      );
-    } catch (error) {
-      rethrowPasswordChange(error);
-      return 'skipped';
-    }
+    const res = await this.gateway.request<unknown>(
+      chatId,
+      'GET',
+      `/orders/${encodeURIComponent(orderId)}`,
+    );
     if (res.status === 403 || res.status === 404) {
-      await this.transport.editMessage(chatId, messageId, {
-        text: `📦 <b>#${escapeTelegramHtml(orderId)}</b>\n${ORDER_NOT_YOURS_NOTE}`,
-        parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: [] },
-      });
+      await this.transport.editMessageOrThrow(
+        chatId,
+        messageId,
+        {
+          text: `📦 <b>#${escapeTelegramHtml(orderId)}</b>\n${ORDER_NOT_YOURS_NOTE}`,
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: [] },
+        },
+        1,
+      );
       await this.cards.update(
         { order_id: orderId, chat_id: chatId },
         { status: null, updated_at: new Date() },
       );
       return 'revoked';
+    }
+    if (res.status >= 500 || res.status === 429) {
+      throw new Error(`buyurtma o'qilmadi: HTTP ${res.status}`);
     }
     if (res.status >= 400) return 'skipped';
     const body = res.body as { data?: unknown } | null;
@@ -313,11 +316,16 @@ export class CourierService {
     );
     if (!order) return 'skipped';
     const keyboard = await this.cardKeyboard({ chatId }, order, actorUserId);
-    await this.transport.editMessage(chatId, messageId, {
-      text: courierCardText(order),
-      parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: keyboard },
-    });
+    await this.transport.editMessageOrThrow(
+      chatId,
+      messageId,
+      {
+        text: courierCardText(order),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: keyboard },
+      },
+      1,
+    );
     await this.cards.update(
       { order_id: orderId, chat_id: chatId },
       { status: order.status, updated_at: new Date() },

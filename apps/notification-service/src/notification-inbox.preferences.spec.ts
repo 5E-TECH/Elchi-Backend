@@ -301,6 +301,7 @@ describe('NotificationInboxService — sozlamalar va kanal rejasi', () => {
       type: 'order.sold_cheaper',
       data: { order_id: 5 },
       telegram: { market_id: '5' },
+      requester: { id: '1', roles: ['superadmin'] },
     });
     const recordQb = (service as any).repo.createQueryBuilder.mock.results
       .map((r: any) => r.value)

@@ -157,6 +157,7 @@ describe('OA16fdSq TC8 — Telegram kanali: market guruhiga parse_mode HTML bila
       ...payload,
       request_id: 'req-tc8',
     } as never);
+    await chain.telegramService.relayed();
 
     expect(chain.relay.sendNotification).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -189,7 +190,7 @@ describe('OA16fdSq TC8 — Telegram kanali: market guruhiga parse_mode HTML bila
         payload: {},
       }),
     ]);
-    expect(res.data.by_channel.telegram).toBe(1);
+    expect(res.data.delivery.telegram_status).toBe('queued');
   });
 
   it('Telegram kanali so‘ralmagan tur (order.sold) — guruhga hech narsa ketmaydi', async () => {
@@ -225,6 +226,7 @@ describe('OA16fdSq TC9 — mijoz ismida `<`, `&`, `*` — Telegram rad etmaydi (
       ...payload,
       request_id: `req-${name.length}`,
     } as never);
+    await chain.telegramService.relayed();
 
     expect(chain.api.calls).toHaveLength(1);
     const [call] = chain.api.calls;
@@ -233,7 +235,7 @@ describe('OA16fdSq TC9 — mijoz ismida `<`, `&`, `*` — Telegram rad etmaydi (
     expect(call.body.parse_mode).toBe('HTML');
     const shown = name.length > 120 ? `${'A'.repeat(118)}…` : name;
     expect(call.plain).toContain(`Mijoz: ${shown}`);
-    expect(res.data.by_channel.telegram).toBe(1);
+    expect(res.data.delivery.telegram_status).toBe('queued');
     expect(chain.outboxRows[0].status).toBe('sent');
   });
 
@@ -252,6 +254,7 @@ describe('OA16fdSq TC9 — mijoz ismida `<`, `&`, `*` — Telegram rad etmaydi (
       },
       request_id: 'req-raw',
     } as never);
+    await chain.telegramService.relayed();
 
     expect(chain.api.calls).toEqual([
       expect.objectContaining({
