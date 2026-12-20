@@ -211,3 +211,57 @@ describe('T9 (HJ5sLHiz, BE-2) — post.branch «Qayerdan» (jo`natuvchi)', () =>
     expect(Object.keys(branch).sort()).toEqual(['id', 'name']);
   });
 });
+
+/**
+ * 2026-12-20 (staging sinovi): admin filialda kutayotgan bekor pochtani
+ * havoladan ochsa «Pochtani qabul qilish» chiqardi, server esa 403 berardi.
+ */
+describe('getPostOrders — awaiting_branch_receipt', () => {
+  const ADMIN = { id: '2', roles: [Roles.ADMIN] };
+  const open = async (
+    post: Record<string, unknown>,
+    branch?: BranchMode,
+    options: { withSenderBranch?: boolean } = { withSenderBranch: true },
+  ) => {
+    const { service } = makeService({ post: { id: '282', ...post }, branch });
+    const response: any = await service.getPostOrders('282', ADMIN, options);
+    return response.data.post;
+  };
+
+  it('⭐ kuryer → filial, hali qabul qilinmagan — true', async () => {
+    const post = await open({
+      status: Post_status.CANCELED,
+      courier_id: '119',
+      branch_id: '7',
+    });
+    expect(post.awaiting_branch_receipt).toBe(true);
+  });
+
+  it.each([
+    ['Bosh ofisga kelgan', { status: Post_status.CANCELED, branch_id: '1' }],
+    [
+      'filial qabul qilgan',
+      { status: Post_status.CANCELED_RECEIVED, branch_id: '7' },
+    ],
+    ['manzilsiz eski', { status: Post_status.CANCELED, branch_id: null }],
+    ['oddiy pochta', { status: Post_status.SENT, branch_id: '7' }],
+  ])('%s — kalit yo`q', async (_name, post) => {
+    expect(await open({ courier_id: '119', ...post })).not.toHaveProperty(
+      'awaiting_branch_receipt',
+    );
+  });
+
+  it('filial xizmati yiqilsa yoki so`ralmasa — kalit yo`q, javob 200', async () => {
+    const post = {
+      status: Post_status.CANCELED,
+      courier_id: '119',
+      branch_id: '7',
+    };
+    expect(await open(post, 'down')).not.toHaveProperty(
+      'awaiting_branch_receipt',
+    );
+    expect(await open(post, 'ok', {})).not.toHaveProperty(
+      'awaiting_branch_receipt',
+    );
+  });
+});

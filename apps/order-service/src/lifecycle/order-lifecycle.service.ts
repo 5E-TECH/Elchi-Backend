@@ -112,6 +112,7 @@ import {
   CARRIER_DISPATCH_COURIER_CHANGED_EVENT,
   resolveOrderRollbackReason,
   type ResolvedOrderRollbackReason,
+  formatOrderRef,
 } from '@app/common';
 
 import type { EntityManager } from 'typeorm';
@@ -1282,7 +1283,7 @@ export class OrderLifecycleService {
       this.handleDbError(error);
     }
     if (!order) {
-      this.notFound(`Buyurtma #${id} topilmadi`);
+      this.notFound(`Buyurtma ${formatOrderRef(id)} topilmadi`);
     }
     return order;
   }
@@ -9716,7 +9717,7 @@ export class OrderLifecycleService {
       throw new RpcException({
         statusCode: 409,
         message: `Markaziy ombor buyurtmasi markaziy omborga qaytadi — marketga topshirilmaydi: ${orderIds
-          .map((id) => `#${id}`)
+          .map((id) => formatOrderRef(id))
           .join(', ')}`,
         code: WAREHOUSE_ERROR_CODES.ORDER_RETURNS_TO_STOCK,
         data: { details: { order_ids: orderIds } },
@@ -12672,7 +12673,7 @@ export class OrderLifecycleService {
       if (atNonHqBranch.length) {
         this.badRequest(
           "Bu buyurtma filialda turibdi — uni o'sha filial qabul qiladi " +
-            `(${atNonHqBranch.map((order) => `#${order.id}`).join(', ')})`,
+            `(${atNonHqBranch.map((order) => formatOrderRef(order.id)).join(', ')})`,
         );
       }
     }
@@ -12778,7 +12779,7 @@ export class OrderLifecycleService {
     // 4. Validate customers exist
     for (const order of orders) {
       if (!customerMap.has(order.customer_id)) {
-        this.notFound(`Buyurtma #${order.id} mijozi topilmadi`);
+        this.notFound(`Buyurtma ${formatOrderRef(order.id)} mijozi topilmadi`);
       }
     }
 
@@ -12814,7 +12815,7 @@ export class OrderLifecycleService {
           .find((candidate) => /^\d+$/.test(candidate)) ?? null;
       if (!assignedRegion) {
         this.notFound(
-          `Buyurtma #${order.id} uchun tuman yoki viloyat topilmadi`,
+          `Buyurtma ${formatOrderRef(order.id)} uchun tuman yoki viloyat topilmadi`,
         );
       }
       regionByOrderId.set(String(order.id), assignedRegion);
@@ -18277,7 +18278,7 @@ export class OrderLifecycleService {
     ) {
       throw new RpcException({
         statusCode: 409,
-        message: `Buyurtma #${order.id} holati o'zgardi (filial qabul qilgan bo'lishi mumkin) — pochta boshqa filialga o'tkazilmadi`,
+        message: `Buyurtma ${formatOrderRef(order.id)} holati o'zgardi (filial qabul qilgan bo'lishi mumkin) — pochta boshqa filialga o'tkazilmadi`,
         reason: 'post_branch_reassign_conflict',
       });
     }
@@ -18302,7 +18303,7 @@ export class OrderLifecycleService {
     ) {
       throw new RpcException({
         statusCode: 409,
-        message: `Buyurtma #${order.id} holati o'zgardi (boshqa xodim qabul qilgan yoki qaytargan bo'lishi mumkin) — sahifani yangilang`,
+        message: `Buyurtma ${formatOrderRef(order.id)} holati o'zgardi (boshqa xodim qabul qilgan yoki qaytargan bo'lishi mumkin) — sahifani yangilang`,
         reason: 'canceled_post_conflict',
       });
     }
@@ -18331,7 +18332,7 @@ export class OrderLifecycleService {
     ) {
       throw new RpcException({
         statusCode: 409,
-        message: `Buyurtma #${order.id} shu orada o'zgardi (boshqa xodim jo'natgan yoki qabul qilgan) — ro'yxatni yangilang`,
+        message: `Buyurtma ${formatOrderRef(order.id)} shu orada o'zgardi (boshqa xodim jo'natgan yoki qabul qilgan) — ro'yxatni yangilang`,
         reason: CANCELED_SEND_CONFLICT_REASON,
       });
     }
@@ -18359,7 +18360,7 @@ export class OrderLifecycleService {
     ) {
       throw new RpcException({
         statusCode: 409,
-        message: `Buyurtma #${order.id} holati o'zgardi (qabul qilingan yoki pochtaga solingan bo'lishi mumkin) — qayta skanerlang`,
+        message: `Buyurtma ${formatOrderRef(order.id)} holati o'zgardi (qabul qilingan yoki pochtaga solingan bo'lishi mumkin) — qayta skanerlang`,
         reason: HQ_CANCELLED_RECEIVE_CONFLICT_REASON,
       });
     }
@@ -18386,7 +18387,7 @@ export class OrderLifecycleService {
     ) {
       throw new RpcException({
         statusCode: 409,
-        message: `Buyurtma #${order.id} holati o'zgardi (qabul qilingan yoki so'rov allaqachon yuborilgan) — sahifani yangilang`,
+        message: `Buyurtma ${formatOrderRef(order.id)} holati o'zgardi (qabul qilingan yoki so'rov allaqachon yuborilgan) — sahifani yangilang`,
         reason: 'courier_return_request_conflict',
       });
     }
@@ -18430,7 +18431,7 @@ export class OrderLifecycleService {
     ) {
       throw new RpcException({
         statusCode: 409,
-        message: `Buyurtma #${order.id} qaytarish so'rovi shu orada o'zgardi (qabul qilingan yoki ko'rib chiqilgan) — sahifani yangilang`,
+        message: `Buyurtma ${formatOrderRef(order.id)} qaytarish so'rovi shu orada o'zgardi (qabul qilingan yoki ko'rib chiqilgan) — sahifani yangilang`,
         reason: RETURN_REQUEST_REVIEW_CONFLICT_REASON,
       });
     }
@@ -18455,7 +18456,7 @@ export class OrderLifecycleService {
     ) {
       throw new RpcException({
         statusCode: 409,
-        message: `Buyurtma #${order.id} shu orada pochtadan chiqdi yoki holati o'zgardi — sahifani yangilang`,
+        message: `Buyurtma ${formatOrderRef(order.id)} shu orada pochtadan chiqdi yoki holati o'zgardi — sahifani yangilang`,
         reason: POST_RECEIVE_CONFLICT_REASON,
       });
     }
@@ -18494,7 +18495,7 @@ export class OrderLifecycleService {
     ) {
       throw new RpcException({
         statusCode: 409,
-        message: `Buyurtma #${order.id} shu orada boshqa kuryerga o'tdi yoki holati o'zgardi — qayta skanerlang`,
+        message: `Buyurtma ${formatOrderRef(order.id)} shu orada boshqa kuryerga o'tdi yoki holati o'zgardi — qayta skanerlang`,
         reason: COURIER_SCAN_CONFLICT_REASON,
       });
     }
@@ -19012,7 +19013,7 @@ export class OrderLifecycleService {
           lock: { mode: 'pessimistic_write' },
         });
         if (!locked) {
-          this.notFound(`Buyurtma #${order.id} topilmadi`);
+          this.notFound(`Buyurtma ${formatOrderRef(order.id)} topilmadi`);
         }
         this.assertCanceledPostUnchanged(
           locked,
@@ -19032,7 +19033,7 @@ export class OrderLifecycleService {
           lock: { mode: 'pessimistic_write' },
         });
         if (!locked) {
-          this.notFound(`Buyurtma #${order.id} topilmadi`);
+          this.notFound(`Buyurtma ${formatOrderRef(order.id)} topilmadi`);
         }
         this.assertHqCancelledReceivable(locked, hqCancelledReceive);
       }
@@ -19044,7 +19045,7 @@ export class OrderLifecycleService {
           lock: { mode: 'pessimistic_write' },
         });
         if (!locked) {
-          this.notFound(`Buyurtma #${order.id} topilmadi`);
+          this.notFound(`Buyurtma ${formatOrderRef(order.id)} topilmadi`);
         }
         this.assertCourierReturnRequestable(locked, notArrivedRequest);
       }
@@ -19056,7 +19057,7 @@ export class OrderLifecycleService {
           lock: { mode: 'pessimistic_write' },
         });
         if (!locked) {
-          this.notFound(`Buyurtma #${order.id} topilmadi`);
+          this.notFound(`Buyurtma ${formatOrderRef(order.id)} topilmadi`);
         }
         this.assertCourierScanUnchanged(locked, requester.courier_scan_guard);
       }
@@ -19072,7 +19073,7 @@ export class OrderLifecycleService {
           lock: { mode: 'pessimistic_write' },
         });
         if (!locked) {
-          this.notFound(`Buyurtma #${order.id} topilmadi`);
+          this.notFound(`Buyurtma ${formatOrderRef(order.id)} topilmadi`);
         }
         this.assertReturnRequestUnderReview(
           locked,

@@ -1112,7 +1112,8 @@ export class LogisticsGatewayController {
       "`data.post` — pochta meta'si: `id`, `status`, `courier_id`, `courier`, `qr_code_token`, `order_quantity`, `branch_id`, `region_id`, `region`, `createdAt` va T9 `branch: {id, name} | null` — «Qayerdan» (pochtani JO'NATGAN filial; `branch_id` emas — u ko'pincha manzil). " +
       "Kuryerli pochta (bekorlarni HQ'ga yuborgan menejer pochtasi ham) — shu foydalanuvchining filiali; kuryersiz yig'ilayotgan (new) — `branch_id` filiali, bo'lmasa HQ; kuryersiz o'tkazma (sent/received) — HQ; boshqa hollar yoki filial xizmati javob bermasa — null (chekda qator chiqmaydi). " +
       "sZxxo98G: `data.post.recipient_branch: {id, name, phone_number, manager: {id, name, phone_number} | null} | null` — chekdagi QABUL QILUVCHI filial: faqat filial o'tkazmasida (kuryersiz, `sent`/`received`, `branch_id` — manzil filial), boshqa pochtada null. Chekdagi raqam — `phone_number`, bo'sh bo'lsa `manager.phone_number`. Doira 0Rn5U6AD bilan bir xil: SUPERADMIN/ADMIN/REGISTRATOR — har filial, MANAGER/BRANCH — faqat o'z filiali (istisno, ega 2026-12-11: HQ menejeri — HQ jo'natgan har o'tkazmada), boshqalarga (kuryer, logist) null. Filial xizmati javob bermasa — null, javob 200. " +
-      "Ega 2026-12-11: HQ filialining REGISTRATOR/MANAGER'i HQ jo'natgan o'tkazma pochtasini (`courier_id: '0'`, `sent`/`received`) ham ochadi — chekni qayta chiqarish uchun; qabul qilish ruxsati o'zgarmagan (faqat manzil filial).",
+      "Ega 2026-12-11: HQ filialining REGISTRATOR/MANAGER'i HQ jo'natgan o'tkazma pochtasini (`courier_id: '0'`, `sent`/`received`) ham ochadi — chekni qayta chiqarish uchun; qabul qilish ruxsati o'zgarmagan (faqat manzil filial). " +
+      "2026-12-20: `data.post.awaiting_branch_receipt: true` — ochiq bekor pochtani filial qabul qiladi (Bosh ofis emas); boshqa hollarda kalit yo'q.",
   })
   @ApiQuery({
     name: 'view',

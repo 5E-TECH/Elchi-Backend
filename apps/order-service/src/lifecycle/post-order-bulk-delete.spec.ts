@@ -463,24 +463,36 @@ describe("yokjwjXG — order.post.delete_orders (ko'p buyurtma, hammasi-yoki-hec
   });
 
   it.each<[string, Partial<LockedPostOrderRow>, RegExp]>([
-    ["kuryer qo'lida", { holder_type: 'COURIER' }, /#701 — kuryer qo'lida/],
-    ['sotilgan', { sold_at: '2026-10-14T10:00:00Z' }, /#701 — sotilgan/],
-    ['naqd yig`ilgan', { paid_amount: 5_000 }, /#701 — naqd pul yig'ilgan/],
+    [
+      "kuryer qo'lida",
+      { holder_type: 'COURIER' },
+      /№EL-100701 — kuryer qo'lida/,
+    ],
+    ['sotilgan', { sold_at: '2026-10-14T10:00:00Z' }, /№EL-100701 — sotilgan/],
+    [
+      'naqd yig`ilgan',
+      { paid_amount: 5_000 },
+      /№EL-100701 — naqd pul yig'ilgan/,
+    ],
     [
       "qaytarish so'ralgan",
       { return_requested: true },
-      /#701 — qaytarish so'ralgan/,
+      /№EL-100701 — qaytarish so'ralgan/,
     ],
     [
       'bekor pochtada',
       { canceled_post_id: '90' },
-      /#701 — bekor qilingan pochtada/,
+      /№EL-100701 — bekor qilingan pochtada/,
     ],
-    ['boshqa pochtada', { post_id: '99' }, /#701 — bu pochtaga tegishli emas/],
+    [
+      'boshqa pochtada',
+      { post_id: '99' },
+      /№EL-100701 — bu pochtaga tegishli emas/,
+    ],
     [
       "yo'lda holati",
       { status: Order_status.ON_THE_ROAD },
-      /#701 — holati .*\(on the road\)/,
+      /№EL-100701 — holati .*\(on the road\)/,
     ],
   ])(
     '⭐ 409 hammasi-yoki-hech biri: %s — hech narsa o`zgarmaydi',
@@ -514,9 +526,9 @@ describe("yokjwjXG — order.post.delete_orders (ko'p buyurtma, hammasi-yoki-hec
 
     expect(err.statusCode).toBe(409);
     expect(err.message).toContain('3 ta buyurtmani');
-    expect(err.message).toContain("#700 — kuryer qo'lida");
-    expect(err.message).toContain('#701 — sotilgan');
-    expect(err.message).toContain('#999 — topilmadi');
+    expect(err.message).toContain("№EL-100700 — kuryer qo'lida");
+    expect(err.message).toContain('№EL-100701 — sotilgan');
+    expect(err.message).toContain('№EL-100999 — topilmadi');
   });
 
   it("⭐ NEW bo'lmagan (jo'natilgan) pochta → 409 aniq xabar, buyurtmalar qulflanmaydi", async () => {
@@ -852,7 +864,9 @@ describe("yokjwjXG — order.post.delete_orders (ko'p buyurtma, hammasi-yoki-hec
       const err = await rpcError(call(h));
 
       expect(err.statusCode).toBe(409);
-      expect(err.message).toContain("#700 — filiallararo partiyada yo'lda");
+      expect(err.message).toContain(
+        "№EL-100700 — filiallararo partiyada yo'lda",
+      );
       expect(h.db).toEqual(before);
     });
 
