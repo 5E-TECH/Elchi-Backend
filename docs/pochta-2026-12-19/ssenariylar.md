@@ -102,9 +102,9 @@ Sinalmagani va sababi:
 | P34 | P0 | Filial menejeri | Tanlovda hali kuryerdagi buyurtma bor | ✅ 1-qadam |
 | P35 | P1 | Filial menejeri | Qidiruv yoki chip almashtirilganda tanlov saqlanadi | ✅ |
 | P36 | P0 | Filial menejeri va registratori | Filial o'zi jo'natgan pochtani ko'radi | ✅ registratorda ham (#616) |
-| P37 | P1 | Admin + filial menejeri + kuryer | Kun chegarasi 04:00: 03:50 va 04:10 dagi jo'natmalar | — tayyorlangan, 04:00 dan keyin ko'riladi; hozircha unit test |
+| P37 | P1 | Admin + filial menejeri + kuryer | Kun chegarasi 04:00: 03:50 va 04:10 dagi jo'natmalar | ✅ yangi ish kunida kuryer ham (№324, kechagi №315 alohida), menejer ham (№325, №316 alohida) yangi pochta ochdi. Staging'da kun 00:00 da almashadi («Kun tartibi» sozlamasi), 04:00 da emas |
 | P38 | P1 | Bir filialning ikki menejeri | Ikki menejer bir vaqtda «hammasini» jo'natadi | ✅ bitta pochta (№310), ikkinchisiga «boshqa xodim jo'natgan»; u hamkasbining pochtasini ochadi |
-| P39 | P1 | Admin + HQ registrator + ikki filial menejeri | Jo'natgan menejer boshqa filialga o'tgach pochta qayerga qaytadi | ⚠️ to'g'ri filialga qaytdi (№314) ✅; oynada boshqa filial nomi ❌ — tuzatildi, qayta ko'riladi |
+| P39 | P1 | Admin + HQ registrator + ikki filial menejeri | Jo'natgan menejer boshqa filialga o'tgach pochta qayerga qaytadi | ✅ tuzatishdan keyin: menejer filial 4 dan 7 ga o'tgach oyna, xabar va yangi pochta (№326) №325 jo'natilgan filialni ko'rsatdi |
 | P40 | P2 | Filial registratori | Registratorda «Bosh ofisga jo'natish» | ✅ «Bosh ofisga jo'natish» tugmasi yo'q |
 | P41 | P1 | Filial menejeri | Bekorlar chiplari: Barchasi, Kuryerda, Yo'lda, Filialda, Bosh ofisda | ✅ «Qo'ldagilar» (#617) |
 | P42 | P0 | HQ registrator | 100+ talik filial pochtasini to'liq qabul qilish | ✅ 180 ta, 4,8 s |
@@ -118,7 +118,7 @@ Sinalmagani va sababi:
 | P50 | P1 | Admin / superadmin | Eskirib qolgan va filiallarda qabul qilinmagan pochtalar ko'zga tashlanadi | ⚠️ kutgan kuni ko'rinadi; admin filialda kutayotganini ko'rmasdi → BE #1043 + FE #620 (dev) |
 | P51 | P1 | HQ registrator | Skan bilan bo'shagan pochta | ✅ |
 | P52 | P1 | Admin va HQ registrator | «Bugungi» tabi tez ochiladi va to'g'ri | ✅ 1,2–2 s |
-| P53 | P1 | HQ registrator / admin | Filialga 100 ta buyurtmali pochta jo'natish va qayta bosish | ⚠️ 12, 4 va 2 ta: uch marta bosilsa ham bitta pochta ✅; 100 talik hajm — sinalmagan |
+| P53 | P1 | HQ registrator / admin | Filialga 100 ta buyurtmali pochta jo'natish va qayta bosish | ✅ 100 ta: tugma 3 marta bosildi — bitta so'rov, bitta pochta (№322), 9,1 s; keyingi 51 tasi shu pochtaga qo'shildi, 2,9 s |
 | P54 | P0 | Filial menejeri | 100 talik yangi pochtani to'liq qabul qilish va qayta bosish | ✅ 201 ta, 4,9 s |
 | P55 | P0 | Filial menejeri + HQ registrator | Qisman qabul va sahifa ochiq turganda qo'shilgan buyurtmalar | ✅ |
 | P56 | P1 | Filial menejeri | Yangi pochtani skan bilan qabul qilish | ✅ 5 ta skan; qayta skan va begona posilka xabari to'g'ri |
@@ -128,8 +128,8 @@ Sinalmagani va sababi:
 | P60 | P2 | Filial menejeri + admin | Ikki xodim bitta buyurtmani ikki xil kuryerga biriktiradi | ✅ biri 200, ikkinchisi 409; 5 tasi ham bitta kuryerda |
 | P61 | P1 | Filial kuryeri (telefon) | Kuryer pochtani hammasini, bir qismini va skan bilan qabul qiladi | ✅ hammasi (15 ta), 3 skan + 4 tanlab, 3 tasi qoldi |
 | P62 | P1 | Filial kuryeri + menejer | Kuryer «Kelmadi» dedi, lekin posilka topilib sotildi | ✅ tasdiq, rad, sotuv; eski oynadagi tasdiq «avval ko'rib chiqilgan», sotuv saqlandi |
-| P63 | P2 | HQ registrator / filial menejeri | 100 ta qaytarish so'rovini birdan tasdiqlash va takrorlash | ⚠️ 8 ta birdan ✅, ikkinchi oynada «avval ko'rib chiqilgan» ✅; 100 talik hajm — sinalmagan |
-| P64 | P2 | Filial kuryeri va menejeri | Kechagi, yarmi qabul qilingan pochta «Bugungi»da qanday ko'rinadi | ⚠️ bo'shagan pochta ✅; kechagi yarim qabul qilingani — ertasi kuni ko'riladi (№302) |
+| P63 | P2 | HQ registrator / filial menejeri | 100 ta qaytarish so'rovini birdan tasdiqlash va takrorlash | ✅ 100 ta: filial menejeri tugmani 2 marta bosdi — bitta so'rov, 6,1 s, «Qaytarish» 100 → 0; oynada №EL raqamlari; qayta biriktirish 100 ta 6,8 s, kuryer qabuli 5,5 s |
+| P64 | P2 | Filial kuryeri va menejeri | Kechagi, yarmi qabul qilingan pochta «Bugungi»da qanday ko'rinadi | ✅ №302 kuryerda: «Kecha, 07:47 · Qisman qabul qilingan · 10 tadan 3 tasi qoldi», bugungi №323 alohida; bo'shagan pochta yopiladi |
 | P65 | P1 | Kuryer, menejer, registrator, HQ registrator, admin | Tab sonlari ichidagi ro'yxatga teng va sahifa bir qismi ishlamasa ham ochiladi | ✅ 4 rolda |
 | P66 | P1 | Kuryer va menejer | Matnlar uch tilda va xato xabarlari tushunarli | ✅ ru/en: sahifalar, jo'natish / qabul / qaytarish / «Kelmadi» / «Hech biri kelmadi» oynalari va aloqa xatosi matnlari |
 | P67 | P1 | Admin / superadmin | Ochiq pochtasi bor kuryerni ko'chirish yoki faolsizlantirish | ✅ ko'chirish rad etildi (pul, 9 buyurtma, №307); nofaol kuryer pochtasi qabul qilindi, qolgan 5 bekori ko'rinadi |
