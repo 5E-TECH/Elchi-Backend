@@ -104,9 +104,9 @@ export enum OrderHolderType {
   where: '"market_handover_at" IS NOT NULL',
 })
 /**
- * vNKGbg5q (BG7) — eslatma/eskalatsiya cron'ining skani: faqat HQ/filialda
- * turgan, hali eskalatsiya qilinmagan bekorlar (kichik qism indeks).
- * Migratsiya 1716000000174.
+ * vNKGbg5q (BG7) — HQ/filialda turgan bekorlar (kichik qism indeks).
+ * Migratsiya 1716000000174. Shartdagi `handover_escalated_at` — olib
+ * tashlangan 7 kunlik eskalatsiyadan qolgan (endi hech qachon yozilmaydi).
  */
 @Index('IDX_orders_cancel_return_waiting', ['market_id'], {
   where:
@@ -528,16 +528,17 @@ export class Order extends BaseEntity {
   }
 
   /**
-   * vNKGbg5q (BG7) — bekor posilka HQ/filialda uzoq turib qolsa: marketga
-   * eslatma (`CANCEL_RETURN_REMIND_AFTER_DAYS`, sukut 3 kun) va admin
-   * navbatiga eskalatsiya (`CANCEL_RETURN_ESCALATE_AFTER_DAYS`, sukut 7 kun)
-   * yuborilgan payt. Takror yubormaslik belgisi — har buyurtmaga har bosqich
-   * BIR marta (`CancelReturnReminderService` shartli UPDATE bilan qo'yadi).
-   * Holat o'zgarmaydi. Migratsiya 1716000000174.
+   * Bekor posilka HQ/filialda olib ketishga tayyor ekani marketga BIRINCHI
+   * marta aytilgan payt — kunlik jamlanma (`CancelDailyDigestService`, 20:00)
+   * faqat bo'sh bo'lsa to'ldiradi. Holat o'zgarmaydi. Migratsiya 1716000000174.
    */
   @Column({ type: 'timestamptz', nullable: true })
   handover_notified_at!: Date | null;
 
+  /**
+   * ESKIRGAN: 7 kunlik admin eskalatsiyasi olib tashlandi (ega 2026-12-20) —
+   * endi yozilmaydi; eski qiymatlar tarix uchun qoladi.
+   */
   @Column({ type: 'timestamptz', nullable: true })
   handover_escalated_at!: Date | null;
 

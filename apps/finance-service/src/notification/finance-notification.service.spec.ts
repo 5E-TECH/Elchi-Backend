@@ -92,7 +92,7 @@ describe('buildPaymentReceivedPayload', () => {
       link: '/cash-box',
       recipient_ids: ['5'],
       group_key: 'finance:payment:701',
-      channels: ['in_app', 'realtime', 'telegram'],
+      channels: ['in_app', 'realtime', 'push', 'telegram'],
     });
   });
 
@@ -196,7 +196,7 @@ describe('balance_topup — faqat market/kuryer kassasiga qo‘lda kirim', () =>
         body: "Balansingiz 300 000 so'm ga to'ldirildi. Joriy balans: 1 200 000 so'm.",
         link: '/cash-box',
         recipient_ids: ['5'],
-        channels: ['in_app', 'realtime'],
+        channels: ['in_app', 'realtime', 'push'],
         data: {
           amount: 300_000,
           cashbox_type: Cashbox_type.FOR_MARKET,

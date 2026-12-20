@@ -95,7 +95,7 @@ const rpcError = (
  * chetlab o'tardi — reklama matnini tunda roziliksiz yuborish mumkin edi.
  * Transaksion istisnosi PQ-265 da alohida yozilmagan (yurist), shuning uchun
  * xizmat (transactional) va OTP (security) SMS faqat TIZIM hodisalaridan
- * ketadi: buyurtma holati dispatch'i, CRITICAL eskalatsiya, OTP.
+ * ketadi: buyurtma holati dispatch'i, OTP.
  */
 const CAMPAIGN_PROMO_ONLY =
   "Kampaniya faqat reklama (message_class='promo') — rozilik va 18:00–09:00 taqiqi bilan. Xizmat (transactional) va OTP (security) SMS faqat tizim hodisalaridan (buyurtma holati, OTP) avtomatik ketadi.";

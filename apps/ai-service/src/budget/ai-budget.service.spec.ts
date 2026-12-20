@@ -7,7 +7,6 @@ import {
   ActivityLogService,
   ClaudeService,
   NotificationCategory,
-  NotificationPriority,
   type AnthropicClientFactory,
   type ClaudeUsageMeta,
   type ClaudeUsageRecord,
@@ -342,7 +341,6 @@ describe('AiBudgetService — global kunlik avariya shifti (wFSMEIIy)', () => {
       expect(t.notify).toHaveBeenCalledTimes(1);
       expect(t.notify.mock.calls[0][0]).toMatchObject({
         type: 'ai.cap_exceeded',
-        priority: NotificationPriority.CRITICAL,
         periodKey: '2026-09-27',
       });
     });
@@ -368,7 +366,7 @@ describe('AiBudgetService — global kunlik avariya shifti (wFSMEIIy)', () => {
   });
 
   describe('onSpend()', () => {
-    it('#7: 80% chegara — WARN log + cap_warning bildirishnomasi (high), oqim davom etadi', async () => {
+    it('#7: 80% chegara — WARN log + cap_warning bildirishnomasi, oqim davom etadi', async () => {
       const t = setup({ AI_DAILY_USD_CAP: 0.03, AI_CAP_WARN_RATIO: 0.8 });
       // sonnet: bitta yozuv ≈ 0.0275 USD → 0.03 shiftning ~92% i.
       await t.budget.onSpend(makeRecord());
@@ -377,7 +375,6 @@ describe('AiBudgetService — global kunlik avariya shifti (wFSMEIIy)', () => {
       expect(t.notify).toHaveBeenCalledTimes(1);
       expect(t.notify.mock.calls[0][0]).toMatchObject({
         type: 'ai.cap_warning',
-        priority: NotificationPriority.HIGH,
       });
       const warns = messagesOf(warn);
       expect(warns.some((m) => m.startsWith('ai_cap_warning'))).toBe(true);
@@ -395,7 +392,7 @@ describe('AiBudgetService — global kunlik avariya shifti (wFSMEIIy)', () => {
       expect(types).toEqual(['ai.cap_warning', 'ai.cap_exceeded']);
     });
 
-    it('#17: 100% — cap_exceeded bildirishnomasi (critical)', async () => {
+    it('#17: 100% — cap_exceeded bildirishnomasi', async () => {
       const t = setup({ AI_DAILY_USD_CAP: 0.01 });
       await t.budget.onSpend(makeRecord());
       expect(t.markExceeded).toHaveBeenCalledTimes(1);
@@ -403,7 +400,6 @@ describe('AiBudgetService — global kunlik avariya shifti (wFSMEIIy)', () => {
         .map((c) => c[0])
         .find((n) => n.type === 'ai.cap_exceeded');
       expect(exceeded).toMatchObject({
-        priority: NotificationPriority.CRITICAL,
         capUsd: 0.01,
       });
     });
@@ -581,7 +577,6 @@ describe('AiBudgetNotifier (wFSMEIIy #17)', () => {
 
   const NOTE: AiCapNotification = {
     type: 'ai.cap_exceeded',
-    priority: NotificationPriority.CRITICAL,
     title: 'AI kunlik shifti urildi',
     body: 'matn',
     periodKey: '2026-09-27',
@@ -600,12 +595,14 @@ describe('AiBudgetNotifier (wFSMEIIy #17)', () => {
       roles: ['superadmin', 'admin'],
       type: 'ai.cap_exceeded',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.CRITICAL,
       title: 'AI kunlik shifti urildi',
       body: 'matn',
       data: { period_key: '2026-09-27', spent_usd: 50.5, cap_usd: 50 },
       group_key: 'ai.cap_exceeded:2026-09-27',
     });
+    // Ustuvorlik va kanallar (push ham) — katalogdan.
+    expect(payload).not.toHaveProperty('priority');
+    expect(payload).not.toHaveProperty('channels');
   });
 
   it('xato YUTILADI (WARN), qayta yuborilmaydi (retries 0)', async () => {

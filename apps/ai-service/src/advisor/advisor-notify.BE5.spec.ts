@@ -37,7 +37,7 @@ describe('buildAdvisorDispatch (BE-5 §9.3)', () => {
     expect(p).toEqual({
       type: 'ai.advisor_alert',
       category: 'finance',
-      priority: 'critical',
+      priority: 'high',
       recipient_ids: ['1', '5'],
       channels: ['in_app', 'realtime', 'telegram'],
       title: "Jiddiy ogohlantirish · Kuryer qarzi o'smoqda",

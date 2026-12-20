@@ -178,8 +178,13 @@ services:
       # Telegram: test botiga O'ZI /start bosgan har chat (outbound-guard.ts,
       # STAGING_ALLOW_ALL). Eski bog'lamalar anonimlashda o'chiriladi, bot esa
       # faqat o'zini ishga tushirganga yoza oladi — prod odamlariga yo'l yo'q.
-      # SMS va push allowlist'lari .env.staging da qoladi (bo'sh = yopiq).
+      # SMS allowlist'i .env.staging da qoladi (bo'sh = yopiq).
       STAGING_TELEGRAM_CHAT_ALLOWLIST: '*'
+      # Web push: FAQAT test hisoblari (Elchi user id) — push'ni staging'da
+      # sinash uchun. `*` yo'q va bo'lmaydi: prod'dan ko'chirilgan obunalarga
+      # push ketmasin. `:-` — .env.staging dagi bo'sh qiymat ham shu ro'yxatga
+      # tushadi; boshqa ro'yxat kerak bo'lsa o'sha yerda to'ldiriladi.
+      STAGING_PUSH_USER_ALLOWLIST: ${STAGING_PUSH_USER_ALLOWLIST:-1,15,295,319,351,444,717,721}
 
   integration-service:
     <<: *stg-svc-limits

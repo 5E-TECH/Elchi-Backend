@@ -154,28 +154,29 @@ export function makeInbox(
     },
   );
   const activityLog = { log: jest.fn().mockResolvedValue(undefined) };
+  const gatewayClient = { emit: jest.fn(() => of(null)) };
   const service = new NotificationInboxService(
     repo as never,
     (options.identityClient ?? { send: jest.fn() }) as never,
-    { emit: jest.fn(() => of(null)) } as never,
+    gatewayClient as never,
     telegramService as never,
     activityLog as never,
     { enqueue: jest.fn() } as never,
     { assertFanout: jest.fn(), queueForNotifications: jest.fn() } as never,
     undefined,
-    undefined,
+    (options.dedup ?? undefined) as DispatchDedupService | undefined,
     undefined,
     (options.dm ?? undefined) as TelegramDmService | undefined,
     undefined,
     undefined,
     undefined,
-    (options.dedup ?? undefined) as DispatchDedupService | undefined,
   );
   return {
     service,
     store,
     txRepo,
     telegramService,
+    gatewayClient,
     activityLog,
     manager,
     deliveryPatches,

@@ -194,7 +194,10 @@ describe('NotificationInboxService — group_key: bir buyurtma = inboxda bitta q
     expect(marketInbox.items[0].type).toBe('order.sold');
   });
 
-  it('o‘qilgan qator yangi holatda qayta "o‘qilmagan" bo‘ladi (yangilik ko‘rinadi)', async () => {
+  // (ega 2026-12-20) oddiy bosqich (qabul qilindi) — jim qator: o'qilgan holda
+  // tushadi; e'tibor kerak bo'lgan hodisa (arzonroq sotildi) uni o'qilmagan
+  // qiladi.
+  it('o‘qilgan (jim) qator e’tibor kerak hodisada qayta "o‘qilmagan" bo‘ladi (yangilik ko‘rinadi)', async () => {
     await service.dispatch(
       outboxPayload(
         'order.accepted',
@@ -202,14 +205,14 @@ describe('NotificationInboxService — group_key: bir buyurtma = inboxda bitta q
         Order_status.NEW,
       ) as any,
     );
-    for (const row of store.values()) row.is_read = true;
+    expect((await inbox('5')).items).toHaveLength(1);
     expect((await inbox('5')).unread).toBe(0);
 
     await service.dispatch(
       outboxPayload(
-        'order.on_way',
-        Order_status.ON_THE_ROAD,
-        Order_status.RECEIVED,
+        'order.sold_cheaper',
+        Order_status.SOLD,
+        Order_status.WAITING,
       ) as any,
     );
     const market = await inbox('5');

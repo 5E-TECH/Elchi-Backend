@@ -119,12 +119,37 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
       ),
     };
 
+    let unreadOf = '';
     const qb: any = {
       update: jest.fn(() => qb),
       set: jest.fn(() => qb),
       setParameter: jest.fn(() => qb),
       whereInIds: jest.fn(() => qb),
       execute: jest.fn().mockResolvedValue({ affected: 0 }),
+      // unreadCount: COUNT(*) + COUNT(*) FILTER (muhim) — bitta so'rov.
+      select: jest.fn(() => qb),
+      addSelect: jest.fn(() => qb),
+      where: jest.fn((_sql: string, params: { rid: string }) => {
+        unreadOf = params.rid;
+        return qb;
+      }),
+      andWhere: jest.fn(() => qb),
+      getRawOne: jest.fn(() => {
+        const unread = [...store.values()].filter((row) =>
+          matches(row, {
+            recipient_id: unreadOf,
+            isDeleted: false,
+            is_read: false,
+          }),
+        );
+        return Promise.resolve({
+          unread: String(unread.length),
+          important_unread: String(
+            unread.filter((row) => ['critical', 'high'].includes(row.priority))
+              .length,
+          ),
+        });
+      }),
     };
     repo = {
       findAndCount: jest.fn(({ where, order, skip, take }: any) => {
@@ -215,14 +240,14 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
     ).data;
 
   it('#36 bekor qilinsa (14:41) — guruh qatori 14:26 da qolmay, ro‘yxat TEPASIGA chiqadi va vaqti oxirgi hodisa vaqti', async () => {
-    await statusEvent('36', 'order.created', 'Buyurtma yaratildi');
+    await statusEvent('36', 'order.exchanged', 'Buyurtma yaratildi');
     at('2026-10-09T14:28:00.000Z');
-    await statusEvent('36', 'order.accepted', 'Buyurtma qabul qilindi');
+    await statusEvent('36', 'order.sold_cheaper', 'Buyurtma qabul qilindi');
     // Orada boshqa buyurtma bo'yicha bildirishnoma (yangiroq qator).
     at('2026-10-09T14:35:00.000Z');
-    await statusEvent('50', 'order.created', 'Buyurtma yaratildi');
+    await statusEvent('50', 'order.exchanged', 'Buyurtma yaratildi');
     at('2026-10-09T14:41:00.000Z');
-    await statusEvent('36', 'order.cancelled', 'Buyurtma bekor qilindi');
+    await statusEvent('36', 'order.partly_cancelled', 'Buyurtma bekor qilindi');
 
     const market = await inbox(MARKET);
     // Guruh — hamon bitta qator (QFoRULeu: dedupe buzilmagan).
@@ -233,7 +258,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
     ]);
     expect(market.items[0]).toEqual(
       expect.objectContaining({
-        type: 'order.cancelled',
+        type: 'order.partly_cancelled',
         title: 'Buyurtma bekor qilindi',
         is_read: false,
         created_at: new Date('2026-10-09T14:41:00.000Z'),
@@ -242,9 +267,9 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
   });
 
   it('o‘qilgan guruh qatori yangilanganda — qayta o‘qilmagan, unread/unread_count/counts bitta qatorni sanaydi', async () => {
-    await statusEvent('36', 'order.created', 'Buyurtma yaratildi');
+    await statusEvent('36', 'order.exchanged', 'Buyurtma yaratildi');
     at('2026-10-09T14:30:00.000Z');
-    await statusEvent('50', 'order.created', 'Buyurtma yaratildi');
+    await statusEvent('50', 'order.exchanged', 'Buyurtma yaratildi');
     const row36 = [...store.values()].find(
       (row) => row.link === '/orders/edit/36',
     );
@@ -256,7 +281,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
     expect((await service.unreadCount(MARKET)).data.unread).toBe(0);
 
     at('2026-10-09T14:41:00.000Z');
-    await statusEvent('36', 'order.cancelled', 'Buyurtma bekor qilindi');
+    await statusEvent('36', 'order.partly_cancelled', 'Buyurtma bekor qilindi');
 
     const updated = store.get(row36.id);
     expect(updated.is_read).toBe(false);
@@ -276,14 +301,14 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
 
     // O'qilmagan qator yana yangilansa — sanoq 2 bo'lib ketmaydi.
     at('2026-10-09T14:45:00.000Z');
-    await statusEvent('36', 'order.returned', 'Buyurtma qaytarildi');
+    await statusEvent('36', 'order.exchanged', 'Buyurtma qaytarildi');
     expect((await service.unreadCount(MARKET)).data.unread).toBe(1);
   });
 
   it('o‘qildi belgisi qatorni tepaga sakratmaydi (saralash updatedAt bo‘yicha EMAS)', async () => {
-    await statusEvent('36', 'order.created', 'Buyurtma yaratildi');
+    await statusEvent('36', 'order.exchanged', 'Buyurtma yaratildi');
     at('2026-10-09T14:30:00.000Z');
-    await statusEvent('50', 'order.created', 'Buyurtma yaratildi');
+    await statusEvent('50', 'order.exchanged', 'Buyurtma yaratildi');
     at('2026-10-09T14:40:00.000Z');
     const row36 = [...store.values()].find(
       (row) => row.link === '/orders/edit/36',
@@ -300,7 +325,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
   it('sahifalash barqaror: teng vaqtli qatorlar id DESC bo‘yicha, sahifalar orasida takror/tushib qolish yo‘q', async () => {
     // Bir xil `now()` (masalan, bir tranzaksiya vaqti) — 5 ta alohida buyurtma.
     for (const orderId of ['61', '62', '63', '64', '65']) {
-      await statusEvent(orderId, 'order.created', 'Buyurtma yaratildi');
+      await statusEvent(orderId, 'order.exchanged', 'Buyurtma yaratildi');
     }
 
     const page1 = await inbox(MARKET, { page: 1, limit: 2 });
@@ -323,7 +348,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
 
     // Eng eski (#61) yangilansa — 1-sahifa boshiga o'tadi, jami o'zgarmaydi.
     at('2026-10-09T15:00:00.000Z');
-    await statusEvent('61', 'order.accepted', 'Buyurtma qabul qilindi');
+    await statusEvent('61', 'order.sold_cheaper', 'Buyurtma qabul qilindi');
     const after = await inbox(MARKET, { page: 1, limit: 2 });
     expect(after.items.map((item: any) => item.link)).toEqual([
       '/orders/edit/61',
@@ -336,7 +361,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
     const recipients = Array.from({ length: 40 }, (_, i) => String(i + 1));
     await statusEvent(
       '36',
-      'order.created',
+      'order.exchanged',
       'Buyurtma yaratildi',
       recipients.slice(0, 20),
     );
@@ -347,7 +372,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
     at('2026-10-09T14:41:00.000Z');
     const res: any = await statusEvent(
       '36',
-      'order.cancelled',
+      'order.partly_cancelled',
       'Buyurtma bekor qilindi',
       recipients,
     );
@@ -375,7 +400,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
   });
 
   it('realtime payload’dagi created_at ham yangilangan vaqt (qayta o‘qilgan qator)', async () => {
-    await statusEvent('36', 'order.created', 'Buyurtma yaratildi', [
+    await statusEvent('36', 'order.exchanged', 'Buyurtma yaratildi', [
       MARKET,
       OPERATOR,
     ]);
@@ -383,7 +408,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
     at('2026-10-09T14:41:00.000Z');
     await statusEvent(
       '36',
-      'order.cancelled',
+      'order.partly_cancelled',
       'Buyurtma bekor qilindi',
       [MARKET, OPERATOR],
       ['in_app', 'realtime'],
@@ -393,7 +418,7 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
     for (const [, message] of gatewayClient.emit.mock.calls) {
       expect(message.payload).toEqual(
         expect.objectContaining({
-          type: 'order.cancelled',
+          type: 'order.partly_cancelled',
           created_at: new Date('2026-10-09T14:41:00.000Z'),
         }),
       );
@@ -420,9 +445,13 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
     });
 
     it('guruh UPDATE: "createdAt" = CURRENT_TIMESTAMP, is_read qayta false', async () => {
-      await statusEvent('36', 'order.created', 'Buyurtma yaratildi');
+      await statusEvent('36', 'order.exchanged', 'Buyurtma yaratildi');
       at('2026-10-09T14:41:00.000Z');
-      await statusEvent('36', 'order.cancelled', 'Buyurtma bekor qilindi');
+      await statusEvent(
+        '36',
+        'order.partly_cancelled',
+        'Buyurtma bekor qilindi',
+      );
       const [where, patch] = txRepo.update.mock.calls[0];
 
       const [sql] = dataSource

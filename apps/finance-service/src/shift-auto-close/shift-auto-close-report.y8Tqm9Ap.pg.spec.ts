@@ -510,7 +510,7 @@ describePg(
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toMatchObject({
           recipient_ids: ['25'],
-          channels: ['in_app', 'realtime', 'telegram'],
+          channels: ['in_app', 'realtime', 'push', 'telegram'],
         });
         expect(warnings[0].client_request_id).toMatch(/^[0-9a-f-]{36}$/);
         expect(

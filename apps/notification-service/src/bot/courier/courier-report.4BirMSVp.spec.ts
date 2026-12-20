@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NOTIFICATION_TYPES } from '@app/common';
+import { NOTIFICATION_TYPES, resolveNotificationDefaults } from '@app/common';
 import {
   COMMAND_NOT_LINKED_TEXT,
   COMMAND_ROLE_DENIED_TEXT,
@@ -68,7 +68,6 @@ describe('4BirMSVp — /kun', () => {
       expect.objectContaining({
         type: 'courier.daily_report',
         recipient_id: '25',
-        channels: ['in_app', 'telegram'],
         body: [
           'Jami: 12, sotildi: 9, bekor: 3',
           'Muvaffaqiyat: 75%',
@@ -77,6 +76,11 @@ describe('4BirMSVp — /kun', () => {
         ].join('\n'),
       }),
     );
+    // Kanallar katalogdan: ilova ichi + Telegram.
+    expect(ctx.inbox.dispatch.mock.calls[0][0]).not.toHaveProperty('channels');
+    expect(
+      resolveNotificationDefaults({ type: 'courier.daily_report' }).channels,
+    ).toEqual(['in_app', 'telegram']);
   });
 
   it('⭐ pul maydonlari son sifatida formatlanadi (numeric satr konkatenatsiyasi yo‘q)', async () => {

@@ -110,7 +110,6 @@ describe('PushDeliveryService — retry / quiet hours / presence', () => {
     outbox = { enqueue: jest.fn().mockResolvedValue({}) };
     smsDispatch = {
       contacts: jest.fn().mockResolvedValue(new Map()),
-      escalate: jest.fn(),
     };
     config = { get: jest.fn(() => undefined) };
     gatewayClient = { send: jest.fn(() => of({ online: [] })) };

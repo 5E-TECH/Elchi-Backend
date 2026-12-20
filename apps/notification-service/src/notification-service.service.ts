@@ -22,9 +22,8 @@ import {
   ActivityLogService,
   Group_type,
   NotificationCategory,
-  NotificationChannel,
-  NotificationPriority,
   Roles,
+  notificationChannelsOf,
   rmqSend,
 } from '@app/common';
 import { TelegramMarket } from './entities/telegram-market.entity';
@@ -586,15 +585,10 @@ export class NotificationServiceService {
       await inbox.dispatch({
         type: 'telegram.group_member_joined',
         category: NotificationCategory.SYSTEM,
-        priority: NotificationPriority.HIGH,
         title: "👥 Telegram guruhingizga yangi a'zo qo'shildi",
         body: `«${group}» guruhiga qo'shildi: ${names}${members.length > 5 ? ` va yana ${members.length - 5} kishi` : ''}. Guruhda buyurtma kartalari (mijoz ma'lumotlari bilan) ko'rinadi — tanimasangiz, guruhdan chiqaring. Ishdan ketgan xodimni ham guruhdan chiqarishni unutmang.`,
         recipient_ids: markets,
-        channels: [
-          NotificationChannel.IN_APP,
-          NotificationChannel.REALTIME,
-          NotificationChannel.TELEGRAM,
-        ],
+        channels: notificationChannelsOf('telegram.group_member_joined'),
         data: { chat_id: String(groupId), members: members.length },
       } as never);
     } catch (error) {
@@ -620,14 +614,12 @@ export class NotificationServiceService {
       await inbox.dispatch({
         type: 'telegram.group_connected',
         category: NotificationCategory.SYSTEM,
-        priority: NotificationPriority.NORMAL,
         title: 'Telegram guruhingiz ulandi',
         body:
           groupType === Group_type.CANCEL
             ? 'Bekor qilingan buyurtmalar xabarlari endi shu guruhga keladi.'
             : 'Yangi buyurtmalar xabarlari endi shu guruhga keladi.',
         recipient_id: marketId,
-        channels: [NotificationChannel.IN_APP, NotificationChannel.REALTIME],
         group_key: `telegram:group_connected:${marketId}`,
         data: { market_id: marketId, group_type: groupType, group_id: groupId },
       } as never);

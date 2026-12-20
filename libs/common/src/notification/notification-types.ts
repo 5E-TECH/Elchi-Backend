@@ -6,6 +6,22 @@ import {
 } from '../../enums';
 
 /**
+ * Inbox rejimi (ega, 2026-12-20: «har bir buyurtma bo'yicha boradi va u boshqa
+ * bildirishnomalar muhimligini yashirib qo'yayapti»):
+ *  - `row` — o'qilmagan qator: qo'ng'iroqcha soni oshadi, toast chiqadi;
+ *  - `quiet` — qator darhol O'QILGAN bo'lib yoziladi; guruh qatori yangilansa
+ *    `is_read` va `createdAt` o'zgarmaydi. Soni va toast yo'q, tarix `/inbox` da;
+ *  - `none` — yangi qator yozilMAYDI; mavjud guruh qatori bo'lsa matni jim
+ *    yangilanadi (aks holda «yo'lda» bo'lib qolib ketardi).
+ *
+ * `quiet` va `none` da realtime faqat SIGNAL (`{ type, category, priority }`,
+ * `id`/`title` siz): ochiq ro'yxatlar yangilanadi, toast chiqmaydi.
+ * ⚠️ `none` turda qator yo'q, shuning uchun qatorga bog'liq kanallar (push, SMS,
+ * shaxsiy Telegram) BERILMAYDI — faqat realtime va guruh nishonli Telegram.
+ */
+export type NotificationInboxMode = 'row' | 'quiet' | 'none';
+
+/**
  * BILDIRISHNOMA TURLARI REYESTRI (Eh8y21Ha) — `notification.dispatch.type`
  * uchun YAGONA manba: backend validatsiyasi, sukut sozlamalari va frontend
  * (`GET /notifications/types`) shu ro'yxatdan oladi. Frontendda qo'lda
@@ -52,12 +68,8 @@ export interface NotificationTypeDefinition {
   default_audience: readonly string[];
   /** Foydalanuvchi bu turni o'chira oladimi. `critical` uchun DOIM false. */
   user_can_mute: boolean;
-  /**
-   * `critical` tur o'qilmasa N daqiqadan keyin SMS'ga ko'tarilsinmi
-   * (pog'onali eskalatsiya). Sukut — ha; `false` — kanallar aniq
-   * belgilangan tur (masalan `ai.advisor_alert`, §9.2: R7 faqat ilova ichi).
-   */
-  escalation?: boolean;
+  /** Inbox qatori qanday yoziladi (`NotificationInboxMode`). Sukut — `row`. */
+  inbox: NotificationInboxMode;
   /**
    * (2026-12-19 audit) Tur katalogda bor, lekin hali HECH QAYSI xizmat uni
    * yubormaydi. Dispatch uni qabul qiladi (eski chaqiruvchilar buzilmasin),
@@ -78,6 +90,24 @@ const IN_APP_REALTIME: readonly NotificationChannel[] = Object.freeze([
   NotificationChannel.REALTIME,
 ]);
 
+const IN_APP_REALTIME_TELEGRAM: readonly NotificationChannel[] = Object.freeze([
+  ...IN_APP_REALTIME,
+  NotificationChannel.TELEGRAM,
+]);
+
+/**
+ * PUSH — ilova yopiq bo'lsa ham telefonga keladi. Faqat KAM SONLI va shu odamga
+ * tegishli (pul, muddat, xizmat to'xtashi) turlarga; ommaviy buyurtma holatiga
+ * HECH QACHON: tur boshiga soatlik chegara push'ni cheklamaydi.
+ */
+const IN_APP_REALTIME_PUSH: readonly NotificationChannel[] = Object.freeze([
+  ...IN_APP_REALTIME,
+  NotificationChannel.PUSH,
+]);
+
+const IN_APP_REALTIME_PUSH_TELEGRAM: readonly NotificationChannel[] =
+  Object.freeze([...IN_APP_REALTIME_PUSH, NotificationChannel.TELEGRAM]);
+
 /** (7Ec56EIw) Barcha kanallar — `*.manual` va `x.` turlarida ruxsat. */
 export const ALL_NOTIFICATION_CHANNELS: readonly NotificationChannel[] =
   Object.freeze(Object.values(NotificationChannel));
@@ -95,15 +125,17 @@ const ORDER_AUDIENCE: readonly string[] = Object.freeze([
 const def = (
   entry: Omit<
     NotificationTypeDefinition,
-    'default_channels' | 'allowed_channels'
+    'default_channels' | 'allowed_channels' | 'inbox'
   > & {
     default_channels?: readonly NotificationChannel[];
     allowed_channels?: readonly NotificationChannel[];
+    inbox?: NotificationInboxMode;
   },
 ): NotificationTypeDefinition => {
   const defaults = entry.default_channels ?? IN_APP_REALTIME;
   return Object.freeze({
     ...entry,
+    inbox: entry.inbox ?? 'row',
     default_channels: defaults,
     // Sukut kanallari doim ruxsat etilganlar ichida.
     allowed_channels: Object.freeze([
@@ -136,7 +168,8 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.created',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
+      inbox: 'quiet',
       group_key_pattern: ORDER_STATUS_GROUP,
       label_uz: 'Buyurtma yaratildi',
       default_audience: ORDER_AUDIENCE,
@@ -145,7 +178,8 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.accepted',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
+      inbox: 'quiet',
       group_key_pattern: ORDER_STATUS_GROUP,
       label_uz: 'Buyurtma qabul qilindi',
       default_audience: ORDER_AUDIENCE,
@@ -154,7 +188,8 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.on_way',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
+      inbox: 'quiet',
       group_key_pattern: ORDER_STATUS_GROUP,
       label_uz: "Buyurtma yo'lda",
       default_audience: ORDER_AUDIENCE,
@@ -163,7 +198,8 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.sold',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
+      inbox: 'quiet',
       group_key_pattern: ORDER_STATUS_GROUP,
       label_uz: 'Buyurtma sotildi',
       default_audience: ORDER_AUDIENCE,
@@ -176,7 +212,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       // narxni ko'rsin: Telegram ham.
       key: 'order.sold_cheaper',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       default_channels: [
         NotificationChannel.IN_APP,
         NotificationChannel.REALTIME,
@@ -190,8 +226,12 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.cancelled',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
-      // Market "bekor qilinganlar" Telegram guruhiga ham (BeePost order.service:3557).
+      priority: NotificationPriority.LOW,
+      // Ega 2026-12-20: ilovada alohida xabar YO'Q (kuniga 100+ qator boshqa
+      // xabarlarni yashirardi) — kunlik jami `order.cancel_daily_digest`.
+      inbox: 'none',
+      // Market "bekor qilinganlar" Telegram guruhidagi har buyurtma kartasi
+      // QOLADI (ega tanlovi; BeePost order.service:3557).
       default_channels: [
         NotificationChannel.IN_APP,
         NotificationChannel.REALTIME,
@@ -215,7 +255,8 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.returned',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
+      inbox: 'quiet',
       group_key_pattern: ORDER_STATUS_GROUP,
       label_uz: 'Buyurtma marketga qaytarildi',
       default_audience: ORDER_AUDIENCE,
@@ -234,7 +275,8 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.not_accepted',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.LOW,
+      inbox: 'quiet',
       group_key_pattern: ORDER_STATUS_GROUP,
       label_uz: "Mijoz buyurtmani qabul qilmadi (yetkazib bo'lmadi)",
       default_audience: ORDER_AUDIENCE,
@@ -247,36 +289,50 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.assigned_to_courier',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
+      inbox: 'quiet',
       group_key_pattern: 'order:{{order_id}}:courier',
       label_uz: 'Buyurtma kuryerga biriktirildi',
       default_audience: [Roles.COURIER, Roles.MARKET],
       user_can_mute: true,
     }),
 
-    // (vNKGbg5q, BG7) Bekor posilka HQ/filialda 3 kundan ko'p turibdi —
-    // marketga eslatma (marketning «bekor» Telegram guruhiga ham; BeePost
-    // market-handover.cron). Market bo'yicha BITTA qator (yangisi ustiga).
+    // Ega 2026-12-20: «faqat marketlarga kuniga bir marta bugun kelgan jami
+    // bekor buyurtmalari haqida push notification borsa yetarli». Har kuni
+    // 20:00 (Toshkent) da market bo'yicha BITTA xabar: bugungi bekorlar, ofisga
+    // yetib kelganlar va olib ketishga tayyorlari (order-service
+    // `cancel-daily-digest`). Telegram — marketning «bekor» guruhiga.
+    def({
+      key: 'order.cancel_daily_digest',
+      category: NotificationCategory.ORDER,
+      priority: NotificationPriority.NORMAL,
+      group_key_pattern: 'cancel_daily:{{market_id}}:{{day}}',
+      label_uz: 'Kunlik bekorlar jamlanmasi',
+      default_audience: [Roles.MARKET],
+      user_can_mute: true,
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
+    }),
+    // ⚠️ ENDI YUBORILMAYDI (ega 2026-12-20: «Eskalatsiya degan narsa umuman
+    // kerak emas»). Ikki tur katalogda faqat eski qatorlar va navbatda qolgan
+    // hodisalar uchun: 3 kunlik eslatma va adminlarga 7 kunlik navbat kodi
+    // olib tashlandi (o'rniga — yuqoridagi kunlik jamlanma).
     def({
       key: 'order.cancel_return_reminder',
+      planned: true,
       category: NotificationCategory.ORDER,
       priority: NotificationPriority.NORMAL,
       group_key_pattern: 'cancel_return:reminder:{{market_id}}',
       label_uz: 'Bekor buyurtmalarni olib ketish eslatmasi',
       default_audience: [Roles.MARKET],
       user_can_mute: true,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_TELEGRAM,
     }),
-    // (vNKGbg5q, BG7) 7 kundan beri olib ketilmagan bekor — admin navbatiga
-    // (buyurtma bo'yicha bitta qator).
     def({
       key: 'order.cancel_return_escalated',
+      planned: true,
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.LOW,
+      inbox: 'none',
       group_key_pattern: 'cancel_return:escalated:{{order_id}}',
       label_uz: 'Bekor buyurtmani market olib ketmadi',
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
@@ -284,8 +340,9 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     }),
     // (onXzDc5n) Buyurtma kuryerda 36 soatga yetdi («48 soatga yaqinlashdi»)
     // — kuryerga (ilova + Telegram shaxsiy chat) va marketga (ilova + market
-    // guruhi). Har dispatch yangi qator (bir tikdagi yangi buyurtmalar
-    // ro'yxati); har buyurtmaga har kuryer topshirishida BIR marta
+    // guruhi). Kuryerga har dispatch yangi qator (bir tikdagi yangi buyurtmalar
+    // ro'yxati); marketga KUNIGA BITTA qator, NORMAL, push'siz (chaqiruvchi
+    // `group_key` beradi). Har buyurtmaga har kuryer topshirishida BIR marta
     // (`orders.courier_hold_warned_at`).
     def({
       key: 'order.courier_hold_warning',
@@ -295,11 +352,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: 'Buyurtma kuryerda 48 soatga yaqinlashdi',
       default_audience: [Roles.COURIER, Roles.MARKET],
       user_can_mute: true,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     // Ega 2026-12-18 (qaytarish/topshirish 3-bosqich): menejer kuryer
     // QO'LIDAGI buyurtmani kuryer nomidan sotdi (LC-04) — naqd kuryer
@@ -314,11 +367,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: 'Buyurtma siz nomingizdan sotildi',
       default_audience: [Roles.COURIER],
       user_can_mute: true,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     // Q-B (ega 2026-12-09): kargo SOTILGAN posilkani «qaytdi» dedi — sotuv
     // avtomatik bekor qilinmadi (to'xtatildi) yoki bekor bo'ldi, lekin
@@ -332,11 +381,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: 'Kargo sotilgan posilkani qaytardi',
       default_audience: [Roles.SUPERADMIN],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
 
     // ---- Moliya ----
@@ -351,11 +396,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "To'lov qabul qilindi",
       default_audience: [Roles.MARKET, Roles.COURIER],
       user_can_mute: true,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     // (2crjWf7v #4) Kuryer kvitansiyada "❗️ Noto'g'ri" ni bosdi — qabul
     // qilgan xodim va filial boshlig'iga. Kassaga ta'sir YO'Q (faqat audit).
@@ -367,11 +408,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "Kuryer to'lov kvitansiyasiga e'tiroz bildirdi",
       default_audience: [Roles.MANAGER, Roles.ADMIN, Roles.SUPERADMIN],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     // (2crjWf7v #2) Kuryer kassasidagi naqd chegaradan oshdi — kuniga bir marta.
     def({
@@ -384,6 +421,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       user_can_mute: true,
       default_channels: [
         NotificationChannel.IN_APP,
+        NotificationChannel.PUSH,
         NotificationChannel.TELEGRAM,
       ],
     }),
@@ -398,11 +436,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "To'lov qaytarildi / summasi tuzatildi",
       default_audience: [Roles.COURIER, Roles.MARKET, Roles.MANAGER],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     // (ePpLHPX2) Balans to'ldirildi (BeePost notifyBalanceTopup analogi).
     def({
@@ -413,6 +447,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "Balans to'ldirildi",
       default_audience: [Roles.MARKET, Roles.COURIER],
       user_can_mute: true,
+      default_channels: IN_APP_REALTIME_PUSH,
     }),
     // (gWI4gYkw) Smena yopildi — hisobot: superadminga to'liq (+ PDF/XLSX
     // ilova), kuryerga faqat o'z operatsiyalari, marketga faqat o'z
@@ -421,7 +456,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'finance.shift_closed',
       category: NotificationCategory.FINANCE,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
       group_key_pattern: 'finance:shift:{{shift_id}}:report:{{round}}',
       label_uz: 'Smena yopildi — hisobot',
       default_audience: [
@@ -470,11 +505,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: 'Smena vaqtida ochilmadi / yopilmadi',
       default_audience: [Roles.SUPERADMIN],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     // (y8Tqm9Ap #4) «Smena N daqiqadan keyin avtomatik yopiladi» — smenani
     // ochgan xodimga (slot uchun bir marta).
@@ -491,11 +522,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
         Roles.MANAGER,
       ],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     def({
       key: 'finance.settlement_closed',
@@ -518,14 +545,11 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: 'Bot kassir: shubhali amal',
       default_audience: [Roles.SUPERADMIN],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     def({
       key: 'finance.manual_expense',
+      planned: true,
       category: NotificationCategory.FINANCE,
       priority: NotificationPriority.HIGH,
       group_key_pattern: null,
@@ -576,6 +600,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: 'Pochta filialga yetib keldi',
       default_audience: [Roles.BRANCH, Roles.MANAGER],
       user_can_mute: true,
+      default_channels: IN_APP_REALTIME_PUSH,
     }),
     def({
       key: 'logistics.return_approved',
@@ -636,7 +661,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'ai.cap_warning',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'ai.cap_warning:{{period_key}}',
       label_uz: 'AI kunlik byudjeti tugashga yaqin',
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
@@ -645,11 +670,12 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'ai.cap_exceeded',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.CRITICAL,
+      priority: NotificationPriority.HIGH,
       group_key_pattern: 'ai.cap_exceeded:{{period_key}}',
       label_uz: 'AI kunlik byudjeti tugadi',
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
       user_can_mute: false,
+      default_channels: IN_APP_REALTIME_PUSH,
     }),
     // (BE-5 LhTIno57) AI maslahatchi — JIDDIY ogohlantirish, bir marta.
     // `category: finance` (hisobot/ogohlantirish — «Moliya»), boshqa `ai.*` —
@@ -658,14 +684,13 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'ai.advisor_alert',
       category: NotificationCategory.FINANCE,
-      priority: NotificationPriority.CRITICAL,
+      priority: NotificationPriority.HIGH,
       group_key_pattern: 'ai.advisor_alert:{{alert_id}}',
       label_uz: 'AI maslahatchi: jiddiy ogohlantirish',
       default_audience: [Roles.SUPERADMIN],
       user_can_mute: false,
       // §9.2 / ega: kanallar dispatcher'da aniq (in_app + realtime, Telegram
-      // sozlamaga ko'ra; R7 — Telegram'siz). SMS eskalatsiyasi YO'Q (round-2).
-      escalation: false,
+      // sozlamaga ko'ra; R7 — Telegram'siz).
       default_channels: IN_APP_REALTIME,
       allowed_channels: [NotificationChannel.TELEGRAM],
     }),
@@ -681,18 +706,18 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "AI balansi to'ldirildi",
       default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
       user_can_mute: true,
-      allowed_channels: [NotificationChannel.TELEGRAM],
+      default_channels: IN_APP_REALTIME_TELEGRAM,
     }),
     def({
       key: 'ai.wallet_low_balance',
       category: NotificationCategory.FINANCE,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       // Bir market — inboxda bitta qator (balans har tushganda yangilanadi).
       group_key_pattern: 'ai.wallet_balance:{{market_id}}',
       label_uz: 'AI balansi kam qoldi',
       default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
       user_can_mute: true,
-      allowed_channels: [NotificationChannel.TELEGRAM],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     def({
       key: 'ai.wallet_empty',
@@ -702,7 +727,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: 'AI balansi tugadi',
       default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
       user_can_mute: true,
-      allowed_channels: [NotificationChannel.TELEGRAM],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     def({
       key: 'ai.wallet_mode',
@@ -712,22 +737,22 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "AI to'lov tartibi o'zgardi",
       default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
       user_can_mute: true,
-      allowed_channels: [NotificationChannel.TELEGRAM],
+      default_channels: IN_APP_REALTIME_TELEGRAM,
     }),
     def({
       key: 'ai.wallet_legacy_cutoff',
       category: NotificationCategory.FINANCE,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'ai.wallet_legacy_cutoff:{{market_id}}',
       label_uz: "AI: eski to'lov tartibi tugash sanasi",
       default_audience: [Roles.MARKET, Roles.MARKET_OPERATOR],
       user_can_mute: true,
-      allowed_channels: [NotificationChannel.TELEGRAM],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     def({
       key: 'ai.wallet_digest',
       category: NotificationCategory.FINANCE,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
       group_key_pattern: null,
       label_uz: 'AI balansi kam marketlar (kunlik)',
       default_audience: [Roles.SUPERADMIN],
@@ -739,29 +764,31 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'sms.balance_low',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.CRITICAL,
+      priority: NotificationPriority.HIGH,
       group_key_pattern: 'sms:balance_low:{{day}}',
       label_uz: 'SMS balansi tugayapti',
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
       user_can_mute: false,
+      default_channels: IN_APP_REALTIME_PUSH,
     }),
     // (2026-12-19 BE-9) SMS akkauntiga ulanib bo'lmadi (login/parol, ruxsat) yoki
     // akkaunt kiritilmagan — SMS va OTP to'xtagan. Toshkent kuniga bir marta.
     def({
       key: 'sms.account_error',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.CRITICAL,
+      priority: NotificationPriority.HIGH,
       group_key_pattern: 'sms:account_error:{{day}}',
       label_uz: 'SMS akkaunti ishlamayapti',
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
       user_can_mute: false,
+      default_channels: IN_APP_REALTIME_PUSH,
     }),
     // (2026-12-19 BE-8) Provayder SMS'larni qabul qilyapti, lekin yetkazish
     // hisobotlari (DLR) kelmayapti — webhook manzili/tokeni buzilgan bo'lishi mumkin.
     def({
       key: 'sms.dlr_missing',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'sms:dlr_missing:{{day}}',
       label_uz: 'SMS yetkazish hisobotlari kelmayapti',
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
@@ -773,16 +800,17 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'ai.key_alert',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.CRITICAL,
+      priority: NotificationPriority.HIGH,
       group_key_pattern: 'ai.key_alert:{{audit_id}}',
       label_uz: "AI kaliti o'zgardi yoki ishlamay qoldi",
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
       user_can_mute: false,
+      default_channels: IN_APP_REALTIME_PUSH,
     }),
     def({
       key: 'ai.model_alert',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'ai.model_alert:{{audit_id}}',
       label_uz: "AI modeli o'zgardi yoki mavjud emas",
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
@@ -798,11 +826,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "Qo'shimcha xarajat tasdig'i so'raldi",
       default_audience: [Roles.MARKET],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     def({
       key: 'order.extra_cost_reminder',
@@ -812,16 +836,12 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "Qo'shimcha xarajat: avtomatik tasdiq yaqin",
       default_audience: [Roles.MARKET],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     def({
       key: 'order.extra_cost_auto_approved',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'extra_cost:{{approval_id}}',
       label_uz: "Qo'shimcha xarajat avtomatik tasdiqlandi",
       default_audience: [Roles.MARKET],
@@ -838,7 +858,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.extra_cost_charged',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'extra_cost:{{approval_id}}',
       label_uz: "Qo'shimcha xarajat yozildi (tasdiqsiz)",
       default_audience: [Roles.MARKET],
@@ -855,7 +875,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'order.extra_cost_approved',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'extra_cost:{{approval_id}}',
       label_uz: "Qo'shimcha xarajat tasdiqlandi",
       default_audience: [Roles.COURIER, Roles.MANAGER],
@@ -874,16 +894,12 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: "Qo'shimcha xarajat rad etildi",
       default_audience: [Roles.COURIER, Roles.MANAGER],
       user_can_mute: true,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
     def({
       key: 'order.extra_cost_voided',
       category: NotificationCategory.ORDER,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'extra_cost:{{approval_id}}',
       label_uz: "Qo'shimcha xarajat so'rovi yopildi",
       default_audience: [Roles.COURIER, Roles.MANAGER],
@@ -914,7 +930,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'courier.scan_summary',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
       group_key_pattern: null,
       label_uz: 'Skan yakunlandi',
       default_audience: [Roles.COURIER],
@@ -928,7 +944,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'telegram.group_connected',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.NORMAL,
+      priority: NotificationPriority.LOW,
       group_key_pattern: 'telegram:group_connected:{{market_id}}',
       label_uz: 'Telegram guruhi ulandi',
       default_audience: [Roles.MARKET],
@@ -939,7 +955,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'telegram.group_member_joined',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: null,
       label_uz: "Telegram guruhiga yangi a'zo qo'shildi",
       default_audience: [Roles.MARKET],
@@ -955,7 +971,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'telegram.channel_inactive',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'telegram:channel_inactive:{{chat_id}}',
       label_uz: 'Telegram kanali nofaol',
       default_audience: [Roles.SUPERADMIN, Roles.ADMIN],
@@ -971,11 +987,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       label_uz: 'Telegram guruhingiz nofaol',
       default_audience: [Roles.MARKET],
       user_can_mute: false,
-      default_channels: [
-        NotificationChannel.IN_APP,
-        NotificationChannel.REALTIME,
-        NotificationChannel.TELEGRAM,
-      ],
+      default_channels: IN_APP_REALTIME_PUSH_TELEGRAM,
     }),
 
     // Filial kassasi Telegram guruhi nofaol (bot chiqarildi / huquq olindi) —
@@ -983,7 +995,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'telegram.branch_channel_inactive',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: 'telegram:branch_channel_inactive:{{chat_id}}',
       label_uz: 'Filial kassa guruhi nofaol',
       default_audience: [Roles.MANAGER, Roles.ADMIN, Roles.SUPERADMIN],
@@ -998,7 +1010,7 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
     def({
       key: 'telegram.branch_group_member_joined',
       category: NotificationCategory.SYSTEM,
-      priority: NotificationPriority.HIGH,
+      priority: NotificationPriority.NORMAL,
       group_key_pattern: null,
       label_uz: "Filial kassa guruhiga yangi a'zo qo'shildi",
       default_audience: [Roles.MANAGER, Roles.ADMIN, Roles.SUPERADMIN],
@@ -1049,6 +1061,31 @@ export function allowedNotificationChannels(
   return (
     findNotificationType(key)?.allowed_channels ?? ALL_NOTIFICATION_CHANNELS
   );
+}
+
+/** Turning inbox rejimi; katalogdan tashqari (`x.`) tur — `row`. */
+export function notificationInboxMode(
+  key: string | null | undefined,
+): NotificationInboxMode {
+  return findNotificationType(key)?.inbox ?? 'row';
+}
+
+/**
+ * Katalogdagi ustuvorlik — dispatch qiluvchi uni QATTIQ YOZMASIN (aks holda
+ * katalog o'zgarsa yuboruvchi eskisida qolib ketadi). Payload'da umuman
+ * bermasa ham bo'ladi; bu yordamchi qiymat matn/log uchun kerak bo'lganda.
+ */
+export function notificationPriorityOf(
+  key: string | null | undefined,
+): NotificationPriority {
+  return findNotificationType(key)?.priority ?? NotificationPriority.NORMAL;
+}
+
+/** Katalogdagi sukut kanallari (nusxa) — `notificationPriorityOf` bilan birga. */
+export function notificationChannelsOf(
+  key: string | null | undefined,
+): NotificationChannel[] {
+  return [...(findNotificationType(key)?.default_channels ?? IN_APP_REALTIME)];
 }
 
 /** Fail-closed: katalogda bor YOKI `x.` prefiksli bo'lsagina true. */

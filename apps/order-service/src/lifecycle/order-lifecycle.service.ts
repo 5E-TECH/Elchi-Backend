@@ -74,7 +74,8 @@ import {
   ExpenseProofCondition,
   ExtraCostRejectReason,
   NotificationCategory,
-  NotificationPriority,
+  notificationChannelsOf,
+  notificationPriorityOf,
   Operation_type,
   Order_status,
   OutboxService,
@@ -189,6 +190,7 @@ import { fitsOrderPrice, ungroupThousands } from './external-price';
 import { OrderCustodyService } from '../custody/order-custody.service';
 import {
   NOTIFICATION_DISPATCH_PATTERN,
+  orderDetailLink,
   OrderNotificationService,
   orderNumberOf,
 } from '../notification/order-notification.service';
@@ -17095,11 +17097,12 @@ export class OrderLifecycleService {
       {
         type: PROVIDER_RETURN_NOTIFICATION_TYPE,
         category: NotificationCategory.ORDER,
-        priority: NotificationPriority.HIGH,
+        priority: notificationPriorityOf(PROVIDER_RETURN_NOTIFICATION_TYPE),
         title: input.title,
         body: input.body,
+        link: orderDetailLink(input.orderId),
         roles: ['superadmin'],
-        channels: ['in_app', 'realtime', 'telegram'],
+        channels: notificationChannelsOf(PROVIDER_RETURN_NOTIFICATION_TYPE),
         group_key: `order:${input.orderId}:provider_return`,
         data: {
           order_id: input.orderId,

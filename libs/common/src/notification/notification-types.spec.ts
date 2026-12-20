@@ -12,6 +12,7 @@ import {
   NotificationPriority,
   findNotificationType,
   isKnownNotificationType,
+  notificationInboxMode,
   notificationTypeErrorMessage,
   renderNotificationGroupKey,
   resolveNotificationDefaults,
@@ -117,6 +118,105 @@ describe('NOTIFICATION_TYPES katalogi (Eh8y21Ha)', () => {
     critical.forEach((entry) => expect(entry.user_can_mute).toBe(false));
   });
 
+  // (ega 2026-12-20) «har bir buyurtma bo'yicha boradi va u boshqa
+  // bildirishnomalar muhimligini yashirib qo'yayapti» — uch rejim.
+  it('inbox rejimi: buyurtmaning oddiy bosqichlari — quiet, bekor — none, qolgani — row', () => {
+    const keysOf = (mode: string) =>
+      NOTIFICATION_TYPES.filter((entry) => entry.inbox === mode)
+        .map((entry) => entry.key)
+        .sort();
+    expect(keysOf('quiet')).toEqual([
+      'order.accepted',
+      'order.assigned_to_courier',
+      'order.created',
+      'order.not_accepted',
+      'order.on_way',
+      'order.returned',
+      'order.sold',
+    ]);
+    expect(keysOf('none')).toEqual([
+      'order.cancel_return_escalated',
+      'order.cancelled',
+    ]);
+    expect(notificationInboxMode('order.sold')).toBe('quiet');
+    expect(notificationInboxMode('x.bench')).toBe('row');
+  });
+
+  it('quiet / none turlar LOW va push / SMS / email SO‘RAMAYDI (e’tibor talab qilmaydi)', () => {
+    for (const entry of NOTIFICATION_TYPES) {
+      if (entry.inbox === 'row') continue;
+      expect([entry.key, entry.priority]).toEqual([
+        entry.key,
+        NotificationPriority.LOW,
+      ]);
+      for (const channel of entry.allowed_channels) {
+        expect([
+          NotificationChannel.IN_APP,
+          NotificationChannel.REALTIME,
+          NotificationChannel.TELEGRAM,
+        ]).toContain(channel);
+      }
+    }
+  });
+
+  it('CRITICAL — faqat `account.*`: «juda muhim» belgisi oddiy xabarlarda yo‘qolmasin', () => {
+    const critical = NOTIFICATION_TYPES.filter(
+      (entry) => entry.priority === NotificationPriority.CRITICAL,
+    ).map((entry) => entry.key);
+    expect(critical.length).toBeGreaterThan(0);
+    for (const key of critical) expect(key).toMatch(/^account\./);
+  });
+
+  it('kunlik bekor jamlanmasi: NORMAL, push bilan, market + kun bo‘yicha bitta qator', () => {
+    const digest = findNotificationType('order.cancel_daily_digest');
+    expect(digest).toMatchObject({
+      priority: NotificationPriority.NORMAL,
+      inbox: 'row',
+      group_key_pattern: 'cancel_daily:{{market_id}}:{{day}}',
+      default_audience: ['market'],
+    });
+    expect(digest?.default_channels).toEqual([
+      NotificationChannel.IN_APP,
+      NotificationChannel.REALTIME,
+      NotificationChannel.PUSH,
+      NotificationChannel.TELEGRAM,
+    ]);
+  });
+
+  it('PUSH ro‘yxati aniq: ega ko‘rishi shart bo‘lgan kam sonli turlar (kengaytirilsa — shu yerda ko‘rinadi)', () => {
+    const push = NOTIFICATION_TYPES.filter((entry) =>
+      entry.default_channels.includes(NotificationChannel.PUSH),
+    )
+      .map((entry) => entry.key)
+      .sort();
+    expect(push).toEqual([
+      'ai.cap_exceeded',
+      'ai.key_alert',
+      'ai.wallet_empty',
+      'ai.wallet_legacy_cutoff',
+      'ai.wallet_low_balance',
+      'finance.balance_topup',
+      'finance.bot_cashier_alert',
+      'finance.cash_reminder',
+      'finance.payment_corrected',
+      'finance.payment_disputed',
+      'finance.payment_received',
+      'finance.shift_auto_close_warning',
+      'finance.shift_late',
+      'logistics.batch_arrived',
+      'order.cancel_daily_digest',
+      'order.courier_hold_warning',
+      'order.extra_cost_rejected',
+      'order.extra_cost_reminder',
+      'order.extra_cost_requested',
+      'order.provider_return_review',
+      'order.sold_for_courier',
+      'sms.account_error',
+      'sms.balance_low',
+      'telegram.market_channel_inactive',
+    ]);
+  });
+
   it('admin formasi yuboradigan `${category}.manual` — har 7 kategoriya uchun bor (eski klient buzilmaydi)', () => {
     for (const category of Object.values(NotificationCategory)) {
       expect(findNotificationType(`${category}.manual`)?.category).toBe(
@@ -161,7 +261,7 @@ describe('katalog sukutlari (Eh8y21Ha TC6/TC7/TC8)', () => {
       data: { order_id: '81' },
     });
     expect(resolved.category).toBe(NotificationCategory.ORDER);
-    expect(resolved.priority).toBe(NotificationPriority.HIGH);
+    expect(resolved.priority).toBe(NotificationPriority.LOW);
   });
 
   it('DTO qiymati DOIM ustun', () => {
