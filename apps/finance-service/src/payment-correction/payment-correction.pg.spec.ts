@@ -360,7 +360,12 @@ describePg('T6 payment correction — haqiqiy Postgres', () => {
     expect(notes[0].body).toContain('500 000 сум');
     expect(notes[0].body).toContain('0 сум → 500 000 сум');
     expect(notes[0].body).not.toContain('Xato');
-    expect(notes[0].channels).toEqual(['in_app', 'realtime', 'telegram']);
+    expect(notes[0].channels).toEqual([
+      'in_app',
+      'realtime',
+      'push',
+      'telegram',
+    ]);
     const rt = enqueued('realtime.notify');
     expect(rt[0]).toMatchObject({
       event: 'finance.payment.corrected',
