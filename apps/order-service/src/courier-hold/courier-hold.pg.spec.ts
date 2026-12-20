@@ -432,7 +432,7 @@ const hoursAgo = (h: number) => new Date(NOW.getTime() - h * HOUR);
         expect(market37).toMatchObject({
           recipient_ids: ['37'],
           telegram: { market_id: '37', group_type: 'create' },
-          data: { count: 2 },
+          data: { orders_count: 2 },
         });
         expect(
           payloads

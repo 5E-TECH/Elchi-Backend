@@ -271,7 +271,7 @@ describe('onXzDc5n — xabar payload`lari', () => {
     expect(payload).toMatchObject({
       type: COURIER_HOLD_WARNING_TYPE,
       recipient_ids: ['37'],
-      data: { audience: 'market', market_id: '37', count: 2 },
+      data: { audience: 'market', market_id: '37', orders_count: 2 },
       telegram: { market_id: '37', group_type: Group_type.CREATE },
     });
     expect(payload?.telegram?.text).toContain(
@@ -305,7 +305,12 @@ describe('onXzDc5n — xabar payload`lari', () => {
       earlier,
       fresh,
     ]);
-    expect(payload?.data).toMatchObject({ count: 2, order_ids: ['10', '12'] });
+    expect(payload?.data).toMatchObject({
+      orders_count: 2,
+      order_ids: ['10', '12'],
+    });
+    // Kunlik (group_key) qatorda `count` — notification-service'niki.
+    expect(payload?.data).not.toHaveProperty('count');
     expect(payload?.body).toContain('2 ta buyurtma kuryerda');
     expect(payload?.body).toContain('EL-100010, EL-100012');
     expect(payload?.telegram?.text).toContain('1 ta buyurtma kuryerda');

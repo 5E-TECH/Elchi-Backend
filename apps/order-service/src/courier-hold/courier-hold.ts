@@ -393,7 +393,9 @@ export function buildCourierHoldMarketPayload(
     data: {
       audience: 'market',
       market_id: marketId,
-      count: ids.length,
+      // `count` EMAS: kunlik qatorda uni notification-service o'zi yozadi
+      // (shu qatorga yig'ilgan hodisalar soni) — buyurtmalar soni buzilardi.
+      orders_count: ids.length,
       order_ids: ids,
       order_numbers: ids.map(numberOf),
       deadline_hours: COURIER_HOLD_DEADLINE_HOURS,
