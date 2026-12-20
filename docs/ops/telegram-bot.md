@@ -31,6 +31,15 @@ kechiktirmaydi). Ishchilar chegaraning bir qismini odamga javob uchun bo'sh
 qoldiradi (`BotTransportService.backgroundDelayMs`: xabar — 25%, karta
 tahriri — 50%).
 
+Shaxsiy xabarlar (DM) ham shunday: dispatch tranzaksiyasi
+`telegram_dm_jobs` ga yozadi (migratsiya `1716000000302`), `TelegramDmWorker`
+yuboradi. Matn va faylli xabarlar alohida yo'lakda (katta video matnni
+kuttirmaydi), bitta partiyada bir odamga bitta xabar. Identity javob bermasa
+5 s … 5 daqiqa oraliq bilan qayta (12 urinish), jarayon o'lsa ish 2 daqiqadan
+keyin qaytadi (bunda bitta xabar takror ketishi mumkin, lekin yo'qolmaydi).
+Kutayotganlar: `SELECT has_media, count(*), min(created_at), max(attempts)
+FROM notification_schema.telegram_dm_jobs GROUP BY 1`.
+
 | Jadval (notification_schema) | Vazifa |
 |---|---|
 | `telegram_sessions` | chat holati (PII yo'q), TTL 24 soat; `poll:<slug>` — polling offset |

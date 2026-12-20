@@ -9,7 +9,6 @@ import { makeCtx } from '../bot/testing/bot-kit-spec';
 import { NotificationInboxService } from '../notification-inbox.service';
 import {
   TELEGRAM_BLOCK_PROBE_DAYS,
-  TELEGRAM_DM_DELIVER_PATTERN,
   TelegramDmService,
 } from './telegram-dm.service';
 import { makeLinks } from '../bot/testing/bot-kit-spec';
@@ -31,7 +30,6 @@ jest.mock('@app/common', () => {
 describe('rCFZAmOz — TelegramDmService', () => {
   let contacts: { contacts: jest.Mock };
   let telegram: { sendDirectToGroup: jest.Mock };
-  let outbox: { enqueue: jest.Mock };
   let notifications: { query: jest.Mock; createQueryBuilder: jest.Mock };
   let patches: Array<{ ids: string[]; patch: Record<string, string> }>;
   let conditions: string[];
@@ -41,7 +39,6 @@ describe('rCFZAmOz — TelegramDmService', () => {
   const make = () =>
     new TelegramDmService(
       notifications as never,
-      outbox as never,
       contacts as never,
       telegram as never,
       { get: (key: string) => env[key] } as never,
@@ -95,7 +92,6 @@ describe('rCFZAmOz — TelegramDmService', () => {
       ),
     };
     telegram = { sendDirectToGroup: jest.fn().mockResolvedValue({}) };
-    outbox = { enqueue: jest.fn().mockResolvedValue({}) };
     notifications = {
       query: jest.fn(),
       createQueryBuilder: jest.fn(() => {
@@ -144,17 +140,16 @@ describe('rCFZAmOz — TelegramDmService', () => {
     });
   });
 
-  it('enqueue: outbox hodisasi shu tranzaksiya manager’ida, 25 tadan', async () => {
-    const manager = {};
-    const ids = Array.from({ length: 30 }, (_, i) => String(i + 1));
-    await make().enqueue(manager as never, ids);
-    expect(outbox.enqueue).toHaveBeenCalledTimes(2);
-    expect(outbox.enqueue).toHaveBeenCalledWith(
-      'NOTIFICATION',
-      TELEGRAM_DM_DELIVER_PATTERN,
-      { notification_ids: ids.slice(0, 25) },
-      { manager },
+  it('enqueue: shu tranzaksiya manager’ida `telegram_dm_jobs` ga (RMQ navbati emas); bo‘lsa — yangidan', async () => {
+    const manager = { query: jest.fn().mockResolvedValue([]) };
+    await make().enqueue(manager as never, ['1', '2']);
+    expect(manager.query).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /INSERT INTO "notification_schema"\."telegram_dm_jobs"[\s\S]*DO UPDATE SET/,
+      ),
+      [['1', '2']],
     );
+    expect(notifications.query).not.toHaveBeenCalled();
   });
 
   it('(4BirMSVp / 9HIaV80X) botni bloklagan chat — skipped (bot_blocked), qayta urinilmaydi', async () => {
@@ -184,7 +179,6 @@ describe('rCFZAmOz — TelegramDmService', () => {
     };
     const svc = new TelegramDmService(
       notifications as never,
-      outbox as never,
       contacts as never,
       telegram as never,
       { get: (key: string) => env[key] } as never,
@@ -252,9 +246,9 @@ describe('rCFZAmOz — TelegramDmService', () => {
     ]);
     const result = await make().deliver({ notification_ids: ['1', '2'] });
     expect(result).toEqual({ processed: 2, sent: 1, failed: 0 });
-    // Da'vo: faqat queued qatorlar (qayta yetkazishda takror yo'q).
+    // Oldingi jarayon yakunlagan qator qayta yuborilmaydi.
     expect(String(notifications.query.mock.calls[0][0])).toMatch(
-      /"delivery"->>'telegram' = 'queued'/,
+      /"delivery"->>'telegram' IN \('queued', 'sending'\)/,
     );
     expect(telegram.sendDirectToGroup).toHaveBeenCalledTimes(1);
     expect(telegram.sendDirectToGroup).toHaveBeenCalledWith({

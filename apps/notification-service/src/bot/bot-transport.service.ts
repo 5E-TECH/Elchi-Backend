@@ -52,6 +52,10 @@ export const MAX_CHAT_BUCKETS = 10_000;
 const BACKGROUND_RESERVE = { message: 0.25, edit: 0.5 } as const;
 export type BackgroundSend = keyof typeof BACKGROUND_RESERVE;
 
+/** Blob mazmunni o'zi nusxalaydi — katta videoda ortiqcha nusxa olinmaydi. */
+const blobOf = (file: { buffer: Buffer; mime: string }) =>
+  new Blob([file.buffer as Uint8Array<ArrayBuffer>], { type: file.mime });
+
 /** Yagona joy — boshqa fayllar (spec'lar ham) shu doimiydan foydalanadi. */
 export const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -891,11 +895,7 @@ export class BotTransportService {
             : 'sendDocument';
       const form = new FormData();
       form.append('chat_id', chatId);
-      form.append(
-        kind,
-        new Blob([new Uint8Array(file.buffer)], { type: file.mime }),
-        file.name,
-      );
+      form.append(kind, blobOf(file), file.name);
       if (caption) form.append('caption', caption);
       if (options.parse_mode) form.append('parse_mode', options.parse_mode);
       if (options.reply_markup) {
@@ -913,11 +913,7 @@ export class BotTransportService {
     form.append('chat_id', chatId);
     const media = list.map((file, index) => {
       const field = `file${index}`;
-      form.append(
-        field,
-        new Blob([new Uint8Array(file.buffer)], { type: file.mime }),
-        file.name,
-      );
+      form.append(field, blobOf(file), file.name);
       const kind = kindOf(file.mime);
       return {
         type: kind === 'document' ? 'document' : kind,

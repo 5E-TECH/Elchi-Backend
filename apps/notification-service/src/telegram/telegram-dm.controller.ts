@@ -17,7 +17,7 @@ import {
 import { TelegramDmDeliveryReportService } from './telegram-dm-delivery-report.service';
 
 /**
- * (rCFZAmOz) Shaxsiy Telegram: ulash havolasi va outbox yetkazuvchisi —
+ * (rCFZAmOz) Shaxsiy Telegram: ulash havolasi va yetkazish hisoboti —
  * mavjud NotificationServiceController'dan alohida.
  */
 @Controller()
@@ -60,14 +60,14 @@ export class TelegramDmController {
     );
   }
 
-  /** Outbox → shaxsiy xabarlar (idempotent da'vo bilan). */
+  /** Eski navbat hodisasi — ishchi navbatiga ko'chiriladi (yuborish kutilmaydi). */
   @MessagePattern({ cmd: TELEGRAM_DM_DELIVER_PATTERN })
   deliver(
     @Payload() data: { notification_ids?: string[] },
     @Ctx() context: RmqContext,
   ) {
     return executeAndAck(this.rmqService, context, () =>
-      this.dm.deliver(data ?? {}),
+      this.dm.adopt(data ?? {}),
     );
   }
 

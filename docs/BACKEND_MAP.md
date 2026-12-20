@@ -1800,9 +1800,10 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   size is known from the first 1 MB range; files over the message budget (49 MB
   in total, photo 10 MB) are not read and the text says how many to open in the
   app. Messages over 4 MB go one at a time per process, so memory does not grow
-  with the number of requests; at most 5 wait (each holds an RMQ prefetch
-  slot), the rest go without files (80 MB video: +700 MB before, +6 MB now; worst
+  with the number of requests (80 MB video: +700 MB before, +6 MB now; worst
   case, 49 MB per message: ~+420 MB — fits 1 GB (prod), tight in 512 MB).
+  They are sent by `TelegramDmWorker` from `telegram_dm_jobs` (media lane), not
+  in an RMQ handler, so waiting ones block nothing and keep their files.
 - **Ownership registry (dgvwZasd B, migr 193):** `file_schema.file_objects`
   (`key` PK, `folder`, `owner_id` varchar — user id or `system`, `owner_role`,
   `owner_branch_id`, `mime_type`, `size_bytes`, `created_at`). Written by
