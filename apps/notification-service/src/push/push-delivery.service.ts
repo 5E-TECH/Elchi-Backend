@@ -434,12 +434,17 @@ export class PushDeliveryService {
     });
   }
 
-  /** Navbatda `PUSH_MAX_AGE_MS` dan uzoq turdimi (eski hodisada — qator vaqti). */
+  /**
+   * Navbatda `PUSH_MAX_AGE_MS` dan uzoq turdimi. Guruh qatoriga keyin tushgan
+   * hodisa `createdAt` ni yangilaydi: eski hodisa uning push'ini «kechikdi»
+   * deb o'chirib yubormasin — ikkalasidan YANGIROG'I hisoblanadi.
+   */
   private isLate(row: Notification, input: PushDeliverInput): boolean {
-    const queuedAt = input.queued_at
-      ? Date.parse(input.queued_at)
-      : row.createdAt?.getTime();
-    return Date.now() - Number(queuedAt) > PUSH_MAX_AGE_MS;
+    const freshest = Math.max(
+      input.queued_at ? Date.parse(input.queued_at) || 0 : 0,
+      row.createdAt?.getTime() ?? 0,
+    );
+    return Date.now() - freshest > PUSH_MAX_AGE_MS;
   }
 
   /**
@@ -559,7 +564,9 @@ export class PushDeliveryService {
   /**
    * `delivery` JSONB'ga birlashtiradi (logga emas, DB'ga) va da'voni bo'shatadi.
    * Faqat qator HALI shu da'voda bo'lsa: oradan yangi hodisa tushgan bo'lsa
-   * uning `queued` holati bosilmaydi.
+   * uning `queued` holati bosilmaydi. Oldingi sabab (`push_reason`) ham
+   * o'chadi: aks holda tunda surilib, ertalab yiqilgan push hisobotda
+   * «Tungi tinch vaqt» bo'lib qolardi.
    */
   private async patchDelivery(
     ids: string[],
@@ -576,7 +583,7 @@ export class PushDeliveryService {
       .update(Notification)
       .set({
         delivery: () =>
-          `("delivery" - 'push_claim' - 'push_claimed_at') || :patch::jsonb`,
+          `("delivery" - 'push_claim' - 'push_claimed_at' - 'push_reason') || :patch::jsonb`,
       })
       .setParameter('patch', JSON.stringify(patch))
       .whereInIds(ids)

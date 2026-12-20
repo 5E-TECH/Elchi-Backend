@@ -284,7 +284,9 @@ describe('PushDeliveryService', () => {
     });
 
     it('2 soatdan ko‘p kutgan hodisa — skipped / too_late', async () => {
-      notifications.find.mockResolvedValue([row('1', '42')]);
+      notifications.find.mockResolvedValue([
+        row('1', '42', { createdAt: hoursAgo(3) }),
+      ]);
 
       const res = await service.deliver({
         notification_ids: ['1'],
@@ -308,6 +310,21 @@ describe('PushDeliveryService', () => {
 
       expect(patchFor('1')[0]).toMatchObject({ push_reason: 'too_late' });
       expect(patchFor('2')[0]).toMatchObject({ push: 'sent' });
+    });
+
+    it('qatorga hozirgina yangi hodisa tushgan — eski hodisa uni «kechikdi» deb o‘chirmaydi', async () => {
+      // Guruh qatori: yangi hodisa `createdAt` ni yangilagan, navbatdan esa
+      // birinchi bo'lib 3 soat oldingisi keldi.
+      notifications.find.mockResolvedValue([
+        row('1', '42', { createdAt: new Date() }),
+      ]);
+
+      await service.deliver({
+        notification_ids: ['1'],
+        queued_at: hoursAgo(3).toISOString(),
+      });
+
+      expect(patchFor('1')[0]).toMatchObject({ push: 'sent' });
     });
 
     it('eski qatorga hozir qo‘yilgan push ketadi (navbat vaqti muhim)', async () => {

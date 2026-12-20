@@ -31,7 +31,7 @@ yo'q: `VAPID_*` bo'sh qoladi, `INTEGRATION_CREDENTIAL_SECRET` (kamida 32 belgi) 
 - 🟢 [notif] `GET /notifications/push/public-key` — shakli o'zgarmagan, lekin endi `enabled: true` va kalit qaytadi (avval
   prod'da doim `enabled: false` edi). Kalit almashsa `public_key` o'zgaradi.
   → **Frontendda:** ilova ochilganda obunaning `applicationServerKey` i shu kalit bilan solishtiriladi, farq qilsa qayta obuna.
-- ✏️ [notif] `POST /notifications/push/subscriptions` — `endpoint` faqat ochiq internetdagi oddiy https manzil (aks holda 400);
+- ✏️ [notif] `POST /notifications/push/subscribe` — `endpoint` faqat ochiq internetdagi oddiy https manzil (aks holda 400);
   server push'ni qo'llamasa 503. Bir odamda ko'pi bilan 10 ta qurilma: 11-si qo'shilsa eng uzoq ishlatilmagani o'chadi.
 - ✏️ [notif] Push yuborilmagan sabablar (`reason_code`) qatoriga qo'shildi: `read` — ilovada allaqachon o'qilgan,
   `inactive` — foydalanuvchi faol emas, `too_late` — navbatda 2 soatdan ko'p qolib ketgan. Yangi oraliq holat `sending` — «jarayonda».

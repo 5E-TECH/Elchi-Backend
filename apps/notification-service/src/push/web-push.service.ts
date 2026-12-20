@@ -59,8 +59,15 @@ export const isRetryablePushError = (error: unknown): boolean => {
 const SEND_BATCH_SIZE = 100;
 /** Partiyalar orasidagi pauza — provayder rate-limitiga hurmat. */
 const BATCH_PAUSE_MS = 50;
-/** Bitta endpointga so'rov chegarasi — outbox javob muddatidan ancha kam. */
+/** Endpoint shuncha vaqt jim tursa ulanish uziladi. */
 const SEND_TIMEOUT_MS = 5_000;
+/**
+ * Bitta so'rovning UMUMIY chegarasi (outbox javob muddatidan ancha kam).
+ * Yuqoridagi faqat jimlikni o'lchaydi: endpointni foydalanuvchi brauzeri
+ * beradi, javobni tomchilab cho'zgan manzil yetkazishni cheksiz ushlab, baza
+ * ulanishini band qilib turardi.
+ */
+export const SEND_DEADLINE_MS = 8_000;
 /** Qurilma oflayn bo'lsa provayder xabarni shuncha saqlaydi (sekund). */
 const PUSH_TTL_SECONDS = 24 * 60 * 60;
 /** Kalitni olib bo'lmasa (baza) shuncha vaqtdan keyin yana urinamiz. */
@@ -100,11 +107,6 @@ const errorMessage = (error: unknown): string => {
 @Injectable()
 export class WebPushService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebPushService.name);
-  /**
-   * Endpoint'ni foydalanuvchi brauzeri beradi: ulanish faqat tekshirilgan
-   * ochiq manzilga (nom obunadan keyin ichki IP'ga ko'chirilsa ham).
-   */
-  private readonly agent = new Agent({ lookup: createPinnedLookup() });
   private vapidPublicKey: string | null = null;
   private keyFp: string | null = null;
   private keyPending = true;
@@ -246,21 +248,7 @@ export class WebPushService implements OnModuleInit, OnModuleDestroy {
       if (start > 0) await sleep(BATCH_PAUSE_MS);
       const batch = targets.slice(start, start + SEND_BATCH_SIZE);
       const settled = await Promise.allSettled(
-        batch.map((sub) =>
-          webpush.sendNotification(
-            {
-              endpoint: sub.endpoint,
-              keys: { p256dh: sub.p256dh, auth: sub.auth },
-            },
-            body,
-            {
-              TTL: PUSH_TTL_SECONDS,
-              urgency,
-              timeout: SEND_TIMEOUT_MS,
-              agent: this.agent,
-            },
-          ),
-        ),
+        batch.map((sub) => this.sendOne(sub, body, urgency)),
       );
       settled.forEach((outcome, index) => {
         const sub = batch[index];
@@ -304,6 +292,47 @@ export class WebPushService implements OnModuleInit, OnModuleDestroy {
     result.retryable = failures.some((failure) => failure.retryable);
     if (stagingBlocked) result.staging_blocked = stagingBlocked;
     return result;
+  }
+
+  /**
+   * Bitta qurilmaga so'rov. Endpoint'ni foydalanuvchi brauzeri beradi: ulanish
+   * faqat tekshirilgan ochiq manzilga (nom obunadan keyin ichki IP'ga
+   * ko'chirilsa ham). Agent har so'rovga alohida — muddat tugasa aynan shu
+   * ulanish uziladi.
+   */
+  private async sendOne(
+    sub: PushSubscription,
+    body: string,
+    urgency: webpush.Urgency,
+  ): Promise<void> {
+    const agent = new Agent({ lookup: createPinnedLookup() });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth },
+          },
+          body,
+          {
+            TTL: PUSH_TTL_SECONDS,
+            urgency,
+            timeout: SEND_TIMEOUT_MS,
+            agent,
+          },
+        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Push xizmati javobi cho‘zildi (timeout)')),
+            SEND_DEADLINE_MS,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      agent.destroy();
+    }
   }
 
   /**

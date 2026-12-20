@@ -252,9 +252,13 @@ describe('PushDeliveryService — retry / quiet hours / presence', () => {
     });
 
     it('2 soatdan keyin kutish tugaydi — hodisalar cheksiz ko‘paymaydi', async () => {
+      const queuedAt = new Date(Date.now() - 2.1 * 60 * 60_000);
+      notifications.find.mockResolvedValue([
+        row('1', '42', { createdAt: queuedAt }),
+      ]);
       await service.deliver({
         notification_ids: ['1'],
-        queued_at: new Date(Date.now() - 2.1 * 60 * 60_000).toISOString(),
+        queued_at: queuedAt.toISOString(),
       });
       expect(patchFor('1')).toEqual([
         { push: 'skipped', push_reason: 'too_late' },

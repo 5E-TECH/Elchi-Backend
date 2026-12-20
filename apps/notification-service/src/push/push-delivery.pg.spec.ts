@@ -4,6 +4,7 @@ import { CreateNotifications1716000000008 } from '../../../../migrations/1716000
 import { CreatePushSubscriptions1716000000052 } from '../../../../migrations/1716000000052-CreatePushSubscriptions';
 import { CreateNotificationDispatches1716000000084 } from '../../../../migrations/1716000000084-CreateNotificationDispatches';
 import { WebPushVapidKeys1716000000304 } from '../../../../migrations/1716000000304-WebPushVapidKeys';
+import { failureReasonCode } from '../campaign/campaign-report.service';
 import { Notification } from '../entities/notification.entity';
 import { PushSubscription } from '../entities/push-subscription.entity';
 import { PushDeliveryService } from './push-delivery.service';
@@ -134,6 +135,37 @@ const OK = { sent: 1, failed: 0, gone: 0, error: null };
       push_sent_at: expect.any(String),
       push_error: null,
     });
+  });
+
+  it('ertalabga surilib, keyin yiqilgan push — sababi «tinch vaqt» bo‘lib qolmaydi', async () => {
+    const id = await add({
+      push: 'queued',
+      push_reason: 'quiet_hours',
+      push_deferred_until: '2026-10-15T03:00:00.000Z',
+    });
+    webPush.sendToSubscriptions.mockResolvedValue({
+      sent: 0,
+      failed: 1,
+      gone: 0,
+      error: 'HTTP 413: too large',
+      retryable: false,
+    });
+    await service.deliver({ notification_ids: [id], quiet_checked: true });
+
+    const delivery = await deliveryOf(id);
+    expect(delivery).toMatchObject({ push: 'failed' });
+    expect(failureReasonCode('push', 'failed', delivery)).toBe(
+      'payload_too_large',
+    );
+  });
+
+  it('bir yo‘la ko‘p qator: hammasi belgilanadi, begona qatorga tegilmaydi', async () => {
+    const ids = [await add(), await add(), await add()];
+    const other = await add();
+    await service.deliver({ notification_ids: ids });
+
+    for (const id of ids) expect((await deliveryOf(id)).push).toBe('sent');
+    expect(await deliveryOf(other)).toEqual({ in_app: 'sent', push: 'queued' });
   });
 
   it('bitta qator ikki xil hodisada birga kelsa — bitta push', async () => {

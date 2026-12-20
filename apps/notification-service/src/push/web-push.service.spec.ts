@@ -1,6 +1,10 @@
 import { Logger } from '@nestjs/common';
 import { vapidKeyFingerprint, VapidKeysResult } from './vapid-keys.service';
-import { VAPID_RELOAD_MS, WebPushService } from './web-push.service';
+import {
+  SEND_DEADLINE_MS,
+  VAPID_RELOAD_MS,
+  WebPushService,
+} from './web-push.service';
 
 const sendNotification = jest.fn();
 const setVapidDetails = jest.fn();
@@ -286,6 +290,40 @@ describe('WebPushService', () => {
     ).resolves.toMatchObject({ sent: 1, failed: 0 });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('db down'));
     warn.mockRestore();
+  });
+
+  it('javobni cheksiz cho‘zgan endpoint umumiy muddatda uziladi, boshqa qurilma kutib qolmaydi', async () => {
+    const service = await build(READY);
+    jest.useFakeTimers();
+    try {
+      sendNotification
+        .mockReturnValueOnce(new Promise(() => undefined))
+        .mockResolvedValueOnce({ statusCode: 201 });
+
+      const pending = service.sendToSubscriptions(
+        [sub('1'), sub('2')],
+        payload,
+      );
+      const [{ agent: stuck }, { agent: other }] =
+        sendNotification.mock.calls.map(
+          (call) => call[2] as { agent: { destroy: () => void } },
+        );
+      // Har so'rovga alohida agent: uzish boshqasiga tegmaydi.
+      expect(stuck).not.toBe(other);
+      const destroy = jest.spyOn(stuck, 'destroy');
+
+      await jest.advanceTimersByTimeAsync(SEND_DEADLINE_MS);
+      await expect(pending).resolves.toMatchObject({
+        sent: 1,
+        failed: 1,
+        error: expect.stringMatching(/timeout/),
+        retryable: true,
+      });
+      expect(destroy).toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('sends in parallel batches of 100 (not one by one)', async () => {
