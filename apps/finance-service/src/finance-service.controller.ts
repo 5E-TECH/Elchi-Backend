@@ -176,6 +176,7 @@ export class FinanceServiceController {
       include_correctable?: boolean;
       include_receipts?: boolean;
       include_market_transfer?: boolean;
+      include_transfer_card?: boolean;
     },
     @Ctx() context: RmqContext,
   ) {
@@ -184,6 +185,7 @@ export class FinanceServiceController {
         include_correctable: data.include_correctable === true,
         include_receipts: data.include_receipts === true,
         include_market_transfer: data.include_market_transfer === true,
+        include_transfer_card: data.include_transfer_card === true,
       }),
     );
   }

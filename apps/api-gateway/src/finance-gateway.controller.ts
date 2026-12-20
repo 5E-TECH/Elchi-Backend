@@ -4580,6 +4580,7 @@ export class FinanceGatewayController {
       "mUhkJHmi (N2 «Qayerdan → Qayerga»): `transfer` — `null` (to'lov shakli aniqlanmadi: LEGACY_UNLINKED, unsupported_type, reversal_row) yoki `{ kind: 'courier_payment'|'market_payment'|'branch_payment', variant: 'courier'|'courier_click'|'courier_click_branch'|'market'|'market_branch'|'branch_click_market'|'branch', payment_method: 'cash'|'click'|'click_to_market', amount, receiver: { cashbox_type: 'main'|'branch', branch_id, name }, courier: { id, name } | null, market: { id, name } | null }`; " +
       "`receiver` — pul qaytadigan kassa: kuryer to'lovida pulni olgan kassa, marketga to'lovda to'lagan kassa (MAIN yoki filial), `branch_click_market` va `branch` da filial (MAIN da `branch_id` va `name` — `null`); `courier` — faqat kuryer to'lovida; `market` — marketga to'lov va click_to_market. Shakl bo'lsa har hukmda bor (ALREADY_CORRECTED, WINDOW_EXPIRED, COURIER_MOVED ham). Nomlar fail-open — topilmasa `null`. " +
       "(2026-11-14) Barcha rollarga: `source_branch` — `branch_to_main` qatorida (2026-12-19: uning teskari qatorida ham) pulni topshirgan filial `{ id, name }`, boshqa turda `null`; `transfer_source_user` — o'tkazma manbasi `{ id, name, role, phone_number }` yoki `null`; `card` — `click` to'lovida MAIN / BRANCH kassaning qaysi kartasiga tushgan / qaysi kartasidan chiqqan `{ id, name, is_default, kind, bank_name, card_network, last4, holder_name }` (`card_id` siz — Asosiy karta; yozuvi yo'q bo'lsa `id: null`), naqd, «Marketga o'tkazma» va kuryer/market kassasida `null`. Fail-open — `null`. " +
+      "(2026-12-21) Faqat superadmin / admin: kuryer / market kassasi qatorida (`click`, `transfer_id` bor) `card` — o'sha o'tkazmaning asosiy kassa qatoridagi HQ kartasi (KRN902pg «Karta» filtri bilan bir qoida; qaytarish qatori ham), va `card_leg` — kartani bergan MAIN qator `{ id, operation_type: 'income'|'expense' }` (`expense` — «Qaysi kartadan», `income` — «Qaysi kartaga»); boshqa qatorda `card_leg: null`. Boshqa rollarda kuryer / market qatorida `card: null`, `card_leg` kaliti yo'q. " +
       "63HO6cBU: FILIAL kassasi qatorida `card` doim `null` (filialda karta yo'q). `branch_leg: true` qatorda (filial oyog'i, kuryer → filial to'lovi) KURYER uchun `payment_method`, `card_id`, `card`, `transfer_source_user_id`, `transfer_source_user` — `null`; SA/admin, menejer, registrator — saqlanadi (ega qarori Q2). " +
       "(2026-12-17) `market_transfer` — faqat superadmin, admin, menejer, registrator (kuryer va marketda kalit yo'q): «Marketga o'tkazma» (`click_to_market`) yozuvining qarshi tomoni yoki `null` (boshqa usul, eski `transfer_id` siz yozuv, shakl topilmadi). " +
       "`{ variant: 'courier_click'|'courier_click_branch'|'branch_click_market', leg: 'payer'|'market'|'trace', amount, market: { id, name, phone_number }, from: { kind: 'branch'|'courier', id, name, phone_number, manager: { id, name, phone_number } | null, via_branch: { id, name } | null } }`. " +
@@ -4601,6 +4602,10 @@ export class FinanceGatewayController {
         // (2026-12-17) «Marketga o'tkazma» qarshi tomoni — faqat xodimlarga
         // (kuryer / market o'z kassasida ko'rmaydi — ega so'ramagan).
         include_market_transfer: this.canSeeMarketTransferOf(req?.user),
+        // (2026-12-21, Dilshod) Kuryer / market qatorida o'tkazmaning HQ
+        // kartasi — faqat superadmin / admin («Superadmin bn admin ga
+        // ko'rinsin»); menejer, registrator, kuryer, market — `card: null`.
+        include_transfer_card: this.isPrivileged(req?.user),
       },
     );
 

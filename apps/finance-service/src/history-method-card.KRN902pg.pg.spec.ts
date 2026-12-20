@@ -501,6 +501,55 @@ describePg(
       ).toEqual([]);
     });
 
+    it('(2026-12-21) tafsilot `include_transfer_card` (SA/admin): kuryer / market qatori kartasi — filtr bilan AYNI; flagsiz — `null`', async () => {
+      const detail = async (key: string, include_transfer_card = true) =>
+        (
+          (await service.findHistoryById(ids[key], {
+            include_transfer_card,
+          })) as any
+        ).data;
+      const cardOf = async (key: string) => {
+        const data = await detail(key);
+        return {
+          card: data.card?.id ?? null,
+          leg: data.card_leg
+            ? `${Object.keys(ids).find((k) => ids[k] === data.card_leg.id)}:${data.card_leg.operation_type}`
+            : null,
+        };
+      };
+
+      // Market: HQ «Humo» dan to'lagan (chiqim → «Qaysi kartadan»).
+      expect(await cardOf('marketNamed')).toEqual({
+        card: namedCardId,
+        leg: `mainPayMarket:${Operation_type.EXPENSE}`,
+      });
+      // Kuryer: HQ kartasiga topshirgan (MAIN kirim → «Qaysi kartaga»).
+      expect(await cardOf('courierNamed')).toEqual({
+        card: namedCardId,
+        leg: `mainNamed:${Operation_type.INCOME}`,
+      });
+      expect(await cardOf('courierDefault')).toEqual({
+        card: defaultCardId,
+        leg: `mainDefault:${Operation_type.INCOME}`,
+      });
+      // Filtrda `none` bo'lganlar — tafsilotda ham kartasiz.
+      for (const key of ['marketCash', 'courierCash', 'courierToMarket']) {
+        expect(await cardOf(key)).toEqual({ card: null, leg: null });
+      }
+      // Bosh kassa qatori — o'z kartasi (o'zgarmagan), `card_leg: null`.
+      expect(await cardOf('mainPayMarket')).toEqual({
+        card: namedCardId,
+        leg: null,
+      });
+
+      // Flagsiz (menejer, registrator, kuryer, market) — avvalgidek.
+      for (const key of ['marketNamed', 'courierNamed', 'courierDefault']) {
+        const data = await detail(key, false);
+        expect(data.card).toBeNull();
+        expect('card_leg' in data).toBe(false);
+      }
+    });
+
     it('filial kassasi: karta yo`q (63HO6cBU) — hamma qator `none`', async () => {
       const branch = { user_id: BRANCH, cashbox_type: Cashbox_type.BRANCH };
       expect(keysOf(await history({ ...branch, card_id: 'none' }))).toEqual(
