@@ -1854,7 +1854,7 @@ export class LogisticsServiceService implements OnModuleInit {
    * chaqiruvchi pochtadagi saqlangan hisoblagichni ko'rsatadi.
    */
   private async findPostTotals(
-    kind: 'post' | 'canceled',
+    kind: 'post' | 'canceled' | 'on_the_road',
     postIds: string[],
   ): Promise<Map<string, { count: number; total: number }> | null> {
     if (!postIds.length) {
@@ -3717,7 +3717,9 @@ export class LogisticsServiceService implements OnModuleInit {
     ]);
     // 4YZcTTDQ: kuryer nomi (rejectedPosts naqshi) — sahifa uchun BITTA
     // identity so'rovi.
-    const data = await this.attachPostCouriers(rows);
+    const data = await this.attachRemainingOrders(
+      await this.attachPostCouriers(rows),
+    );
 
     return successRes(
       postListPage(data, total, paging, totals),
@@ -3857,6 +3859,44 @@ export class LogisticsServiceService implements OnModuleInit {
       ...post,
       courier: this.toPostCourierRef(post.courier_id, courierMap),
     }));
+  }
+
+  /**
+   * Yo'ldagi (SENT) pochta kartasiga hali qabul qilinmagan qoldiq:
+   * `remaining_count`, `remaining_total_price` (2026-12-20). `order_quantity`
+   * jo'natilgandagi jami — qisman qabuldan keyin kamaymaydi, shuning uchun
+   * 11 tasi qolgan pochta «26 ta» ko'rinardi. Boshqa holatdagi pochtada va son
+   * olinmaganda ikkalasi `null` (ekran jami sonni ko'rsatadi).
+   */
+  private async attachRemainingOrders<
+    T extends { id: string; status: Post_status },
+  >(
+    posts: T[],
+  ): Promise<
+    Array<
+      T & {
+        remaining_count: number | null;
+        remaining_total_price: number | null;
+      }
+    >
+  > {
+    const totals = await this.findPostTotals(
+      'on_the_road',
+      posts
+        .filter((post) => post.status === Post_status.SENT)
+        .map((post) => String(post.id)),
+    );
+    return posts.map((post) => {
+      const live =
+        post.status === Post_status.SENT && totals
+          ? (totals.get(String(post.id)) ?? { count: 0, total: 0 })
+          : null;
+      return {
+        ...post,
+        remaining_count: live?.count ?? null,
+        remaining_total_price: live?.total ?? null,
+      };
+    });
   }
 
   /**
@@ -4750,7 +4790,11 @@ export class LogisticsServiceService implements OnModuleInit {
       relations: ['region'],
       order: { createdAt: 'DESC' },
     });
-    return successRes(allPosts, 200, 'All on-the-road posts');
+    return successRes(
+      await this.attachRemainingOrders(allPosts),
+      200,
+      'All on-the-road posts',
+    );
   }
 
   async oldPostsForCourier(
