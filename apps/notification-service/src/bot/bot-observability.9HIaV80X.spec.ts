@@ -428,6 +428,8 @@ describe('9HIaV80X — readiness va metrikalar', () => {
         'bot_send_total',
         'bot_token_healthy',
         'bot_updates_total',
+        // navbatda muddati o'tib qayta bajarilgan bildirishnomalar.
+        'notification_rescued_total',
       ].sort(),
     );
     botTokenHealthy.set({ bot: 'elchi' }, 0);

@@ -40,6 +40,14 @@ kuttirmaydi), bitta partiyada bir odamga bitta xabar. Identity javob bermasa
 Kutayotganlar: `SELECT has_media, count(*), min(created_at), max(attempts)
 FROM notification_schema.telegram_dm_jobs GROUP BY 1`.
 
+Umumiy navbat baribir 60 s dan ko'p kechiksa yoki servis o'chiq bo'lsa,
+`notification.dispatch` va `notification.telegram.order_status` hodisalari
+yo'qolmaydi: muddati o'tgan nusxa `notification_queue_rescue` ga tushadi (24
+soat saqlanadi) va o'z handler'i bilan bajariladi (`ExpiredEventServer`).
+Javob kutilgan so'rovlar va rad etilgan xabarlar qayta bajarilmaydi. DLQ
+o'zgarmaydi: u yerda asl nusxa qoladi, uni qo'lda qayta yubormang. Metrika:
+`notification_rescued_total{pattern}`.
+
 | Jadval (notification_schema) | Vazifa |
 |---|---|
 | `telegram_sessions` | chat holati (PII yo'q), TTL 24 soat; `poll:<slug>` — polling offset |
