@@ -754,7 +754,7 @@ describe('BranchServiceService — kuryerni filialdan filialga o`tkazish (R3)', 
       ]);
     });
 
-    it("qo'lidagi 7 ta buyurtma, 5 ta namuna — '#101 … va yana 2 ta'", async () => {
+    it("qo'lidagi 7 ta buyurtma, 5 ta namuna — '№EL-100101 … va yana 2 ta'", async () => {
       addRow({ branch_id: '15' });
       replies['order.courier_transfer_check'] = orderCheck({
         orders_in_hand: 7,
@@ -768,7 +768,7 @@ describe('BranchServiceService — kuryerni filialdan filialga o`tkazish (R3)', 
 
       expect(res.data.orders_in_hand).toBe(7);
       expect(res.data.reasons).toEqual([
-        "kuryer qo'lida 7 ta yakunlanmagan buyurtma bor (#101, #102, #103, #104, #105 va yana 2 ta) — avval ularni yetkazing yoki filialga qaytaring.",
+        "kuryer qo'lida 7 ta yakunlanmagan buyurtma bor (№EL-100101, №EL-100102, №EL-100103, №EL-100104, №EL-100105 va yana 2 ta) — avval ularni yetkazing yoki filialga qaytaring.",
       ]);
     });
 
@@ -786,7 +786,7 @@ describe('BranchServiceService — kuryerni filialdan filialga o`tkazish (R3)', 
         { id: '88', branch_id: '15', order_quantity: 3 },
       ]);
       expect(res.data.reasons).toEqual([
-        'kuryer topshirgan 1 ta bekor qilingan pochta hali qabul qilinmagan (#88) — avval filial ularni qabul qilsin.',
+        'kuryer topshirgan 1 ta bekor qilingan pochta hali qabul qilinmagan (№88) — avval filial ularni qabul qilsin.',
       ]);
     });
 
@@ -806,7 +806,7 @@ describe('BranchServiceService — kuryerni filialdan filialga o`tkazish (R3)', 
         { id: '91', branch_id: null, order_quantity: 1 },
       ]);
       expect(res.data.reasons).toEqual([
-        'kuryer topshirgan 2 ta bekor qilingan pochta hali qabul qilinmagan (#90, #91) — avval filial ularni qabul qilsin.',
+        'kuryer topshirgan 2 ta bekor qilingan pochta hali qabul qilinmagan (№90, №91) — avval filial ularni qabul qilsin.',
       ]);
       // 2 + 1 = 3 — yig'indi hech qayerda chiqmaydi.
       expect(res.data.reasons[0]).not.toContain('3 ta');
@@ -1681,7 +1681,7 @@ describe('BranchServiceService — kuryerni filialdan filialga o`tkazish (R3)', 
       expect(err.statusCode).toBe(409);
       expect(err.message).toBe(
         REVERTED_PREFIX +
-          "kuryer qo'lida 1 ta yakunlanmagan buyurtma bor (#5001) — avval ularni yetkazing yoki filialga qaytaring.",
+          "kuryer qo'lida 1 ta yakunlanmagan buyurtma bor (№EL-105001) — avval ularni yetkazing yoki filialga qaytaring.",
       );
       const txSaves = calls.filter((c) => c.startsWith('tx:save'));
       expect(txSaves).toHaveLength(4);
