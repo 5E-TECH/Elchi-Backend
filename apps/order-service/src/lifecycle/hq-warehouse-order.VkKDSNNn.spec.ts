@@ -745,7 +745,7 @@ describe('VkKDSNNn — marketga topshirish: Markaziy ombor buyurtmasi 409', () =
       expect(error).toEqual({
         statusCode: 409,
         message:
-          'Markaziy ombor buyurtmasi markaziy omborga qaytadi — marketga topshirilmaydi: #900',
+          'Markaziy ombor buyurtmasi markaziy omborga qaytadi — marketga topshirilmaydi: №EL-100900',
         code: WAREHOUSE_ERROR_CODES.ORDER_RETURNS_TO_STOCK,
         data: { details: { order_ids: ['900'] } },
       });
@@ -904,8 +904,8 @@ describe('VkKDSNNn — marketga topshirish: Markaziy ombor buyurtmasi 409', () =
         // olib tashlaydi; matnda ham.
         data: { details: { order_ids: ['900'] } },
       });
-      expect(error.message).toMatch(/#900$/);
-      expect(error.message).not.toContain('#800');
+      expect(error.message).toMatch(/№EL-100900$/);
+      expect(error.message).not.toContain('EL-100800');
       expect(h.lookup.getHqBranchId).toHaveBeenCalledTimes(1);
       expect(h.orderRepo.save).not.toHaveBeenCalled();
       expect(h.sessionRepo.save).not.toHaveBeenCalled();

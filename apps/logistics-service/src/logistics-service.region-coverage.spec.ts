@@ -428,7 +428,7 @@ describe('anKpzwxk 2-band — filial kuryerga berishi (assignOrdersToCourier)', 
 
     expect(error.statusCode).toBe(403);
     expect(error.message).toBe(
-      'Boshqa viloyat buyurtmasi — kuryerga berilmaydi: #104, #105',
+      'Boshqa viloyat buyurtmasi — kuryerga berilmaydi: №EL-100104, №EL-100105',
     );
     expect(error.data).toEqual({
       reason: 'district_not_served_by_branch',
@@ -453,7 +453,9 @@ describe('anKpzwxk 2-band — filial kuryerga berishi (assignOrdersToCourier)', 
     const error = await rpcError(assign(ctx, ['101', '106']));
 
     expect(error.statusCode).toBe(409);
-    expect(error.message).toBe(`${ORDER_IN_OUTGOING_BATCH_MESSAGE}: #106`);
+    expect(error.message).toBe(
+      `${ORDER_IN_OUTGOING_BATCH_MESSAGE}: №EL-100106`,
+    );
     expect(error.data).toEqual({
       reason: 'order_in_outgoing_batch',
       order_ids: ['106'],
@@ -510,7 +512,7 @@ describe('anKpzwxk 2-band — kuryer o‘zi skanerlab oladi (scanAssignOrder)', 
 
     expect(error.statusCode).toBe(403);
     expect(error.message).toBe(
-      'Boshqa viloyat buyurtmasi — kuryerga berilmaydi: #104',
+      'Boshqa viloyat buyurtmasi — kuryerga berilmaydi: №EL-100104',
     );
     expect(gatewayData(error)).toEqual({
       reason: 'district_not_served_by_branch',
@@ -584,7 +586,7 @@ describe('anKpzwxk 2-band — kuryer o‘zi skanerlab oladi (scanAssignOrder)', 
 
     expect(error.statusCode).toBe(403);
     expect(error.message).toBe(
-      "Boshqa viloyat buyurtmasi — posilka filialingizga qabul qilindi, lekin kuryerga berilmaydi (uni o'z viloyatiga partiya/bosh ofis orqali jo'nating): #104",
+      "Boshqa viloyat buyurtmasi — posilka filialingizga qabul qilindi, lekin kuryerga berilmaydi (uni o'z viloyatiga partiya/bosh ofis orqali jo'nating): №EL-100104",
     );
     expect(gatewayData(error)).toEqual({
       reason: 'district_not_served_by_branch',
@@ -1054,7 +1056,7 @@ describe('anKpzwxk 6-band — HQ kuryeri faqat HQ viloyati buyurtmasini oladi', 
 
     expect(error.statusCode).toBe(403);
     expect(error.message).toBe(
-      `${SCAN_ASSIGN_MESSAGES.OUT_OF_HQ_REGION}: #203`,
+      `${SCAN_ASSIGN_MESSAGES.OUT_OF_HQ_REGION}: №EL-100203`,
     );
     expect(gatewayData(error)).toEqual({
       reason: 'hq_courier_region_only',
@@ -1211,7 +1213,7 @@ describe('anKpzwxk 6-band — HQ kuryeri faqat HQ viloyati buyurtmasini oladi', 
 
       expect(assignError.statusCode).toBe(403);
       expect(assignError.message).toBe(
-        `${SCAN_ASSIGN_MESSAGES.OUT_OF_HQ_REGION}: #208`,
+        `${SCAN_ASSIGN_MESSAGES.OUT_OF_HQ_REGION}: №EL-100208`,
       );
       expect(gatewayData(assignError)).toEqual({
         reason: 'hq_courier_region_only',

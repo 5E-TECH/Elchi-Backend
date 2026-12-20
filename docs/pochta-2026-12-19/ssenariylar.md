@@ -34,13 +34,25 @@ ochiq pochtalar yozib olinadi: «Hammasini jo'natish» ularni ham olib ketadi.
 
 ## Holat (2026-12-20)
 
-Hamma P0 va P1/P2 ning katta qismi staging'da ekrandan o'tkazildi, yiqilgani yo'q. 01:21 UTC da
-sinov to'xtatildi: staging'dagi bir nechta sinov hisobining paroli almashgan. Qolganlari davom
-ettirishga ruxsat berilgach bajariladi.
+Hamma P0 va P1/P2 ning katta qismi staging'da ekrandan o'tkazildi, yiqilgani yo'q. Ikki bosqichda:
+kunduzgi sinov va 02:38–02:52 UTC dagi davomi (kichik hajmda, 20 tagacha buyurtma bilan).
 
-Sinovda topilib, tuzatilgan kamchiliklar: admin filialda kutayotgan bekor pochtani ko'rmasdi
-(BE #1043, FE #620); tarixda «branch ID: 6» degan xom matn (shu PR'larda); pochta ekranlarida
-ichki «№686» o'rniga yorliqdagi «№EL-100686» (alohida FE PR).
+Topilib, tuzatilgan kamchiliklar:
+
+- admin filialda kutayotgan bekor pochtani ko'rmasdi (BE #1043, FE #620);
+- tarixda «branch ID: 6» degan xom matn (BE #1043, FE #620);
+- pochta ekranlarida ichki «№686» o'rniga yorliqdagi «№EL-100686» (FE #621);
+- rad xabarlarida ichki «#1261» o'rniga «№EL-101261»; admin yoki kuryer filialda kutayotgan bekor
+  pochtani havoladan ochsa qabul tugmasi chiqardi, server esa rad etardi; qaytarish so'rovlarida
+  buyurtma raqami yo'q edi; bir zumda ikki marta bosilsa ikkita so'rov ketardi (zararsiz) —
+  `fix/pochta-xabar-el-raqam` (BE) va `fix/pochta-staging-kamchiliklar` (FE).
+
+Sinalmagani va sababi:
+
+- P24, P38, P40 — filial registratori va ikkinchi menejer hisobi kerak (parollari almashgan);
+- P13, P62 — sotuv kerak; P39, P67 — xodimni ko'chirish / faolsizlantirish kerak;
+- P37 — kun chegarasi (04:00); P05 — 150 tadan ko'p bekor bitta kuryerda;
+- 100 talik hajm P53 va P63 da kichik hajmda almashtirildi.
 
 ## Jadval
 
@@ -83,9 +95,9 @@ ichki «№686» o'rniga yorliqdagi «№EL-100686» (alohida FE PR).
 | P35 | P1 | Filial menejeri | Qidiruv yoki chip almashtirilganda tanlov saqlanadi | ✅ |
 | P36 | P0 | Filial menejeri va registratori | Filial o'zi jo'natgan pochtani ko'radi | ✅ registratorda ham (#616) |
 | P37 | P1 | Admin + filial menejeri + kuryer | Kun chegarasi 04:00: 03:50 va 04:10 dagi jo'natmalar | — kun chegarasi: faqat unit test |
-| P38 | P1 | Bir filialning ikki menejeri | Ikki menejer bir vaqtda «hammasini» jo'natadi | — tayyor edi, sinov to'xtatildi |
+| P38 | P1 | Bir filialning ikki menejeri | Ikki menejer bir vaqtda «hammasini» jo'natadi | — ikkinchi menejer hisobi kerak |
 | P39 | P1 | Admin + HQ registrator + ikki filial menejeri | Jo'natgan menejer boshqa filialga o'tgach pochta qayerga qaytadi | — xodimni ko'chirish kerak |
-| P40 | P2 | Filial registratori | Registratorda «Bosh ofisga jo'natish» | — sinov to'xtatildi |
+| P40 | P2 | Filial registratori | Registratorda «Bosh ofisga jo'natish» | — registrator hisobi kerak |
 | P41 | P1 | Filial menejeri | Bekorlar chiplari: Barchasi, Kuryerda, Yo'lda, Filialda, Bosh ofisda | ✅ «Qo'ldagilar» (#617) |
 | P42 | P0 | HQ registrator | 100+ talik filial pochtasini to'liq qabul qilish | ✅ 180 ta, 4,8 s |
 | P43 | P1 | HQ registrator | Pochtaning bir qismini qabul qilish | ✅ |
@@ -94,28 +106,28 @@ ichki «№686» o'rniga yorliqdagi «№EL-100686» (alohida FE PR).
 | P46 | P2 | HQ registrator | Universal qabul rad etadigan holatlar | ✅ 7 xil holat, har biri aniq sabab bilan |
 | P47 | P1 | HQ registrator + filial menejeri | Menejer jo'natayotgan paytda HQ shu posilkani skan qiladi | ✅ takror yo'q |
 | P48 | P1 | HQ registrator / admin | Ro'yxatda pochta qaysi filialdan kelgani ko'rinadi | ✅ |
-| P49 | P2 | HQ registrator | HQ kuryeri pochtasida «Filialga qaytarish» yo'q | — sinov to'xtatildi |
+| P49 | P2 | HQ registrator | HQ kuryeri pochtasida «Filialga qaytarish» yo'q | ⚠️ tugma yo'qligi ✅ (№133, faqat ko'rildi); qabul qilinmadi — begona pochta |
 | P50 | P1 | Admin / superadmin | Eskirib qolgan va filiallarda qabul qilinmagan pochtalar ko'zga tashlanadi | ⚠️ kutgan kuni ko'rinadi; admin filialda kutayotganini ko'rmasdi → BE #1043 + FE #620 (dev) |
 | P51 | P1 | HQ registrator | Skan bilan bo'shagan pochta | ✅ |
 | P52 | P1 | Admin va HQ registrator | «Bugungi» tabi tez ochiladi va to'g'ri | ✅ 1,2–2 s |
-| P53 | P1 | HQ registrator / admin | Filialga 100 ta buyurtmali pochta jo'natish va qayta bosish | — sinov to'xtatildi |
+| P53 | P1 | HQ registrator / admin | Filialga 100 ta buyurtmali pochta jo'natish va qayta bosish | ⚠️ 12, 4 va 2 ta: uch marta bosilsa ham bitta pochta ✅; 100 talik hajm — sinalmagan |
 | P54 | P0 | Filial menejeri | 100 talik yangi pochtani to'liq qabul qilish va qayta bosish | ✅ 201 ta, 4,9 s |
 | P55 | P0 | Filial menejeri + HQ registrator | Qisman qabul va sahifa ochiq turganda qo'shilgan buyurtmalar | ✅ |
-| P56 | P1 | Filial menejeri | Yangi pochtani skan bilan qabul qilish | — sinov to'xtatildi |
-| P57 | P1 | Filial menejeri + HQ registrator | Menejer «Kelmagan» deydi, Bosh ofis tasdiqlaydi | — sinov to'xtatildi |
-| P58 | P1 | HQ registrator + filial menejeri | Bosh ofis «kelmagan» so'rovini rad etadi | — sinov to'xtatildi |
+| P56 | P1 | Filial menejeri | Yangi pochtani skan bilan qabul qilish | ✅ 5 ta skan; qayta skan va begona posilka xabari to'g'ri |
+| P57 | P1 | Filial menejeri + HQ registrator | Menejer «Kelmagan» deydi, Bosh ofis tasdiqlaydi | ✅ 2 ta |
+| P58 | P1 | HQ registrator + filial menejeri | Bosh ofis «kelmagan» so'rovini rad etadi | ✅ |
 | P59 | P1 | Filial menejeri + kuryer | Kuryerga 100 ta buyurtma biriktirish va takror urinish | ✅ 15 ta skan; qayta skan sababi bilan |
-| P60 | P2 | Filial menejeri + admin | Ikki xodim bitta buyurtmani ikki xil kuryerga biriktiradi | — sinov to'xtatildi |
-| P61 | P1 | Filial kuryeri (telefon) | Kuryer pochtani hammasini, bir qismini va skan bilan qabul qiladi | ⚠️ hammasini qabul qilish ✅ (15 ta, telefon); qisman va skan bilan — sinalmagan |
+| P60 | P2 | Filial menejeri + admin | Ikki xodim bitta buyurtmani ikki xil kuryerga biriktiradi | ✅ biri 200, ikkinchisi 409; 5 tasi ham bitta kuryerda |
+| P61 | P1 | Filial kuryeri (telefon) | Kuryer pochtani hammasini, bir qismini va skan bilan qabul qiladi | ✅ hammasi (15 ta), 3 skan + 4 tanlab, 3 tasi qoldi |
 | P62 | P1 | Filial kuryeri + menejer | Kuryer «Kelmadi» dedi, lekin posilka topilib sotildi | — sotuv kerak, alohida kelishiladi |
-| P63 | P2 | HQ registrator / filial menejeri | 100 ta qaytarish so'rovini birdan tasdiqlash va takrorlash | — sinov to'xtatildi |
-| P64 | P2 | Filial kuryeri va menejeri | Kechagi, yarmi qabul qilingan pochta «Bugungi»da qanday ko'rinadi | — sinov to'xtatildi |
+| P63 | P2 | HQ registrator / filial menejeri | 100 ta qaytarish so'rovini birdan tasdiqlash va takrorlash | ⚠️ 8 ta birdan ✅, ikkinchi oynada «avval ko'rib chiqilgan» ✅; 100 talik hajm — sinalmagan |
+| P64 | P2 | Filial kuryeri va menejeri | Kechagi, yarmi qabul qilingan pochta «Bugungi»da qanday ko'rinadi | ⚠️ bo'shagan pochta ✅; kechagi yarim qabul qilingani — ertasi kuni ko'riladi (№302) |
 | P65 | P1 | Kuryer, menejer, registrator, HQ registrator, admin | Tab sonlari ichidagi ro'yxatga teng va sahifa bir qismi ishlamasa ham ochiladi | ✅ 4 rolda |
-| P66 | P1 | Kuryer va menejer | Matnlar uch tilda va xato xabarlari tushunarli | — sinov to'xtatildi |
+| P66 | P1 | Kuryer va menejer | Matnlar uch tilda va xato xabarlari tushunarli | ⚠️ ru/en sahifalar ✅; tasdiq va xato oynalari ru/en da — sinalmagan |
 | P67 | P1 | Admin / superadmin | Ochiq pochtasi bor kuryerni ko'chirish yoki faolsizlantirish | — xodimni ko'chirish kerak |
 | P68 | P2 | Logist | Logist pochta amallarini bajara olmaydi | ✅ ruxsat yo'q |
 | P69 | P2 | Market | Market o'z bekor buyurtmasining yo'lini to'g'ri ko'radi | ⚠️ yo'li to'g'ri; tarixda «branch ID: 6» chiqardi → BE #1043 + FE #620 (dev) |
-| P70 | P2 | Superadmin | Pochta tarixi, jurnal va bitta buyurtma ikki joyda bo'lmasligi | — sinov to'xtatildi |
+| P70 | P2 | Superadmin | Pochta tarixi, jurnal va bitta buyurtma ikki joyda bo'lmasligi | ⚠️ jurnalda to'liq ro'yxat ✅; 150+ talik bosqich — sinalmagan |
 | P71 | P0 | HQ registrator + HQ kuryeri | Kuryer pochtasida kelmagani kuryerning bekorlariga qaytadi | ✅ №276, №277 |
 | P72 | P0 | HQ registrator + filial menejeri | Filial pochtasida kelmagani filial bekorlariga qaytadi | ✅ |
 | P73 | P1 | HQ registrator | Pochtaning hech biri kelmagan | ✅ |

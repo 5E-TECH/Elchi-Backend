@@ -1,4 +1,8 @@
-import { BranchTransferBatchStatus, Order_status } from '@app/common';
+import {
+  BranchTransferBatchStatus,
+  formatOrderRef,
+  Order_status,
+} from '@app/common';
 import { OrderHolderType } from '../entities/order.entity';
 
 /**
@@ -321,7 +325,7 @@ export function describePostOrderDeleteBlocked(
     const base = POST_ORDER_DELETE_BLOCK_REASON_UZ[item.reason];
     const suffix =
       item.reason === 'status' && item.detail ? ` (${item.detail})` : '';
-    return `#${item.id} — ${base}${suffix}`;
+    return `${formatOrderRef(item.id)} — ${base}${suffix}`;
   });
   const more =
     blocked.length > shown.length

@@ -86,6 +86,7 @@ import {
   isOrderServedByBranch,
   fetchScanOrderSummaries,
   formatOrderNumber,
+  formatOrderRef,
   Order_status,
   POST_RECEIVED_TRACKING_NOTES,
   COURIER_SCAN_TRACKING_NOTES,
@@ -1101,11 +1102,11 @@ function downstreamStatusCode(error: unknown): number | null {
   return Number.isFinite(code) ? code : null;
 }
 
-/** Rad xabaridagi id ro'yxati: `#12, #13` (+ «va yana N ta»). */
+/** Rad xabaridagi raqamlar: `№EL-100012, №EL-100013` (+ «va yana N ta»). */
 function coverageOrderIdList(orderIds: readonly string[]): string {
   const shown = orderIds
     .slice(0, COVERAGE_MESSAGE_ORDER_IDS)
-    .map((id) => `#${id}`)
+    .map((id) => formatOrderRef(id))
     .join(', ');
   const rest = orderIds.length - COVERAGE_MESSAGE_ORDER_IDS;
   return `${shown}${rest > 0 ? ` va yana ${rest} ta` : ''}`;
@@ -1652,7 +1653,10 @@ export class LogisticsServiceService implements OnModuleInit {
         throw new RpcException(downstreamError);
       }
       throw new RpcException(
-        errorRes(`Buyurtma #${id} ma'lumotini olib bo'lmadi`, 502),
+        errorRes(
+          `Buyurtma ${formatOrderRef(id)} ma'lumotini olib bo'lmadi`,
+          502,
+        ),
       );
     }
   }
@@ -2100,7 +2104,9 @@ export class LogisticsServiceService implements OnModuleInit {
       ) {
         throw new RpcException(downstreamError);
       }
-      throw new RpcException(errorRes(`Buyurtma #${id} yangilanmadi`, 502));
+      throw new RpcException(
+        errorRes(`Buyurtma ${formatOrderRef(id)} yangilanmadi`, 502),
+      );
     }
   }
 
@@ -2460,6 +2466,23 @@ export class LogisticsServiceService implements OnModuleInit {
       );
       return null;
     }
+  }
+
+  /**
+   * Ochiq bekor pochtani FILIAL qabul qiladi (kuryer → filial), Bosh ofis emas:
+   * admin uni havoladan ochganda ham faqat ko'radi — qabulga urinsa 403
+   * (`loadCanceledPostForAction`). HQ aniqlanmasa yoki manzil yozilmagan eski
+   * pochtada — `false` (avvalgidek).
+   */
+  private async isAwaitingBranchReceipt(
+    post: Pick<Post, 'branch_id' | 'status'>,
+  ): Promise<boolean> {
+    const branchId = String(post.branch_id ?? '').trim();
+    if (post.status !== Post_status.CANCELED || !branchId) {
+      return false;
+    }
+    const hq = await this.findHqBranchSummary().catch(() => null);
+    return !!hq && hq.id !== branchId;
   }
 
   private hqBranchSummaryCache: {
@@ -5925,10 +5948,14 @@ export class LogisticsServiceService implements OnModuleInit {
     // kuryer) — frontend uni router state'dan yoki buyurtmalardan taxmin
     // qilmasin. Kuryer — faqat {id, name, phone_number}, o'chirilgan → null.
     const postBranchId = post.branch_id ? String(post.branch_id) : null;
-    const [[postWithCourier], senderBranch] = await Promise.all([
-      this.attachPostCouriers([post]),
-      senderBranchLookup,
-    ]);
+    const [[postWithCourier], senderBranch, awaitingBranchReceipt] =
+      await Promise.all([
+        this.attachPostCouriers([post]),
+        senderBranchLookup,
+        options?.withSenderBranch
+          ? this.isAwaitingBranchReceipt(post)
+          : Promise.resolve(false),
+      ]);
     const region = post.region ?? null;
 
     return successRes(
@@ -5961,6 +5988,9 @@ export class LogisticsServiceService implements OnModuleInit {
           // T9 (BE-2): «Qayerdan» — jo'natuvchi filial `{ id, name }`; faqat
           // detal so'rovi (`withSenderBranch`) — skan va dispatch so'ramaydi.
           ...(options?.withSenderBranch ? { branch: senderBranch } : {}),
+          // Bekor pochta filialda qabul kutyapti — admin faqat ko'radi
+          // (2026-12-20; faqat `true` da keladi).
+          ...(awaitingBranchReceipt ? { awaiting_branch_receipt: true } : {}),
           region_id: post.region_id ? String(post.region_id) : null,
           region: region ? { id: String(region.id), name: region.name } : null,
           createdAt: post.createdAt ?? null,
@@ -6944,7 +6974,7 @@ export class LogisticsServiceService implements OnModuleInit {
         'Buyurtma qabul qilinmadi — qayta skanerlang')
       : '';
     const message = notReceived.length
-      ? `${notReceived.length === 1 ? `Buyurtma #${notReceived[0]}` : `${notReceived.length} ta buyurtma`} qabul qilinmadi: ${notReceivedReason}`
+      ? `${notReceived.length === 1 ? `Buyurtma ${formatOrderRef(notReceived[0])}` : `${notReceived.length} ta buyurtma`} qabul qilinmadi: ${notReceivedReason}`
       : received.length
         ? post.status === Post_status.RECEIVED
           ? "Buyurtma qabul qilindi — pochta to'liq qabul qilindi"
@@ -8438,7 +8468,10 @@ export class LogisticsServiceService implements OnModuleInit {
               result.reason instanceof RpcException
                 ? result.reason
                 : new RpcException(
-                    errorRes(`Buyurtma #${String(order.id)} yangilanmadi`, 502),
+                    errorRes(
+                      `Buyurtma ${formatOrderRef(order.id)} yangilanmadi`,
+                      502,
+                    ),
                   );
           }
           continue;
@@ -8597,7 +8630,10 @@ export class LogisticsServiceService implements OnModuleInit {
             result.reason instanceof RpcException
               ? result.reason
               : new RpcException(
-                  errorRes(`Buyurtma #${String(order.id)} yangilanmadi`, 502),
+                  errorRes(
+                    `Buyurtma ${formatOrderRef(order.id)} yangilanmadi`,
+                    502,
+                  ),
                 );
         }
       }
@@ -10089,7 +10125,7 @@ export class LogisticsServiceService implements OnModuleInit {
     const label = (items: typeof blocked) =>
       `${items.length > 1 ? 'Buyurtmalar' : 'Buyurtma'} ${coverageOrderIdList(
         items.map((item) => item.id),
-      ).replaceAll('#', '№')}`;
+      )}`;
 
     const wrongStatus = blocked.filter(
       (item) => item.status !== 'deleted' && item.status !== 'other_branch',
@@ -10264,7 +10300,7 @@ export class LogisticsServiceService implements OnModuleInit {
     });
     if (assignedToAnotherCourier) {
       this.badRequest(
-        `Buyurtma #${assignedToAnotherCourier.id} allaqachon boshqa kuryerga biriktirilgan`,
+        `Buyurtma ${formatOrderRef(assignedToAnotherCourier.id)} allaqachon boshqa kuryerga biriktirilgan`,
       );
     }
 
@@ -10281,7 +10317,7 @@ export class LogisticsServiceService implements OnModuleInit {
     );
     if (unscannedExternalOrder) {
       this.badRequest(
-        `Order #${unscannedExternalOrder.id} tashqi manbadan kelgan va hali qabul qilinmagan — avval skanerlab qabul qiling (Kiruvchi posilkalar ekrani)`,
+        `Buyurtma ${formatOrderRef(unscannedExternalOrder.id)} tashqi manbadan kelgan va hali qabul qilinmagan — avval skanerlab qabul qiling (Kiruvchi posilkalar ekrani)`,
       );
     }
 

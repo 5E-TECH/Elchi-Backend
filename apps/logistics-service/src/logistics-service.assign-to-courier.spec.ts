@@ -407,7 +407,7 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
         { order_ids: ['101', '102'], courier_id: '44' },
       ),
       400,
-      'Buyurtma #102 allaqachon boshqa kuryerga biriktirilgan',
+      'Buyurtma №EL-100102 allaqachon boshqa kuryerga biriktirilgan',
     );
 
     const updateCalls = orderClient.send.mock.calls.filter(
@@ -446,7 +446,7 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
         { order_ids: ['101', '588'], courier_id: '44' },
       ),
       400,
-      'Buyurtma №588 holati mos emas: kuryerga faqat yangi, qabul qilingan yoki kutilayotgan buyurtma biriktiriladi',
+      'Buyurtma №EL-100588 holati mos emas: kuryerga faqat yangi, qabul qilingan yoki kutilayotgan buyurtma biriktiriladi',
     );
 
     const updateCalls = orderClient.send.mock.calls.filter(
@@ -513,7 +513,9 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
       );
 
       expect(body.statusCode).toBe(400);
-      expect(body.message).toContain('Buyurtmalar №588, №589 holati mos emas');
+      expect(body.message).toContain(
+        'Buyurtmalar №EL-100588, №EL-100589 holati mos emas',
+      );
       expect(body.data).toMatchObject({
         reason: 'orders_not_assignable',
         details: {
@@ -558,7 +560,7 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
         { id: '1', roles: ['superadmin'] },
       );
       expect(body.statusCode).toBe(400);
-      expect(body.message).toContain('Buyurtma №588 holati mos emas');
+      expect(body.message).toContain('Buyurtma №EL-100588 holati mos emas');
       expect(body.data?.details).toEqual({
         order_ids: ['588'],
         statuses: [Order_status.SOLD],

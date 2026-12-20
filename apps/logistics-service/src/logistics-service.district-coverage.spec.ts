@@ -650,7 +650,7 @@ describe('assignOrdersToCourier — tuman qamrovi to‘sig‘i', () => {
 
     expect(error.statusCode).toBe(403);
     expect(error.message).toContain('Boshqa viloyat buyurtmasi');
-    expect(error.message).toContain('#102, #103');
+    expect(error.message).toContain('№EL-100102, №EL-100103');
     // Gateway faqat reason/usage/details ni o'tkazadi — id'lar `details` da ham.
     expect(error.data).toEqual({
       reason: 'district_not_served_by_branch',
