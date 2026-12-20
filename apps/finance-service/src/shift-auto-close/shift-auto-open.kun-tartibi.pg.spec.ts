@@ -428,7 +428,7 @@ describePg(
         expect(alerts[0]).toMatchObject({
           title: '⚠️ Smena vaqtida ochilmadi',
           recipient_ids: ['1', '2'],
-          channels: ['in_app', 'realtime', 'telegram'],
+          channels: ['in_app', 'realtime', 'push', 'telegram'],
           data: expect.objectContaining({ kind: 'open', cashbox_user_id: '0' }),
         });
         expect(first.late).toHaveLength(1);
@@ -472,7 +472,7 @@ describePg(
         expect(alerts).toHaveLength(1);
         expect(alerts[0]).toMatchObject({
           title: '⚠️ Smena vaqtida yopilmadi',
-          channels: ['in_app', 'realtime'],
+          channels: ['in_app', 'realtime', 'push'],
           data: expect.objectContaining({
             kind: 'close',
             shift_id: String(open.id),
