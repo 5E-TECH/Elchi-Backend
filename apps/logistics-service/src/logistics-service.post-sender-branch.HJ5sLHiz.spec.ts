@@ -25,12 +25,14 @@ const BRANCHES: Record<string, Record<string, unknown>> = {
     region_id: '14',
   },
   '7': { id: '7', name: 'Buxoro filiali', type: 'REGIONAL', code: 'BX' },
+  '8': { id: '8', name: 'Xorazm filiali', type: 'REGIONAL', code: 'XR' },
 };
 /** branch_users: foydalanuvchi → filial. */
 const ASSIGNMENTS: Record<string, string> = {
   '119': '7', // Buxoro kuryeri
   '120': '1', // HQ kuryeri
   '55': '7', // Buxoro menejeri
+  '56': '8', // Buxorodan Xorazmga o'tgan menejer
 };
 
 type BranchMode = 'ok' | 'down' | 'never';
@@ -133,6 +135,29 @@ describe('T9 (HJ5sLHiz, BE-2) — post.branch «Qayerdan» (jo`natuvchi)', () =>
       { user_id: '55', requester: { id: 'system', roles: [Roles.SUPERADMIN] } },
     );
   });
+
+  // 2026-12-20 (staging sinovi, P39): menejer boshqa filialga o'tgach HQ oynasi
+  // uning YANGI filialini yozardi, buyurtmalar esa pochtadagi filialga qaytardi.
+  it.each([
+    ['boshqa filialga o`tgan', '56'],
+    ['HQ`ga o`tgan', '120'],
+    ['filialsiz qolgan', '999'],
+  ])(
+    '⭐ bekor pochtada yozilgan filial ustun: jo`natgan odam %s',
+    async (_title, courierId) => {
+      const { branch, branchSend } = await senderOf({
+        status: Post_status.CANCELED,
+        courier_id: courierId,
+        branch_id: '1',
+        source_branch_id: '7',
+      });
+      expect(branch).toEqual(BUXORO);
+      expect(branchSend).not.toHaveBeenCalledWith(
+        { cmd: 'branch.user.find_by_user' },
+        expect.anything(),
+      );
+    },
+  );
 
   it('⭐ filial kuryeri pochtasi (branch_id null) → kuryer filiali, HQ emas', async () => {
     const { branch } = await senderOf({ courier_id: '119', branch_id: null });
