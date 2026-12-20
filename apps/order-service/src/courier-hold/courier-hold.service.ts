@@ -1,13 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { OutboxService } from '@app/common';
+import { OutboxService, startOfTashkentDay } from '@app/common';
 import { Order } from '../entities/order.entity';
 import {
   NOTIFICATION_DISPATCH_PATTERN,
   NOTIFICATION_OUTBOX_TARGET,
 } from '../notification/order-notification.service';
-import { quoteTablePath } from '../cancel-return/cancel-return-reminder';
+import { quoteTablePath } from '../cancel-return/cancel-return-waiting';
 import {
   COURIER_HOLD_DEADLINE_HOURS,
   COURIER_HOLD_NEAR_FROM_HOURS,
@@ -284,8 +284,9 @@ export class CourierHoldService {
       if (!rows.length) {
         return { locked: true, orders: 0, notifications: 0, hit_limit: false };
       }
+      const today = await this.warnedToday(manager, rows, now);
       let notifications = 0;
-      for (const payload of this.buildPayloads(rows, now)) {
+      for (const payload of this.buildPayloads(rows, today, now)) {
         await this.outbox.enqueue(
           NOTIFICATION_OUTBOX_TARGET,
           NOTIFICATION_DISPATCH_PATTERN,
@@ -312,6 +313,7 @@ export class CourierHoldService {
   /** Kuryer bo'yicha bitta + market bo'yicha bitta payload. */
   private buildPayloads(
     rows: CourierHoldDueOrder[],
+    today: CourierHoldDueOrder[],
     now: Date,
   ): CourierHoldNotificationPayload[] {
     const group = (key: (row: CourierHoldDueOrder) => string) => {
@@ -330,12 +332,44 @@ export class CourierHoldService {
         buildCourierHoldCourierPayload(courierId, list, now),
       ),
       ...group((row) => row.market_id).map(([marketId, list]) =>
-        buildCourierHoldMarketPayload(marketId, list, now),
+        buildCourierHoldMarketPayload(
+          marketId,
+          list,
+          now,
+          today.filter((row) => row.market_id === marketId),
+        ),
       ),
     ];
     return payloads.filter(
       (payload): payload is CourierHoldNotificationPayload => payload !== null,
     );
+  }
+
+  /**
+   * Shu tikdagi marketlarning BUGUN ogohlantirilgan va hali kuryerda turgan
+   * buyurtmalari: marketning ilovadagi kunlik qatori bitta, keyingi tik uni
+   * ustiga yozadi — oldingi buyurtmalar matndan tushib qolmasin.
+   */
+  private async warnedToday(
+    manager: EntityManager,
+    rows: CourierHoldDueOrder[],
+    now: Date,
+  ): Promise<CourierHoldDueOrder[]> {
+    const markets = [...new Set(rows.map((row) => row.market_id))].filter(isId);
+    if (!markets.length) return [];
+    const list: DueRow[] = await manager.query(
+      `SELECT o.id::text AS id,
+              o.market_id::text AS market_id,
+              o.holder_courier_id::text AS courier_id,
+              o.last_handover_at AS since
+         FROM ${this.table} o
+        WHERE ${courierHoldSql('o')}
+          AND o.market_id = ANY($1::bigint[])
+          AND o.courier_hold_warned_at >= $2
+          AND o.courier_hold_warned_at >= o.last_handover_at`,
+      [markets, startOfTashkentDay(now)],
+    );
+    return this.toDueOrders(list);
   }
 
   /**
@@ -386,6 +420,10 @@ export class CourierHoldService {
     const list = (
       Array.isArray(raw) && Array.isArray(raw[0]) ? raw[0] : raw
     ) as DueRow[];
+    return this.toDueOrders(list);
+  }
+
+  private toDueOrders(list: DueRow[]): CourierHoldDueOrder[] {
     const rows: CourierHoldDueOrder[] = [];
     for (const row of Array.isArray(list) ? list : []) {
       const id = idText(row.id);

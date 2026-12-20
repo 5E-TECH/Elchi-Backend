@@ -10,8 +10,8 @@ import { HandoverStatusService } from './settlement/handover-status.service';
 import { OrderLookupService } from './lookup/order-lookup.service';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
 import { ExtraCostAutoApproveScheduler } from './lifecycle/extra-cost-auto-approve.scheduler';
-import { CancelReturnReminderService } from './cancel-return/cancel-return-reminder.service';
-import { CancelReturnReminderScheduler } from './cancel-return/cancel-return-reminder.scheduler';
+import { CancelDailyDigestService } from './cancel-return/cancel-daily-digest.service';
+import { CancelDailyDigestScheduler } from './cancel-return/cancel-daily-digest.scheduler';
 import { CourierHoldService } from './courier-hold/courier-hold.service';
 import { CourierHoldWarningScheduler } from './courier-hold/courier-hold.scheduler';
 import { OrderCustodyService } from './custody/order-custody.service';
@@ -162,10 +162,10 @@ import { IntegrationOrderViewsService } from './integration-views/integration-or
     OrderLifecycleService,
     // (1tnpaIqd) muddat o'tgan extra-cost so'rovlarini avtomatik tasdiqlash.
     ExtraCostAutoApproveScheduler,
-    // (vNKGbg5q BG7) HQ/filialda uzoq turgan bekorlar: 3 kun — marketga
-    // eslatma, 7 kun — admin navbatiga (CANCEL_RETURN_REMINDER_ENABLED).
-    CancelReturnReminderService,
-    CancelReturnReminderScheduler,
+    // (ega 2026-12-20) marketga kuniga bitta bekorlar jamlanmasi, 20:00
+    // (CANCEL_DAILY_DIGEST_ENABLED / CANCEL_DAILY_DIGEST_TIME).
+    CancelDailyDigestService,
+    CancelDailyDigestScheduler,
     CourierHoldService,
     CourierHoldWarningScheduler,
     OrderCustodyService,

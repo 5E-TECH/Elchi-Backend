@@ -1,6 +1,7 @@
 import {
   Group_type,
   NotificationChannel,
+  NotificationPriority,
   canViewCourierHold,
   parseCourierHoldFilter,
 } from '@app/common';
@@ -243,11 +244,15 @@ describe('onXzDc5n — xabar payload`lari', () => {
         telegram_cabinet_link: true,
       },
     });
+    // (2026-12-20) ish kuryerda — unga push ham: ilova yopiq bo'lsa ham ko'rsin.
     expect(payload?.channels).toEqual([
       NotificationChannel.IN_APP,
       NotificationChannel.REALTIME,
+      NotificationChannel.PUSH,
       NotificationChannel.TELEGRAM,
     ]);
+    expect(payload?.priority).toBe(NotificationPriority.HIGH);
+    expect(payload).not.toHaveProperty('group_key');
     expect(payload).not.toHaveProperty('telegram');
     expect(payload?.body).toContain(
       'Sizda 2 ta buyurtma 36 soatdan beri turibdi',
@@ -276,6 +281,38 @@ describe('onXzDc5n — xabar payload`lari', () => {
     expect(JSON.stringify(payload)).not.toMatch(/courier_id|\+998/);
     expect(payload?.client_request_id).not.toBe(
       buildCourierHoldCourierPayload('26', orders, NOW)?.client_request_id,
+    );
+  });
+
+  it('⭐ marketga (kuzatuvchi): NORMAL, push’siz, kuniga bitta qator (Toshkent kuni)', () => {
+    const payload = buildCourierHoldMarketPayload('37', orders, NOW);
+    expect(payload?.priority).toBe(NotificationPriority.NORMAL);
+    expect(payload?.channels).toEqual([
+      NotificationChannel.IN_APP,
+      NotificationChannel.REALTIME,
+      NotificationChannel.TELEGRAM,
+    ]);
+    // 2026-11-27 00:30 (Toshkent) = 26-noyabr 19:30 UTC — kun Toshkentniki.
+    const night = new Date('2026-11-26T19:30:00Z');
+    expect(buildCourierHoldMarketPayload('37', orders, night)?.group_key).toBe(
+      'courier_hold:market:37:2026-11-27',
+    );
+  });
+
+  it('⭐ marketga keyingi tik: ilova qatori — bugungilarning hammasi, Telegram — faqat yangilari', () => {
+    const [fresh, earlier] = orders;
+    const payload = buildCourierHoldMarketPayload('37', [fresh], NOW, [
+      earlier,
+      fresh,
+    ]);
+    expect(payload?.data).toMatchObject({ count: 2, order_ids: ['10', '12'] });
+    expect(payload?.body).toContain('2 ta buyurtma kuryerda');
+    expect(payload?.body).toContain('EL-100010, EL-100012');
+    expect(payload?.telegram?.text).toContain('1 ta buyurtma kuryerda');
+    expect(payload?.telegram?.text).not.toContain('EL-100010');
+    // id faqat yangi buyurtmalardan: qayta yetkazilgan outbox — o'sha id.
+    expect(payload?.client_request_id).toBe(
+      buildCourierHoldMarketPayload('37', [fresh], NOW)?.client_request_id,
     );
   });
 

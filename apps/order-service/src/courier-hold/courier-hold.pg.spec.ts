@@ -461,6 +461,44 @@ const hoursAgo = (h: number) => new Date(NOW.getTime() - h * HOUR);
         expect(await warnedAt(ids.a40)).toEqual(NOW);
       });
 
+      it('⭐ market: keyingi tikdagi yangi buyurtma — o‘sha kunlik qator, matnda hali turganlarning hammasi', async () => {
+        const service = makeService();
+        await service.warnDue(NOW);
+        // a36 sotildi; bir soatdan keyin yana bitta buyurtma 36 soatga yetdi.
+        await q(
+          `UPDATE "${ORDER}"."orders" SET "status" = 'sold' WHERE "id" = $1`,
+          [ids.a36],
+        );
+        await q(`DELETE FROM "${ORDER}"."outbox_events"`);
+        const later = new Date(NOW.getTime() + HOUR);
+        ids.next = await insertOrder({ last_handover_at: hoursAgo(35.5) });
+        // Kechagi ogohlantirilgan (hali turibdi) — bugungi qatorga kirmaydi.
+        const yesterday = await insertOrder({ last_handover_at: hoursAgo(60) });
+        await q(
+          `UPDATE "${ORDER}"."orders" SET "courier_hold_warned_at" = $2 WHERE "id" = $1`,
+          [yesterday, hoursAgo(24)],
+        );
+
+        // ids.early (35 soat) ham shu tikda 36 soatga yetadi.
+        await expect(service.warnDue(later)).resolves.toMatchObject({
+          orders: 2,
+        });
+        const market = (await outboxRows())
+          .map((row) => row.payload)
+          .find((p) => p.data.audience === 'market');
+        expect(market).toMatchObject({
+          group_key: 'courier_hold:market:37:2026-11-27',
+          priority: 'normal',
+          channels: ['in_app', 'realtime', 'telegram'],
+          data: {
+            order_ids: [ids.a40, ids.early, ids.next].sort(
+              (a, b) => Number(a) - Number(b),
+            ),
+          },
+        });
+        expect(market?.telegram.text).toContain('2 ta buyurtma kuryerda');
+      });
+
       it('⭐ PARALLEL ikki «replika» — har buyurtma bir marta, xabarlar takrorlanmaydi', async () => {
         const results = await Promise.all([
           makeService().warnDue(NOW),
