@@ -385,6 +385,7 @@ jobs:
           apps/order-service/src/order-service.list-search.pg.spec.ts
           apps/order-service/src/order-service.cancelled-handover-batches.pg.spec.ts
           apps/order-service/src/cancel-return/market-handover-admin-override.migration.pg.spec.ts
+          apps/order-service/src/cancel-return/cancel-daily-digest.pg.spec.ts
           apps/order-service/src/order-service.external-batches.Sm3LZ6EN.pg.spec.ts
           apps/order-service/src/lifecycle/order-partner-lookup.pg.spec.ts
           apps/order-service/src/lifecycle/order-special-categories.T8.pg.spec.ts
@@ -439,6 +440,7 @@ jobs:
           apps/ai-service/src/advisor/advisor-notify.BE5.pg.spec.ts
           apps/ai-service/src/advisor/advisor-explain.BE5.pg.spec.ts
           apps/notification-service/src/notification-inbox.delivery-only.pg.spec.ts
+          apps/notification-service/src/close-quiet-notifications.migration.pg.spec.ts
           apps/ai-service/src/ai-config/ai-key-store.pg.spec.ts
           apps/ai-service/src/ai-config/ai-runtime.provider.pg.spec.ts
           apps/finance-service/src/advisor/advisor-inputs.BE5.pg.spec.ts
@@ -472,6 +474,8 @@ jobs:
           # Operator dashboardi (ega 2026-11-11): getMarketStat operator doirasi —
           # o'z vaqtinchalik bazasi, elchi_e_test faqat ulanish uchun.
           ORDER_MARKET_STAT_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
+          # Kunlik bekorlar jamlanmasi (ega 2026-12-20) — o'z vaqtinchalik bazasi.
+          CANCEL_DIGEST_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # T3: kassa cheki — o'z vaqtinchalik bazasi (migratsiya 188 `finance_schema`).
           FINANCE_T3_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # 63HO6cBU (PR-C) — daftar (order_settlement) PG spec'lari: har biri
@@ -489,6 +493,7 @@ jobs:
           # o'z vaqtinchalik bazasi, elchi_e_test faqat ulanish uchun.
           AI_ADVISOR_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # BE-5 #655 N1: dispatch delivery_only (notification_schema elchi_e_test ichida).
+          # Migratsiya 301 (jim turlarning eski o'qilmaganlari) — o'z vaqtinchalik bazasi.
           NOTIFICATION_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # «AI kalit va modellar» (migratsiya 228): kalit saqlash va runtime
           # provayderi — o'z vaqtinchalik bazalari, elchi_e_test faqat ulanish uchun.
