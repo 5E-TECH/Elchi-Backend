@@ -44,9 +44,16 @@ Umumiy navbat baribir 60 s dan ko'p kechiksa yoki servis o'chiq bo'lsa,
 `notification.dispatch` va `notification.telegram.order_status` hodisalari
 yo'qolmaydi: muddati o'tgan nusxa `notification_queue_rescue` ga tushadi (24
 soat saqlanadi) va o'z handler'i bilan bajariladi (`ExpiredEventServer`).
-Javob kutilgan so'rovlar va rad etilgan xabarlar qayta bajarilmaydi. DLQ
-o'zgarmaydi: u yerda asl nusxa qoladi, uni qo'lda qayta yubormang. Metrika:
+Shu ikki hodisa vaqtinchalik xato bersa (5xx, identity yoki baza javob
+bermadi), `notification_queue_retry` da bir daqiqa kutib, yana bajariladi (30
+martagacha, keyin DLQ). Takrorni `notification_dispatch_keys` to'sadi. Javob
+kutilgan so'rovlar va 4xx xatolar qayta bajarilmaydi. DLQ o'zgarmaydi: u yerda
+asl nusxa qoladi, uni qo'lda qayta yubormang. Metrika:
 `notification_rescued_total{pattern}`.
+
+Filial guruhiga ketadigan fayl (smena hisoboti Excel) ham `telegram_outbox` da
+(`method = 'sendFiles'`, matn qatoridan keyin): fayl servisi javob bermasa ~30
+daqiqagacha qayta uriniladi.
 
 | Jadval (notification_schema) | Vazifa |
 |---|---|

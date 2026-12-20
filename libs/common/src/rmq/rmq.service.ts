@@ -23,6 +23,48 @@ export const RMQ_RESCUE_TTL_MS = 24 * 60 * 60_000;
 const RMQ_RESCUE_PREFETCH = 5;
 
 /**
+ * Vaqtinchalik xato (`retryLater`): har daqiqada, ~30 daqiqagacha. Bu ham
+ * navbat argumenti — o'zgartirilsa avval eski `<navbat>_retry` o'chiriladi.
+ */
+export const RMQ_RETRY_DELAY_MS = 60_000;
+export const RMQ_RETRY_MAX = 30;
+export const RMQ_RETRY_HEADER = 'x-elchi-retry';
+
+interface RetryMessage {
+  content: Buffer;
+  properties: { replyTo?: string; headers?: Record<string, unknown> };
+}
+
+/** Nest iste'molchisining kanali (tasdiqli). */
+interface RetryChannel {
+  assertQueue(queue: string, options: object): Promise<unknown>;
+  sendToQueue(
+    queue: string,
+    content: Buffer,
+    options: object,
+    done: (failure: Error | null) => void,
+  ): boolean;
+}
+
+interface RetryQueue {
+  queue: string;
+  options: {
+    durable: true;
+    messageTtl: number;
+    deadLetterExchange: string;
+    deadLetterRoutingKey: string;
+  };
+  dlq: string;
+}
+
+/** Kutsa tuzalishi mumkin: 5xx yoki kutilmagan xato (DB, tarmoq). */
+function isTransientError(error: unknown): boolean {
+  if (!(error instanceof RpcException)) return true;
+  const body = error.getError() as { statusCode?: unknown } | string;
+  return typeof body === 'object' && Number(body?.statusCode) >= 500;
+}
+
+/**
  * DLX'siz, saqlanmaydigan navbatlar (AI kalit/model sozlamasi, be-brief
  * §6.1). Bu navbatdagi xabarda muhrlangan kalit konverti bo'lishi mumkin —
  * u DLQ'da yoki diskda (persistent) QOLMASLIGI kerak: TTL tugasa xabar
@@ -60,6 +102,7 @@ export interface NackOptions {
 @Injectable()
 export class RmqService {
   private readonly logger = new Logger(RmqService.name);
+  private readonly retryQueues = new Map<string, RetryQueue>();
 
   constructor(private readonly configService: ConfigService) {}
 
@@ -165,12 +208,28 @@ export class RmqService {
    * Navbat shu yerda e'lon qilinadi: argument yoki ruxsat xatosi shu chaqiruvda
    * ko'rinadi, Nest transportida esa u servis ishga tushishini osiltirardi.
    * Qaysi xabar qayta bajarilishini iste'molchi hal qiladi.
+   *
+   * `<navbat>_retry` ham shu yerda: `retryLater` qo'ygan xabar muddati o'tgach
+   * (`retryDelayMs`) qutqarish navbatiga tushadi va yana bajariladi.
    */
-  async setupRescueQueue(queueId: string): Promise<RmqOptions> {
+  async setupRescueQueue(
+    queueId: string,
+    retryDelayMs = RMQ_RETRY_DELAY_MS,
+  ): Promise<RmqOptions> {
     const url = this.configService.get<string>('RABBITMQ_URI')!;
     const { main, dlq, dlx } = this.getQueueNames(queueId);
     const queue = `${main}_rescue`;
     const queueOptions = { durable: true, messageTtl: RMQ_RESCUE_TTL_MS };
+    const retry: RetryQueue = {
+      queue: `${main}_retry`,
+      options: {
+        durable: true,
+        messageTtl: retryDelayMs,
+        deadLetterExchange: '',
+        deadLetterRoutingKey: queue,
+      },
+      dlq,
+    };
     const connection = await this.connect(url);
     try {
       const channel = await connection.createChannel();
@@ -178,10 +237,12 @@ export class RmqService {
       await channel.assertExchange(dlx, 'direct', { durable: true });
       await channel.assertQueue(queue, queueOptions);
       await channel.bindQueue(queue, dlx, dlq);
+      await channel.assertQueue(retry.queue, retry.options);
       await channel.close().catch(() => undefined);
     } finally {
       await connection.close().catch(() => undefined);
     }
+    this.retryQueues.set(queueId, retry);
     return {
       transport: Transport.RMQ,
       options: {
@@ -458,5 +519,64 @@ export class RmqService {
       `Transient error, requeueing for one retry: ${(error as Error)?.message}`,
     );
     this.nack(context, { requeue: true });
+  }
+
+  /**
+   * Javob kutilmaydigan hodisa vaqtinchalik xato bilan tugadi — xabar
+   * `<navbat>_retry` ga o'tadi va keyinroq yana bajariladi. `false` — bu yo'l
+   * mos emas (javob kutilyapti, xato doimiy, navbat tayyor emas): chaqiruvchi
+   * odatdagidek `nackForError` qiladi.
+   *
+   * Faqat takrorga chidamli handler'lar uchun. Urinishlar tugasa xabar DLQ'da.
+   */
+  async retryLater(
+    context: RmqContext,
+    queueId: string,
+    error: unknown,
+  ): Promise<boolean> {
+    const retry = this.retryQueues.get(queueId);
+    const message = context.getMessage() as RetryMessage;
+    if (!retry || message.properties.replyTo || !isTransientError(error)) {
+      return false;
+    }
+    const headers = message.properties.headers ?? {};
+    const attempt = Number(headers[RMQ_RETRY_HEADER] ?? 0) + 1;
+    const exhausted = attempt > RMQ_RETRY_MAX;
+    const reason = (error as Error)?.message ?? String(error);
+    try {
+      const channel = context.getChannelRef() as RetryChannel;
+      // Yo'q navbatga yuborilgan xabarni broker jim tashlab yuboradi.
+      if (!exhausted) await channel.assertQueue(retry.queue, retry.options);
+      await new Promise<void>((resolve, reject) =>
+        channel.sendToQueue(
+          exhausted ? retry.dlq : retry.queue,
+          message.content,
+          {
+            persistent: true,
+            headers: {
+              ...Object.fromEntries(
+                Object.entries(headers).filter(
+                  ([name]) => !/^x-(first-|last-)?death/.test(name),
+                ),
+              ),
+              [RMQ_RETRY_HEADER]: attempt,
+            },
+          },
+          (failure) => (failure ? reject(failure) : resolve()),
+        ),
+      );
+    } catch (failure) {
+      this.logger.error(
+        `qayta urinish navbatiga qo'yilmadi (${retry.queue}): ${(failure as Error)?.message}`,
+      );
+      return false;
+    }
+    this.ack(context);
+    this.logger.warn(
+      exhausted
+        ? `${RMQ_RETRY_MAX} urinishdan keyin ham bajarilmadi — DLQ'ga: ${reason}`
+        : `vaqtinchalik xato, qayta urinish ${attempt}/${RMQ_RETRY_MAX}: ${reason}`,
+    );
+    return true;
   }
 }

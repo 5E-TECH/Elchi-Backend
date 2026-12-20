@@ -126,7 +126,7 @@ describe('rCFZAmOz — TelegramDmService', () => {
     });
   });
 
-  it('plan: bot tokeni yo‘q → no_provider (identity chaqirilmaydi); identity xatosi → failed', async () => {
+  it('plan: bot tokeni yo‘q → no_provider (identity chaqirilmaydi); identity xatosi → queued (xabar yo‘qolmaydi)', async () => {
     env = {};
     expect((await make().plan(['11'])).get('11')).toEqual({
       telegram: 'no_provider',
@@ -135,8 +135,7 @@ describe('rCFZAmOz — TelegramDmService', () => {
     env = { TELEGRAM_BOT_TOKEN: 'bot-token' };
     contacts.contacts.mockRejectedValue(new Error('timeout'));
     expect((await make().plan(['11'])).get('11')).toEqual({
-      telegram: 'failed',
-      telegram_error: 'contacts_unavailable',
+      telegram: 'queued',
     });
   });
 

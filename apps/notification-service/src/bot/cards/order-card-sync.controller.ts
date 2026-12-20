@@ -27,8 +27,12 @@ export class OrderCardSyncController {
 
   @MessagePattern({ cmd: TELEGRAM_ORDER_STATUS_PATTERN })
   sync(@Payload() data: OrderStatusEvent, @Ctx() context: RmqContext) {
-    return executeAndAck(this.rmqService, context, () =>
-      this.cards.sync(data ?? {}),
+    return executeAndAck(
+      this.rmqService,
+      context,
+      () => this.cards.sync(data ?? {}),
+      // Faqat belgi qo'yiladi — vaqtinchalik xatoda qayta bajarish xavfsiz.
+      'NOTIFICATION',
     );
   }
 }

@@ -164,20 +164,17 @@ describe('TgYRqaTk #1 — recipients → shaxsiy chat (market_id/group_id siz)',
     );
   });
 
-  it('identity javob bermasa — telegram = failed(contacts_unavailable), in_app baribir', async () => {
+  it('identity javob bermasa — telegram navbatda qoladi (chatni ishchi so‘raydi), in_app baribir', async () => {
     rmqSendMock.mockRejectedValue(new Error('timeout'));
-    const { dm } = makeDm();
+    const { dm, enqueue } = makeDm();
     const { service, store } = makeInbox({ dm, dedup: makeMemoryDedup() });
     await service.dispatch(dto());
     for (const row of store.values()) {
       expect(row.delivery).toEqual(
-        expect.objectContaining({
-          in_app: 'sent',
-          telegram: 'failed',
-          telegram_error: 'contacts_unavailable',
-        }),
+        expect.objectContaining({ in_app: 'sent', telegram: 'queued' }),
       );
     }
+    expect(enqueue).toHaveBeenCalledTimes(1);
   });
 
   it('DM faqat shaxsiy chatga: manfiy (guruh) chat id → skipped(not_private_chat)', async () => {

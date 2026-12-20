@@ -879,10 +879,48 @@ describe('ysBqD9Nx DIQQAT — guruhga yangi a’zo → market ogohlantiriladi', 
   });
 });
 
+describe('kuryer kartasi — vaqtinchalik xato', () => {
+  it('⭐ 5xx / 429 da belgi qoladi va keyingi urinishda yangilanadi; parol almashtirilmagan — to‘xtaydi', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const env = makeSync({
+      groups: [],
+      cards: [
+        {
+          order_id: '81',
+          chat_id: '5550025',
+          message_id: '77',
+          kind: 'courier',
+          actor_user_id: '25',
+        },
+      ],
+    });
+    env.courier.refreshCardForChat.mockRejectedValueOnce(new Error('HTTP 502'));
+    const event = { order_id: '81', from_status: 'new', to_status: 'sold' };
+    expect(await env.sync(event)).toEqual({ sent: 0, edited: 0, revoked: 0 });
+    env.clock.now += 60_000;
+    expect(await env.service.processDue()).toEqual({
+      sent: 0,
+      edited: 1,
+      revoked: 0,
+    });
+
+    env.courier.refreshCardForChat.mockRejectedValueOnce(
+      new BotPasswordChangeRequiredError(),
+    );
+    await env.sync(event);
+    env.clock.now += 60_000;
+    await env.service.processDue();
+    expect(env.courier.refreshCardForChat).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
   const make = (response: { status: number; body: unknown }) => {
     const gateway = { request: jest.fn(() => Promise.resolve(response)) };
-    const transport = { editMessage: jest.fn(() => Promise.resolve(true)) };
+    const transport = {
+      editMessage: jest.fn(() => Promise.resolve(true)),
+      editMessageOrThrow: jest.fn(() => Promise.resolve()),
+    };
     const cards = {
       findOne: jest.fn(() =>
         Promise.resolve({
@@ -922,12 +960,13 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
       'GET',
       '/orders/81',
     );
-    expect(env.transport.editMessage).toHaveBeenCalledWith(
+    expect(env.transport.editMessageOrThrow).toHaveBeenCalledWith(
       '5550025',
       '77',
       expect.objectContaining({
         text: expect.stringContaining('Bekor qilindi'),
       }),
+      1,
     );
   });
 
@@ -968,19 +1007,50 @@ describe('h9newLsd #5 — CourierService.refreshCardForChat', () => {
     expect(await env.courier.refreshCardForChat('5550025', '81', '25')).toBe(
       'revoked',
     );
-    expect(env.transport.editMessage).toHaveBeenCalledWith('5550025', '77', {
-      text: expect.stringContaining(ORDER_NOT_YOURS_NOTE),
-      parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [] },
-    });
+    expect(env.transport.editMessageOrThrow).toHaveBeenCalledWith(
+      '5550025',
+      '77',
+      {
+        text: expect.stringContaining(ORDER_NOT_YOURS_NOTE),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [] },
+      },
+      1,
+    );
   });
 
-  it('tarmoq/5xx — karta tegilmaydi', async () => {
-    const env = make({ status: 502, body: null });
+  it('⭐ 5xx / tarmoq / Telegram xatosi — chaqiruvchiga (ishchi qayta uradi), yangi holat yozilmaydi', async () => {
+    const down = make({ status: 502, body: null });
+    await expect(
+      down.courier.refreshCardForChat('5550025', '81', '25'),
+    ).rejects.toThrow('502');
+    expect(down.transport.editMessageOrThrow).not.toHaveBeenCalled();
+
+    const busy = make({
+      status: 200,
+      body: {
+        data: { id: '81', status: 'cancelled', total_price: 1000, market: {} },
+      },
+    });
+    const flood = new TelegramApiError(
+      'editMessageText',
+      429,
+      'Too Many Requests',
+      7,
+    );
+    busy.transport.editMessageOrThrow.mockRejectedValueOnce(flood);
+    await expect(
+      busy.courier.refreshCardForChat('5550025', '81', '25'),
+    ).rejects.toBe(flood);
+    expect(busy.cards.update).not.toHaveBeenCalled();
+  });
+
+  it('boshqa 4xx — karta tegilmaydi', async () => {
+    const env = make({ status: 400, body: null });
     expect(await env.courier.refreshCardForChat('5550025', '81', '25')).toBe(
       'skipped',
     );
-    expect(env.transport.editMessage).not.toHaveBeenCalled();
+    expect(env.transport.editMessageOrThrow).not.toHaveBeenCalled();
   });
 
   describe('BOT-3 #4 — tarmoq tranzaksiyadan tashqarida, kechikkan karta', () => {

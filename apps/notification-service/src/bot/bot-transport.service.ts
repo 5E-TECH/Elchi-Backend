@@ -634,6 +634,8 @@ export class BotTransportService {
         null,
       );
     }
+    // Taqiqlangan chat (staging) chegaradan joy olmasin, kutib ham turmasin.
+    assertTelegramChatAllowedInEnv(method, payload.chat_id);
     const maxAttempts = Math.max(1, options.maxAttempts ?? 4);
     for (let attempt = 1; ; attempt += 1) {
       const isSend = SEND_METHODS.has(method);
@@ -883,6 +885,7 @@ export class BotTransportService {
           : 'document';
     const caption = options.caption?.slice(0, CAPTION_MAX_CHARS);
     const list = files.slice(0, 10);
+    assertTelegramChatAllowedInEnv('sendMedia', chatId);
     await this.throttle(chatId);
     if (list.length === 1) {
       const [file] = list;
