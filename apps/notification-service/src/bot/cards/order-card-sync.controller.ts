@@ -14,7 +14,9 @@ import type { OrderStatusEvent } from './order-card-sync.service';
 
 /**
  * (h9newLsd #5 / ysBqD9Nx #4) order-service outbox'i (fire-and-forget) →
- * Telegram kartalarini tahrirlash. Bot o'zi so'rov (polling) qilmaydi.
+ * Telegram kartalari eskirgan deb belgilanadi va xabar darhol tasdiqlanadi.
+ * Tahrirni fon ishchisi qiladi (`OrderCardSyncService.processDue`): guruh
+ * chegarasi umumiy RMQ navbatining joyini band qilib kutilmaydi.
  */
 @Controller()
 export class OrderCardSyncController {

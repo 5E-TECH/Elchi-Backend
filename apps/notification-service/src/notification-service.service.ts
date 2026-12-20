@@ -1183,6 +1183,7 @@ export class NotificationServiceService {
           parse_mode: parseModeOf(dto.parse_mode),
           disable_web_page_preview: dto.disable_web_page_preview,
           source: 'notification.send',
+          queueIfBusy: true,
         });
         results.push({
           id: target.id,

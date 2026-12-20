@@ -2,18 +2,27 @@ import {
   Inject,
   Injectable,
   Logger,
-  OnModuleInit,
+  OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ClientProxy } from '@nestjs/microservices';
-import { DataSource, In } from 'typeorm';
+import { Interval } from '@nestjs/schedule';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { ActivityLogService, rmqSend, cabinetBaseUrl } from '@app/common';
 import { TelegramChat } from '../../entities/telegram-chat.entity';
 import { TelegramOrderCard } from '../../entities/telegram-order-card.entity';
 import { BotActionsService } from '../bot-actions.service';
-import { BotOutboxService } from '../bot-outbox.service';
-import { BotTransportService } from '../bot-transport.service';
+import {
+  BotOutboxService,
+  isPermanentSendError,
+  nextAttemptDelayMs,
+} from '../bot-outbox.service';
+import {
+  BotTransportService,
+  TelegramApiError,
+} from '../bot-transport.service';
+import { ChatLanes } from '../chat-lanes';
 import { CourierService } from '../courier/courier.service';
 import type { InlineKeyboardButton } from '../telegram.types';
 import {
@@ -49,14 +58,19 @@ const CREATION_STATUSES = new Set(['created', 'new']);
  * (ega 2026-12-09) — tugma uzoq yashaydi; muddati o'tsa kabinetdan.
  */
 const GROUP_CONFIRM_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-/** Shundan eski, outbox'da navbati yo'q band qilish — yetim, qayta olinadi. */
-const CARD_CLAIM_STALE_MS = 5 * 60_000;
+/** Vaqtinchalik xatoda (429, 5xx, order-service javobsiz) urinishlar soni. */
+export const CARD_SYNC_MAX_ATTEMPTS = 10;
+/** Ishchi bir vaqtda shuncha chatda ishlaydi. */
+const WORKER_CHATS = 10;
+/** Bitta aylanishda olinadigan chatlar. */
+const DUE_CHATS = 200;
+const MAX_PAUSE_MS = 5 * 60_000;
 
-const rowsOf = (result: unknown): unknown[] => {
+const rowsOf = <T>(result: unknown): T[] => {
   if (!Array.isArray(result)) return [];
-  // pg INSERT/UPDATE … RETURNING: TypeORM `query` → rows yoki [rows, count].
-  if (Array.isArray(result[0])) return result[0] as unknown[];
-  return result;
+  // pg UPDATE … RETURNING: TypeORM `query` → rows yoki [rows, count].
+  if (Array.isArray(result[0])) return result[0] as T[];
+  return result as T[];
 };
 
 const text = (value: unknown): string =>
@@ -64,25 +78,69 @@ const text = (value: unknown): string =>
     ? String(value).trim()
     : '';
 
+/** Belgilangan karta. `version` — belgi qiymati (mikrosekund aniqligida). */
+interface DueCard {
+  order_id: string;
+  chat_id: string;
+  message_id: string | null;
+  kind: string;
+  actor_user_id: string | null;
+  sync_attempts: number;
+  version: string;
+}
+
+interface CardStep {
+  outcome: 'sent' | 'edited' | 'revoked' | null;
+  /** Guruh supergroup'ga aylangan bo'lsa — kartaning yangi chati. */
+  chatId?: string;
+  /** Shu chatga keyingi karta qancha vaqtdan keyin (429, xato). */
+  retryInMs?: number;
+}
+
+const CARD_COLUMNS = `"order_id", "chat_id", "message_id", "kind", "actor_user_id",
+                 "sync_attempts", "sync_requested_at"::text AS "version"`;
+
+/**
+ * Belgilangan karta. Hali yuborilmagani outbox'da bo'lsa kutadi: navbatdagisi
+ * yuborilgach `message_id` bilan qaytadi, `sent` bo'lib `message_id` yozilmay
+ * qolgani esa qayta yuborilmaydi (guruhda ikkinchi karta chiqmasin) — uni
+ * `BotMaintenanceService` o'chiradi.
+ */
+const DUE_CARDS = `c."sync_requested_at" IS NOT NULL
+              AND (c."message_id" IS NOT NULL
+                   OR NOT EXISTS (
+                        SELECT 1 FROM "notification_schema"."telegram_outbox" o
+                         WHERE o."card_order_id" = c."order_id"
+                           AND o."chat_id" = c."chat_id"
+                           AND o."status" IN ('pending', 'sending', 'sent')))`;
+
 /**
  * (h9newLsd #5 / ysBqD9Nx #3-#4) Buyurtma holati o'zgarganda Telegram
  * KARTALARI — yangi xabar emas, mavjud karta TAHRIRLANADI.
  *
- *  - Yaratilish (null/created → created/new): market `create` guruhlariga
- *    (telegram_chats, faol) karta — har guruhga BITTA (buyurtma bo'yicha
- *    advisory lock: created→new ketma-ket hodisalari ikki karta bermaydi).
- *  - Keyingi holatlar: `telegram_order_cards` dagi har karta — guruh kartasi
- *    yangi ma'lumot bilan, kuryer kartasi kuryerning O'Z JWT'si bilan
- *    (`CourierService.refreshCardForChat`).
- *  - Guruhga yuborib bo'lmasa — faqat WARN: buyurtma oqimiga ta'sir YO'Q
- *    (hodisa outbox orqali, buyurtma allaqachon commit bo'lgan).
- *  - Har guruh xabari audit izida (`notification.tg_group_card`).
+ * Ikki qadam (2026-12-20: 83 ta karta birdan o'zgarganda umumiy RMQ navbati
+ * ~7 daqiqa to'silgan edi):
+ *  1. `sync` (hodisa) — kartalarni `sync_requested_at` bilan BELGILAYDI.
+ *     Yaratilishda (null/created → created/new) market `create` guruhlariga
+ *     (telegram_chats, faol) joy band qilinadi (`message_id` NULL) — har
+ *     guruhga BITTA karta (buyurtma bo'yicha advisory lock).
+ *  2. `processDue` (fon) — har chat o'z navbatida, Telegram chegarasi bilan:
+ *     guruh kartasi yuboriladi / yangi ma'lumot bilan tahrirlanadi, kuryer
+ *     kartasi kuryerning O'Z JWT'si bilan (`refreshCardForChat`). Ma'lumot
+ *     navbati kelganda o'qiladi: ketma-ket hodisalardan faqat oxirgi holat.
+ *
+ * Guruhga yuborib bo'lmasa — faqat WARN: buyurtma oqimiga ta'sir YO'Q.
+ * Har guruh xabari audit izida (`notification.tg_group_card`).
  */
 @Injectable()
-export class OrderCardSyncService implements OnModuleInit {
+export class OrderCardSyncService implements OnModuleDestroy {
   private readonly logger = new Logger(OrderCardSyncService.name);
   /** (BOT-3 #4) Buyurtma bo'yicha navbat (jarayon ichidagi keyed mutex). */
   private readonly orderTails = new Map<string, Promise<void>>();
+  private readonly lanes = new ChatLanes(WORKER_CHATS, () =>
+    this.transport.now(),
+  );
+  private stopped = false;
 
   constructor(
     private readonly dataSource: DataSource,
@@ -94,6 +152,10 @@ export class OrderCardSyncService implements OnModuleInit {
     private readonly config: ConfigService,
     @Optional() private readonly actions?: BotActionsService,
   ) {}
+
+  onModuleDestroy() {
+    this.stopped = true;
+  }
 
   /**
    * Guruh kartasi tugmalari: `created` (market tasdig'ini kutayotgan bot
@@ -136,38 +198,142 @@ export class OrderCardSyncService implements OnModuleInit {
     return cabinetBaseUrl(this.config.get<string>('ELCHI_CABINET_URL'));
   }
 
-  onModuleInit() {
-    // (BOT-3 #4) Navbatda turgan karta yuborilgach, shu orada kelgan holat
-    // o'zgarishi bo'lsa — karta oxirgi holatga qayta sinxronlanadi.
-    this.outbox.onCardSent((orderId) => this.resync(orderId));
-  }
-
-  async sync(event: OrderStatusEvent): Promise<CardSyncResult> {
+  /**
+   * Hodisa: buyurtma kartalarini belgilaydi. Telegram va order-service
+   * chaqirilmaydi. Nechta karta navbatga tushganini qaytaradi.
+   */
+  async sync(event: OrderStatusEvent): Promise<{ queued: number }> {
     const orderId = text(event?.order_id);
     const toStatus = text(event?.to_status);
-    if (!/^\d{1,20}$/.test(orderId) || !toStatus) {
-      return { sent: 0, edited: 0, revoked: 0 };
-    }
+    if (!/^\d{1,20}$/.test(orderId) || !toStatus) return { queued: 0 };
     const fromStatus = text(event?.from_status);
+    const marketId = text(event?.market_id);
     const creation =
       CREATION_STATUSES.has(toStatus) &&
-      (!fromStatus || fromStatus === 'created');
-    return this.serial(orderId, () =>
-      this.run(orderId, creation, text(event?.market_id)),
-    );
-  }
-
-  /** (BOT-3 #4) Kartalarni joriy holatga keltirish (yangi karta yuborilmaydi). */
-  async resync(orderId: string): Promise<CardSyncResult> {
-    return this.serial(orderId, () => this.run(orderId, false, ''));
+      (!fromStatus || fromStatus === 'created') &&
+      /^\d{1,20}$/.test(marketId);
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [
+        CARD_LOCK_NS,
+        orderId,
+      ]);
+      const marked = await this.mark(manager, orderId);
+      if (!creation) return { queued: marked.length };
+      const groups = await manager.getRepository(TelegramChat).find({
+        where: {
+          owner_type: 'market',
+          owner_id: marketId,
+          scope: 'create',
+          is_active: true,
+          chat_type: In(['group', 'channel']),
+        },
+      });
+      const taken = new Set(marked.map((card) => card.chat_id));
+      const missing = [...new Set(groups.map((group) => group.chat_id))].filter(
+        (chatId) => !taken.has(chatId),
+      );
+      for (const chatId of missing) {
+        await manager.query(
+          `INSERT INTO "notification_schema"."telegram_order_cards"
+                  ("order_id", "chat_id", "message_id", "kind", "updated_at",
+                   "sync_requested_at")
+           VALUES ($1, $2, NULL, 'group', now(), clock_timestamp())
+           ON CONFLICT ("order_id", "chat_id") DO NOTHING`,
+          [orderId, chatId],
+        );
+      }
+      return { queued: marked.length + missing.length };
+    });
   }
 
   /**
-   * (BOT-3 #4) Bir buyurtma kartalari KETMA-KET: qulf endi faqat qisqa
-   * tranzaksiyada, tarmoq (RPC + Telegram) undan tashqarida — parallel
-   * hodisalar (RMQ prefetch) eski holat bilan yangisini bosib ketmasin.
-   * Har ish o'z navbatida ma'lumotni QAYTA o'qiydi, ya'ni oxirgisi oxirgi
-   * holatni yozadi. (Bitta notification-service jarayoni ichida.)
+   * Tugma bosilgandan keyin: shu buyurtma kartalari navbatsiz yangilanadi
+   * (guruhda boshqa kartalar kutib turgan bo'lsa ham). O'tmagani belgisi
+   * bilan qoladi — ishchi qayta uradi.
+   */
+  async resync(orderId: string): Promise<void> {
+    const cards = await this.mark(this.dataSource, orderId);
+    for (const card of cards) {
+      // Yuborilmagan karta outbox'da bo'lishi mumkin — uni ishchi hal qiladi.
+      if (card.message_id) await this.syncCard(card);
+    }
+  }
+
+  private async mark(
+    runner: Pick<EntityManager, 'query'>,
+    orderId: string,
+  ): Promise<DueCard[]> {
+    return rowsOf<DueCard>(
+      await runner.query(
+        `UPDATE "notification_schema"."telegram_order_cards"
+            SET "sync_requested_at" = clock_timestamp(), "sync_attempts" = 0
+          WHERE "order_id" = $1
+        RETURNING ${CARD_COLUMNS}`,
+        [orderId],
+      ),
+    );
+  }
+
+  /** Fon ishchisi: belgilangan kartalar, har chat o'z navbatida. */
+  @Interval('telegram-card-sync', 2_000)
+  async processDue(): Promise<CardSyncResult> {
+    const result: CardSyncResult = { sent: 0, edited: 0, revoked: 0 };
+    if (this.stopped) return result;
+    try {
+      const chats = rowsOf<{ chat_id: string }>(
+        await this.dataSource.query(
+          `SELECT c."chat_id" FROM "notification_schema"."telegram_order_cards" c
+            WHERE ${DUE_CARDS} AND c."chat_id" <> ALL($1::varchar[])
+            GROUP BY c."chat_id"
+            ORDER BY min(c."sync_requested_at")
+            LIMIT ${DUE_CHATS}`,
+          [this.lanes.unavailable()],
+        ),
+      );
+      await this.lanes.run(
+        chats.map((row) => row.chat_id),
+        async (chatId) => {
+          while (!this.stopped) {
+            const delay = this.transport.backgroundDelayMs(chatId, 'edit');
+            if (delay > 0) return this.lanes.pause(chatId, delay);
+            const card = await this.nextCard(chatId);
+            if (!card) return;
+            const { outcome, retryInMs } = await this.syncCard(card);
+            if (outcome) result[outcome] += 1;
+            if (retryInMs) return this.lanes.pause(chatId, retryInMs);
+          }
+        },
+        (chatId, error) =>
+          this.logger.error(
+            `karta ishchisi (chat ${chatId}): ${this.transport.describe(error)}`,
+          ),
+      );
+    } catch (error) {
+      this.logger.error(`karta ishchisi: ${this.transport.describe(error)}`);
+    }
+    return result;
+  }
+
+  /** Chatning navbatdagi kartasi; xato bergani navbat oxiriga tushadi. */
+  private async nextCard(chatId: string): Promise<DueCard | null> {
+    const [card] = rowsOf<DueCard>(
+      await this.dataSource.query(
+        `SELECT ${CARD_COLUMNS}
+           FROM "notification_schema"."telegram_order_cards" c
+          WHERE ${DUE_CARDS} AND c."chat_id" = $1
+          ORDER BY c."sync_attempts", c."sync_requested_at"
+          LIMIT 1`,
+        [chatId],
+      ),
+    );
+    return card ?? null;
+  }
+
+  /**
+   * (BOT-3 #4) Bir buyurtma kartalari KETMA-KET: ishchi va `resync` bir
+   * vaqtda kelsa, eski holat bilan yangisini bosib ketmasin. Har ish o'z
+   * navbatida ma'lumotni QAYTA o'qiydi, ya'ni oxirgisi oxirgi holatni yozadi.
+   * (Bitta notification-service jarayoni ichida.)
    */
   private serial<T>(orderId: string, task: () => Promise<T>): Promise<T> {
     const previous = this.orderTails.get(orderId) ?? Promise.resolve();
@@ -185,213 +351,143 @@ export class OrderCardSyncService implements OnModuleInit {
     return next;
   }
 
-  private async run(
-    orderId: string,
-    creation: boolean,
-    marketId: string,
-  ): Promise<CardSyncResult> {
-    const result: CardSyncResult = { sent: 0, edited: 0, revoked: 0 };
+  /**
+   * Bitta kartani joriy holatga keltiradi. Belgi faqat SHU versiyasi bilan
+   * o'chadi: ishlash paytida kelgan hodisa yo'qolmaydi. Vaqtinchalik xatoda
+   * belgi qoladi va `retryInMs` qaytadi.
+   */
+  private async syncCard(card: DueCard): Promise<CardStep> {
+    try {
+      const step = await this.serial(card.order_id, () =>
+        card.kind === 'group'
+          ? this.syncGroupCard(card)
+          : this.syncCourier(card),
+      );
+      await this.unmark(card, step.chatId);
+      return step;
+    } catch (error) {
+      const attempts = Number(card.sync_attempts) + 1;
+      const where = `karta #${card.order_id} (${card.kind}, chat ${card.chat_id})`;
+      if (
+        isPermanentSendError(error) ||
+        // Guruh supergroup'ga aylangan — eski xabarlar tahrirlanmaydi.
+        (error instanceof TelegramApiError && error.kind === 'migrated') ||
+        !this.transport.defaultToken ||
+        attempts >= CARD_SYNC_MAX_ATTEMPTS
+      ) {
+        this.logger.warn(
+          `${where} yangilanmadi: ${this.transport.describe(error)}`,
+        );
+        if (card.message_id) await this.unmark(card);
+        else await this.releaseClaim(card.order_id, card.chat_id);
+        return { outcome: null };
+      }
+      const retryInMs = Math.min(
+        nextAttemptDelayMs(error, attempts - 1),
+        MAX_PAUSE_MS,
+      );
+      this.logger.warn(
+        `${where} kechikdi (${attempts}/${CARD_SYNC_MAX_ATTEMPTS}): ${this.transport.describe(error)}`,
+      );
+      await this.dataSource.query(
+        `UPDATE "notification_schema"."telegram_order_cards"
+            SET "sync_attempts" = "sync_attempts" + 1
+          WHERE "order_id" = $1 AND "chat_id" = $2
+            AND "sync_requested_at" = $3::timestamptz`,
+        [card.order_id, card.chat_id, card.version],
+      );
+      return { outcome: null, retryInMs };
+    }
+  }
 
-    /**
-     * (BOT-3 #4) Tranzaksiya FAQAT qisqa: buyurtma bo'yicha qulf, kartalarni
-     * o'qish va yangi guruh kartasi uchun JOY BAND QILISH (`message_id`
-     * NULL qator — har guruhga bitta karta kafolati). Telegram'ga chiqish
-     * va order-service RPC tranzaksiyadan TASHQARIDA — ulanish va qulf
-     * tarmoqni kutib turmaydi. Eskirgan band qilish (jarayon claim va
-     * outbox orasida o'lgan — 5 daqiqadan eski, outbox'da navbati yo'q)
-     * qayta olinadi.
-     */
-    const claimed: TelegramChat[] = [];
-    const cards = await this.dataSource.transaction(async (manager) => {
-      await manager.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [
-        CARD_LOCK_NS,
-        orderId,
-      ]);
-      const rows = await manager
-        .getRepository(TelegramOrderCard)
-        .find({ where: { order_id: orderId } });
-      if (creation && /^\d{1,20}$/.test(marketId)) {
-        const groups = await manager.getRepository(TelegramChat).find({
+  private async unmark(card: DueCard, chatId = card.chat_id): Promise<void> {
+    await this.dataSource.query(
+      `UPDATE "notification_schema"."telegram_order_cards"
+          SET "sync_requested_at" = NULL, "sync_attempts" = 0
+        WHERE "order_id" = $1 AND "chat_id" = $2
+          AND "sync_requested_at" = $3::timestamptz`,
+      [card.order_id, chatId, card.version],
+    );
+  }
+
+  private async syncCourier(card: DueCard): Promise<CardStep> {
+    try {
+      const outcome = await this.courier.refreshCardForChat(
+        card.chat_id,
+        card.order_id,
+        card.actor_user_id ? String(card.actor_user_id) : null,
+      );
+      return { outcome: outcome === 'skipped' ? null : outcome };
+    } catch (error) {
+      this.logger.warn(
+        `karta #${card.order_id} (courier, chat ${card.chat_id}) yangilanmadi: ${this.transport.describe(error)}`,
+      );
+      return { outcome: null };
+    }
+  }
+
+  /**
+   * (BOT-2 #5) Guruh kartasi faqat guruh hamon FAOL va buyurtmaning O'Z
+   * marketining `create` guruhi bo'lsa yuboriladi / tahrirlanadi: uzilgan,
+   * nofaol qilingan yoki boshqa marketga o'tgan guruhga ma'lumot bormaydi
+   * (egasi aniqlanmasa ham — fail-closed).
+   */
+  private async syncGroupCard(card: DueCard): Promise<CardStep> {
+    const data = await this.fetchCard(card.order_id);
+    const marketId = text(data?.market_id);
+    const [group] = /^\d{1,20}$/.test(marketId)
+      ? await this.dataSource.getRepository(TelegramChat).find({
           where: {
+            chat_id: In([card.chat_id]),
             owner_type: 'market',
             owner_id: marketId,
             scope: 'create',
             is_active: true,
-            chat_type: In(['group', 'channel']),
           },
-        });
-        const sentTo = new Set(
-          rows.filter((row) => row.message_id).map((row) => row.chat_id),
-        );
-        for (const group of groups) {
-          if (sentTo.has(group.chat_id)) continue;
-          sentTo.add(group.chat_id);
-          const inserted: unknown = await manager.query(
-            `INSERT INTO "notification_schema"."telegram_order_cards" AS c
-                    ("order_id", "chat_id", "message_id", "kind", "updated_at")
-             VALUES ($1, $2, NULL, 'group', now())
-             ON CONFLICT ("order_id", "chat_id") DO UPDATE
-                SET "updated_at" = now(), "resync_pending" = false
-              WHERE c."message_id" IS NULL
-                AND c."updated_at" < now() - ($3::int * interval '1 millisecond')
-                AND NOT EXISTS (
-                      SELECT 1 FROM "notification_schema"."telegram_outbox" o
-                       WHERE o."card_order_id" = $1 AND o."chat_id" = $2
-                         AND o."status" IN ('pending', 'sending'))
-             RETURNING "chat_id"`,
-            [orderId, group.chat_id, CARD_CLAIM_STALE_MS],
-          );
-          if (rowsOf(inserted).length) claimed.push(group);
-        }
+        })
+      : [];
+    if (!data || !group) {
+      if (!card.message_id) {
+        await this.releaseClaim(card.order_id, card.chat_id);
       }
-      return rows;
-    });
-
-    let data: GroupCardData | null | undefined;
-    const card = async () => {
-      if (data === undefined) data = await this.fetchCard(orderId);
-      return data;
-    };
-
-    for (const group of claimed) {
-      const current = await card();
-      if (!current) {
-        await this.releaseClaim(orderId, group.chat_id);
-        continue;
-      }
-      if (await this.sendGroupCard(group, current)) result.sent += 1;
+      return { outcome: null };
     }
-
-    /**
-     * (BOT-2 #5) Guruh kartasi faqat guruh hamon FAOL va buyurtmaning
-     * O'Z marketining `create` guruhi bo'lsa tahrirlanadi: uzilgan /
-     * nofaol qilingan yoki boshqa marketga o'tgan guruhdagi eski karta
-     * yangilanmaydi. Hodisada `market_id` faqat yaratilishda keladi —
-     * qolgan holatlarda u order-service kartasidan olinadi; aniqlanmasa
-     * hech bir guruh kartasi tahrirlanmaydi (fail-closed). Tranzaksiyadan
-     * TASHQARIDA (RPC qulf ichida kutilmaydi).
-     */
-    const claimedChats = new Set(claimed.map((group) => group.chat_id));
-    const groupRows = cards.filter(
-      (row) => row.kind === 'group' && !claimedChats.has(row.chat_id),
+    if (!card.message_id) return this.sendGroupCard(card.chat_id, data);
+    await this.transport.editMessageOrThrow(
+      card.chat_id,
+      card.message_id,
+      {
+        text: groupCardText(data),
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: await this.keyboardFor(card.chat_id, data),
+        },
+      },
+      1,
     );
-    const groupChatIds = [...new Set(groupRows.map((row) => row.chat_id))];
-    const ownerMarketId = groupChatIds.length
-      ? /^\d{1,20}$/.test(marketId)
-        ? marketId
-        : text((await card())?.market_id)
-      : '';
-    const activeGroups =
-      groupChatIds.length && /^\d{1,20}$/.test(ownerMarketId)
-        ? new Set(
-            (
-              await this.dataSource.getRepository(TelegramChat).find({
-                select: { chat_id: true },
-                where: {
-                  chat_id: In(groupChatIds),
-                  owner_type: 'market',
-                  owner_id: ownerMarketId,
-                  scope: 'create',
-                  is_active: true,
-                },
-              })
-            ).map((chat) => chat.chat_id),
-          )
-        : new Set<string>();
-
-    for (const row of cards) {
-      try {
-        if (row.kind === 'group') {
-          if (claimedChats.has(row.chat_id)) continue;
-          if (!row.message_id) {
-            // Hali yuborilmagan (outbox navbatida): hodisa TASHLANMAYDI —
-            // outbox yuborgach karta oxirgi holatga qayta sinxronlanadi.
-            // Ega / faol guruh tekshiruvidan OLDIN: RPC yiqilsa ham belgi
-            // qoladi; qayta sinxron o'sha qo'riqchilarni qayta qo'llaydi.
-            await this.markResync(orderId, row.chat_id);
-            continue;
-          }
-          if (!activeGroups.has(row.chat_id)) continue;
-          const current = await card();
-          if (!current) continue;
-          const edited = await this.transport.editMessage(
-            row.chat_id,
-            row.message_id,
-            {
-              text: groupCardText(current),
-              parse_mode: 'HTML',
-              reply_markup: {
-                inline_keyboard: await this.keyboardFor(row.chat_id, current),
-              },
-            },
-          );
-          // Tahrir o'tmadi (editMessage throw qilmaydi) — holat yozilmaydi,
-          // `resync_pending` qoladi (keyingi hodisa / yuborish qayta uradi).
-          if (!edited) continue;
-          await this.dataSource.getRepository(TelegramOrderCard).update(
-            { order_id: orderId, chat_id: row.chat_id },
-            {
-              status: current.status,
-              resync_pending: false,
-              updated_at: new Date(),
-            },
-          );
-          await this.audit(orderId, row.chat_id, current, 'edited');
-          result.edited += 1;
-        } else if (row.kind === 'courier') {
-          const outcome = await this.courier.refreshCardForChat(
-            row.chat_id,
-            orderId,
-            row.actor_user_id ? String(row.actor_user_id) : null,
-          );
-          if (outcome === 'edited') result.edited += 1;
-          if (outcome === 'revoked') result.revoked += 1;
-        }
-      } catch (error) {
-        this.logger.warn(
-          `karta #${orderId} (${row.kind}, chat ${row.chat_id}) yangilanmadi: ${this.transport.describe(error)}`,
-        );
-      }
-    }
-    return result;
-  }
-
-  /** Navbatdagi karta: yuborilgach qayta sinxronlansin (`resync_pending`). */
-  private async markResync(orderId: string, chatId: string): Promise<void> {
-    const marked: unknown = await this.dataSource.query(
-      `UPDATE "notification_schema"."telegram_order_cards"
-          SET "resync_pending" = true
-        WHERE "order_id" = $1 AND "chat_id" = $2 AND "message_id" IS NULL
-      RETURNING "chat_id"`,
-      [orderId, chatId],
-    );
-    // Shu orada outbox yubordi (message_id yozildi) — darhol qayta sinxron.
-    if (!rowsOf(marked).length) {
-      void this.resync(orderId).catch((error: unknown) =>
-        this.logger.warn(
-          `karta #${orderId} qayta sinxronlanmadi: ${this.transport.describe(error)}`,
-        ),
+    await this.dataSource
+      .getRepository(TelegramOrderCard)
+      .update(
+        { order_id: card.order_id, chat_id: card.chat_id },
+        { status: data.status, updated_at: new Date() },
       );
-    }
+    await this.audit(card.order_id, card.chat_id, data, 'edited');
+    return { outcome: 'edited' };
   }
 
-  /** order-service `order.telegram_card` (PII bayrog'i u yerda qo'llangan). */
+  /**
+   * order-service `order.telegram_card` (PII bayrog'i u yerda qo'llangan).
+   * Buyurtma yo'q — `null`; javob kelmasa xato chaqiruvchiga (qayta uriniladi).
+   */
   private async fetchCard(orderId: string): Promise<GroupCardData | null> {
-    try {
-      const res = await rmqSend<{ data?: GroupCardData | null }>(
-        this.orders,
-        { cmd: 'order.telegram_card' },
-        { order_id: orderId },
-        { timeoutMs: 8000, retries: 1 },
-      );
-      const data = res?.data;
-      return data && text(data.id) && text(data.status) ? data : null;
-    } catch (error) {
-      this.logger.warn(
-        `order.telegram_card #${orderId}: ${this.transport.describe(error)}`,
-      );
-      return null;
-    }
+    const res = await rmqSend<{ data?: GroupCardData | null }>(
+      this.orders,
+      { cmd: 'order.telegram_card' },
+      { order_id: orderId },
+      { timeoutMs: 8000, retries: 1 },
+    );
+    const data = res?.data;
+    return data && text(data.id) && text(data.status) ? data : null;
   }
 
   /**
@@ -400,57 +496,56 @@ export class OrderCardSyncService implements OnModuleInit {
    * yozadi (`card_order_id`); yuborib bo'lmasa — band qilish bo'shatiladi.
    */
   private async sendGroupCard(
-    group: TelegramChat,
+    groupChatId: string,
     data: GroupCardData,
-  ): Promise<boolean> {
+  ): Promise<CardStep> {
+    const orderId = String(data.id);
     try {
       const sent = await this.outbox.send({
-        chatId: group.chat_id,
+        chatId: groupChatId,
         text: groupCardText(data),
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: await this.keyboardFor(group.chat_id, data),
+          inline_keyboard: await this.keyboardFor(groupChatId, data),
         },
         source: 'bot.group_card',
-        cardOrderId: data.id,
+        cardOrderId: orderId,
       });
       const messageId = sent.result?.message_id;
-      // (BOT-3 #6) Guruh supergroup'ga aylangan bo'lsa — yangi id ostida.
-      const chatId = sent.chat_id ?? group.chat_id;
-      // Band qilish qatori migrateChat'da yangi id'ga ko'chgan bo'ladi.
-      if (sent.status === 'sent' && messageId) {
+      // (BOT-3 #6) Guruh supergroup'ga aylangan bo'lsa — yangi id ostida:
+      // band qilish qatori migrateChat'da yangi id'ga ko'chgan bo'ladi.
+      const chatId = sent.chat_id ?? groupChatId;
+      const delivered = sent.status === 'sent' && messageId;
+      if (delivered || sent.status === 'queued') {
         await this.dataSource.getRepository(TelegramOrderCard).update(
-          { order_id: data.id, chat_id: chatId },
+          { order_id: orderId, chat_id: chatId },
           {
-            message_id: String(messageId),
+            ...(delivered ? { message_id: String(messageId) } : {}),
             status: data.status,
             updated_at: new Date(),
           },
         );
-      } else if (sent.status === 'queued') {
-        await this.dataSource
-          .getRepository(TelegramOrderCard)
-          .update(
-            { order_id: data.id, chat_id: chatId },
-            { status: data.status, updated_at: new Date() },
-          );
       } else {
-        await this.releaseClaim(data.id, chatId);
+        await this.releaseClaim(orderId, chatId);
       }
-      await this.audit(data.id, chatId, data, 'sent', sent.status);
-      return sent.status === 'sent' || sent.status === 'queued';
+      await this.audit(orderId, chatId, data, 'sent', sent.status);
+      return {
+        outcome: sent.status === 'dead' ? null : 'sent',
+        chatId,
+        retryInMs: sent.retryInMs,
+      };
     } catch (error) {
       // Guruhga yuborib bo'lmadi (bot chiqarilgan va h.k.) — buyurtma oqimiga
       // ta'sir yo'q; kanal holatini outbox/membership o'zi belgilaydi.
       this.logger.warn(
-        `guruh kartasi #${data.id} (chat ${group.chat_id}) yuborilmadi: ${this.transport.describe(error)}`,
+        `guruh kartasi #${orderId} (chat ${groupChatId}) yuborilmadi: ${this.transport.describe(error)}`,
       );
-      await this.releaseClaim(data.id, group.chat_id);
-      return false;
+      await this.releaseClaim(orderId, groupChatId);
+      return { outcome: null };
     }
   }
 
-  /** Yuborilmagan band qilish qatorini bo'shatadi (keyingi hodisa qayta urinadi). */
+  /** Yuborilmagan band qilish qatorini bo'shatadi (guruhda bu karta yo'q). */
   private async releaseClaim(orderId: string, chatId: string): Promise<void> {
     await this.dataSource
       .query(
@@ -460,7 +555,7 @@ export class OrderCardSyncService implements OnModuleInit {
       )
       .catch((error: unknown) =>
         this.logger.warn(
-          `karta #${orderId} band qilishi bo'shatilmadi (5 daqiqadan keyin qayta olinadi / tozalanadi): ${this.transport.describe(error)}`,
+          `karta #${orderId} band qilishi bo'shatilmadi (tozalovchi o'chiradi): ${this.transport.describe(error)}`,
         ),
       );
   }

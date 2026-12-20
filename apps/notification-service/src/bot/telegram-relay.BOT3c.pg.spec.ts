@@ -5,6 +5,7 @@ import { TelegramMarketInactiveReason1716000000150 } from '../../../../migration
 import { TelegramOutboxDeliveryBlocks1716000000192 } from '../../../../migrations/1716000000192-TelegramOutboxDeliveryBlocks';
 import { TelegramOutboxPartsSent1716000000199 } from '../../../../migrations/1716000000199-TelegramOutboxPartsSent';
 import { TelegramOrderCards1716000000122 } from '../../../../migrations/1716000000122-TelegramOrderCards';
+import { TelegramCardSyncQueue1716000000301 } from '../../../../migrations/1716000000301-TelegramCardSyncQueue';
 import { TelegramOrderCardsPending1716000000191 } from '../../../../migrations/1716000000191-TelegramOrderCardsPending';
 import { TelegramMarket } from '../entities/telegram-market.entity';
 import { TelegramOutbox } from '../entities/telegram-outbox.entity';
@@ -146,6 +147,7 @@ const env = {
       // (BOT-3 #4, #594) telegram_outbox.card_order_id — outbox entity'sida bor.
       await run(new TelegramOrderCards1716000000122());
       await run(new TelegramOrderCardsPending1716000000191());
+      await run(new TelegramCardSyncQueue1716000000301());
       // Migratsiyadan OLDIN bloklagan chat (eski 24 soatlik sessiya belgisi).
       await db.query(`
         INSERT INTO notification_schema.telegram_sessions
