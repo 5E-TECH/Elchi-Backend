@@ -19099,10 +19099,12 @@ export class OrderLifecycleService {
         ? normalizeCanceledPostSender(requester?.canceled_post_sender)
         : null;
       const canceledPostSenderIsCourier = isCourierSender(canceledPostSender);
+      // Tizim nomidan: HQ registratori jo'natuvchi filialni o'qiy olmaydi
+      // (403) — tarixda «Qayerdan: branch ID: 6» degan xom matn qolardi.
       const canceledPostSourceBranchLabel = canceledPostSender?.branch_id
         ? await this.resolveBranchTrackingLabel(
             canceledPostSender.branch_id,
-            requester,
+            null,
           )
         : null;
       const canceledPostSourceCourierName =

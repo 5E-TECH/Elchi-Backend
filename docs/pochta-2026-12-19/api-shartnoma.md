@@ -87,12 +87,14 @@ Qayta bosish — 200. Band — 409 `canceled_post_busy`.
 
 ## 4. Bekor pochtalar ro'yxati
 
-`GET /post/rejected?direction=incoming|outgoing`
+`GET /post/rejected?direction=incoming|outgoing|branches`
 
 - `incoming` (sukut) — avvalgi ro'yxat: menga kelgan ochiq bekor pochtalar.
 - `outgoing` — filialim Bosh ofisga jo'natganlari: ochiqlari + oxirgi 14 kunda
   qabul qilinganlari (`status: canceled | canceled_received`). Bosh ofis
   xodimiga — bo'sh ro'yxat.
+- `branches` — filiallar hali qabul qilmagan ochiq bekor pochtalar, eng ko'p
+  kutgani tepada. Faqat admin/superadmin; boshqalarga 403.
 
 `GET /post/courier/rejected?with_received=true` — kuryerning ochiq bekor
 pochtalari + filial oxirgi 14 kunda qabul qilganlari (`canceled_received`).
