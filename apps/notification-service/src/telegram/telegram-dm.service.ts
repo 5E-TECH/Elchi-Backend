@@ -39,6 +39,26 @@ export const TELEGRAM_DM_CHUNK = 25;
 const DM_CONCURRENCY = 5;
 const REASON_MAX = 200;
 
+const MB = 1024 * 1024;
+/** Bitta xabardagi fayllar JAMI: Telegram so'rovi 50 MB gacha. */
+export const MEDIA_MAX_BYTES = 49 * MB;
+/** Telegram rasmni shundan katta bo'lsa rad etadi (butun albom bilan). */
+const PHOTO_MAX_BYTES = 10 * MB;
+/** Shundan katta xabarlar navbat bilan bittadan yuboriladi. */
+const LARGE_MEDIA_BYTES = 4 * MB;
+/**
+ * Navbatdagi katta xabarlar. Har biri RMQ'ning 20 ta joyidan (prefetch) birini
+ * band qiladi: hammasi band bo'lsa, xizmatning qolgan so'rovlari 504 bo'lardi.
+ */
+const LARGE_MEDIA_QUEUE = 5;
+/** Birinchi bo'lak kichik: hajmni bilish uchun (siqilgan rasm shunga sig'adi). */
+const FIRST_READ_BYTES = MB;
+const READ_BYTES = 4 * MB;
+
+type MediaFile = { buffer: Buffer; mime: string; name: string };
+/** Boshi o'qilgan, hajmi ma'lum fayl. */
+type OpenedFile = MediaFile & { key: string; total: number; etag?: string };
+
 /** `delivery.telegram` uchun qabul qiluvchi rejasi. */
 export type TelegramDmPlan = Map<string, Record<string, string>>;
 
@@ -86,6 +106,9 @@ export const TELEGRAM_BLOCK_PROBE_DAYS = 30;
 @Injectable()
 export class TelegramDmService {
   private readonly logger = new Logger(TelegramDmService.name);
+  /** Katta faylli xabarlar navbati (`withFiles`). */
+  private largeMedia: Promise<unknown> = Promise.resolve();
+  private largeQueued = 0;
 
   constructor(
     @InjectRepository(Notification)
@@ -445,12 +468,38 @@ export class TelegramDmService {
     reply_markup: InlineKeyboardMarkup | null,
     notificationId: string,
   ): Promise<'sent' | 'queued'> {
-    let status: 'sent' | 'queued' = 'sent';
     const keys = Array.isArray(data?.telegram_media)
       ? (data.telegram_media as unknown[])
           .map((key) => str(key))
           .filter(Boolean)
       : [];
+    const send = (files: MediaFile[], skipped: number) =>
+      this.sendWithFiles(
+        chat,
+        // Katta video (Telegram chegarasi) — jim tushib qolmasin.
+        skipped > 0
+          ? `${text}\n\n📎 ${skipped} ta fayl bu yerga sig'madi — uni ilovada oching.`
+          : text,
+        data,
+        reply_markup,
+        notificationId,
+        files,
+      );
+    if (!keys.length || !this.transport || !this.fileClient) return send([], 0);
+    return this.withFiles(keys, (files) =>
+      send(files, keys.length - files.length),
+    );
+  }
+
+  private async sendWithFiles(
+    chat: string,
+    text: string,
+    data: Record<string, unknown> | null | undefined,
+    reply_markup: InlineKeyboardMarkup | null,
+    notificationId: string,
+    files: MediaFile[],
+  ): Promise<'sent' | 'queued'> {
+    let status: 'sent' | 'queued' = 'sent';
     let messageId: number | null = null;
     let textNeeded = true;
     let albumSent = false;
@@ -459,37 +508,28 @@ export class TelegramDmService {
      * avval to'liq matn (tugmalar bilan), keyin fayl — qisqa izoh bilan.
      * Izohni kesish HTML teglarini buzib, butun yuborishni yiqitardi.
      */
-    let filesAfterText: Array<{ buffer: Buffer; mime: string; name: string }> =
-      [];
-    if (keys.length && this.transport && this.fileClient) {
-      const files = await this.readFiles(keys.slice(0, 10));
-      const skipped = keys.length - files.length;
-      if (skipped > 0) {
-        // Katta video (Telegram chegarasi) — jim tushib qolmasin.
-        text += `\n\n📎 ${skipped} ta fayl bu yerga sig'madi — uni ilovada oching.`;
-      }
-      if (files.length && text.length > MEDIA_CAPTION_SAFE_CHARS) {
-        filesAfterText = files;
-      } else if (files.length) {
-        try {
-          messageId = await this.transport.sendMedia(
-            chat,
-            files,
-            files.length === 1
-              ? {
-                  caption: text,
-                  parse_mode: 'HTML',
-                  ...(reply_markup ? { reply_markup } : {}),
-                }
-              : { caption: text, parse_mode: 'HTML' },
-          );
-          albumSent = files.length > 1;
-          textNeeded = albumSent;
-        } catch (error) {
-          this.logger.warn(
-            `telegram DM media: ${short(error)} — matn bilan yuboriladi`,
-          );
-        }
+    let filesAfterText: MediaFile[] = [];
+    if (files.length && text.length > MEDIA_CAPTION_SAFE_CHARS) {
+      filesAfterText = files;
+    } else if (files.length) {
+      try {
+        messageId = await this.transport!.sendMedia(
+          chat,
+          files,
+          files.length === 1
+            ? {
+                caption: text,
+                parse_mode: 'HTML',
+                ...(reply_markup ? { reply_markup } : {}),
+              }
+            : { caption: text, parse_mode: 'HTML' },
+        );
+        albumSent = files.length > 1;
+        textNeeded = albumSent;
+      } catch (error) {
+        this.logger.warn(
+          `telegram DM media: ${short(error)} — matn bilan yuboriladi`,
+        );
       }
     }
     if (textNeeded) {
@@ -537,14 +577,16 @@ export class TelegramDmService {
     caption?: string | null,
   ): Promise<boolean> {
     if (!this.transport || !this.fileClient || !keys.length) return false;
-    const files = await this.readFiles(keys.slice(0, 10));
-    if (!files.length) return false;
-    return this.sendFileList(chat, files, mediaCaption(caption));
+    return this.withFiles(keys, (files) =>
+      files.length
+        ? this.sendFileList(chat, files, mediaCaption(caption))
+        : Promise.resolve(false),
+    );
   }
 
   private async sendFileList(
     chat: string,
-    files: Array<{ buffer: Buffer; mime: string; name: string }>,
+    files: MediaFile[],
     caption: string,
   ): Promise<boolean> {
     try {
@@ -559,35 +601,114 @@ export class TelegramDmService {
     }
   }
 
-  private async readFiles(
+  /**
+   * Fayllarni o'qib, `send` ga beradi. Isbot videosi 80 MB gacha, bitta
+   * so'rovda 5 ta, so'rovlar esa bir vaqtda keladi: hammasini butunlay o'qish
+   * xotirani tugatib, butun xizmatni o'chirardi (o'lchangan: bitta 80 MB fayl
+   * +700 MB). Shuning uchun:
+   *  - avval hajmi bilinadi, sig'maydigani umuman o'qilmaydi;
+   *  - katta xabarlar bittadan: oldingisi ketmaguncha keyingisi o'qilmaydi;
+   *    navbat to'la bo'lsa — faylsiz ketadi (`send([])`, matn ilovaga yo'llaydi).
+   */
+  private async withFiles<T>(
     keys: string[],
-  ): Promise<Array<{ buffer: Buffer; mime: string; name: string }>> {
-    const files: Array<{ buffer: Buffer; mime: string; name: string }> = [];
-    for (const key of keys) {
-      try {
-        const res = await rmqSend<{
-          data?: { body_base64?: string; mime_type?: string };
-        }>(
-          this.fileClient!,
-          { cmd: 'file.read' },
-          { key },
-          { timeoutMs: 20_000 },
-        );
-        const base64 = res?.data?.body_base64;
-        if (!base64) continue;
-        const buffer = Buffer.from(base64, 'base64');
-        // Telegram bot API yuklash chegarasi (50MB) — kattasi o'tkaziladi.
-        if (buffer.length > 49 * 1024 * 1024) continue;
-        files.push({
-          buffer,
-          mime: str(res?.data?.mime_type) || 'application/octet-stream',
-          name: telegramFileName(key),
-        });
-      } catch (error) {
-        this.logger.warn(`isbot fayli o'qilmadi: ${short(error)}`);
-      }
+    send: (files: MediaFile[]) => Promise<T>,
+  ): Promise<T> {
+    const opened: OpenedFile[] = [];
+    let total = 0;
+    for (const key of keys.slice(0, 10)) {
+      const file = await this.openFile(key);
+      if (!file) continue;
+      const fits =
+        total + file.total <= MEDIA_MAX_BYTES &&
+        (!file.mime.startsWith('image/') || file.total <= PHOTO_MAX_BYTES);
+      if (!fits) continue;
+      total += file.total;
+      opened.push(file);
     }
-    return files;
+    const run = async () => {
+      const files: MediaFile[] = [];
+      for (const file of opened) {
+        const buffer = await this.readRest(file);
+        if (buffer) files.push({ buffer, mime: file.mime, name: file.name });
+      }
+      return send(files);
+    };
+    if (total <= LARGE_MEDIA_BYTES) return run();
+    if (this.largeQueued >= LARGE_MEDIA_QUEUE) return send([]);
+    this.largeQueued += 1;
+    const turn = this.largeMedia.then(run).finally(() => {
+      this.largeQueued -= 1;
+    });
+    this.largeMedia = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async openFile(key: string): Promise<OpenedFile | null> {
+    try {
+      const part = await this.readPart(key, 0, FIRST_READ_BYTES);
+      if (!part.buffer.length) return null;
+      return {
+        key,
+        buffer: part.buffer,
+        mime: part.mime || 'application/octet-stream',
+        name: telegramFileName(key),
+        total: Math.max(part.total, part.buffer.length),
+        etag: part.etag,
+      };
+    } catch (error) {
+      this.logger.warn(`isbot fayli o'qilmadi: ${short(error)}`);
+      return null;
+    }
+  }
+
+  private async readRest(file: OpenedFile): Promise<Buffer | null> {
+    if (file.buffer.length >= file.total) return file.buffer;
+    try {
+      const whole = Buffer.allocUnsafe(file.total);
+      let offset = file.buffer.copy(whole);
+      while (offset < file.total) {
+        const { buffer } = await this.readPart(
+          file.key,
+          offset,
+          READ_BYTES,
+          file.etag,
+        );
+        if (!buffer.length) throw new Error("fayl oxirigacha o'qilmadi");
+        offset += buffer.copy(whole, offset);
+      }
+      return whole;
+    } catch (error) {
+      this.logger.warn(`isbot fayli o'qilmadi: ${short(error)}`);
+      return null;
+    }
+  }
+
+  private async readPart(
+    key: string,
+    offset: number,
+    length: number,
+    etag?: string,
+  ) {
+    const res = await rmqSend<{
+      data?: {
+        body_base64?: string;
+        mime_type?: string;
+        total_size?: number;
+        etag?: string;
+      };
+    }>(
+      this.fileClient!,
+      { cmd: 'file.read' },
+      { key, offset, length, etag },
+      { timeoutMs: 20_000 },
+    );
+    return {
+      buffer: Buffer.from(res?.data?.body_base64 ?? '', 'base64'),
+      mime: str(res?.data?.mime_type),
+      total: Number(res?.data?.total_size) || 0,
+      etag: res?.data?.etag,
+    };
   }
 
   /** `title\n\nbody` — HTML-escape (relayTelegram bilan bir xil qoida). */

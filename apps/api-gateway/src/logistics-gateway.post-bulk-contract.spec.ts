@@ -31,14 +31,14 @@ describe('Pochta ommaviy amallari — gateway shartnomasi', () => {
   it("GET /post/rejected: direction uzatiladi, noma'lumi — incoming", async () => {
     const { controller, send } = setup();
     const req = { user: { sub: '8', roles: ['manager'], branch_id: '10' } };
-    for (const direction of ['outgoing', undefined, 'boshqa']) {
+    for (const direction of ['outgoing', 'branches', undefined, 'boshqa']) {
       await firstValueFrom(controller.getRejectedPosts(direction, req));
     }
     expect(
       send.mock.calls.map(
         ([, payload]) => (payload as { direction: string }).direction,
       ),
-    ).toEqual(['outgoing', 'incoming', 'incoming']);
+    ).toEqual(['outgoing', 'branches', 'incoming', 'incoming']);
     expect(send).toHaveBeenLastCalledWith(
       { cmd: 'logistics.post.rejected' },
       expect.objectContaining({

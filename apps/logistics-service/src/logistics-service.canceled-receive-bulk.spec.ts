@@ -138,6 +138,10 @@ function setup(options: {
       ) {
         const operator = expected as { type: string; value: unknown };
         if (operator.type === 'isNull') return actual == null;
+        // SQL kabi: NULL <> x — rost emas.
+        if (operator.type === 'not') {
+          return actual != null && String(actual) !== String(operator.value);
+        }
         if (operator.type === 'in') {
           return (operator.value as unknown[])
             .map(String)
@@ -939,6 +943,43 @@ describe('bekor pochtalar ro‘yxati', () => {
 
     const hq: any = await ctx.service.rejectedPosts(admin, 'outgoing');
     expect(hq.data).toEqual([]);
+  });
+
+  it('⭐ branches — admin filiallar hali qabul qilmagan pochtalarni ko‘radi: Bosh ofisniki, qabul qilingani va bo‘shi yo‘q', async () => {
+    const ctx = setup({
+      posts: [
+        courierPost(),
+        courierPost({ id: '57', status: Post_status.CANCELED_RECEIVED }),
+        courierPost({ id: '58' }),
+        courierPost({ id: '59', branch_id: null }),
+        toHq(),
+      ],
+      orders: [
+        order('1'),
+        order('2', { canceled_post_id: '57' }),
+        order('3', { canceled_post_id: '77' }),
+        order('4', { canceled_post_id: '59' }),
+      ],
+    });
+
+    const res: any = await ctx.service.rejectedPosts(admin, 'branches');
+
+    // 59 — qabul qiluvchisi yozilmagan eski pochta: hech kimning ro'yxatida yo'q.
+    expect(res.data.map((row: Row) => row.id)).toEqual(['55', '59']);
+    expect(res.data[0]).toMatchObject({
+      order_quantity: 1,
+      destination_branch: { id: '10', name: 'Navoiy' },
+    });
+  });
+
+  it('⭐ branches — filial xodimiga 403 (boshqa filialnikini ko‘rmaydi)', async () => {
+    const ctx = setup({ posts: [courierPost()], orders: [order('1')] });
+
+    const error = await rejection(
+      ctx.service.rejectedPosts(manager10, 'branches'),
+    );
+
+    expect(error).toMatchObject({ statusCode: 403 });
   });
 
   it('⭐ kuryer: filial qabul qilgan pochtasini ham ko‘radi (`withReceived`)', async () => {
