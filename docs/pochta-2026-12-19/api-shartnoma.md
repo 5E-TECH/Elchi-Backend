@@ -53,16 +53,35 @@ Buyurtma raqami son bo'lmasa — 400 «Buyurtma raqami noto'g'ri» (§1–3, §6
 
 So'rov: `{ order_ids: string[], return_order_ids?: string[] }`.
 
-- Filial: `return_order_ids` berilsa — faqat shular kuryerga qaytadi, qolgani
-  pochtada kutadi (pochta ochiq). Berilmasa — avvalgidek belgilanmaganlarning
-  hammasi kuryerga qaytadi.
-- Bosh ofis: `return_order_ids` e'tiborga olinmaydi (qolgani doim pochtada qoladi).
+Ega qarori 2026-12-20 (BeePost kabi): qabul qilinmagani jo'natuvchining ODDIY
+bekor ro'yxatiga qaytadi — kuryer jo'natgan bo'lsa kuryerga, filial jo'natgan
+bo'lsa filialga. Alohida qaytarish pochtasi endi ochilmaydi.
+
+- `return_order_ids` — qabul qilinmaganlar; Bosh ofisda ham, filialda ham bir xil.
+  Na `order_ids`, na shu ro'yxatda bo'lgani pochtada kutadi (pochta ochiq).
+  `order_ids: []` — hech biri kelmagan.
+- Berilmasa: filialda — belgilanmaganlarning hammasi qaytadi; Bosh ofisda —
+  pochtada qoladi (tezkor / universal skan-qabul shunday ishlaydi).
+- Bosh ofis filialga qaytargan pochtada (`returned_from_post_id`) qaytaradigan
+  joy yo'q — buyurtma pochtada qoladi, `failed[].reason = sender_unknown`.
 
 Javob `data`: `order_ids` (hozir qabul qilingani), `already_received_order_ids`,
-`failed: [{ order_id, reason, message }]`, `returned_order_ids`,
-`requeued_post_ids`, `remaining_order_ids` (pochtada qolgani), `post_status`,
-`post_closed`. Qayta bosish — 200. Band — 409 `canceled_post_busy`.
-`failed[].reason`: `not_in_post` (bu pochtada emas), `changed`, `update_failed`.
+`failed: [{ order_id, reason, message }]`, `returned_order_ids`, `returned_to`
+(`COURIER` | `BRANCH` | null), `requeued_post_ids` (doim bo'sh — eski frontend
+uchun), `remaining_order_ids` (pochtada qolgani), `post_status`, `post_closed`.
+Qayta bosish — 200. Band — 409 `canceled_post_busy`.
+`failed[].reason`: `not_in_post` (bu pochtada emas), `returned_to_sender` (hamkasbi
+«kelmagan» deb qaytargan), `sender_unknown`, `changed`, `update_failed`.
+
+### «Qabul qilinmadi» belgisi (migratsiya 1716000000300)
+
+- Buyurtmada `cancel_unreceived: { at, post_id, holder_type, by_hq, by_branch_id,
+  by_branch_name } | null`. Qayta jo'natilsa, qabul qilinsa yoki holati o'zgarsa —
+  `null`. Ekranda faqat `status = cancelled` va `holder_type` mos bo'lganda.
+- Pochta ro'yxatlarida `unreceived_orders: [{ order_id, at }]` — yopilgan pochtada
+  ham qaysi buyurtmalar qabul qilinmagani.
+- `GET /post/orders/:id` eski pochtada (`view: all`) — qatorda `unreceived_at`.
+- Tarixda `cancelled_post_unreceived` amali.
 
 `POST /post/cancel/return/:id` — tanasi o'zgarmadi, javobga `failed` qo'shildi.
 
@@ -85,7 +104,8 @@ Har qatorda qo'shimcha:
 |---|---|
 | `sender: { id, name, role, branch: { id, name } \| null } \| null` | kim va qaysi filialdan jo'natgan |
 | `destination_branch: { id, name } \| null` | qayerga |
-| `returned_from_post_id: string \| null` | bo'sh emas — qabul qiluvchi olmagan, jo'natuvchiga qaytgan buyurtmalar pochtasi (qaysi pochtadan) |
+| `returned_from_post_id: string \| null` | bo'sh emas — Bosh ofis filialga qaytargan pochta (qaysi pochtadan) |
+| `unreceived_orders: [{ order_id, at }]` | shu pochtada qabul qilinmay jo'natuvchiga qaytganlari |
 
 `order_quantity` / `post_total_price` — faqat SHU pochtaning buyurtmalari
 (egizak pochtalar endi qo'shib yuborilmaydi). Buyurtmasi qolmagan ochiq bekor

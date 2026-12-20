@@ -208,9 +208,9 @@ function compileTrackingPredicate(
       return ({ o }) => o.intake_hidden !== true;
     case 't.to_status IN (:...statuses)':
       return ({ t }) => (p.statuses as Order_status[]).includes(t.to_status);
-    case '(t.action IS NULL OR t.action != :cancelledPostReceived)':
+    case '(t.action IS NULL OR t.action NOT IN (:...postSettled))':
       return ({ t }) =>
-        t.action === null || t.action !== p.cancelledPostReceived;
+        t.action === null || !(p.postSettled as string[]).includes(t.action);
     case 't.created_at BETWEEN :start AND :end':
       return ({ t }) => inRange(t.created_at.getTime(), p.start, p.end);
     // T8: holatsiz yozuv (from = to) bekor deb sanalmaydi.

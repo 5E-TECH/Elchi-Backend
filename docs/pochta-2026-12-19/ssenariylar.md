@@ -6,6 +6,32 @@ P1 — pochta o'zgarganda, P2 — kengroq tekshiruvda.
 
 Natija belgisi: `—` hali sinalmagan, `✅` o'tdi, `❌` xato (izohda), `⚠️` qisman.
 
+## Sinov tartibi (staging)
+
+Avval production xatosiga to'g'ridan-to'g'ri tegishlilari, har bosqich oldingisining
+ma'lumotini ishlatadi:
+
+1. **Kuryer → filial:** P03, P04 (telefon), P06 (qayta bosish), P07, P09 (sekin internet).
+2. **Kuryerda rad etilgan pochta ko'rinishi:** P15, P16, keyin P17 va P18.
+3. **Filial qabul qiladi:** P19, P20.
+4. **Filial → Bosh ofis (Navoiy hodisasi):** P29, P31 (telefon), P32 (150+), P33 (qayta bosish), P34, P36.
+5. **Bosh ofis qabul qiladi:** P42, P43, P44.
+6. **Yangi pochta:** P54, P55.
+7. **Qabul qilinmagani qaytadi (2026-12-20):** P71, P72, P75; qabul sahifasi: P76, P77.
+8. Qolgan P1, keyin P2.
+
+Biror P0 yiqilsa — to'xtab tuzatiladi, reliz tavsiya qilinmaydi.
+
+**Kerakli hisoblar (hammasi TEST):** filial kuryeri (2 ta: biri P60 uchun), filial
+menejeri (ikki filialdan), filial registratori, Bosh ofis registratori, Bosh ofis
+kuryeri, admin, logist, market, superadmin.
+
+**Ma'lumot:** ~600 ta sinov buyurtmasi API orqali yaratiladi (oddiy xodim qo'lda
+bunchasini qila olmaydi); bekor qilish, jo'natish va qabul qilish — faqat ekranda.
+Izohi «TEST 1033». Sotuv qilinmaydi — P13 va P62 (qisman sotuv / sotuv kerak)
+alohida kelishiladi. Boshlashdan oldin sinov filiallarida turgan boshqa bekorlar va
+ochiq pochtalar yozib olinadi: «Hammasini jo'natish» ularni ham olib ketadi.
+
 ## Jadval
 
 | № | Daraja | Kim | Holat | Natija |
@@ -80,6 +106,13 @@ Natija belgisi: `—` hali sinalmagan, `✅` o'tdi, `❌` xato (izohda), `⚠️
 | P68 | P2 | Logist | Logist pochta amallarini bajara olmaydi | — |
 | P69 | P2 | Market | Market o'z bekor buyurtmasining yo'lini to'g'ri ko'radi | — |
 | P70 | P2 | Superadmin | Pochta tarixi, jurnal va bitta buyurtma ikki joyda bo'lmasligi | — |
+| P71 | P0 | HQ registrator + HQ kuryeri | Kuryer pochtasida kelmagani kuryerning bekorlariga qaytadi | — |
+| P72 | P0 | HQ registrator + filial menejeri | Filial pochtasida kelmagani filial bekorlariga qaytadi | — |
+| P73 | P1 | HQ registrator | Pochtaning hech biri kelmagan | — |
+| P74 | P1 | HQ registrator | Qolganini keyinroq qabul qilish | — |
+| P75 | P0 | HQ registrator + kuryer | Universal qabul avvalgidek: qolganiga tegilmaydi | — |
+| P76 | P0 | HQ registrator | «Qabul va yaratish»: bugungi buyurtmalar tanlangan holda ochiladi | — |
+| P77 | P0 | HQ registrator | «Qabul va yaratish»: qidiruvda faqat topilganlar tanlanadi | — |
 
 ## A. Kuryer bekorlarni filialga jo'natadi
 
@@ -286,7 +319,7 @@ Natija belgisi: `—` hali sinalmagan, `✅` o'tdi, `❌` xato (izohda), `⚠️
 **Kim:** Filial kuryeri + menejer  
 **Tayyorgarlik:** Kuryer 10 ta jo'natgan.
 
-1. Menejer 8 tasini qabul qiladi, 2 tasini aniq belgilab kuryerga qaytaradi.
+1. Menejer 8 tasini qabul qiladi, qolgan 2 tasi kuryerga qaytishini tasdiqlaydi.
 2. Kuryer «Rad etilgan» va «Bekor qilingan» tablarini ochadi.
 3. Qaytgan 2 tasini yana jo'natadi.
 
@@ -311,12 +344,12 @@ Natija belgisi: `—` hali sinalmagan, `✅` o'tdi, `❌` xato (izohda), `⚠️
 **Kim:** Filial menejeri + kuryer  
 **Tayyorgarlik:** 10 talik ochiq bekor pochta bor.
 
-1. Pochtada 6 tasini belgilab qabul qilish.
+1. Pochtada 6 tasini belgilab, oynada «Pochtada qolsin»ni tanlab qabul qilish.
 2. Tasdiq matnini o'qish.
 3. Pochtani qayta ochish.
 4. Keyin qolgan 4 tasini qabul qilish.
 
-**Kutiladi:** Tasdiqda qolgan 4 tasi bilan nima bo'lishi yozilgan. Birinchi qabuldan keyin pochta ochiq qoladi, ichida 4 ta, son va summa 4 taniki. Qolganlar so'rovsiz kuryerga qaytib ketmaydi. Ikkinchi qabuldan keyin pochta yopiladi.
+**Kutiladi:** Tasdiqda qolgan 4 tasi bilan nima bo'lishi yozilgan. Birinchi qabuldan keyin pochta ochiq qoladi, ichida 4 ta, son va summa 4 taniki. Qolganlar kuryerga qaytmaydi (sukutdagi tanlov — «qaytadi», P21). Ikkinchi qabuldan keyin pochta yopiladi.
 
 ### P21. Topilmagan posilkani ataylab kuryerga qaytarish (P1)
 
@@ -324,10 +357,10 @@ Natija belgisi: `—` hali sinalmagan, `✅` o'tdi, `❌` xato (izohda), `⚠️
 **Tayyorgarlik:** 5 talik ochiq bekor pochta; 1 ta posilka jismonan kelmagan.
 
 1. 4 tasini qabul qilish.
-2. Qolgan 1 tasini «kuryerga qaytarish» deb alohida belgilab tasdiqlash.
+2. Oynada qolgan 1 tasi kuryerga qaytishini tasdiqlash.
 3. Buyurtma tarixini ochish.
 
-**Kutiladi:** Faqat shu bitta buyurtma kuryerga qaytadi, tarixda kim va qachon qaytargani yozilgan. Buyurtma kuryerning «Bekor qilingan» ro'yxatida yana paydo bo'ladi.
+**Kutiladi:** Faqat shu bitta buyurtma kuryerga qaytadi, tarixda kim va qachon qabul qilmagani yozilgan. Buyurtma kuryerning «Bekor qilingan» ro'yxatida «Qabul qilinmadi» belgisi bilan yana paydo bo'ladi, alohida pochta ochilmaydi.
 
 ### P22. Hech narsa tanlanmaganda qabul qilish (P2)
 
@@ -579,7 +612,7 @@ Natija belgisi: `—` hali sinalmagan, `✅` o'tdi, `❌` xato (izohda), `⚠️
 **Kim:** HQ registrator  
 **Tayyorgarlik:** Filialdan kelgan 12 talik pochta bor, 3 ta posilka hali yetib kelmagan.
 
-1. 9 tasini belgilab qabul qilish.
+1. 9 tasini belgilab, oynada «Pochtada qolsin»ni tanlab qabul qilish.
 2. Ro'yxatda karta sonini o'qish.
 3. Ertasi kuni yoki keyinroq qolgan 3 tasini qabul qilish.
 
@@ -894,6 +927,85 @@ Natija belgisi: `—` hali sinalmagan, `✅` o'tdi, `❌` xato (izohda), `⚠️
 3. Filial va Bosh ofis xodimida bildirishnoma kelganini tekshirish.
 
 **Kutiladi:** Jurnalda to'liq son (150+) ko'rinadi, faqat 10 ta emas. Pochtadagi buyurtma partiyaga qo'shilmaydi, sababi yozilgan. Bekor pochta bo'yicha bildirishnoma hozir yo'q bo'lsa, natijaga kamchilik deb yoziladi.
+
+## K. Qabul qilinmagani qaytadi va «Qabul va yaratish» tanlovi (2026-12-20)
+
+### P71. Kuryer pochtasida kelmagani kuryerning bekorlariga qaytadi (P0)
+
+**Kim:** HQ registrator + HQ kuryeri  
+**Tayyorgarlik:** HQ kuryeri 10 ta bekorni Bosh ofisga jo'natgan.
+
+1. HQ 8 tasini belgilab (skanerlab) qabul qiladi.
+2. Oynada qolgan 2 tasi raqami va kimga qaytishini o'qib tasdiqlaydi.
+3. Kuryer «Bekor qilingan» tabini ochadi.
+4. Kuryer «Rad etilgan»da shu pochtani ko'radi.
+
+**Kutiladi:** Pochta yopiladi, 8 tasi «Bosh ofisda». 2 tasi kuryerning «Bekor qilingan» ro'yxatida, har birida «Qabul qilinmadi», sana-vaqt, pochta raqami va kim olmagani yozilgan. Yopilgan pochtada «8 ta qabul qilindi · 2 ta qabul qilinmadi» va aynan qaysilari. Buyurtma tarixida ham shu qator bor.
+
+### P72. Filial pochtasida kelmagani filial bekorlariga qaytadi (P0)
+
+**Kim:** HQ registrator + filial menejeri  
+**Tayyorgarlik:** Filial menejeri 12 ta bekorni Bosh ofisga jo'natgan.
+
+1. HQ 9 tasini qabul qiladi, qolgani «filialga qaytadi»ni tasdiqlaydi.
+2. Menejer «Bekor qilingan» → «Filialda»ni ochadi.
+3. Menejer 3 tasini yana jo'natadi.
+
+**Kutiladi:** 3 tasi filialda «Qabul qilinmadi» belgisi bilan turadi (kuryer qo'liga o'tib ketmaydi). Qayta jo'natilgach belgi yo'qoladi va yangi pochtada ko'rinadi.
+
+### P73. Pochtaning hech biri kelmagan (P1)
+
+**Kim:** HQ registrator  
+**Tayyorgarlik:** 5 talik ochiq bekor pochta bor, posilkalar kelmagan.
+
+1. Hech narsa tanlamasdan qabul oynasini ochish.
+2. Hammasini «qabul qilinmadi» deb tasdiqlash.
+
+**Kutiladi:** Hammasi jo'natuvchiga qaytadi, pochta yopiladi: «0 ta qabul qilindi · 5 ta qabul qilinmadi».
+
+### P74. Qolganini keyinroq qabul qilish (P1)
+
+**Kim:** HQ registrator  
+**Tayyorgarlik:** 10 talik ochiq pochta, 4 ta posilka yo'lda.
+
+1. 6 tasini belgilash.
+2. Oynada «Pochtada qolsin»ni tanlab tasdiqlash.
+3. Keyin qolgan 4 tasini qabul qilish.
+
+**Kutiladi:** Birinchi qabuldan keyin pochta 4 ta bilan ochiq, hech narsa qaytmaydi. Ikkinchisidan keyin yopiladi.
+
+### P75. Universal qabul avvalgidek: qolganiga tegilmaydi (P0)
+
+**Kim:** HQ registrator + kuryer  
+**Tayyorgarlik:** Kuryerning 5 talik ochiq bekor pochtasi bor.
+
+1. Universal qabulda 2 tasini skan qilish.
+2. Pochtani va kuryer ro'yxatini ochish.
+
+**Kutiladi:** 2 tasi qabul qilinadi, pochta 3 ta bilan ochiq qoladi. Kuryerga hech narsa qaytmaydi, belgi chiqmaydi.
+
+### P76. «Qabul va yaratish»: bugungi buyurtmalar tanlangan holda ochiladi (P0)
+
+**Kim:** HQ registrator  
+**Tayyorgarlik:** Marketning 5 ta yangi buyurtmasi bor.
+
+1. Market ichiga kirish.
+2. Bittasini belgidan chiqarish.
+3. Qabul qilish.
+
+**Kutiladi:** Kirganda 5 tasi ham tanlangan. 4 tasi qabul qilinadi, belgidan chiqarilgani ro'yxatda qoladi.
+
+### P77. «Qabul va yaratish»: qidiruvda faqat topilganlar tanlanadi (P0)
+
+**Kim:** HQ registrator  
+**Tayyorgarlik:** Marketning 5 ta yangi buyurtmasi bor.
+
+1. Tanlovni tozalash, qidiruvga bitta raqam yozish.
+2. Pastdagi tanlash tugmasini bosish.
+3. Qabul oynasidagi sonni o'qish.
+4. Qidiruvni tozalash.
+
+**Kutiladi:** Faqat topilgan 1 tasi tanlanadi va qabul qilinadi. Ko'rinmagan tanlanganlar bo'lsa soni yozilgan, lekin qabulga kirmaydi.
 
 ## Ro'yxatdan tashqari xavflar
 

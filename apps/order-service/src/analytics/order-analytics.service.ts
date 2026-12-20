@@ -24,6 +24,7 @@ import { OrderLookupService } from '../lookup/order-lookup.service';
  * dashboard/hisobot so'roviga kirmaydi — har `o` (buyurtma) asosiy so'rovi
  * `o.isDeleted` bilan birga `intakeVisibleSql('o')` ni ham qo'shadi.
  */
+import { CANCELLED_POST_SETTLED_TRACKING_ACTIONS } from '../cancel-return/cancel-unreceived';
 import { intakeVisibleSql } from '../intake/intake-hidden';
 import {
   CANCEL_REASON_UNKNOWN,
@@ -423,8 +424,8 @@ export class OrderAnalyticsService {
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
       .andWhere(intakeVisibleSql('o'))
       .andWhere('t.to_status IN (:...statuses)', { statuses })
-      .andWhere('(t.action IS NULL OR t.action != :cancelledPostReceived)', {
-        cancelledPostReceived: 'cancelled_post_received',
+      .andWhere('(t.action IS NULL OR t.action NOT IN (:...postSettled))', {
+        postSettled: CANCELLED_POST_SETTLED_TRACKING_ACTIONS,
       })
       // T8: holatsiz yozuv (from = to — masalan bekor buyurtmada maxsus belgi
       // o'zgarishi) qayta bekor deb sanalmaydi.
@@ -1843,7 +1844,7 @@ export class OrderAnalyticsService {
    *     SUM(COALESCE(courier_share, courier_tariff, 0));
    *   - canceledOrders (countHistoricallyCancelledOrders, filialsiz):
    *     tracking'da CANCELLED/CANCELLED_SENT/CLOSED ga o'tish (action
-   *     'cancelled_post_received' emas), created_at oynada,
+   *     bekor pochta qabuli / qaytishi emas), created_at oynada,
    *     COUNT(DISTINCT order_id).
    * Teng natija `courier-report-batch.juZFa64U.pg.spec.ts` da haqiqiy
    * Postgres'da eski yo'l bilan solishtiriladi.
@@ -1927,7 +1928,7 @@ export class OrderAnalyticsService {
            JOIN ${tracking} t ON t.order_id = o.id
           WHERE o.is_deleted = false
             AND t.to_status::text = ANY($7::text[])
-            AND (t.action IS NULL OR t.action != $8)
+            AND (t.action IS NULL OR t.action != ALL($8::text[]))
             -- T8: from = to (holat o'zgarmagan yozuv) — bekor emas.
             AND t.from_status::text IS DISTINCT FROM t.to_status::text
             AND t.created_at BETWEEN $9 AND $10
@@ -1951,7 +1952,7 @@ export class OrderAnalyticsService {
           Order_status.CANCELLED_SENT,
           Order_status.CLOSED,
         ],
-        'cancelled_post_received',
+        [...CANCELLED_POST_SETTLED_TRACKING_ACTIONS],
         range.start,
         range.end,
       ],

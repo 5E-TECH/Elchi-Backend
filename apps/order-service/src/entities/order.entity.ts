@@ -19,6 +19,7 @@ import { OrderTracking } from './order-tracking.entity';
 import { Branch } from './branch.entity';
 import { OrderCustodyEvent } from './order-custody-event.entity';
 import type { CancelHandoverMethod } from '../cancel-return/cancel-return';
+import type { CancelUnreceivedMark } from '../cancel-return/cancel-unreceived';
 
 export enum Order_source {
   INTERNAL = 'internal',
@@ -381,6 +382,14 @@ export class Order extends BaseEntity {
 
   @Column({ type: 'bigint', nullable: true })
   canceled_post_id!: string | null;
+
+  /**
+   * Ega 2026-12-20: bekor pochtada qabul qilinmay jo'natuvchiga qaytgan
+   * buyurtma — qachon, qaysi pochtada, kim olmagan. Qayta jo'natilsa yoki
+   * ushlovchi / holat o'zgarsa tozalanadi. Migratsiya 1716000000300.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  cancel_unreceived!: CancelUnreceivedMark | null;
 
   @Column({ type: 'boolean', default: false })
   return_requested!: boolean;

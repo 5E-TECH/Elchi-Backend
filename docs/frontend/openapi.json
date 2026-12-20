@@ -7959,7 +7959,7 @@
     },
     "/post/cancel/receive/{id}": {
       "post": {
-        "description": "`order_ids` qabul qilinadi. Filialda `return_order_ids` — kuryerga qaytariladiganlari, qolgani pochtada kutadi. Javob: `order_ids`, `already_received_order_ids`, `failed` [{order_id, reason, message}], `returned_order_ids`, `remaining_order_ids`, `post_status`, `post_closed`. Qayta bosish — 200; boshqa xodim shu payt qabul qilyapti — 409 `canceled_post_busy`.",
+        "description": "`order_ids` qabul qilinadi, `return_order_ids` (kelmaganlari) — jo'natuvchining oddiy bekor ro'yxatiga qaytadi, qolgani pochtada kutadi. Javob: `order_ids`, `already_received_order_ids`, `failed` [{order_id, reason, message}], `returned_order_ids`, `returned_to` (`COURIER` | `BRANCH` | null), `remaining_order_ids`, `post_status`, `post_closed`. Qayta bosish — 200; boshqa xodim shu payt qabul qilyapti — 409 `canceled_post_busy`.",
         "operationId": "LogisticsGatewayController_receiveCanceledPost",
         "parameters": [
           {
@@ -36239,6 +36239,19 @@
             "nullable": true,
             "description": "Ega 2026-12-16: ombor buyurtmasi omborga qaytgan payt (`null` — qaytmagan)."
           },
+          "cancel_unreceived": {
+            "type": "object",
+            "nullable": true,
+            "example": {
+              "at": "2026-12-20T09:30:00.000Z",
+              "post_id": "201",
+              "holder_type": "COURIER",
+              "by_hq": true,
+              "by_branch_id": "1",
+              "by_branch_name": null
+            },
+            "description": "Ega 2026-12-20: buyurtma bekor pochtada qabul qilinmadi va jo'natuvchiga qaytdi — qachon, qaysi pochtada, kim olmagan. Qayta jo'natilsa yoki holati o'zgarsa `null`. Faqat `status = cancelled` va `holder_type` mos bo'lganda ko'rsatiladi."
+          },
           "operator": {
             "type": "string",
             "example": "Operator Ali",
@@ -37353,7 +37366,7 @@
             "example": [
               "3"
             ],
-            "description": "Filial: kuryerga qaytariladigan buyurtmalar — faqat shular qaytadi, belgilanmagan qolganlari pochtada kutadi (pochta ochiq). Berilmasa — avvalgi qoida (belgilanmaganlarning hammasi kuryerga qaytadi). Bosh ofisda e'tiborga olinmaydi",
+            "description": "Qabul qilinmagan (kelmagan) buyurtmalar: jo'natuvchining oddiy bekor ro'yxatiga qaytadi — kuryer jo'natgan bo'lsa kuryerga, filial jo'natgan bo'lsa filialga (holat `cancelled`, `cancel_unreceived` belgisi bilan). Na `order_ids`, na shu ro'yxatda bo'lgani pochtada kutadi (pochta ochiq). `order_ids: []` bilan ham yuborsa bo'ladi. Berilmasa: filialda — belgilanmaganlarning hammasi qaytadi, Bosh ofisda — pochtada qoladi",
             "type": "array",
             "items": {
               "type": "string"

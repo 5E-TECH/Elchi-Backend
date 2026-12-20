@@ -701,6 +701,30 @@ function uniqueOrderIds(ids: readonly unknown[] | null | undefined): string[] {
   ];
 }
 
+/** Bekor pochta qabuli javobining matni. */
+function canceledReceiveMessage(result: {
+  received: number;
+  returned: number;
+  failed: number;
+  returnedTo: UnreceivedDestination['type'] | null;
+}): string {
+  const { received, returned, failed } = result;
+  const parts = [
+    ...(received ? [`${received} ta buyurtma qabul qilindi`] : []),
+    ...(returned
+      ? [
+          `${returned} tasi qabul qilinmadi — ${
+            result.returnedTo === 'BRANCH' ? 'filialga' : 'kuryerga'
+          } qaytdi`,
+        ]
+      : []),
+    ...(failed ? [`${failed} tasini qabul qilib bo'lmadi`] : []),
+  ];
+  return parts.length
+    ? parts.join(', ')
+    : 'Bu buyurtmalar allaqachon qabul qilingan';
+}
+
 function sumOrderTotals(orders: readonly OrderRow[]): number {
   return orders.reduce(
     (sum, order) => sum + (Number(order.total_price ?? 0) || 0),
@@ -755,6 +779,11 @@ interface CourierMoveResult {
   already: OrderRow[];
   failed: CanceledSendIssue[];
 }
+
+/** Qabul qilinmagan bekor buyurtma qayerga qaytadi: jo'natgan kuryer yoki filial. */
+type UnreceivedDestination =
+  | { type: 'COURIER'; courierId: string; branchId: string }
+  | { type: 'BRANCH'; branchId: string; branchName: string | null };
 
 interface CanceledSendOutcome {
   post: Post | null;
@@ -1988,6 +2017,14 @@ export class LogisticsServiceService implements OnModuleInit {
         post_id: string;
         return_post_id: string;
         to_branch_id: string;
+        to_branch_name: string | null;
+      } | null;
+      /** Qabul qilinmadi — jo'natuvchi ro'yxatiga qaytadi (qabul emas). */
+      canceled_post_unreceived?: {
+        post_id: string;
+        by_hq: boolean;
+        by_branch_id: string;
+        by_branch_name: string | null;
         to_branch_name: string | null;
       } | null;
       /** Kuryer «Bu buyurtma kelmagan»: qulf ostida tekshiruv va tarix qatori. */
@@ -4604,6 +4641,7 @@ export class LogisticsServiceService implements OnModuleInit {
           returned_from_post_id: post.returned_from_post_id
             ? String(post.returned_from_post_id)
             : null,
+          unreceived_orders: post.unreceived_orders ?? [],
         },
       ];
     });
@@ -5748,9 +5786,22 @@ export class LogisticsServiceService implements OnModuleInit {
 
     if (view === 'all') {
       // Joriy a'zolar avvalgi tartibda, keyin sobiqlar (kirgan vaqti bo'yicha).
-      orders = [...orders, ...formerOrders].map((order) =>
-        this.withPostMembership(order, currentOrderIds, membershipByOrder),
+      // Bekor pochtada qabul qilinmagani — `unreceived_at` (ega 2026-12-20).
+      const unreceivedAt = new Map(
+        (post.unreceived_orders ?? []).map((entry) => [
+          entry.order_id,
+          entry.at,
+        ]),
       );
+      orders = [...orders, ...formerOrders].map((order) => {
+        const row = this.withPostMembership(
+          order,
+          currentOrderIds,
+          membershipByOrder,
+        );
+        const at = unreceivedAt.get(String(order.id));
+        return at ? { ...row, unreceived_at: at } : row;
+      });
       // Sof kuryer: hozir boshqa kuryerdagi sobiq a'zo — o'sha kuryerning
       // shaxsi va pulisiz (Excel va chek ham shu ro'yxatdan).
       if (isPureCourier) {
@@ -11648,11 +11699,23 @@ export class LogisticsServiceService implements OnModuleInit {
 
     post.order_quantity = Number(post.order_quantity ?? 0) + sentIds.length;
     post.post_total_price = Number(post.post_total_price ?? 0) + addedTotal;
+    const sentSet = new Set(sentIds);
+    const resent = (post.unreceived_orders ?? []).some((entry) =>
+      sentSet.has(entry.order_id),
+    );
     // Faqat son va summa: holat ustuniga eski nusxadan yozilmaydi.
     await this.postRepo.save({
       id: post.id,
       order_quantity: post.order_quantity,
       post_total_price: post.post_total_price,
+      // Shu ochiq pochtada «qabul qilinmadi» deyilgani qayta solindi.
+      ...(resent
+        ? {
+            unreceived_orders: (post.unreceived_orders ?? []).filter(
+              (entry) => !sentSet.has(entry.order_id),
+            ),
+          }
+        : {}),
     });
     const savedPost = post;
     void this.syncPostToSearch(savedPost);
@@ -11759,32 +11822,22 @@ export class LogisticsServiceService implements OnModuleInit {
   }
 
   /**
-   * Qabul qilinmagan (yoki HQ «Filialga qaytarish» bosgan) buyurtmalarni
-   * jo'natuvchining qaytarish pochtasiga ko'chiradi. Pochta alohida
-   * (`returned_from_post_id`) — jo'natuvchining bugungi o'z jo'natmasi bilan
-   * aralashmaydi. Bitta buyurtma yiqilsa qolganlari davom etadi.
+   * HQ «Filialga qaytarish»: buyurtmalarni jo'natgan filialning qaytarish
+   * pochtasiga ko'chiradi (posilka HQ dan filialga YO'LGA chiqadi). Pochta
+   * alohida (`returned_from_post_id`) — jo'natuvchining bugungi o'z
+   * jo'natmasi bilan aralashmaydi. Bitta buyurtma yiqilsa qolganlari davom
+   * etadi. Qabul qilinmaganlar — `releaseUnreceivedCanceledOrders`.
    */
-  private async requeueUnreceivedCanceledOrders(params: {
+  private async requeueOrdersToSenderBranch(params: {
     sourcePost: Post;
     orders: OrderRow[];
     targetBranchId: string;
-    fallbackBranchId?: string | null;
-    isHqReceipt: boolean;
-    /**
-     * Qabul qilinmagan posilka jo'natuvchi KURYERGA qaytadimi (custody =
-     * kuryer). Filial qabulida — doim (kuryer → filial pochtasi). HQ qabulida —
-     * faqat jo'natuvchi HQ kuryeri bo'lsa; menejer jo'natgan bo'lsa posilka
-     * uning filialiga qaytadi, kuryer biriktirilmaydi.
-     */
+    senderBranchId: string;
+    /** Jo'natgan filial nomi — tarix qatori uchun. */
+    senderBranchName: string | null;
+    /** Jo'natuvchi kuryer bo'lsa posilka uning qo'liga qaytadi. */
     returnToCourier: boolean;
     requester: RequesterContext;
-    /**
-     * HQ «Filialga qaytarish» tugmasi (`returnCanceledOrdersToSender`):
-     * tarixga «HQ filialga qaytardi» qatori yoziladi.
-     */
-    explicitReturn?: boolean;
-    /** `fallbackBranchId` filialining nomi — tarix qatori uchun. */
-    fallbackBranchName?: string | null;
   }): Promise<{
     postIds: string[];
     returnedIds: string[];
@@ -11795,12 +11848,10 @@ export class LogisticsServiceService implements OnModuleInit {
       sourcePost,
       orders,
       targetBranchId,
-      fallbackBranchId,
-      isHqReceipt,
+      senderBranchId,
+      senderBranchName,
       returnToCourier,
       requester,
-      explicitReturn = false,
-      fallbackBranchName,
     } = params;
     const sourcePostId = String(sourcePost.id);
     const outcome = {
@@ -11814,38 +11865,16 @@ export class LogisticsServiceService implements OnModuleInit {
     for (const order of orders) {
       // LC-06 — HQ ga yuborilgan bekor pochta JO'NATILGANDA buyurtma allaqachon
       // HQ ga yoziladi (branch_id = HQ, holder HQ). Shuning uchun HQ doirasi
-      // jo'natuvchini ko'rsatmaydi: qabul qilinmagan posilka jo'natuvchining
-      // filialiga (fallbackBranchId) qaytadi. Buyurtmada HQ dan boshqa filial
-      // doirasi bo'lsa (jo'natishdan oldingi eski holat) — u ustun, avvalgidek.
-      // Jo'natuvchi aniqlanmasa — HQ da qoladi (avvalgi xatti-harakat).
+      // jo'natuvchini ko'rsatmaydi: posilka jo'natgan filialga qaytadi.
+      // Buyurtmada HQ dan boshqa filial doirasi bo'lsa (jo'natishdan oldingi
+      // eski holat) — u ustun.
       const orderScope = this.getOrderBranchScope(order);
-      const orderNonHqScope =
+      const branchId =
         orderScope && orderScope !== String(targetBranchId).trim()
           ? orderScope
-          : '';
-      const branchId = isHqReceipt
-        ? String(
-            orderNonHqScope ||
-              String(fallbackBranchId ?? '').trim() ||
-              sourcePost.branch_id ||
-              targetBranchId,
-          ).trim()
-        : String(sourcePost.branch_id ?? targetBranchId).trim();
-      if (!branchId) {
-        this.badRequest(
-          'Qolgan bekor qilingan orderlarni qaytarish uchun branch aniqlanmadi',
-        );
-      }
+          : senderBranchId;
       groups.set(branchId, [...(groups.get(branchId) ?? []), order]);
     }
-
-    const note = explicitReturn
-      ? 'Canceled order returned to sender branch by HQ'
-      : isHqReceipt
-        ? returnToCourier
-          ? 'Canceled order returned to courier after partial HQ receive'
-          : 'Canceled order returned to branch after partial HQ receive'
-        : 'Canceled order returned to courier after partial branch receive';
 
     for (const [branchId, groupOrders] of groups) {
       const existing = await this.postRepo.findOne({
@@ -11865,8 +11894,7 @@ export class LogisticsServiceService implements OnModuleInit {
           this.postRepo.create({
             courier_id: sourcePost.courier_id,
             branch_id: branchId,
-            source_branch_id:
-              sourcePost.source_branch_id ?? fallbackBranchId ?? null,
+            source_branch_id: sourcePost.source_branch_id ?? senderBranchId,
             returned_from_post_id: sourcePostId,
             region_id:
               sourcePost.region_id ??
@@ -11896,21 +11924,15 @@ export class LogisticsServiceService implements OnModuleInit {
             {
               id: requester.id,
               roles: requester.roles ?? [Roles.MANAGER],
-              note,
+              note: 'Canceled order returned to sender branch by HQ',
               canceled_post_guard: { post_id: sourcePostId },
-              ...(explicitReturn
-                ? {
-                    canceled_post_return: {
-                      post_id: sourcePostId,
-                      return_post_id: returnPostId,
-                      to_branch_id: branchId,
-                      to_branch_name:
-                        branchId === String(fallbackBranchId ?? '').trim()
-                          ? (fallbackBranchName ?? null)
-                          : null,
-                    },
-                  }
-                : {}),
+              canceled_post_return: {
+                post_id: sourcePostId,
+                return_post_id: returnPostId,
+                to_branch_id: branchId,
+                to_branch_name:
+                  branchId === senderBranchId ? senderBranchName : null,
+              },
             },
           ),
       );
@@ -11955,6 +11977,134 @@ export class LogisticsServiceService implements OnModuleInit {
     }
 
     return outcome;
+  }
+
+  /**
+   * Qabul qilinmagan buyurtma qayerga qaytadi (ega 2026-12-20, BeePost kabi):
+   * pochtani kuryer jo'natgan bo'lsa — o'sha kuryerga, filial menejeri
+   * jo'natgan bo'lsa — filialiga. `null` — qaytaradigan joy yo'q yoki
+   * jo'natuvchi aniqlanmadi: buyurtma pochtada qoladi, taxmin qilinmaydi.
+   */
+  private async resolveUnreceivedDestination(
+    post: Post,
+    targetBranchId: string,
+    isHqReceipt: boolean,
+    sender: Awaited<
+      ReturnType<LogisticsServiceService['resolveCanceledPostSender']>
+    >,
+  ): Promise<UnreceivedDestination | null> {
+    const courierId = String(post.courier_id ?? '').trim();
+    const senderBranchId = String(sender.sender.branch_id ?? '').trim();
+    const role =
+      sender.role ||
+      String(
+        (await this.findUserSummaries(courierId ? [courierId] : [])).get(
+          courierId,
+        )?.role ?? '',
+      )
+        .trim()
+        .toUpperCase();
+    // Rol topilmadi: filialga faqat kuryer jo'natadi (HQ qaytargan pochtadan
+    // tashqari); HQ ga — HQ kuryeri faqat HQ ning o'zidan.
+    const isCourier = role
+      ? role === 'COURIER'
+      : isHqReceipt
+        ? senderBranchId === targetBranchId
+        : !post.returned_from_post_id;
+    if (isCourier) {
+      return courierId
+        ? {
+            type: 'COURIER',
+            courierId,
+            branchId: isHqReceipt
+              ? senderBranchId || targetBranchId
+              : targetBranchId,
+          }
+        : null;
+    }
+    // HQ filialga qaytargan pochta: jo'natgan ham, oluvchi ham shu filial.
+    return senderBranchId && senderBranchId !== targetBranchId
+      ? {
+          type: 'BRANCH',
+          branchId: senderBranchId,
+          branchName: sender.branchName,
+        }
+      : null;
+  }
+
+  /**
+   * Qabul qilinmagan buyurtmalar jo'natuvchining ODDIY bekor ro'yxatiga
+   * qaytadi (`cancelled`, pochtasiz) — u keyingi pochtaga solib jo'natadi.
+   * Ilgari ular alohida qaytarish pochtasida «yo'lda» turardi va kuryerning
+   * bekorlari orasida ko'rinmasdi.
+   */
+  private async releaseUnreceivedCanceledOrders(params: {
+    post: Post;
+    orders: OrderRow[];
+    destination: UnreceivedDestination;
+    targetBranchId: string;
+    isHqReceipt: boolean;
+    requester: RequesterContext;
+  }): Promise<{
+    returnedIds: string[];
+    failed: CanceledSendIssue[];
+    firstError: unknown;
+  }> {
+    const { post, orders, destination, targetBranchId, isHqReceipt } = params;
+    const postId = String(post.id);
+    const toCourier = destination.type === 'COURIER';
+    const byBranchName = isHqReceipt
+      ? null
+      : ((await this.findBranchSummaryById(targetBranchId))?.name ?? null);
+    const results = await this.runInPool(
+      orders,
+      POST_RECEIVE_UPDATE_CONCURRENCY,
+      (order) =>
+        this.updateOrder(
+          String(order.id),
+          {
+            status: Order_status.CANCELLED,
+            branch_id: destination.branchId,
+            courier_id: toCourier ? destination.courierId : null,
+            assigned_at: null,
+            canceled_post_id: null,
+          },
+          {
+            id: params.requester.id,
+            roles: params.requester.roles ?? [Roles.MANAGER],
+            note: toCourier
+              ? 'Canceled order not received, returned to courier'
+              : 'Canceled order not received, returned to sender branch',
+            canceled_post_guard: { post_id: postId },
+            canceled_post_unreceived: {
+              post_id: postId,
+              by_hq: isHqReceipt,
+              by_branch_id: targetBranchId,
+              by_branch_name: byBranchName,
+              to_branch_name: toCourier ? null : destination.branchName,
+            },
+          },
+        ),
+    );
+    const writes = await this.resolveBulkWrites(
+      orders,
+      results,
+      (row) =>
+        this.isCancelledOrder(row.status) &&
+        !String(row.canceled_post_id ?? '').trim() &&
+        (toCourier
+          ? String(row.holder_courier_id ?? row.courier_id ?? '') ===
+            destination.courierId
+          : row.holder_type === 'BRANCH' &&
+            this.getOrderBranchScope(row) === destination.branchId),
+    );
+    return {
+      returnedIds: [...writes.done, ...writes.already].map((order) =>
+        String(order.id),
+      ),
+      failed: writes.failed,
+      firstError: writes.firstError,
+    };
   }
 
   /**
@@ -12195,6 +12345,8 @@ export class LogisticsServiceService implements OnModuleInit {
     processed: {
       received: ReadonlySet<string>;
       returned: ReadonlySet<string>;
+      /** `returned` dan jo'natuvchi ro'yxatiga qaytgani — pochtada iz qoladi. */
+      unreceived?: ReadonlySet<string>;
     },
   ): Promise<{ post: Post; remainingOrderIds: string[] }> {
     const postId = String(post.id);
@@ -12239,8 +12391,18 @@ export class LogisticsServiceService implements OnModuleInit {
       post_total_price: closed
         ? keptTotal
         : keptTotal + sumOrderTotals(pending),
+      ...(processed.unreceived?.size
+        ? {
+            unreceived_orders: this.mergeUnreceivedOrders(
+              fresh,
+              processed.unreceived,
+              new Set([...processed.received, ...remainingOrderIds]),
+            ),
+          }
+        : {}),
     };
     if (
+      !processed.unreceived?.size &&
       fresh.status === next.status &&
       Number(fresh.order_quantity ?? 0) === next.order_quantity &&
       Number(fresh.post_total_price ?? 0) === next.post_total_price
@@ -12264,6 +12426,22 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     void this.syncPostToSearch(savedPost);
     return { post: savedPost, remainingOrderIds };
+  }
+
+  /** Pochtaning «qabul qilinmadi» ro'yxati: yangilari qo'shiladi, `settled` olib tashlanadi. */
+  private mergeUnreceivedOrders(
+    post: Post,
+    unreceived: ReadonlySet<string>,
+    settled: ReadonlySet<string>,
+  ): NonNullable<Post['unreceived_orders']> {
+    const at = new Date().toISOString();
+    return [
+      ...(post.unreceived_orders ?? []).filter(
+        ({ order_id: orderId }) =>
+          !unreceived.has(orderId) && !settled.has(orderId),
+      ),
+      ...[...unreceived].map((orderId) => ({ order_id: orderId, at })),
+    ];
   }
 
   /**
@@ -12292,10 +12470,12 @@ export class LogisticsServiceService implements OnModuleInit {
   /**
    * Bekor pochtani qabul qilish: kuryer → filial yoki filial → Bosh ofis.
    *
-   * Filial: `return_order_ids` berilsa — faqat shular kuryerga qaytadi, qolgani
-   * pochtada kutadi; berilmasa — belgilanmaganlarning hammasi qaytadi (LC-06,
-   * avvalgi qoida). Bosh ofis (egasi qarori, 2026-11-03): belgilanmaganlar
-   * doim pochtada qoladi, qaytarish — alohida «Filialga qaytarish».
+   * `return_order_ids` — qabul qilinmaganlar (kelmagan): jo'natuvchining oddiy
+   * bekor ro'yxatiga qaytadi (ega 2026-12-20, BeePost kabi), na qabul, na
+   * qaytarishda bo'lgani pochtada kutadi. Berilmasa: filialda —
+   * belgilanmaganlarning hammasi qaytadi (LC-06), Bosh ofisda — pochtada
+   * qoladi (tezkor skan-qabul bittadan oladi). Posilkaning o'zini filialga
+   * qaytarib jo'natish — alohida «Filialga qaytarish».
    *
    * Qayta bosish xato emas: avval qabul qilinganlar
    * `already_received_order_ids` da. Faqat SHU pochtaning buyurtmalari:
@@ -12323,18 +12503,18 @@ export class LogisticsServiceService implements OnModuleInit {
     const { post, targetBranchId, isHqReceipt } =
       await this.loadCanceledPostForAction(requester, id);
     const receiveIds = uniqueOrderIds(dto.order_ids);
-    const explicitReturnIds =
-      !isHqReceipt && Array.isArray(dto.return_order_ids)
-        ? uniqueOrderIds(dto.return_order_ids).filter(
-            (orderId) => !receiveIds.includes(orderId),
-          )
-        : null;
-    if (isHqReceipt && !receiveIds.length) {
-      this.badRequest('Qabul qilish uchun kamida bitta buyurtma tanlang');
-    }
-    if (explicitReturnIds && !receiveIds.length && !explicitReturnIds.length) {
+    const explicitReturnIds = Array.isArray(dto.return_order_ids)
+      ? uniqueOrderIds(dto.return_order_ids).filter(
+          (orderId) => !receiveIds.includes(orderId),
+        )
+      : null;
+    if (
+      !receiveIds.length &&
+      !explicitReturnIds?.length &&
+      (isHqReceipt || explicitReturnIds)
+    ) {
       this.badRequest(
-        'Qabul qilinadigan yoki kuryerga qaytariladigan buyurtmani belgilang',
+        'Qabul qilinadigan yoki kelmagan buyurtmalarni belgilang — hech biri tanlanmagan',
       );
     }
 
@@ -12378,9 +12558,28 @@ export class LogisticsServiceService implements OnModuleInit {
         [...rows.values()],
         String(post.id),
       );
+      const unreceivedBefore = new Set(
+        (post.unreceived_orders ?? []).map((entry) => entry.order_id),
+      );
       for (const orderId of outsideIds) {
         const row = rows.get(orderId);
-        if (row && returnedPosts.has(String(row.canceled_post_id ?? ''))) {
+        const isUnreceived =
+          !!row &&
+          unreceivedBefore.has(orderId) &&
+          this.isCancelledOrder(row.status) &&
+          !String(row.canceled_post_id ?? '').trim() &&
+          !isReceivedHere(row);
+        if (isUnreceived && receiveIds.includes(orderId)) {
+          failed.push({
+            order_id: orderId,
+            reason: 'returned_to_sender',
+            message:
+              "Bu buyurtma qabul qilinmagan deb jo'natuvchiga qaytarilgan — u qayta jo'natishi kerak",
+          });
+        } else if (
+          isUnreceived ||
+          (row && returnedPosts.has(String(row.canceled_post_id ?? '')))
+        ) {
           alreadyReturnedIds.push(orderId);
         } else if (row && isReceivedHere(row)) {
           alreadyReceivedIds.push(orderId);
@@ -12410,8 +12609,40 @@ export class LogisticsServiceService implements OnModuleInit {
       }
     }
 
-    const { role: senderRole, sender: canceledPostSender } =
-      await this.resolveCanceledPostSender(post);
+    const receiveIdSet = new Set(receiveIds);
+    const toReturn = explicitReturnIds
+      ? explicitReturnIds.flatMap((orderId) => {
+          const order = pendingById.get(orderId);
+          return order ? [order] : [];
+        })
+      : !isHqReceipt && wasOpen
+        ? pending.filter((order) => !receiveIdSet.has(String(order.id)))
+        : [];
+    const sender = await this.resolveCanceledPostSender(post);
+    const canceledPostSender = sender.sender;
+    const destination = toReturn.length
+      ? await this.resolveUnreceivedDestination(
+          post,
+          targetBranchId,
+          isHqReceipt,
+          sender,
+        )
+      : null;
+    if (toReturn.length && !destination && explicitReturnIds) {
+      const message = post.returned_from_post_id
+        ? 'Bu pochtani Bosh ofis qaytargan — kelmagan buyurtma pochtada kutadi'
+        : "Pochtani kim jo'natgani aniqlanmadi — buyurtma pochtada qoldi, birozdan so'ng qayta urinib ko'ring";
+      if (!selected.length) {
+        this.badRequest(message, { reason: 'sender_unknown' });
+      }
+      failed.push(
+        ...toReturn.map((order) => ({
+          order_id: String(order.id),
+          reason: 'sender_unknown',
+          message,
+        })),
+      );
+    }
     const results = await this.runInPool(
       selected,
       POST_RECEIVE_UPDATE_CONCURRENCY,
@@ -12450,34 +12681,19 @@ export class LogisticsServiceService implements OnModuleInit {
 
     // Qaytariladiganlar pochta YOPILISHIDAN oldin ko'chadi: yarim yo'lda
     // uzilsa, buyurtma yopilgan pochta ichida yo'qolib qolmaydi.
-    const receiveIdSet = new Set(receiveIds);
-    const toReturn = isHqReceipt
-      ? []
-      : explicitReturnIds
-        ? explicitReturnIds.flatMap((orderId) => {
-            const order = pendingById.get(orderId);
-            return order ? [order] : [];
-          })
-        : wasOpen
-          ? pending.filter((order) => !receiveIdSet.has(String(order.id)))
-          : [];
     let returnedIds: string[] = [];
-    let requeuedPostIds: string[] = [];
-    if (toReturn.length) {
-      // Jo'natuvchi aniqlanmasa (qidiruv yiqilsa) — kuryerga, avvalgidek.
-      const requeued = await this.requeueUnreceivedCanceledOrders({
-        sourcePost: post,
+    if (destination) {
+      const released = await this.releaseUnreceivedCanceledOrders({
+        post,
         orders: toReturn,
+        destination,
         targetBranchId,
-        fallbackBranchId: canceledPostSender.branch_id ?? targetBranchId,
-        isHqReceipt: false,
-        returnToCourier: senderRole ? senderRole === 'COURIER' : true,
+        isHqReceipt,
         requester,
       });
-      returnedIds = requeued.returnedIds;
-      requeuedPostIds = requeued.postIds;
-      failed.push(...requeued.failed);
-      firstError ??= requeued.firstError;
+      returnedIds = released.returnedIds;
+      failed.push(...released.failed);
+      firstError ??= released.firstError;
     }
 
     const settled = wasOpen
@@ -12487,8 +12703,18 @@ export class LogisticsServiceService implements OnModuleInit {
             ...writes.already.map((order) => String(order.id)),
           ]),
           returned: new Set(returnedIds),
+          unreceived: new Set(returnedIds),
         })
       : { post, remainingOrderIds: [] as string[] };
+    if (!wasOpen && returnedIds.length) {
+      await this.postRepo.update(post.id, {
+        unreceived_orders: this.mergeUnreceivedOrders(
+          post,
+          new Set(returnedIds),
+          new Set(receivedIds),
+        ),
+      });
+    }
     const postClosed = settled.post.status === Post_status.CANCELED_RECEIVED;
     if (receivedIds.length || returnedIds.length) {
       await this.logCanceledPostAction(requester, settled.post, {
@@ -12498,7 +12724,8 @@ export class LogisticsServiceService implements OnModuleInit {
           order_ids: receivedIds.slice(0, 10),
           remaining_order_count: settled.remainingOrderIds.length,
           returned_order_count: returnedIds.length,
-          requeued_post_ids: requeuedPostIds,
+          returned_order_ids: returnedIds.slice(0, 10),
+          returned_to: destination?.type ?? null,
           branch_id: targetBranchId,
           courier_id: settled.post.courier_id,
         },
@@ -12520,7 +12747,10 @@ export class LogisticsServiceService implements OnModuleInit {
         already_received_order_ids: alreadyReceivedIds,
         failed,
         returned_order_ids: [...returnedIds, ...alreadyReturnedIds],
-        requeued_post_ids: requeuedPostIds,
+        // Qabul qilinmaganlar kimga qaytdi: `COURIER` | `BRANCH` | null.
+        returned_to: destination?.type ?? null,
+        // Endi qaytarish pochtasi ochilmaydi (2026-12-20) — eski frontend uchun.
+        requeued_post_ids: [] as string[],
         remaining_order_ids: settled.remainingOrderIds,
         grouped_post_ids: [String(post.id)],
         branch_id: targetBranchId,
@@ -12528,13 +12758,12 @@ export class LogisticsServiceService implements OnModuleInit {
         post_closed: postClosed,
       },
       200,
-      failed.length
-        ? receivedIds.length || returnedIds.length
-          ? `${failed.length} ta buyurtma qabul qilinmadi — qolganlari qabul qilindi`
-          : `${failed.length} ta buyurtma qabul qilinmadi`
-        : receivedIds.length || returnedIds.length
-          ? 'Bekor qilingan buyurtmalar qabul qilindi'
-          : 'Bu buyurtmalar allaqachon qabul qilingan',
+      canceledReceiveMessage({
+        received: receivedIds.length,
+        returned: returnedIds.length,
+        failed: failed.length,
+        returnedTo: destination?.type ?? null,
+      }),
     );
   }
 
@@ -12672,16 +12901,14 @@ export class LogisticsServiceService implements OnModuleInit {
     }
 
     const selectedIds = new Set(orderIds);
-    const requeued = await this.requeueUnreceivedCanceledOrders({
+    const requeued = await this.requeueOrdersToSenderBranch({
       sourcePost: post,
       orders: pending.filter((order) => selectedIds.has(String(order.id))),
       targetBranchId,
-      fallbackBranchId: senderBranchId,
-      fallbackBranchName: senderBranchName,
-      isHqReceipt: true,
+      senderBranchId,
+      senderBranchName,
       returnToCourier: senderRole === 'COURIER',
       requester,
-      explicitReturn: true,
     });
 
     const settled =

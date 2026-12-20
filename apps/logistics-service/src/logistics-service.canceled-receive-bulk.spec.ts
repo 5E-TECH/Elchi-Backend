@@ -402,17 +402,17 @@ describe('receiveCanceledPost — ommaviy qabul', () => {
       remaining_order_ids: ['3'],
       post_closed: false,
     });
-    const [returnPostId] = res.data.requeued_post_ids as string[];
-    expect(ctx.posts.get(returnPostId)).toMatchObject({
-      courier_id: '7',
-      branch_id: '10',
-      source_branch_id: '10',
-      returned_from_post_id: '55',
-      order_quantity: 1,
-    });
+    // Kuryerning oddiy bekor ro'yxatida, yangi pochta ochilmaydi.
     expect(ctx.orders.get('2')).toMatchObject({
+      status: Order_status.CANCELLED,
+      holder_type: 'COURIER',
       courier_id: '7',
-      canceled_post_id: returnPostId,
+      canceled_post_id: null,
+    });
+    expect([...ctx.posts.keys()]).toEqual(['55']);
+    expect(ctx.posts.get('55')).toMatchObject({
+      order_quantity: 2,
+      unreceived_orders: [{ order_id: '2', at: expect.any(String) }],
     });
     expect(ctx.orders.get('3')?.canceled_post_id).toBe('55');
 
@@ -509,7 +509,7 @@ describe('receiveCanceledPost — ommaviy qabul', () => {
       already_received_order_ids: ['1'],
       failed: [{ order_id: '2' }],
     });
-    expect(res.message).toBe('1 ta buyurtma qabul qilinmadi');
+    expect(res.message).toBe("1 tasini qabul qilib bo'lmadi");
   });
 
   it('⭐ yopilgan pochtaga kechikib tushgan buyurtma ham qabul qilinadi; tanlanmagani kuryerga qaytmaydi', async () => {
@@ -540,6 +540,290 @@ describe('receiveCanceledPost — ommaviy qabul', () => {
       status: Post_status.CANCELED_RECEIVED,
       order_quantity: 5,
     });
+  });
+});
+
+/**
+ * Ega 2026-12-20: «bosh ofis unga kelgan buyurtmalarni skanerlab qabul qildi va
+ * qolgani xuddi BeePost'ga o'xshab kuryer bekor buyurtmalarida qaytadan paydo
+ * bo'lib qolishi kerak … kuryerlar qachon qaysi bekor buyurtma qabul
+ * qilinmaganini o'zlari ko'rib turishi kerak».
+ */
+describe('Bosh ofis qabuli — kelmagani jo‘natuvchiga qaytadi', () => {
+  const atHq = (id: string): Row =>
+    order(id, { branch_id: '1', holder_type: 'HQ', holder_branch_id: null });
+  const hqCourierPost = (over: Row = {}): Row =>
+    courierPost({
+      branch_id: '1',
+      source_branch_id: '1',
+      order_quantity: 3,
+      post_total_price: 30_000,
+      ...over,
+    });
+  const managerPost = (over: Row = {}): Row =>
+    courierPost({
+      courier_id: '8',
+      branch_id: '1',
+      source_branch_id: '10',
+      order_quantity: 3,
+      post_total_price: 30_000,
+      ...over,
+    });
+  const three = () => [atHq('1'), atHq('2'), atHq('3')];
+
+  it('⭐ kuryer pochtasi: 2 tasi qabul, 1 tasi kuryer bekorlariga qaytadi, pochta yopiladi va izi qoladi', async () => {
+    const ctx = setup({ posts: [hqCourierPost()], orders: three() });
+
+    const res: any = await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1', '2'],
+      return_order_ids: ['3'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['1', '2'],
+      returned_order_ids: ['3'],
+      returned_to: 'COURIER',
+      remaining_order_ids: [],
+      failed: [],
+      post_closed: true,
+    });
+    expect(res.message).toBe(
+      '2 ta buyurtma qabul qilindi, 1 tasi qabul qilinmadi — kuryerga qaytdi',
+    );
+    expect(ctx.orders.get('3')).toMatchObject({
+      status: Order_status.CANCELLED,
+      canceled_post_id: null,
+      holder_type: 'COURIER',
+      courier_id: '7',
+    });
+    const release = ctx.updates.find((row) => row.id === '3');
+    expect(release?.requester).toMatchObject({
+      canceled_post_guard: { post_id: '55' },
+      canceled_post_unreceived: {
+        post_id: '55',
+        by_hq: true,
+        by_branch_id: '1',
+      },
+    });
+    // Qabul qilinganlarida bu belgi yo'q.
+    expect(
+      ctx.updates.find((row) => row.id === '1')?.requester
+        .canceled_post_unreceived,
+    ).toBeUndefined();
+    expect(ctx.posts.get('55')).toMatchObject({
+      status: Post_status.CANCELED_RECEIVED,
+      order_quantity: 2,
+      unreceived_orders: [{ order_id: '3', at: expect.any(String) }],
+    });
+  });
+
+  it('⭐ filial pochtasi: kelmagani jo‘natgan FILIAL ro‘yxatiga qaytadi, menejer kuryer bo‘lib yozilmaydi', async () => {
+    const ctx = setup({ posts: [managerPost()], orders: three() });
+
+    const res: any = await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1'],
+      return_order_ids: ['2', '3'],
+    });
+
+    expect(res.data).toMatchObject({
+      returned_order_ids: ['2', '3'],
+      returned_to: 'BRANCH',
+      post_closed: true,
+    });
+    expect(ctx.orders.get('2')).toMatchObject({
+      status: Order_status.CANCELLED,
+      canceled_post_id: null,
+      holder_type: 'BRANCH',
+      holder_branch_id: '10',
+      courier_id: null,
+    });
+  });
+
+  it('⭐ hech biri kelmadi (`order_ids: []`) — hammasi qaytadi, pochta 0 ta bilan yopiladi', async () => {
+    const ctx = setup({ posts: [managerPost()], orders: three() });
+
+    const res: any = await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: [],
+      return_order_ids: ['1', '2', '3'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: [],
+      returned_order_ids: ['1', '2', '3'],
+      post_closed: true,
+    });
+    expect(ctx.posts.get('55')).toMatchObject({
+      status: Post_status.CANCELED_RECEIVED,
+      order_quantity: 0,
+      post_total_price: 0,
+    });
+  });
+
+  it('⭐ `return_order_ids` yo‘q (tezkor skan-qabul, eski ekran) — qolgani pochtada kutadi', async () => {
+    const ctx = setup({ posts: [hqCourierPost()], orders: three() });
+
+    const res: any = await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1'],
+    });
+
+    expect(res.data).toMatchObject({
+      returned_order_ids: [],
+      remaining_order_ids: ['2', '3'],
+      post_closed: false,
+    });
+    expect(ctx.orders.get('2')?.canceled_post_id).toBe('55');
+  });
+
+  it('⭐ belgilanmagani (na qabul, na qaytarish) pochtada qoladi', async () => {
+    const ctx = setup({ posts: [hqCourierPost()], orders: three() });
+
+    const res: any = await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1'],
+      return_order_ids: ['2'],
+    });
+
+    expect(res.data).toMatchObject({
+      returned_order_ids: ['2'],
+      remaining_order_ids: ['3'],
+      post_closed: false,
+    });
+    expect(ctx.posts.get('55')).toMatchObject({ order_quantity: 2 });
+  });
+
+  it('⭐ qayta bosish — 200, hech narsa qayta yozilmaydi', async () => {
+    const ctx = setup({ posts: [hqCourierPost()], orders: three() });
+    const dto = { order_ids: ['1', '2'], return_order_ids: ['3'] };
+
+    await ctx.service.receiveCanceledPost(admin, '55', dto);
+    const again: any = await ctx.service.receiveCanceledPost(admin, '55', dto);
+
+    expect(again.data).toMatchObject({
+      order_ids: [],
+      already_received_order_ids: ['1', '2'],
+      returned_order_ids: ['3'],
+      failed: [],
+      post_closed: true,
+    });
+    expect(ctx.updates).toHaveLength(3);
+  });
+
+  it('hamkasbi «kelmagan» deb qaytarganini qabul qilmoqchi — aniq sabab', async () => {
+    const ctx = setup({ posts: [hqCourierPost()], orders: three() });
+    await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1'],
+      return_order_ids: ['2'],
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['2', '3'],
+      return_order_ids: [],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['3'],
+      failed: [{ order_id: '2', reason: 'returned_to_sender' }],
+    });
+  });
+
+  it('⭐ kuryer qayta jo‘natdi: shu ochiq pochtadagi «qabul qilinmadi» izi o‘chadi', async () => {
+    const ctx = setup({
+      posts: [courierPost({ order_quantity: 3, post_total_price: 30_000 })],
+      orders: [order('1'), order('2'), order('3')],
+    });
+    await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1'],
+      return_order_ids: ['2'],
+    });
+    Object.assign(ctx.orders.get('2')!, { holder_courier_id: '7' });
+
+    const sent: any = await ctx.service.createCanceledPost(courier7, {
+      order_ids: ['2'],
+    });
+
+    expect(sent.data.post_id).toBe('55');
+    expect(ctx.posts.get('55')).toMatchObject({
+      order_quantity: 3,
+      unreceived_orders: [],
+    });
+  });
+
+  it('⭐ yozuv yiqilgani pochtada qoladi, qolganlari bajariladi', async () => {
+    const ctx = setup({
+      posts: [hqCourierPost()],
+      orders: three(),
+      updateErrors: {
+        '3': new RpcException({ statusCode: 500, message: 'band' }),
+      },
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1', '2'],
+      return_order_ids: ['3'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['1', '2'],
+      returned_order_ids: [],
+      failed: [{ order_id: '3' }],
+      remaining_order_ids: ['3'],
+      post_closed: false,
+    });
+    expect(ctx.posts.get('55')?.unreceived_orders).toBeUndefined();
+  });
+
+  it('⭐ HQ filialga qaytargan pochta: kelmagani qaytmaydi — pochtada kutadi, sababi aytiladi', async () => {
+    const ctx = setup({
+      posts: [
+        courierPost({
+          courier_id: '8',
+          source_branch_id: '10',
+          returned_from_post_id: '40',
+        }),
+      ],
+      orders: [order('1'), order('2')],
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1'],
+      return_order_ids: ['2'],
+    });
+
+    expect(res.data).toMatchObject({
+      order_ids: ['1'],
+      returned_order_ids: [],
+      failed: [{ order_id: '2', reason: 'sender_unknown' }],
+      remaining_order_ids: ['2'],
+    });
+    const alone = await rejection(
+      ctx.service.receiveCanceledPost(manager10, '55', {
+        order_ids: [],
+        return_order_ids: ['2'],
+      }),
+    );
+    expect(alone).toMatchObject({
+      statusCode: 400,
+      data: { reason: 'sender_unknown' },
+    });
+  });
+
+  it('⭐ kuryer ro‘yxati: yopilgan pochtada qaysi buyurtma qachon qabul qilinmagani bor', async () => {
+    const ctx = setup({ posts: [hqCourierPost()], orders: three() });
+    await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1', '2'],
+      return_order_ids: ['3'],
+    });
+
+    const list: any = await ctx.service.rejectedPostsForCourier(courier7, {
+      withReceived: true,
+    });
+
+    expect(list.data).toEqual([
+      expect.objectContaining({
+        id: '55',
+        order_quantity: 2,
+        unreceived_orders: [{ order_id: '3', at: expect.any(String) }],
+      }),
+    ]);
   });
 });
 
