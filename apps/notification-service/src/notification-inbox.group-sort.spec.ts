@@ -191,7 +191,10 @@ describe('NotificationInboxService — group_key yangilanganda qator inbox tepas
       createQueryBuilder: jest.fn(() => qb),
       manager: {
         transaction: jest.fn((work: (manager: any) => Promise<unknown>) =>
-          work({ getRepository: () => txRepo }),
+          work({
+            getRepository: () => txRepo,
+            query: jest.fn().mockResolvedValue([]),
+          }),
         ),
       },
     };

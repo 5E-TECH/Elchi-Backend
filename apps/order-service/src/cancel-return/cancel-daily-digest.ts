@@ -164,7 +164,7 @@ export const waitingTotal = (market: CancelDigestMarket): number =>
 const titleOf = (market: CancelDigestMarket): string =>
   market.cancelled > 0
     ? `Bugungi bekorlar: ${market.cancelled} ta`
-    : `Ofisga ${market.arrived} ta bekor buyurtma keldi`;
+    : `Ofis yoki filialga ${market.arrived} ta bekor buyurtma keldi`;
 
 /** «12 ta buyurtma bekor bo'ldi, 8 ta bekor buyurtma ofis yoki …» */
 function eventsLine(market: CancelDigestMarket, slot: CancelDailyDigestSlot) {

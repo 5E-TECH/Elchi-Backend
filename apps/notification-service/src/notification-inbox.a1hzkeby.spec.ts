@@ -152,7 +152,10 @@ const makeHarness = (policy?: InboxPolicyService) => {
     createQueryBuilder: jest.fn(() => deliveryQb),
     manager: {
       transaction: jest.fn((work: (manager: any) => Promise<unknown>) =>
-        work({ getRepository: () => txRepo }),
+        work({
+          getRepository: () => txRepo,
+          query: jest.fn().mockResolvedValue([]),
+        }),
       ),
     },
   };
