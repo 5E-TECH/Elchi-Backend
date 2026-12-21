@@ -22,6 +22,15 @@ export type ExtraCostNotificationType =
   // xabar, tugmasiz).
   | 'order.extra_cost_charged';
 
+/**
+ * «Qo'shimcha xarajatli buyurtmalar» (FE `/extra-costs`, `canViewExtraCosts`:
+ * market, market operatori, kuryer, menejer) tablari. `pending` — market
+ * qarori kutilayotganlar («Tasdiqlash» / «Rad etish» tugmalari shu tabda);
+ * `approved` — tasdiqlangan, AVTOMATIK tasdiqlangan va tasdiqsiz yozilganlar.
+ */
+export const EXTRA_COST_PENDING_LINK = '/extra-costs?tab=pending';
+export const EXTRA_COST_APPROVED_LINK = '/extra-costs?tab=approved';
+
 /** Xabar va ro'yxatda ko'rinadigan sabab matnining chegarasi (belgi). */
 export const EXTRA_COST_REASON_MAX_LENGTH = 300;
 
@@ -93,7 +102,7 @@ export function buildExtraCostChargedNotice(input: {
     ]
       .filter(Boolean)
       .join('\n'),
-    link: '/extra-costs?tab=approved',
+    link: EXTRA_COST_APPROVED_LINK,
   };
 }
 

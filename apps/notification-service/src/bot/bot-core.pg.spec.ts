@@ -942,6 +942,8 @@ const migration = new TelegramBotCore1716000000120();
           expect.objectContaining({
             type: 'telegram.market_channel_inactive',
             recipient_ids: ['13'],
+            // «Profil → Telegram guruhi» — qayta ulash shu yerda.
+            link: '/profile',
           }),
         );
         await channels.markActive('-100930', 'elchi');

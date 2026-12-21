@@ -584,34 +584,46 @@ describe('AiBudgetNotifier (wFSMEIIy #17)', () => {
     capUsd: 50,
   };
 
-  it('notification.dispatch — superadmin+admin, category system, data, group_key', async () => {
+  it('notification.dispatch — superadmin (havola /ops?tab=system) va admin (havolasiz) alohida, category system, data, group_key', async () => {
     const send = jest.fn().mockReturnValue(of({ ok: true }));
     const notifier = new AiBudgetNotifier({ send } as unknown as ClientProxy);
     await notifier.notify(NOTE);
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2);
     const [pattern, payload] = send.mock.calls[0] as [unknown, unknown];
     expect(pattern).toEqual({ cmd: 'notification.dispatch' });
     expect(payload).toMatchObject({
-      roles: ['superadmin', 'admin'],
+      roles: ['superadmin'],
       type: 'ai.cap_exceeded',
       category: NotificationCategory.SYSTEM,
       title: 'AI kunlik shifti urildi',
       body: 'matn',
+      // «Ops → Tizim holati» — FE'da faqat superadmin ochadi.
+      link: '/ops?tab=system',
       data: { period_key: '2026-09-27', spent_usd: 50.5, cap_usd: 50 },
       group_key: 'ai.cap_exceeded:2026-09-27',
     });
     // Ustuvorlik va kanallar (push ham) — katalogdan.
     expect(payload).not.toHaveProperty('priority');
     expect(payload).not.toHaveProperty('channels');
+    const adminPayload = send.mock.calls[1][1] as Record<string, unknown>;
+    expect(adminPayload).toMatchObject({
+      roles: ['admin'],
+      type: 'ai.cap_exceeded',
+      body: 'matn',
+      group_key: 'ai.cap_exceeded:2026-09-27',
+    });
+    // `/ops` adminga yopiq — havola yo'q (xabarning o'zi ochiladi).
+    expect(adminPayload).not.toHaveProperty('link');
   });
 
-  it('xato YUTILADI (WARN), qayta yuborilmaydi (retries 0)', async () => {
+  it('xato YUTILADI (WARN), qayta yuborilmaydi (retries 0); bir rol yiqilsa ikkinchisi baribir', async () => {
     const send = jest
       .fn()
       .mockReturnValue(throwError(() => new Error('queue down')));
     const notifier = new AiBudgetNotifier({ send } as unknown as ClientProxy);
     await expect(notifier.notify(NOTE)).resolves.toBeUndefined();
-    expect(send).toHaveBeenCalledTimes(1);
+    // Har rolga bittadan urinish (qayta yuborish yo'q).
+    expect(send).toHaveBeenCalledTimes(2);
     const warns = messagesOf(warn);
     expect(warns.some((m) => m.startsWith('ai_cap_notify_failed'))).toBe(true);
   });

@@ -3,7 +3,7 @@ import {
   isKnownNotificationType,
   resolveNotificationDefaults,
 } from '@app/common';
-import { SmsBalanceMonitor } from './sms-balance.monitor';
+import { SMS_SETTINGS_LINK, SmsBalanceMonitor } from './sms-balance.monitor';
 import { SmsConfigService } from './sms-config.service';
 import { SmsProviderError } from './sms.port';
 
@@ -21,6 +21,8 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
   let otpAdapter: { provider: string; getBalance: jest.Mock } | null;
   let dispatched: Array<Record<string, any>>;
   let inbox: { dispatch: jest.Mock };
+  /** Rol (superadmin + admin) dispatch'i qator yozgan id'lar — sukut: env'dagi 7 va 8 ham admin. */
+  let roleRecipients: string[];
   let outbox: { dlrHealth: jest.Mock; countWaiting: jest.Mock };
 
   const make = () => {
@@ -56,6 +58,7 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       countWaiting: jest.fn().mockResolvedValue(0),
     };
     dispatched = [];
+    roleRecipients = ['1', '7', '8'];
     inbox = {
       dispatch: jest.fn((dto: Record<string, any>) => {
         if (!isKnownNotificationType(dto.type)) {
@@ -64,7 +67,13 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
           );
         }
         dispatched.push(dto);
-        return Promise.resolve({ statusCode: 201 });
+        // Haqiqiy javob shakli: successRes({ recipient_ids, … }).
+        return Promise.resolve({
+          statusCode: 201,
+          data: {
+            recipient_ids: dto.roles ? roleRecipients : dto.recipient_ids,
+          },
+        });
       }),
     };
   });
@@ -78,16 +87,51 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       type: 'sms.balance_low',
       // 2026-12-19 BE-9: superadmin ham (ilgari faqat admin).
       roles: ['superadmin', 'admin'],
-      recipient_ids: ['7', '8'],
+      // Bosilganda — «SMS sozlamalari» (faqat superadmin / admin ochadi).
+      link: '/notifications/sms',
       group_key: 'sms:balance_low:2026-10-14',
       data: { day: '2026-10-14', balance: 12_000, threshold: 50_000 },
     });
+    // 7 va 8 — admin, rol dispatch'ida olgan: ikkinchi marta yuborilmaydi.
+    expect(dto).not.toHaveProperty('recipient_ids');
     expect(dto.body).toContain('eskiz');
     // Ustuvorlik va kanallar — katalogdan (yuboruvchi qattiq yozmaydi).
     expect(dto).not.toHaveProperty('priority');
     expect(
       resolveNotificationDefaults({ type: 'sms.balance_low' }).priority,
     ).toBe(NotificationPriority.HIGH);
+  });
+
+  it('SMS_ALERT_RECIPIENT_IDS da boshqa rol — havolasiz alohida dispatch (sahifa unga yopiq), admin takrorlanmaydi', async () => {
+    // 7 — admin (rol dispatch'ida oldi), 8 — boshqa rol.
+    roleRecipients = ['1', '7'];
+    expect(await make().check(tashkent('2026-10-14T10:00:00'))).toBe('alerted');
+    expect(dispatched).toHaveLength(2);
+    expect(dispatched[0]).toMatchObject({
+      roles: ['superadmin', 'admin'],
+      link: SMS_SETTINGS_LINK,
+    });
+    expect(dispatched[1]).toMatchObject({
+      type: 'sms.balance_low',
+      recipient_ids: ['8'],
+      group_key: 'sms:balance_low:2026-10-14',
+    });
+    expect(dispatched[1]).not.toHaveProperty('link');
+    expect(dispatched[1]).not.toHaveProperty('roles');
+  });
+
+  it('qo‘shimcha qabul qiluvchiga yuborilmasa ham kun belgilanadi (asosiy auditoriya oldi)', async () => {
+    roleRecipients = ['1'];
+    inbox.dispatch
+      .mockImplementationOnce((dto: Record<string, any>) => {
+        dispatched.push(dto);
+        return Promise.resolve({ data: { recipient_ids: ['1'] } });
+      })
+      .mockRejectedValueOnce(new Error('400: not found'));
+    const monitor = make();
+    const now = tashkent('2026-10-14T10:00:00');
+    expect(await monitor.check(now)).toBe('alerted');
+    expect(await monitor.check(now)).toBe('already_alerted');
   });
 
   it('Toshkent kuniga BIR marta: o‘sha kun qayta tekshiruv — already_alerted, ertasi — yana', async () => {
@@ -167,6 +211,7 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       expect(dispatched[0]).toMatchObject({
         type: 'sms.account_error',
         roles: ['superadmin', 'admin'],
+        link: SMS_SETTINGS_LINK,
         group_key: 'sms:account_error:2026-10-14',
       });
       expect(dispatched[0].body).toContain('Incorrect email or password');
@@ -214,6 +259,7 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
       expect(dispatched).toHaveLength(1);
       expect(dispatched[0]).toMatchObject({
         type: 'sms.dlr_missing',
+        link: SMS_SETTINGS_LINK,
         group_key: 'sms:dlr_missing:2026-10-14',
         data: { accepted: 25 },
       });

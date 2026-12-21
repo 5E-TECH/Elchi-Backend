@@ -595,6 +595,8 @@ describe('SPEC v2 — amal paytida E kechiktiriladi', () => {
     expect(notice).toMatch(/rad etilsa — yozilmaydi/);
     // (ega 2026-12-17) Market «nega yozildi» ni ko'radi.
     expect(notice).toMatch(/Sabab: Yo‘l xarajati/);
+    // Bosilganda — «Tasdiqlash kutilayotgan» tab (tugmalar shu yerda).
+    expect(notice).toContain('"link":"/extra-costs?tab=pending"');
     expect(res.data.extra_cost_request).toMatchObject({
       requester_comment: 'Yo‘l xarajati',
     });

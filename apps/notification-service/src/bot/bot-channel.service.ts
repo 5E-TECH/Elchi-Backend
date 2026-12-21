@@ -11,6 +11,12 @@ import { BranchTelegramService } from '../telegram/branch-telegram.service';
 export type ChannelInactiveReason =
   'kicked' | 'left' | 'blocked_on_send' | 'chat_not_found';
 
+/** Market kabinetidagi «Telegram guruhi» kartasi (FE `ProfilePage`, `MarketTelegramGroupsCard`). */
+export const MARKET_TELEGRAM_GROUPS_LINK = '/profile';
+
+/** Barcha market guruhlari ro'yxati (FE `/notifications/telegram-groups`, superadmin va admin). */
+export const ADMIN_TELEGRAM_GROUPS_LINK = '/notifications/telegram-groups';
+
 /**
  * (9HIaV80X #1) Kanal holati: bot guruhdan chiqarilsa / foydalanuvchi botni
  * bloklasa tizim abadiy urinavermaydi.
@@ -305,6 +311,9 @@ export class BotChannelService {
         title: 'Telegram guruhi nofaol',
         body: `Bot guruhdan chiqarildi yoki bloklandi (${reason}). Marketlar: ${markets.join(', ')}. Guruhni qayta ulang (Bildirishnomalar → Telegram guruhlari).`,
         roles: ['admin', 'superadmin'],
+        // «Bildirishnomalar → Telegram guruhlari» (FE `canViewNotifications`:
+        // superadmin va admin — aynan shu qabul qiluvchilar).
+        link: ADMIN_TELEGRAM_GROUPS_LINK,
         group_key: `telegram:channel_inactive:${chatId}`,
         data: { chat_id: chatId, market_ids: markets, reason },
       } as never);
@@ -340,6 +349,9 @@ export class BotChannelService {
             ? "Bot guruhga xabar yubora olmayapti (huquqi olingan). Botga xabar yuborish huquqini qaytaring — odatda guruh bir necha daqiqada o'zi qayta yoqiladi; yoqilmasa — kabinetdan guruhni qayta ulang yoki adminga yozing."
             : "Bot guruhdan chiqarilgan — buyurtma kartalari guruhga bormaydi. Botni guruhga qo'shing va kabinetdan guruhni qayta ulang.",
         recipient_ids: markets,
+        // «Profil» → «Telegram guruhi» kartasi (market o'z guruhini qayta
+        // ulaydi); `/profile` hamma rolga ochiq, kartani market ko'radi.
+        link: MARKET_TELEGRAM_GROUPS_LINK,
         group_key: `telegram:market_channel_inactive:${chatId}`,
         data: { chat_id: chatId, reason },
       });

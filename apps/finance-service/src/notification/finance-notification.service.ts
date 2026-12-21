@@ -229,7 +229,11 @@ export function buildShiftLateAlertPayload(
     title,
     body,
     data,
-    link: isMain ? '/payments/main-cashbox' : '/ops?tab=daily-schedule',
+    // Filial — o'sha filial kassasi (superadmin `/payments/cash-detail/:id`
+    // `?type=branch` ni ochadi); `/ops?tab=daily-schedule` — faqat sozlama edi.
+    link: isMain
+      ? WEB_ROUTES.mainCashbox
+      : `${WEB_ROUTES.cashDetail.replace(':id', encodeURIComponent(input.cashbox_user_id))}?type=branch`,
     recipient_ids: recipients,
     ...(groupKey ? { group_key: groupKey } : {}),
     channels,
@@ -413,27 +417,50 @@ export interface PaymentDisputedInput {
   courier_id: string | number;
   courier_name?: string | null;
   amount: number | string | null | undefined;
-  /** Qabul qilgan xodim + filial boshlig'i (kuryerning o'zi chiqariladi). */
+  /**
+   * Filialda qabul qilgan menejer + filial boshlig'i (kuryerning o'zi
+   * chiqariladi) — havola `/cash-box` (o'z filiali kassasi).
+   */
   recipient_ids: Array<string | number | null | undefined>;
+  /**
+   * Bosh kassaga (MAIN) qabul qilgan superadmin / admin. Ularga `/cash-box`
+   * `/payments` hub'iga yo'naltiradi — havola shu kuryer kassasining
+   * to'lovlar tabi (`/payments/cash-detail/:courier_id?type=courier&history=payments`,
+   * e'tirozli qator belgisi bilan).
+   */
+  hq_recipient_ids?: Array<string | number | null | undefined>;
 }
 
-/** (2crjWf7v #4) "❗️ Noto'g'ri" — qabul qilgan xodim va filial boshlig'iga. */
-export function buildPaymentDisputedPayload(
+/** HQ xodimi (superadmin / admin) uchun — kuryer kassasining to'lovlar tabi. */
+export function courierPaymentsLink(courierId: string | number): string {
+  return `${WEB_ROUTES.cashDetail.replace(':id', encodeURIComponent(String(courierId)))}?type=courier&history=payments`;
+}
+
+/**
+ * (2crjWf7v #4) "❗️ Noto'g'ri" — qabul qilgan xodim va filial boshlig'iga.
+ * Havola oluvchi roliga qarab: HQ xodimi (`hq_recipient_ids`) — kuryer
+ * kassasi, menejer (`recipient_ids`) — `/cash-box`. Har guruh — alohida
+ * payload (bir dispatch'da havola bitta).
+ */
+export function buildPaymentDisputedPayloads(
   input: PaymentDisputedInput,
-): FinanceNotificationPayload | null {
+): FinanceNotificationPayload[] {
   const type: FinanceNotificationType = 'finance.payment_disputed';
   const entry = findNotificationType(type);
-  if (!entry || !isId(input.payment_id) || !isId(input.courier_id)) return null;
+  if (!entry || !isId(input.payment_id) || !isId(input.courier_id)) return [];
   const courierId = String(input.courier_id);
-  const recipients = [
+  const clean = (ids: PaymentDisputedInput['recipient_ids'] | undefined) => [
     ...new Set(
-      input.recipient_ids
+      (ids ?? [])
         .filter(isId)
         .map(String)
         .filter((id) => id !== courierId),
     ),
   ];
-  if (!recipients.length) return null;
+  const hqRecipients = clean(input.hq_recipient_ids);
+  const branchRecipients = clean(input.recipient_ids).filter(
+    (id) => !hqRecipients.includes(id),
+  );
   const paymentId = String(input.payment_id);
   const amount = positiveAmount(input.amount);
   const data: Record<string, unknown> = {
@@ -443,18 +470,29 @@ export function buildPaymentDisputedPayload(
   };
   const groupKey = renderNotificationGroupKey(entry.group_key_pattern, data);
   const courier = cleanName(input.courier_name) || `#${courierId}`;
-  return {
+  const payload = (
+    recipients: string[],
+    link: string,
+  ): FinanceNotificationPayload => ({
     type,
     category: entry.category,
     priority: entry.priority,
     title: "❗️ Kuryer kvitansiyaga e'tiroz bildirdi",
     body: `Kuryer ${courier} ${amount !== null ? `${formatMoney(amount)} ` : ''}to'lov kvitansiyasini (#${paymentId}) noto'g'ri deb belgiladi. Kassa o'zgarmadi — tekshiring.`,
-    data,
-    link: FINANCE_SELF_CASHBOX_LINK,
+    data: { ...data },
+    link,
     recipient_ids: recipients,
     ...(groupKey ? { group_key: groupKey } : {}),
     channels: [...entry.default_channels],
-  };
+  });
+  return [
+    ...(hqRecipients.length
+      ? [payload(hqRecipients, courierPaymentsLink(courierId))]
+      : []),
+    ...(branchRecipients.length
+      ? [payload(branchRecipients, FINANCE_SELF_CASHBOX_LINK)]
+      : []),
+  ];
 }
 
 export interface CashReminderInput {
@@ -725,16 +763,32 @@ export class FinanceNotificationService {
     );
   }
 
-  /** (2crjWf7v #4) Kuryer e'tirozi — ack yozuvi bilan BITTA tranzaksiyada. */
+  /**
+   * (2crjWf7v #4) Kuryer e'tirozi — ack yozuvi bilan BITTA tranzaksiyada.
+   * HQ xodimi va menejerga havolasi har xil — alohida outbox qatorlari.
+   */
   async paymentDisputed(
     input: PaymentDisputedInput,
     manager?: EntityManager,
   ): Promise<void> {
-    await this.enqueueSafely(
-      'finance.payment_disputed',
-      () => buildPaymentDisputedPayload(input),
-      manager,
-    );
+    let payloads: FinanceNotificationPayload[] = [];
+    try {
+      payloads = buildPaymentDisputedPayloads(input);
+    } catch (err) {
+      this.logger.warn(
+        `finance notification payload (finance.payment_disputed) qurilmadi: ${
+          err instanceof Error ? err.message : 'unknown'
+        }`,
+      );
+      return;
+    }
+    for (const payload of payloads) {
+      await this.enqueueSafely(
+        'finance.payment_disputed',
+        () => payload,
+        manager,
+      );
+    }
   }
 
   /** (2crjWf7v #2) Kassa chegarasi eslatmasi (tranzaksiyasiz, kuniga bir marta). */

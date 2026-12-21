@@ -22,6 +22,7 @@ import {
   NOTIFICATION_DISPATCH_PATTERN,
   NOTIFICATION_OUTBOX_TARGET,
   buildBalanceTopupPayload,
+  buildPaymentDisputedPayloads,
   buildPaymentReceivedPayload,
   isBalanceTopup,
 } from './finance-notification.service';
@@ -953,5 +954,70 @@ describe('2crjWf7v — kuryer kvitansiyasi (faqat audit tugmalari)', () => {
     expect(env.notifications()[0].payload.body).toContain(
       'Qabul qildi: kassa xodimi.',
     );
+  });
+});
+
+describe('finance.payment_disputed — havola oluvchi roliga qarab', () => {
+  const base = {
+    payment_id: '701',
+    courier_id: '44',
+    courier_name: 'Kuryer Vali',
+    amount: 400_000,
+  };
+
+  it('⭐ bosh kassaga qabul qilgan superadmin / admin — kuryer kassasining to‘lovlar tabi, filial boshlig‘i — /cash-box', () => {
+    const payloads = buildPaymentDisputedPayloads({
+      ...base,
+      hq_recipient_ids: ['1'],
+      recipient_ids: ['88', '44', '1', 'x'],
+    });
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]).toMatchObject({
+      type: 'finance.payment_disputed',
+      recipient_ids: ['1'],
+      link: '/payments/cash-detail/44?type=courier&history=payments',
+      data: { payment_id: '701', courier_id: '44', amount: 400_000 },
+    });
+    // Kuryerning o'zi va HQ xodimi (takror) chiqariladi.
+    expect(payloads[1]).toMatchObject({
+      recipient_ids: ['88'],
+      link: '/cash-box',
+    });
+    expect(payloads[0].group_key).toBe(payloads[1].group_key);
+    expect(payloads[0].body).toBe(payloads[1].body);
+  });
+
+  it('filialda qabul qilgan menejer — hammasi /cash-box (bitta payload)', () => {
+    const payloads = buildPaymentDisputedPayloads({
+      ...base,
+      recipient_ids: ['7', '88'],
+    });
+    expect(payloads).toEqual([
+      expect.objectContaining({
+        recipient_ids: ['7', '88'],
+        link: '/cash-box',
+      }),
+    ]);
+  });
+
+  it('oluvchi yo‘q — hech narsa yuborilmaydi', () => {
+    expect(
+      buildPaymentDisputedPayloads({ ...base, recipient_ids: ['44'] }),
+    ).toEqual([]);
+  });
+
+  it('servis: har payload alohida outbox qatori (o‘sha tranzaksiyada)', async () => {
+    const outbox = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    const manager = {} as never;
+    await new FinanceNotificationService(outbox as never).paymentDisputed(
+      { ...base, hq_recipient_ids: ['1'], recipient_ids: ['88'] },
+      manager,
+    );
+    expect(outbox.enqueue).toHaveBeenCalledTimes(2);
+    expect(outbox.enqueue.mock.calls.map(([, , p]) => p.link)).toEqual([
+      '/payments/cash-detail/44?type=courier&history=payments',
+      '/cash-box',
+    ]);
+    expect(outbox.enqueue.mock.calls[0][3]).toEqual({ manager });
   });
 });

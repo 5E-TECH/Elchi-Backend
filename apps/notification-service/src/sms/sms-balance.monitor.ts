@@ -33,8 +33,26 @@ const PROFILE_LABEL: Record<SmsSenderProfile, string> = {
 const money = (value: number) => value.toLocaleString('uz-UZ');
 
 /**
+ * «SMS sozlamalari» sahifasi (FE `/notifications/sms`, `canSendNotifications`:
+ * FAQAT superadmin va admin). Havola faqat shu rollarga beriladi —
+ * `SMS_ALERT_RECIPIENT_IDS` dagi boshqa rol bu sahifani ocha olmaydi.
+ */
+export const SMS_SETTINGS_LINK = '/notifications/sms';
+
+/** Ogohlantirishni oladigan rollar — havola faqat shularga. */
+const SMS_ALERT_ROLES = ['superadmin', 'admin'];
+
+/** `inbox.dispatch` javobidagi qator yozilgan qabul qiluvchilar. */
+const dispatchedRecipientIds = (response: unknown): Set<string> => {
+  const ids = (response as { data?: { recipient_ids?: unknown } } | null)?.data
+    ?.recipient_ids;
+  return new Set(Array.isArray(ids) ? ids.map((id) => String(id)) : []);
+};
+
+/**
  * SMS kuzatuvi (soatiga; scheduler `balanceCheck` orqali chaqiradi). Har bir
- * holat superadmin va admin inboxiga, Toshkent kuniga BIR marta:
+ * holat superadmin va admin inboxiga (havola — `/notifications/sms`) va
+ * `SMS_ALERT_RECIPIENT_IDS` ga (havolasiz), Toshkent kuniga BIR marta:
  *
  * - `sms.balance_low` (8auPBa1O #7) — akkaunt balansi `SMS_BALANCE_ALERT_THRESHOLD`
  *   dan past. 2026-12-19 (BE-9): ikkala akkaunt (asosiy va OTP), ilgari faqat asosiy.
@@ -178,18 +196,38 @@ export class SmsBalanceMonitor implements OnModuleInit {
       .split(',')
       .map((id) => id.trim())
       .filter((id) => /^\d+$/.test(id));
-    await this.inbox.dispatch({
+    const base = {
       type,
       category: NotificationCategory.SYSTEM,
       title: message.title,
       body: message.body,
-      roles: ['superadmin', 'admin'],
-      ...(recipientIds.length ? { recipient_ids: recipientIds } : {}),
       // (8auPBa1O TC13) Tur katalogda (libs/common notification-types) —
       // aks holda dispatch 400 bilan yiqilib, ogohlantirish umuman yetmasdi.
       group_key: `${type.replace('.', ':')}:${dayKey}`,
       data: { day: dayKey, ...message.data },
-    });
+    };
+    // Superadmin va admin — «SMS sozlamalari» havolasi bilan.
+    const sent = dispatchedRecipientIds(
+      await this.inbox.dispatch({
+        ...base,
+        roles: SMS_ALERT_ROLES,
+        link: SMS_SETTINGS_LINK,
+      }),
+    );
+    // `SMS_ALERT_RECIPIENT_IDS` — boshqa rol ham bo'lishi mumkin: havolasiz
+    // (sahifa unga yopiq). Superadmin / admin bo'lib yuqorida olgan — qayta
+    // yuborilmaydi (ikkinchi push va havolasiz qator bo'lmasin).
+    const extra = recipientIds.filter((id) => !sent.has(id));
+    if (extra.length) {
+      try {
+        await this.inbox.dispatch({ ...base, recipient_ids: extra });
+      } catch (error) {
+        // Asosiy auditoriya oldi — kun belgilanadi (ertaga qayta urinadi).
+        this.logger.warn(
+          `SMS ogohlantirishi (${type}) qo'shimcha qabul qiluvchilarga yuborilmadi: ${(error as Error).message}`,
+        );
+      }
+    }
     this.lastAlertDay.set(type, day);
     this.logger.warn(`SMS ogohlantirishi (${type}): ${message.body}`);
     return 'alerted';

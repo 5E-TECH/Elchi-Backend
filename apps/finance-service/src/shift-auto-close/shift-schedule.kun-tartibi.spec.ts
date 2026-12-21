@@ -229,6 +229,8 @@ describe('«Kun tartibi» — kechikish xabari payload', () => {
     expect(payload).toMatchObject({
       title: '⚠️ Smena vaqtida yopilmadi',
       channels: ['in_app', 'realtime', 'push'],
+      // O'sha filial kassasi (superadmin ochadi), sozlama sahifasi emas.
+      link: '/payments/cash-detail/13?type=branch',
       data: {
         kind: 'close',
         cashbox_type: 'branch',

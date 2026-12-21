@@ -210,13 +210,68 @@ const DB = 'elchi_courier_ack_test';
         expect.objectContaining({
           payment_id: paymentId,
           courier_id: '44',
+          // Bog'lanmagan (transfer_id yo'q) yozuv — hammaga /cash-box.
           recipient_ids: ['7', '88'],
+          hq_recipient_ids: [],
         }),
         expect.objectContaining({ queryRunner: expect.anything() }),
       );
       expect(await snapshot()).toEqual(before);
       expect((await service.flags([paymentId])).get(paymentId)).toBe(
         'disputed',
+      );
+    });
+
+    it('⭐ bosh kassaga (MAIN) qabul qilingan to‘lov — qabul qilgan xodim HQ oluvchisi (kuryer kassasi havolasi)', async () => {
+      const cashboxes = db.getRepository(Cashbox);
+      const histories = db.getRepository(CashboxHistory);
+      const mainBox = await cashboxes.save(
+        cashboxes.create({
+          user_id: '0',
+          cashbox_type: Cashbox_type.MAIN,
+          balance: 0,
+          balance_cash: 0,
+          balance_card: 0,
+        }),
+      );
+      const courierBox = await cashboxes.findOneByOrFail({ user_id: '44' });
+      const transferId = '0d6c7c5e-6f4e-4a59-9a43-1b9e0b8f3a11';
+      const leg = (
+        cashbox_id: string,
+        operation_type: Operation_type,
+      ): CashboxHistory =>
+        histories.create({
+          operation_type,
+          cashbox_id,
+          source_type: Source_type.COURIER_PAYMENT,
+          amount: 100_000,
+          balance_after: 0,
+          balance_cash_after: 0,
+          balance_card_after: 0,
+          created_by: '1',
+          payment_method: PaymentMethod.CASH,
+          source_user_id: '44',
+          transfer_id: transferId,
+        });
+      const hqPaymentId = String(
+        (await histories.save(leg(courierBox.id, Operation_type.EXPENSE))).id,
+      );
+      await histories.save(leg(mainBox.id, Operation_type.INCOME));
+      notifications.paymentDisputed.mockClear();
+
+      await service.ack({
+        payment_id: hqPaymentId,
+        courier_id: '44',
+        ack: 'disputed',
+        notify_user_ids: ['88'],
+      });
+      expect(notifications.paymentDisputed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payment_id: hqPaymentId,
+          recipient_ids: ['88'],
+          hq_recipient_ids: ['1'],
+        }),
+        expect.anything(),
       );
     });
 
