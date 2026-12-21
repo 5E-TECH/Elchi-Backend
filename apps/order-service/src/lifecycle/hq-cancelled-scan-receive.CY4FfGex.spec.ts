@@ -130,6 +130,9 @@ describe('cancelled_hq_scan_received — HQ filialdagi bekor buyurtmani skaner b
         received_by: '2',
         via: 'hq_scan',
       },
+      // Inglizcha texnik izoh tarixga yozilmaydi (frontend izohni tavsifdan
+      // oldin ko'rsatadi — o'zbekcha jumla yopilib qolardi).
+      note: null,
     });
     // Filial nomi tizim nomidan (HQ registratori boshqa filialni o'qiy olmaydi).
     expect(service.resolveBranchTrackingLabel).toHaveBeenCalledWith('10', null);
@@ -211,5 +214,184 @@ describe('cancelled_hq_scan_received — HQ filialdagi bekor buyurtmani skaner b
     expect(error).toMatchObject({ statusCode: 409 });
     expect(save).not.toHaveBeenCalled();
     expect(service.custody.createTrackingEvent).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Ega 2026-12-21: «kuryer qo'lida bo'lsa ham qabul qilaversin» — logistics
+ * `hq_cancelled_receive: { from_courier_id }` bilan kuryerdagi bekorni HQ ga
+ * yozadi. Natija kuryer HQ'ga pochta qilib jo'natib, HQ qabul qilgandek: holat
+ * `cancelled`, holder → HQ, kuryer bo'shaydi; moliya yo'q.
+ */
+describe('cancelled_hq_scan_received — kuryerdagi bekor (ega 2026-12-21)', () => {
+  const withCourier = () => ({
+    ...atBranch(),
+    holder_type: OrderHolderType.COURIER,
+    holder_branch_id: '10',
+    holder_courier_id: '15',
+    courier_id: '15',
+  });
+  const courierRequester = {
+    id: '2',
+    roles: ['admin'],
+    note: 'Canceled order received by HQ via scan (from courier, no post)',
+    hq_cancelled_receive: { from_courier_id: '15' },
+  };
+  const named = (service: any) => {
+    service.identityClient = {
+      send: jest.fn(() => of({ data: [{ id: '15', name: 'Ali Valiyev' }] })),
+    };
+  };
+
+  it('holder → HQ, kuryer bo‘shaydi, holat cancelled; tarixda kuryer nomi, custody, ombor belgisi, moliya yo‘q', async () => {
+    const order = withCourier();
+    const { service, manager, save } = makeService(order);
+    named(service);
+
+    await service.updateFull('101', receiveDto, courierRequester, manager);
+
+    expect(order).toMatchObject({
+      status: Order_status.CANCELLED,
+      branch_id: '1',
+      courier_id: null,
+      holder_type: OrderHolderType.HQ,
+      holder_branch_id: null,
+      holder_courier_id: null,
+    });
+    expect(save).toHaveBeenCalled();
+    expect(service.custody.createTrackingEvent).toHaveBeenCalledTimes(1);
+    expect(service.custody.createTrackingEvent.mock.calls[0][0]).toMatchObject({
+      action: HQ_CANCELLED_SCAN_RECEIVED_TRACKING_ACTION,
+      from_status: Order_status.CANCELLED,
+      to_status: Order_status.CANCELLED,
+      description:
+        'Bosh ofis bekor qilingan buyurtmani kuryerdan skaner bilan qabul qildi (Ali Valiyev)',
+      old_value: {
+        holder_type: 'COURIER',
+        holder_branch_id: '10',
+        holder_courier_id: '15',
+      },
+      new_value: { holder_type: 'HQ', holder_branch_id: null },
+      metadata: {
+        source_type: 'COURIER',
+        source_courier_id: '15',
+        source_courier: 'Ali Valiyev',
+        received_by_hq: true,
+        via: 'hq_scan',
+      },
+      note: null,
+    });
+    // Kuryerdan olinganda filial nomi so'ralmaydi.
+    expect(service.resolveBranchTrackingLabel).not.toHaveBeenCalled();
+    expect(service.custody.createCustodyEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from_holder_type: 'COURIER',
+        from_courier_id: '15',
+        to_holder_type: 'HQ',
+      }),
+      expect.anything(),
+    );
+    expect(service.enqueueFinanceOnStatusChange).not.toHaveBeenCalled();
+    expect(service.orderWarehouse.onOrderWritten).toHaveBeenCalledWith(
+      expect.objectContaining({
+        previousHolderType: 'COURIER',
+        hqCancelledReceive: true,
+      }),
+      manager,
+    );
+  });
+
+  it('«Qabul qilinmadi» bilan kuryerga qaytgan buyurtma — HQ olgach belgi o‘chadi', async () => {
+    const order = {
+      ...withCourier(),
+      cancel_unreceived: { at: '2026-12-21T10:00:00.000Z', post_id: '77' },
+    };
+    const { service, manager, save } = makeService(order);
+    await service.updateFull('101', receiveDto, courierRequester, manager);
+    expect(save).toHaveBeenCalled();
+    expect(order).toMatchObject({
+      holder_type: OrderHolderType.HQ,
+      cancel_unreceived: null,
+    });
+  });
+
+  it('kuryer nomi topilmasa — nomsiz jumla', async () => {
+    const { service, manager } = makeService(withCourier());
+    await service.updateFull('101', receiveDto, courierRequester, manager);
+    expect(service.custody.createTrackingEvent.mock.calls[0][0]).toMatchObject({
+      description:
+        'Bosh ofis bekor qilingan buyurtmani kuryerdan skaner bilan qabul qildi',
+    });
+  });
+
+  it('eski qator (holder yozilmagan, kuryer courier_id da) — qabul qilinadi', async () => {
+    const order = {
+      ...withCourier(),
+      holder_type: null,
+      holder_courier_id: null,
+    };
+    const { service, manager, save } = makeService(order);
+    await service.updateFull('101', receiveDto, courierRequester, manager);
+    expect(save).toHaveBeenCalled();
+    expect(order).toMatchObject({ holder_type: OrderHolderType.HQ });
+  });
+
+  it.each([
+    [
+      'kuryer shu orada pochtaga solgan',
+      {
+        status: Order_status.CANCELLED_SENT,
+        canceled_post_id: '77',
+        courier_id: null,
+        holder_type: OrderHolderType.HQ,
+        holder_courier_id: null,
+      },
+    ],
+    ['boshqa kuryerda', { holder_courier_id: '16', courier_id: '16' }],
+    [
+      'kuryer filialga topshirgan',
+      {
+        holder_type: OrderHolderType.BRANCH,
+        holder_courier_id: null,
+        courier_id: null,
+      },
+    ],
+    [
+      'allaqachon HQ’da',
+      {
+        holder_type: OrderHolderType.HQ,
+        holder_branch_id: null,
+        holder_courier_id: null,
+        courier_id: null,
+        branch_id: '1',
+      },
+    ],
+  ])('409 — %s: hech narsa yozilmaydi', async (_label, extra) => {
+    const { service, manager, save } = makeService({
+      ...withCourier(),
+      ...extra,
+    });
+    const error = await statusOf(() =>
+      service.updateFull('101', receiveDto, courierRequester, manager),
+    );
+    expect(error).toMatchObject({
+      statusCode: 409,
+      reason: HQ_CANCELLED_RECEIVE_CONFLICT_REASON,
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(service.custody.createTrackingEvent).not.toHaveBeenCalled();
+  });
+
+  it('bir vaqtda kuryer pochtaga solgan (qulf ostida) — 409, yozilmaydi', async () => {
+    const { service, manager, save } = makeService(withCourier(), {
+      ...withCourier(),
+      status: Order_status.CANCELLED_SENT,
+      canceled_post_id: '77',
+    });
+    const error = await statusOf(() =>
+      service.updateFull('101', receiveDto, courierRequester, manager),
+    );
+    expect(error).toMatchObject({ statusCode: 409 });
+    expect(save).not.toHaveBeenCalled();
   });
 });
