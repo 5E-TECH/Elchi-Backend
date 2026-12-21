@@ -260,7 +260,9 @@ image'ni oladi. Server faqat o'zgargan servislarni oladi (pull) va `up --no-buil
 - Registry'dan olib bo'lmasa (`WARNING: CI images could not be pulled`) deploy serverda build
   qiladi. Rollback har doim serverda build qiladi (3 tadan).
 - Paketlar private, «Inherit access from source repository» (Organization → Packages): repo
-  job'lari push/pull qila oladi. GHCR'dagi eski tag'lar o'zi o'chmaydi (container storage
+  job'lari push/pull qila oladi. GHCR yangi paketni yaratayotgan push'ga ba'zan `denied`
+  beradi (birinchi sinov, 2026-12-21). Skript har push'ni 4 martagacha qayta urinadi
+  (15/30/45 s kutib). GHCR'dagi eski tag'lar o'zi o'chmaydi (container storage
   hozircha bepul).
 
 Sinash tartibi: `CI_IMAGES_ENABLED=staging` → `dev` dan `test` ga push → Actions'da
