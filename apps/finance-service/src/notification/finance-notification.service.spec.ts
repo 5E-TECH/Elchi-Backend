@@ -993,7 +993,10 @@ describe('finance.payment_disputed — havola oluvchi roliga qarab', () => {
       recipient_ids: ['7', '88'],
     });
     expect(payloads).toEqual([
-      expect.objectContaining({ recipient_ids: ['7', '88'], link: '/cash-box' }),
+      expect.objectContaining({
+        recipient_ids: ['7', '88'],
+        link: '/cash-box',
+      }),
     ]);
   });
 

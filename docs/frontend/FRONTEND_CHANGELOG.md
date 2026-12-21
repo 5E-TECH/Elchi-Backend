@@ -23,6 +23,26 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-21 — Bildirishnoma havolalari: har bir rol o'z sahifasiga
+
+Deploy: **order-service**, **finance-service**, **notification-service**, **ai-service**. Migratsiya va env yo'q.
+Tur, muhimlik va kanallar o'zgarmagan — faqat `link` (va ba'zi turlarda rol bo'yicha alohida dispatch).
+
+- 🟢 [notif] Yangi / tuzatilgan `link`:
+  - `order.extra_cost_requested`, `order.extra_cost_reminder` → `/extra-costs?tab=pending`;
+    `order.extra_cost_auto_approved` → `/extra-costs?tab=approved` (avval havolasiz).
+  - `sms.balance_low`, `sms.account_error`, `sms.dlr_missing` → superadmin / admin'ga `/notifications/sms`;
+    `SMS_ALERT_RECIPIENT_IDS` dagi boshqa rolga — havolasiz (alohida dispatch, admin takrorlanmaydi).
+  - `finance.payment_disputed` → bosh kassaga qabul qilgan superadmin / admin'ga
+    `/payments/cash-detail/:courier_id?type=courier&history=payments`; menejerga avvalgidek `/cash-box`.
+  - `finance.shift_late` (filial kassasi) → `/payments/cash-detail/:branch_id?type=branch` (avval `/ops?tab=daily-schedule`).
+  - `ai.cap_warning`, `ai.cap_exceeded`, `ai.key_alert`, `ai.model_alert` → superadmin'ga `/ops?tab=system`,
+    admin'ga havolasiz (`/ops` unga yopiq).
+  - `telegram.market_channel_inactive` → `/profile` («Telegram guruhi» kartasi);
+    `telegram.channel_inactive` (admin / superadmin) → `/notifications/telegram-groups`.
+  → **Frontendda:** o'zgarish shart emas; `link` bo'lmagan turda (masalan `ai.wallet_*`, `finance.bot_cashier_alert`)
+  xabarning o'zi ochiladi.
+
 ### 2026-12-20 — Push bildirishnomalar ishlaydi: kalitni server o'zi yaratadi (ega: «push notificationlar ishlaydigan qilish kerak»)
 
 Deploy: **migration-runner** (304), **notification-service**, **identity-service**, **api-gateway** (faqat swagger). Yangi env

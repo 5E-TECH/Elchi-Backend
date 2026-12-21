@@ -105,9 +105,7 @@ describe('SmsBalanceMonitor (8auPBa1O TC13)', () => {
   it('SMS_ALERT_RECIPIENT_IDS da boshqa rol — havolasiz alohida dispatch (sahifa unga yopiq), admin takrorlanmaydi', async () => {
     // 7 — admin (rol dispatch'ida oldi), 8 — boshqa rol.
     roleRecipients = ['1', '7'];
-    expect(await make().check(tashkent('2026-10-14T10:00:00'))).toBe(
-      'alerted',
-    );
+    expect(await make().check(tashkent('2026-10-14T10:00:00'))).toBe('alerted');
     expect(dispatched).toHaveLength(2);
     expect(dispatched[0]).toMatchObject({
       roles: ['superadmin', 'admin'],
