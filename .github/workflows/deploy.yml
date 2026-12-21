@@ -96,18 +96,57 @@ jobs:
         env:
           NODE_ENV: test
 
-  deploy:
+  # --- CI-built images (ZfI9nERJ) -------------------------------------------
+  # OFF unless the REPOSITORY variable CI_IMAGES_ENABLED says so: 'true' = both
+  # deploy jobs, 'staging' = only the test server. Off: this job is skipped, the
+  # deploy jobs pass CI_IMAGES=false and the servers build as always. Images:
+  # ghcr.io/<owner>/<repo>/<service>:<sha>, reused when `test` already built
+  # this commit (a fast-forward release ships the very images the test server
+  # ran). docs/ops/staging.md §6.3.
+  # Its own job (2026-12-21): only THIS job's token may write packages. The
+  # deploy jobs hand their token to the server over SSH (drone-ssh puts it in
+  # the remote command line, visible in the process list for the whole run),
+  # so theirs is packages: read — a server can pull this commit's images but
+  # never replace the tags production reuses.
+  build-images:
     runs-on: ubuntu-latest
     needs: [test, unit-tests]
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.ref == 'refs/heads/main' && vars.CI_IMAGES_ENABLED == 'true') ||
+      (github.ref == 'refs/heads/test' && vars.STAGING_ENABLED == 'true' &&
+      (vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging'))
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build and push images
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: bash scripts/ci-build-images.sh
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: [test, unit-tests, build-images]
+    # build-images is usually SKIPPED (CI images off): a skipped need skips this
+    # job too unless the result checks are explicit. A FAILED image build stops
+    # the deploy before the server is touched.
+    if: >-
+      github.ref == 'refs/heads/main' && !cancelled() &&
+      needs.test.result == 'success' && needs.unit-tests.result == 'success' &&
+      (needs.build-images.result == 'success' || needs.build-images.result == 'skipped')
     environment: production
     timeout-minutes: 90
     # deployments: read — the staging gate reads the `staging` deployments.
-    # packages: write — CI-built images (ZfI9nERJ, only with CI_IMAGES_ENABLED).
+    # packages: read — pull the CI-built images (ZfI9nERJ); see build-images.
     permissions:
       contents: read
       deployments: read
-      packages: write
+      packages: read
     steps:
       # --- Staging gate (dev -> test -> main) ---------------------------------
       # With the test server on (STAGING_ENABLED), production takes ONLY code
@@ -142,24 +181,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      # --- CI-built images (ZfI9nERJ) -------------------------------------------
-      # OFF unless the REPOSITORY variable CI_IMAGES_ENABLED says so: 'true' = both
-      # deploy jobs, 'staging' = only the test server. Off: this step is skipped,
-      # the server script gets CI_IMAGES=false and builds with --build as always.
-      # Images: ghcr.io/<owner>/<repo>/<service>:<sha>, reused when `test` already
-      # built this commit. docs/ops/staging.md §6.3.
-      - name: Build and push images
-        if: vars.CI_IMAGES_ENABLED == 'true'
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-          IMAGE_TAG: ${{ github.sha }}
-        run: bash scripts/ci-build-images.sh
-
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.2.5
         env:
-          CI_IMAGES: ${{ vars.CI_IMAGES_ENABLED == 'true' && 'true' || 'false' }}
-          GHCR_TOKEN: ${{ vars.CI_IMAGES_ENABLED == 'true' && github.token || '' }}
+          # CI images only when build-images pushed them in THIS run AND the
+          # variable is still on: "Re-run failed jobs" keeps the earlier
+          # build-images success, so turning CI_IMAGES_ENABLED off must still
+          # send a re-run back to the server build (kill switch). The token is
+          # this job's read-only one (packages: read).
+          CI_IMAGES: ${{ needs.build-images.result == 'success' && vars.CI_IMAGES_ENABLED == 'true' && 'true' || 'false' }}
+          GHCR_TOKEN: ${{ needs.build-images.result == 'success' && vars.CI_IMAGES_ENABLED == 'true' && github.token || '' }}
           GHCR_USER: ${{ github.actor }}
           # The script below must stay free of `${{ }}`: GitHub would turn it into
           # one expression, and over 21000 characters the workflow does not start.
@@ -588,37 +619,56 @@ jobs:
             echo "Pre-deploy backup: ${PRE_DEPLOY_BK:-skipped (first install, no database yet)}"
 
             # --- CI-built images (ZfI9nERJ) --------------------------------------
-            # CI_IMAGES comes from the job (`envs:`), off unless the repository
-            # variable CI_IMAGES_ENABLED is set. Off: nothing here runs and every
-            # command below is the server-side --build path. On: this commit's images
-            # are pulled while the old containers still serve and tagged with the
-            # name compose gives its own builds, so every `up` below runs --no-build.
-            # `config --images` also prints the dependencies: pick the service's line.
-            # A registry problem falls back to --build, nothing is touched yet. The
-            # job token only lives in a throwaway DOCKER_CONFIG; `set +x` keeps it
-            # out of the log. The rollback always builds on the server: OLD_SHA's
-            # images need not exist in the registry.
+            # CI_IMAGES comes from the job (`envs:`): true only when the
+            # build-images job pushed this commit's images. Off: nothing here runs
+            # and every command below is the server-side --build path. On: the
+            # images are PULLED here, while the old containers still serve (a
+            # registry problem falls back to --build, nothing is touched yet), and
+            # TAGGED with the name compose gives its own builds only right before
+            # each use (ci_images_tag), so every `up` below runs --no-build. Late
+            # tagging (2026-12-21): a deploy that fails before the app containers
+            # are recreated leaves the app services' compose tags on the running
+            # code (stricter than the server-side path, where a finished build
+            # batch already moved its tags) — a later manual `up` or secret
+            # rotation never starts the failed release. A pulled image nothing
+            # runs yet could be removed by the weekly docker-gc cron (Sun 04:15)
+            # before it is tagged: `docker tag` then fails and the deploy stops
+            # (rollback as usual) — re-run it. `config --images` also prints the
+            # dependencies: pick the service's line. The job token (read-only) only
+            # lives in a throwaway DOCKER_CONFIG; `set +x` keeps it out of the log.
+            # The rollback always builds on the server: OLD_SHA's images need not
+            # exist in the registry.
+            ci_image_of() {
+              case "$1" in
+                migration-runner | db-reconcile | activity-log-prune) echo ops ;;
+                *) echo "$1" ;;
+              esac
+            }
             ci_images_pull() {
-              local DC="docker compose -f docker-compose.prod.yml" repo cfg s img target rc=0
-              repo="ghcr.io/$(printf '%s' "$DEPLOY_REPO" | tr 'A-Z' 'a-z')"
+              local cfg s img pulled="" rc=0
+              CI_IMAGES_REPO="ghcr.io/$(printf '%s' "$DEPLOY_REPO" | tr 'A-Z' 'a-z')" # used by ci_images_tag too
               cfg="$(umask 077 && mktemp -d)"
               { set +x; } 2>/dev/null
               printf '%s' "${GHCR_TOKEN:-}" | DOCKER_CONFIG="$cfg" docker login ghcr.io -u "${GHCR_USER:-token}" --password-stdin >/dev/null 2>&1 || rc=1
               unset GHCR_TOKEN
               set -x
-              for s in $DEPLOY_SERVICES migration-runner db-reconcile activity-log-prune; do
+              for s in $DEPLOY_SERVICES migration-runner; do
                 [ "$rc" = 0 ] || break
-                case "$s" in
-                  migration-runner | db-reconcile | activity-log-prune) img=ops ;;
-                  *) img="$s" ;;
-                esac
-                target="$($DC config --images "$s" 2>/dev/null | grep -E -- "-$s\$" | head -n 1 || true)"
-                if [ -z "$target" ] || ! DOCKER_CONFIG="$cfg" docker pull -q "$repo/$img:$NEW_SHA" || ! docker tag "$repo/$img:$NEW_SHA" "$target"; then
-                  rc=1
-                fi
+                img="$(ci_image_of "$s")"
+                case " $pulled " in *" $img "*) continue ;; esac
+                DOCKER_CONFIG="$cfg" docker pull -q "$CI_IMAGES_REPO/$img:$NEW_SHA" || rc=1
+                pulled="$pulled $img"
               done
               rm -rf "$cfg"
               return "$rc"
+            }
+            ci_images_tag() { # <service>... — compose tag := this commit's pulled image
+              local s target
+              for s in "$@"; do
+                target="$(docker compose -f docker-compose.prod.yml config --images "$s" 2>/dev/null | grep -E -- "-$s\$" | head -n 1 || true)"
+                [ -n "$target" ] || { echo "!!! no compose image name for $s" >&2; return 1; }
+                docker tag "$CI_IMAGES_REPO/$(ci_image_of "$s"):$NEW_SHA" "$target" || return 1
+              done
             }
             CI_IMAGES="${CI_IMAGES:-false}"
             if [ "$CI_IMAGES" = true ] && ! ci_images_pull; then
@@ -648,6 +698,7 @@ jobs:
               echo "Migration restore point: ${PRE_DEPLOY_BK:-none (first install, no database yet)}"
 
               if [ "$CI_IMAGES" = true ]; then
+                ci_images_tag migration-runner
                 docker compose -f docker-compose.prod.yml up --no-build --force-recreate --abort-on-container-exit migration-runner
               else
                 docker compose -f docker-compose.prod.yml up --build --force-recreate --abort-on-container-exit migration-runner
@@ -747,7 +798,13 @@ jobs:
             fi
 
             # From here on app containers get recreated: a rollback must rebuild.
+            # CI images: the compose tags move to this commit's images only now
+            # (after APP_TOUCHED, so a failure here also rebuilds OLD_SHA).
             APP_TOUCHED=true
+            if [ "$CI_IMAGES" = true ]; then
+              ci_images_tag $DEPLOY_SERVICES
+              [ "$GATEWAY_SWAP" != true ] || ci_images_tag api-gateway
+            fi
             if [ -z "$DEPLOY_SERVICES" ]; then
               echo "No (non-gateway) application service changes detected; keeping running containers as-is."
             else
@@ -897,7 +954,7 @@ jobs:
             done
             if [ -n "$OPS_SIDECARS" ]; then
               if [ "$CI_IMAGES" = true ]; then
-                docker compose -f docker-compose.prod.yml up -d --no-deps --no-build $OPS_SIDECARS || echo "WARNING: ops sidecars ($OPS_SIDECARS) were not updated — they keep running the previous code" >&2
+                { ci_images_tag $OPS_SIDECARS && docker compose -f docker-compose.prod.yml up -d --no-deps --no-build $OPS_SIDECARS; } || echo "WARNING: ops sidecars ($OPS_SIDECARS) were not updated — they keep running the previous code" >&2
               else
                 docker compose -f docker-compose.prod.yml up -d --no-deps --build $OPS_SIDECARS || echo "WARNING: ops sidecars ($OPS_SIDECARS) were not updated — they keep running the previous code" >&2
               fi
@@ -930,30 +987,28 @@ jobs:
   # docs/ops/staging.md.
   deploy-staging:
     runs-on: ubuntu-latest
-    needs: [test, unit-tests]
-    if: github.ref == 'refs/heads/test' && vars.STAGING_ENABLED == 'true'
+    needs: [test, unit-tests, build-images]
+    # Same result checks as the production job (build-images is usually skipped).
+    if: >-
+      github.ref == 'refs/heads/test' && vars.STAGING_ENABLED == 'true' && !cancelled() &&
+      needs.test.result == 'success' && needs.unit-tests.result == 'success' &&
+      (needs.build-images.result == 'success' || needs.build-images.result == 'skipped')
     environment: staging
     timeout-minutes: 90
-    # packages: write — CI-built images (ZfI9nERJ, only with CI_IMAGES_ENABLED).
+    # packages: read — pull the CI-built images (ZfI9nERJ); see build-images.
     permissions:
       contents: read
-      packages: write
+      packages: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Build and push images
-        if: vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging'
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-          IMAGE_TAG: ${{ github.sha }}
-        run: bash scripts/ci-build-images.sh
-
       - name: Deploy via SSH (staging)
         uses: appleboy/ssh-action@v1.2.5
         env:
-          CI_IMAGES: ${{ (vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging') && 'true' || 'false' }}
-          GHCR_TOKEN: ${{ (vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging') && github.token || '' }}
+          # Same kill switch as production ('staging' or 'true').
+          CI_IMAGES: ${{ needs.build-images.result == 'success' && (vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging') && 'true' || 'false' }}
+          GHCR_TOKEN: ${{ needs.build-images.result == 'success' && (vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging') && github.token || '' }}
           GHCR_USER: ${{ github.actor }}
           # The script below must stay free of `${{ }}`: GitHub would turn it into
           # one expression, and over 21000 characters the workflow does not start.
@@ -1415,37 +1470,56 @@ jobs:
             echo "Pre-deploy backup: ${PRE_DEPLOY_BK:-skipped (first install, no database yet)}"
 
             # --- CI-built images (ZfI9nERJ) --------------------------------------
-            # CI_IMAGES comes from the job (`envs:`), off unless the repository
-            # variable CI_IMAGES_ENABLED is set. Off: nothing here runs and every
-            # command below is the server-side --build path. On: this commit's images
-            # are pulled while the old containers still serve and tagged with the
-            # name compose gives its own builds, so every `up` below runs --no-build.
-            # `config --images` also prints the dependencies: pick the service's line.
-            # A registry problem falls back to --build, nothing is touched yet. The
-            # job token only lives in a throwaway DOCKER_CONFIG; `set +x` keeps it
-            # out of the log. The rollback always builds on the server: OLD_SHA's
-            # images need not exist in the registry.
+            # CI_IMAGES comes from the job (`envs:`): true only when the
+            # build-images job pushed this commit's images. Off: nothing here runs
+            # and every command below is the server-side --build path. On: the
+            # images are PULLED here, while the old containers still serve (a
+            # registry problem falls back to --build, nothing is touched yet), and
+            # TAGGED with the name compose gives its own builds only right before
+            # each use (ci_images_tag), so every `up` below runs --no-build. Late
+            # tagging (2026-12-21): a deploy that fails before the app containers
+            # are recreated leaves the app services' compose tags on the running
+            # code (stricter than the server-side path, where a finished build
+            # batch already moved its tags) — a later manual `up` or secret
+            # rotation never starts the failed release. A pulled image nothing
+            # runs yet could be removed by the weekly docker-gc cron (Sun 04:15)
+            # before it is tagged: `docker tag` then fails and the deploy stops
+            # (rollback as usual) — re-run it. `config --images` also prints the
+            # dependencies: pick the service's line. The job token (read-only) only
+            # lives in a throwaway DOCKER_CONFIG; `set +x` keeps it out of the log.
+            # The rollback always builds on the server: OLD_SHA's images need not
+            # exist in the registry.
+            ci_image_of() {
+              case "$1" in
+                migration-runner | db-reconcile | activity-log-prune) echo ops ;;
+                *) echo "$1" ;;
+              esac
+            }
             ci_images_pull() {
-              local DC="docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml" repo cfg s img target rc=0
-              repo="ghcr.io/$(printf '%s' "$DEPLOY_REPO" | tr 'A-Z' 'a-z')"
+              local cfg s img pulled="" rc=0
+              CI_IMAGES_REPO="ghcr.io/$(printf '%s' "$DEPLOY_REPO" | tr 'A-Z' 'a-z')" # used by ci_images_tag too
               cfg="$(umask 077 && mktemp -d)"
               { set +x; } 2>/dev/null
               printf '%s' "${GHCR_TOKEN:-}" | DOCKER_CONFIG="$cfg" docker login ghcr.io -u "${GHCR_USER:-token}" --password-stdin >/dev/null 2>&1 || rc=1
               unset GHCR_TOKEN
               set -x
-              for s in $DEPLOY_SERVICES migration-runner db-reconcile activity-log-prune; do
+              for s in $DEPLOY_SERVICES migration-runner; do
                 [ "$rc" = 0 ] || break
-                case "$s" in
-                  migration-runner | db-reconcile | activity-log-prune) img=ops ;;
-                  *) img="$s" ;;
-                esac
-                target="$($DC config --images "$s" 2>/dev/null | grep -E -- "-$s\$" | head -n 1 || true)"
-                if [ -z "$target" ] || ! DOCKER_CONFIG="$cfg" docker pull -q "$repo/$img:$NEW_SHA" || ! docker tag "$repo/$img:$NEW_SHA" "$target"; then
-                  rc=1
-                fi
+                img="$(ci_image_of "$s")"
+                case " $pulled " in *" $img "*) continue ;; esac
+                DOCKER_CONFIG="$cfg" docker pull -q "$CI_IMAGES_REPO/$img:$NEW_SHA" || rc=1
+                pulled="$pulled $img"
               done
               rm -rf "$cfg"
               return "$rc"
+            }
+            ci_images_tag() { # <service>... — compose tag := this commit's pulled image
+              local s target
+              for s in "$@"; do
+                target="$(docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml config --images "$s" 2>/dev/null | grep -E -- "-$s\$" | head -n 1 || true)"
+                [ -n "$target" ] || { echo "!!! no compose image name for $s" >&2; return 1; }
+                docker tag "$CI_IMAGES_REPO/$(ci_image_of "$s"):$NEW_SHA" "$target" || return 1
+              done
             }
             CI_IMAGES="${CI_IMAGES:-false}"
             if [ "$CI_IMAGES" = true ] && ! ci_images_pull; then
@@ -1475,6 +1549,7 @@ jobs:
               echo "Migration restore point: ${PRE_DEPLOY_BK:-none (first install, no database yet)}"
 
               if [ "$CI_IMAGES" = true ]; then
+                ci_images_tag migration-runner
                 docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up --no-build --force-recreate --abort-on-container-exit migration-runner
               else
                 docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up --build --force-recreate --abort-on-container-exit migration-runner
@@ -1574,7 +1649,13 @@ jobs:
             fi
 
             # From here on app containers get recreated: a rollback must rebuild.
+            # CI images: the compose tags move to this commit's images only now
+            # (after APP_TOUCHED, so a failure here also rebuilds OLD_SHA).
             APP_TOUCHED=true
+            if [ "$CI_IMAGES" = true ]; then
+              ci_images_tag $DEPLOY_SERVICES
+              [ "$GATEWAY_SWAP" != true ] || ci_images_tag api-gateway
+            fi
             if [ -z "$DEPLOY_SERVICES" ]; then
               echo "No (non-gateway) application service changes detected; keeping running containers as-is."
             else
@@ -1724,7 +1805,7 @@ jobs:
             done
             if [ -n "$OPS_SIDECARS" ]; then
               if [ "$CI_IMAGES" = true ]; then
-                docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d --no-deps --no-build $OPS_SIDECARS || echo "WARNING: ops sidecars ($OPS_SIDECARS) were not updated — they keep running the previous code" >&2
+                { ci_images_tag $OPS_SIDECARS && docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d --no-deps --no-build $OPS_SIDECARS; } || echo "WARNING: ops sidecars ($OPS_SIDECARS) were not updated — they keep running the previous code" >&2
               else
                 docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d --no-deps --build $OPS_SIDECARS || echo "WARNING: ops sidecars ($OPS_SIDECARS) were not updated — they keep running the previous code" >&2
               fi
