@@ -745,6 +745,11 @@ case "$1" in
   login) cat > "$FAKE_LOG.stdin" ;;
   manifest) case "$*" in *"\${FAKE_EXISTS:-none}"*) exit 0 ;; *) exit 1 ;; esac ;;
   build) [ "\${FAKE_BUILD:-}" != fail ] ;;
+  push)
+    # FAKE_PUSH_FAIL=N: birinchi N ta push "denied" bilan yiqiladi.
+    n=$(( $(cat "$FAKE_LOG.pushn" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" > "$FAKE_LOG.pushn"
+    [ "$n" -gt "\${FAKE_PUSH_FAIL:-0}" ] || { echo denied >&2; exit 1; } ;;
 esac
 `;
   let dir: string;
@@ -766,6 +771,7 @@ esac
         IMAGE_TAG: SHA,
         GITHUB_ACTOR: 'bot',
         GITHUB_REPOSITORY: '5E-TECH/Elchi-Backend',
+        PUSH_RETRY_DELAY: '0',
         ...env,
       },
     });
@@ -803,6 +809,24 @@ esac
     const r = run({ FAKE_BUILD: 'fail' });
     expect(r.status).not.toBe(0);
     expect(log().match(/docker build/g)).toHaveLength(1);
+  });
+
+  it('⭐ GHCR yangi paketda "denied" bersa — push qayta urinadi, job yashil', () => {
+    const r = run({ FAKE_PUSH_FAIL: '2' });
+    expect(r.status).toBe(0);
+    const first = log().match(/docker push (\S+)/)![1];
+    // Birinchi image 3 marta (2 yiqilgan + 1 o'tgan), qolganlari bir martadan.
+    expect(log().split(`docker push ${first}\n`)).toHaveLength(4);
+    expect(log().match(/docker push /g)).toHaveLength(16 + 2);
+    expect(r.stderr).toContain('retrying');
+  });
+
+  it('push doim yiqilsa — 4 urinishdan keyin job qizil, keyingi image`ga o`tilmaydi', () => {
+    const r = run({ FAKE_PUSH_FAIL: '99' });
+    expect(r.status).not.toBe(0);
+    expect(log().match(/docker push /g)).toHaveLength(4);
+    expect(log().match(/docker build/g)).toHaveLength(1);
+    expect(r.stderr).toContain('failed 4 times');
   });
 
   it('majburiy env yo`q bo`lsa aniq xato', () => {

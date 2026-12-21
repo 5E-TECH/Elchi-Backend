@@ -19,6 +19,25 @@ REPO="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr 'A-Z' 'a-z')"
 
 printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin > /dev/null
 
+# GHCR sometimes answers the push that CREATES a package with a bare "denied"
+# (2026-12-21, first test run: ai-service, then c2c-service; the other new
+# packages went through, and a re-run pushed ai-service fine). The package
+# exists after that, so a later attempt succeeds. Layers already uploaded are
+# not sent again.
+PUSH_ATTEMPTS="${PUSH_ATTEMPTS:-4}"
+PUSH_RETRY_DELAY="${PUSH_RETRY_DELAY:-15}"
+push() { # <image>
+  local n
+  for ((n = 1; n <= PUSH_ATTEMPTS; n++)); do
+    docker push "$1" && return 0
+    [ "$n" -lt "$PUSH_ATTEMPTS" ] || break
+    echo "push of $1 failed (attempt $n/$PUSH_ATTEMPTS) — retrying in $((n * PUSH_RETRY_DELAY))s" >&2
+    sleep $((n * PUSH_RETRY_DELAY))
+  done
+  echo "push of $1 failed $PUSH_ATTEMPTS times" >&2
+  return 1
+}
+
 build() { # <image name> <dockerfile>
   local img="$REPO/$1:$IMAGE_TAG"
   if docker manifest inspect "$img" > /dev/null 2>&1; then
@@ -27,7 +46,7 @@ build() { # <image name> <dockerfile>
   fi
   docker build -f "$2" -t "$img" \
     --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
-  docker push "$img"
+  push "$img"
 }
 
 for dockerfile in apps/*/Dockerfile; do
