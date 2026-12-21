@@ -230,24 +230,43 @@ git push origin origin/test:refs/heads/main
   `Bootstrap (2026-12-21)`). Fayl paydo bo'lgach ishlamaydi. Staging
   skriptida qiymat bo'sh (test serverda `6cb67969` haqiqatan ishlaydi).
 
-### 6.3 Image'larni CI'da build qilish (ZfI9nERJ, sukut o'chiq)
+### 6.3 Image'larni CI'da build qilish (ZfI9nERJ)
 
-Repository variable `CI_IMAGES_ENABLED`: yo'q = o'chiq (serverda `--build`, hech narsa
-o'zgarmagan), `staging` = faqat test server, `true` = test va prod. Yoqilganda deploy job'i
-`scripts/ci-build-images.sh` bilan 15 servis + `ops` image'ini
-`ghcr.io/<owner>/<repo>/<nom>:<commit sha>` ga chiqaradi (`test` shu commitni allaqachon
-chiqargan bo'lsa qayta build qilmaydi: prod test serverdagi aynan o'sha image'ni oladi). Server
-faqat o'zgargan servislarni oladi, compose nomi bilan tag qiladi va `up --no-build` ishlatadi.
+Repository variable `CI_IMAGES_ENABLED`: yo'q = o'chiq (serverda build, avvalgidek),
+`staging` = faqat test server, `true` = test va prod. Yoqilganda alohida `build-images` job'i
+(deploy'dan oldin) `scripts/ci-build-images.sh` bilan 15 servis + `ops` image'ini
+`ghcr.io/<owner>/<repo>/<nom>:<commit sha>` ga chiqaradi. `test` shu commitni allaqachon
+chiqargan bo'lsa qayta build qilmaydi: fast-forward relizda prod test serverdagi aynan o'sha
+image'ni oladi. Server faqat o'zgargan servislarni oladi (pull) va `up --no-build` ishlatadi.
 
+- **Token (2026-12-21).** Yozish huquqi (`packages: write`) faqat `build-images` job'ida.
+  Deploy job'lari `packages: read`: ularning tokeni SSH orqali serverga boradi va deploy
+  davomida jarayonlar ro'yxatida ko'rinadi, shuning uchun u bilan image'ni almashtirib
+  bo'lmaydi. Server tokenni vaqtinchalik `DOCKER_CONFIG` da ishlatadi, diskda qolmaydi.
+- **Kech tag (2026-12-21).** Image'lar erta olinadi (eski konteynerlar ishlab turganda), compose
+  nomi bilan esa ishlatishdan oldingina belgilanadi: migration-runner migratsiyadan oldin,
+  app'lar konteyner almashishidan oldin, ops sidecar'lar o'z yangilanishidan oldin.
+  Migratsiya yoki undan oldingi qadam yiqilsa, app tag'lari ishlayotgan kodda qoladi.
+- `build-images` yiqilsa deploy job'i ishlamaydi, server tegilmaydi. Job o'chiq bo'lsa
+  (skipped) deploy avvalgidek serverda build qiladi.
+- **Kill switch.** Deploy job'i CI image'larini faqat variable hali yoqiq bo'lsa ishlatadi
+  (`CI_IMAGES`/`GHCR_TOKEN` ifodasida ham `vars.CI_IMAGES_ENABLED` bor). Variable o'chirilgach
+  «Re-run failed jobs» eski `build-images` natijasini saqlasa ham, server o'zi build qiladi.
+- `main` da `build-images` staging darvozasidan oldin ishlaydi: darvoza deploy'ni to'xtatsa,
+  image'lar GHCR'da qoladi, lekin hech qayerga chiqmaydi (zarari yo'q).
+- Haftalik `docker-gc` cron (yakshanba 04:15) olingan, lekin hali tag qilinmagan image'ni
+  o'chirib yuborishi mumkin. Unda `docker tag` yiqiladi va deploy to'xtaydi: konteyner
+  almashgan bo'lsa rollback avvalgidek ishlaydi. Deploy'ni qayta ishga tushiring.
 - Registry'dan olib bo'lmasa (`WARNING: CI images could not be pulled`) deploy serverda build
-  qiladi. Rollback har doim serverda build qiladi.
-- Server GHCR'ga job token bilan vaqtinchalik `DOCKER_CONFIG` orqali kiradi, token diskda qolmaydi.
-- GHCR'dagi eski tag'lar o'zi o'chmaydi (public repo'da bepul). Tashkilotda paket yaratish yopiq
-  bo'lsa: Organization → Packages → ruxsat.
+  qiladi. Rollback har doim serverda build qiladi (3 tadan).
+- Paketlar private, «Inherit access from source repository» (Organization → Packages): repo
+  job'lari push/pull qila oladi. GHCR'dagi eski tag'lar o'zi o'chmaydi (container storage
+  hozircha bepul).
 
 Sinash tartibi: `CI_IMAGES_ENABLED=staging` → `dev` dan `test` ga push → Actions'da
-«Build and push images» yashil, server logida `docker pull`, `--no-build`, `--build` yo'q, test-api
-ishlaydi → muammo bo'lmasa `true`. O'chirish: variable'ni o'chiring, keyingi deploy eski yo'lga qaytadi.
+`build-images` yashil, server logida `docker pull`, `docker tag`, `--no-build`, `--build` yo'q,
+test-api ishlaydi → muammo bo'lmasa `true`. O'chirish: variable'ni o'chiring, keyingi deploy eski
+yo'lga qaytadi.
 
 ## 7. Rollback
 

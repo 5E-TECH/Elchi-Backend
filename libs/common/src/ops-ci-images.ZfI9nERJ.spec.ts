@@ -67,7 +67,8 @@ if [ "$1" = compose ]; then
         *"db-reconcile"*) [ -z "\${FAKE_SIDECAR:-}" ] || echo cid-reconcile ;;
       esac ;;
     up)
-      case "$*" in *"--scale api-gateway=2"*) echo new >> "$FAKE_DIR/gw" ;; esac ;;
+      case "$*" in *"--scale api-gateway=2"*) echo new >> "$FAKE_DIR/gw" ;; esac
+      case "$*" in *" migration-runner") [ -z "\${FAKE_MIGRATE_FAIL:-}" ] || exit 1 ;; esac ;;
     config)
       s="\${@: -1}"
       if [ "$s" = --services ]; then printf '%s\\n' \${FAKE_SERVICES:-api-gateway identity-service}; exit 0; fi
@@ -86,7 +87,9 @@ case "$1" in
     esac ;;
   exec) [ -z "\${FAKE_NOT_READY:-}" ] || { echo "503 IDENTITY:timeout"; exit 1; } ;;
   login) cat > "$FAKE_DIR/login.stdin"; [ "\${FAKE_PULL:-}" != fail-login ] || exit 1 ;;
-  pull) [ "\${FAKE_PULL:-}" != fail ] || exit 1 ;;
+  pull)
+    [ "\${FAKE_PULL:-}" != fail ] || exit 1
+    case "$*" in *"/\${FAKE_PULL_FAIL_ON:-@none@}:"*) exit 1 ;; esac ;;
   rm) printf 'new\\n' > "$FAKE_DIR/gw" ;;
 esac
 exit 0
@@ -347,6 +350,8 @@ describe.each(['deploy', 'deploy-staging'] as const)(
         });
         expect(r.status).toBe(0);
         expect(r.out).toContain('building on this server');
+        // Pull yiqildi: hech bir compose tag ko'chmagan.
+        expect(r.calls.some((c) => c.startsWith('docker tag '))).toBe(false);
         expect(
           mutating(r).filter(
             (c) => !/ (pull|tag|login) /.test(` ${c} `) || c.startsWith('dc '),
@@ -354,6 +359,100 @@ describe.each(['deploy', 'deploy-staging'] as const)(
         ).toEqual(SERVER_BUILD);
       },
     );
+
+    it('⭐ bitta image olinmasa (qolganlari olingan) — hech narsa tag qilinmaydi, server build', () => {
+      const r = deployRun(name, {
+        CI_IMAGES: 'true',
+        GHCR_TOKEN: TOKEN,
+        FAKE_PULL_FAIL_ON: 'order-service',
+      });
+      expect(r.status).toBe(0);
+      expect(r.out).toContain('building on this server');
+      // api-gateway haqiqatan olingan (test bo'sh o'tmaydi), order-service
+      // yiqilgach ops'ga o'tilmaydi.
+      expect(
+        r.calls
+          .filter((c) => c.startsWith('docker pull '))
+          .map((c) => c.split('/').pop()),
+      ).toEqual([`api-gateway:${SHA}`, `order-service:${SHA}`]);
+      expect(r.calls.some((c) => c.startsWith('docker tag '))).toBe(false);
+      expect(
+        mutating(r).filter(
+          (c) => !/ (pull|tag|login) /.test(` ${c} `) || c.startsWith('dc '),
+        ),
+      ).toEqual(SERVER_BUILD);
+    });
+
+    it('⭐ yoqiq: image avval faqat olinadi, compose tag ishlatishdan oldingina ko`chadi', () => {
+      const r = deployRun(name, {
+        CI_IMAGES: 'true',
+        GHCR_TOKEN: TOKEN,
+        FAKE_SIDECAR: '1',
+      });
+      expect(r.status).toBe(0);
+      const c = mutating(r);
+      const repo = 'ghcr.io/5e-tech/elchi-backend';
+      const at = (s: string) => {
+        const i = c.indexOf(s);
+        expect(i).toBeGreaterThanOrEqual(0);
+        return i;
+      };
+      const pulls = c.filter((x) => x.startsWith('docker pull '));
+      // ops bir marta olinadi (3 ta servis uchun bitta image).
+      expect(pulls.filter((x) => x.includes('/ops:'))).toHaveLength(1);
+      const lastPull = c.lastIndexOf(pulls[pulls.length - 1]);
+      const firstTag = c.findIndex((x) => x.startsWith('docker tag '));
+      expect(lastPull).toBeLessThan(firstTag);
+      const migrate = at(
+        'dc up --no-build --force-recreate --abort-on-container-exit migration-runner',
+      );
+      expect(at(`docker tag ${repo}/ops:${SHA} proj-migration-runner`)).toBe(
+        migrate - 1,
+      );
+      // App tag'lari migratsiyadan keyin, konteyner almashishidan oldin.
+      const appTag = at(
+        `docker tag ${repo}/order-service:${SHA} proj-order-service`,
+      );
+      const gwTag = at(
+        `docker tag ${repo}/api-gateway:${SHA} proj-api-gateway`,
+      );
+      const up = at(
+        'dc up -d --no-deps --no-build --remove-orphans order-service',
+      );
+      expect(migrate).toBeLessThan(appTag);
+      expect(appTag).toBeLessThan(up);
+      expect(gwTag).toBeLessThan(
+        at(
+          'dc up -d --no-deps --no-recreate --scale api-gateway=2 api-gateway',
+        ),
+      );
+      // Sidecar tag'i faqat sidecar yangilanishidan oldin (readiness'dan keyin).
+      const sideTag = at(`docker tag ${repo}/ops:${SHA} proj-db-reconcile`);
+      expect(up).toBeLessThan(sideTag);
+      expect(sideTag).toBeLessThan(
+        at('dc up -d --no-deps --no-build db-reconcile'),
+      );
+    });
+
+    it('⭐ yoqiq, migratsiya yiqilsa: app tag`lari ishlayotgan kodda qoladi, qayta build yo`q', () => {
+      const r = deployRun(name, {
+        CI_IMAGES: 'true',
+        GHCR_TOKEN: TOKEN,
+        FAKE_MIGRATE_FAIL: '1',
+      });
+      expect(r.status).toBe(1);
+      expect(r.out).toContain('DEPLOY FAILED');
+      expect(r.out).toContain('No app container was recreated');
+      const tags = r.calls.filter((c) => c.startsWith('docker tag '));
+      // Faqat migration-runner (server build yo'lida ham u yangi koddan build bo'lardi).
+      expect(tags).toEqual([
+        `docker tag ghcr.io/5e-tech/elchi-backend/ops:${SHA} proj-migration-runner`,
+      ]);
+      expect(
+        mutating(r).filter((c) => /^dc (build|up -d --no-deps)/.test(c)),
+      ).toEqual([]);
+      expect(r.marker).toBe('b'.repeat(40));
+    });
 
     it('rollback har doim serverda build qiladi (eski commit image`i registry`da bo`lmasligi mumkin)', () => {
       const r = deployRun(name, {
@@ -557,43 +656,78 @@ describe.each(['deploy', 'deploy-staging'] as const)(
 describe('deploy.yml: CI build wiring', () => {
   const prod = job('deploy');
   const staging = job('deploy-staging');
+  const build = job('build-images');
 
-  it('sukut o`chiq: build qadami va token faqat o`zgaruvchi bilan', () => {
-    expect(prod).toMatch(
-      /- name: Build and push images[^\n]*\n {8}if: vars\.CI_IMAGES_ENABLED == 'true'\n/,
+  it('image build alohida job`da, sukut o`chiq: faqat o`zgaruvchi bilan', () => {
+    expect(build).toContain('needs: [test, unit-tests]');
+    expect(build).toContain(
+      "(github.ref == 'refs/heads/main' && vars.CI_IMAGES_ENABLED == 'true') ||",
     );
-    expect(staging).toMatch(
-      /- name: Build and push images[^\n]*\n {8}if: vars\.CI_IMAGES_ENABLED == 'true' \|\| vars\.CI_IMAGES_ENABLED == 'staging'\n/,
+    expect(build).toContain(
+      "(github.ref == 'refs/heads/test' && vars.STAGING_ENABLED == 'true' &&",
     );
-    expect(prod).toContain(
-      "GHCR_TOKEN: ${{ vars.CI_IMAGES_ENABLED == 'true' && github.token || '' }}",
+    expect(build).toContain(
+      "(vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging'))",
     );
-    expect(staging).toContain(
-      "GHCR_TOKEN: ${{ (vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging') && github.token || '' }}",
+    expect(build).toContain('run: bash scripts/ci-build-images.sh');
+    // Skript faqat shu job'da ishga tushadi.
+    expect(deploy.split('run: bash scripts/ci-build-images.sh')).toHaveLength(
+      2,
     );
   });
 
-  it('job darvozalari tegilmagan: needs va if', () => {
-    expect(prod).toContain('needs: [test, unit-tests]');
-    expect(prod).toContain("if: github.ref == 'refs/heads/main'");
-    expect(staging).toContain('needs: [test, unit-tests]');
-    expect(staging).toContain(
-      "if: github.ref == 'refs/heads/test' && vars.STAGING_ENABLED == 'true'",
+  it('⭐ yozish huquqi (packages: write) faqat build job`ida; serverga faqat o`qish tokeni', () => {
+    expect(build).toMatch(
+      /permissions:\n {6}contents: read\n {6}packages: write\n/,
     );
-  });
-
-  it('packages: write ikkala deploy job`ida, build staging darvozasidan keyin', () => {
     for (const j of [prod, staging]) {
+      expect(j).not.toContain('packages: write');
       expect(j).toMatch(
-        /permissions:\n(?: {6}[a-z]+: \w+\n)* {6}packages: write/,
+        /permissions:\n(?: {6}[a-z]+: \w+\n)* {6}packages: read\n/,
       );
+      expect(j).not.toContain('Build and push images');
       expect(j).toContain('envs: CI_IMAGES,GHCR_TOKEN,GHCR_USER');
-      expect(j.indexOf('Build and push images')).toBeLessThan(
-        j.indexOf('Deploy via SSH'),
+    }
+    // Kill switch: o'zgaruvchi o'chirilsa "Re-run failed jobs" ham (eski
+    // build-images natijasi bilan) server build'iga qaytadi.
+    const on = {
+      prod: "vars.CI_IMAGES_ENABLED == 'true'",
+      staging:
+        "(vars.CI_IMAGES_ENABLED == 'true' || vars.CI_IMAGES_ENABLED == 'staging')",
+    };
+    for (const [j, cond] of [
+      [prod, on.prod],
+      [staging, on.staging],
+    ] as const) {
+      expect(j).toContain(
+        `CI_IMAGES: \${{ needs.build-images.result == 'success' && ${cond} && 'true' || 'false' }}`,
+      );
+      expect(j).toContain(
+        `GHCR_TOKEN: \${{ needs.build-images.result == 'success' && ${cond} && github.token || '' }}`,
       );
     }
+  });
+
+  it('job darvozalari: build skip bo`lsa ham deploy ishlaydi, yiqilsa yo`q', () => {
+    for (const j of [prod, staging]) {
+      expect(j).toContain('needs: [test, unit-tests, build-images]');
+      expect(j).toContain('!cancelled() &&');
+      expect(j).toContain(
+        "needs.test.result == 'success' && needs.unit-tests.result == 'success' &&",
+      );
+      expect(j).toContain(
+        "(needs.build-images.result == 'success' || needs.build-images.result == 'skipped')",
+      );
+    }
+    expect(prod).toContain(
+      "github.ref == 'refs/heads/main' && !cancelled() &&",
+    );
+    expect(staging).toContain(
+      "github.ref == 'refs/heads/test' && vars.STAGING_ENABLED == 'true' && !cancelled() &&",
+    );
+    // Prod: staging darvozasi baribir serverdan oldin.
     expect(prod.indexOf('Staging gate')).toBeLessThan(
-      prod.indexOf('Build and push images'),
+      prod.indexOf('Deploy via SSH'),
     );
   });
 

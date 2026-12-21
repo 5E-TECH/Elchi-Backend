@@ -2637,8 +2637,10 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   `encrypted/` prefiksiga; kalit yaroqsiz bo'lsa run yiqiladi, ochiq nusxaga qaytmaydi. Oylik mashq:
   `restore-drill.yml` (`RESTORE_DRILL_ENABLED`, sukut o'chiq). `docs/ops/db-backups.md` §6.7.
 - **CI image'lar (ZfI9nERJ):** repo variable `CI_IMAGES_ENABLED` (`staging` | `true`, sukut
-  o'chiq) bilan deploy job'i GHCR'ga build qiladi, server `up --no-build` ishlatadi; o'chiq yoki
-  registry xatosi — serverda `--build`, rollback har doim serverda. `docs/ops/staging.md` §6.3.
+  o'chiq) bilan alohida `build-images` job'i GHCR'ga build/push qiladi (`packages: write` faqat
+  unda); deploy job'lari faqat o'qish tokeni bilan pull qiladi, compose tag'i ishlatishdan
+  oldingina ko'chadi, server `up --no-build` ishlatadi; o'chiq yoki registry xatosi — serverda
+  `--build`, rollback har doim serverda. `docs/ops/staging.md` §6.3.
   Tashqi monitor: `uptime-monitor.yml`. Rotatsiyada gateway swap bilan almashadi; rabbitmq'ga
   tegmaslik uchun qo'lda `up -d` faqat `--no-deps` + servis ro'yxati bilan.
 - **Schemas:** `scripts/init-schemas.sql` auto-creates every `*_schema` on
