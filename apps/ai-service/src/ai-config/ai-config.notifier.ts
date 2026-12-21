@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { NotificationCategory, rmqSend } from '@app/common';
+import { AI_OPS_ALERT_AUDIENCE } from '../budget/ai-ops-alert-audience';
 import {
   AiKeyStoreService,
   type AiKeyChangeEvent,
@@ -14,13 +15,16 @@ import {
 
 /**
  * «AI kalit va modellar» inbox xabari (be-brief §10): superadmin + admin'ga
- * `notification.dispatch` orqali (AiBudgetNotifier yo'li). COMMIT'dan KEYIN,
- * asinxron — yozuvni hech qachon to'smaydi; xato yutiladi (WARN).
+ * `notification.dispatch` orqali (AiBudgetNotifier yo'li, rol bo'yicha:
+ * superadminga `/ops?tab=system` havolasi, admin'ga — havolasiz). COMMIT'dan
+ * KEYIN, asinxron — yozuvni hech qachon to'smaydi; xato yutiladi (WARN).
  *
  * Ops Telegram xabari — alohida (host cron, audit qatorlaridan).
  * ⚠️ Matnda kalit qiymati yo'q — faqat `hint` (sk-ant-…XXXX).
  */
-export const AI_CONFIG_NOTIFY_ROLES = ['superadmin', 'admin'];
+export const AI_CONFIG_NOTIFY_ROLES = AI_OPS_ALERT_AUDIENCE.map(
+  (target) => target.role,
+);
 export const AI_CONFIG_NOTIFY_TIMEOUT_MS = 1500;
 
 const TITLES: Record<string, string> = {
@@ -72,27 +76,34 @@ export class AiConfigNotifier implements OnModuleInit {
       n.detail ? n.detail.slice(0, 200) : null,
       'Batafsil: Ops → «AI kalit va modellar» → Tarix',
     ].filter(Boolean);
-    try {
-      await rmqSend(
-        this.client,
-        { cmd: 'notification.dispatch' },
-        {
-          roles: AI_CONFIG_NOTIFY_ROLES,
-          type,
-          category: NotificationCategory.SYSTEM,
-          title,
-          body: parts.join('\n'),
-          data: { action: n.action, audit_id: n.auditId, hint: n.hint ?? null },
-          group_key: `${type}:${n.auditId}`,
-        },
-        { timeoutMs: AI_CONFIG_NOTIFY_TIMEOUT_MS, retries: 0 },
-      );
-    } catch (err) {
-      this.logger.warn(
-        `ai_config_notify_failed action=${n.action}: ${
-          err instanceof Error ? err.name : 'non-error throw'
-        }`,
-      );
+    for (const target of AI_OPS_ALERT_AUDIENCE) {
+      try {
+        await rmqSend(
+          this.client,
+          { cmd: 'notification.dispatch' },
+          {
+            roles: [target.role],
+            type,
+            category: NotificationCategory.SYSTEM,
+            title,
+            body: parts.join('\n'),
+            ...(target.link ? { link: target.link } : {}),
+            data: {
+              action: n.action,
+              audit_id: n.auditId,
+              hint: n.hint ?? null,
+            },
+            group_key: `${type}:${n.auditId}`,
+          },
+          { timeoutMs: AI_CONFIG_NOTIFY_TIMEOUT_MS, retries: 0 },
+        );
+      } catch (err) {
+        this.logger.warn(
+          `ai_config_notify_failed action=${n.action} role=${target.role}: ${
+            err instanceof Error ? err.name : 'non-error throw'
+          }`,
+        );
+      }
     }
   }
 }

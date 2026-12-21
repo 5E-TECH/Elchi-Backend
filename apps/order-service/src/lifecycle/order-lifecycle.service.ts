@@ -207,6 +207,8 @@ import {
   buildExtraCostChargedNotice,
   enqueueExtraCostDecisionNotification,
   enqueueExtraCostNotification,
+  EXTRA_COST_APPROVED_LINK,
+  EXTRA_COST_PENDING_LINK,
   extraCostRequesterReason,
   type ExtraCostDecisionApproval,
   type ExtraCostDecisionKind,
@@ -3783,6 +3785,7 @@ export class OrderLifecycleService {
         approvalId: String(approval.id),
         orderId: String(approval.order_id),
         marketId: String(approval.market_id),
+        link: EXTRA_COST_PENDING_LINK,
         title: `Qo'shimcha xarajat: buyurtma ${orderNumber}`,
         body: [
           `Buyurtma ${orderNumber} allaqachon ${done}.`,
@@ -4933,6 +4936,7 @@ export class OrderLifecycleService {
         approvalId: String(approval.id),
         orderId: String(approval.order_id),
         marketId: String(approval.market_id),
+        link: EXTRA_COST_PENDING_LINK,
         title: `Qo'shimcha xarajat: buyurtma #${approval.order_id}`,
         body: [
           `Amal: ${actionLabel}`,
@@ -5610,6 +5614,7 @@ export class OrderLifecycleService {
           approvalId: String(approval.id),
           orderId: String(approval.order_id),
           marketId: String(approval.market_id),
+          link: EXTRA_COST_PENDING_LINK,
           title: `⏰ Qo'shimcha xarajat: buyurtma #${approval.order_id}`,
           body:
             approval.mode === 'deferred'
@@ -5665,6 +5670,7 @@ export class OrderLifecycleService {
           approvalId: String(approval.id),
           orderId: String(approval.order_id),
           marketId: String(approval.market_id),
+          link: EXTRA_COST_APPROVED_LINK,
           title: `Qo'shimcha xarajat avtomatik tasdiqlandi: #${approval.order_id}`,
           body:
             approval.mode === 'deferred'
