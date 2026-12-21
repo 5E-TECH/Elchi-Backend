@@ -2018,7 +2018,11 @@ export class LogisticsServiceService implements OnModuleInit {
        * qabul qiladi — qulf ostida hali shu filialda bekor turgan bo'lsin
        * (aks holda 409 `hq_cancelled_receive_conflict`), tarix qatori shundan.
        */
-      hq_cancelled_receive?: { from_branch_id: string } | null;
+      hq_cancelled_receive?:
+        | { from_branch_id: string }
+        // Ega 2026-12-21: kuryer qo'lidagi bekor.
+        | { from_courier_id: string }
+        | null;
       /** HQ «Filialga qaytarish»: tarixdagi «HQ filialga qaytardi» qatori uchun. */
       canceled_post_return?: {
         post_id: string;
@@ -13088,12 +13092,15 @@ export class LogisticsServiceService implements OnModuleInit {
   /**
    * CY4FfGex — «Pochta → Rad etilgan → Tezkor qabul» (ega so'rovi 2026-12-03):
    * HQ xodimi istalgan buyurtmani skanerlaydi (yoki raqamini kiritadi).
-   * Bekor qilingan va filialda turgan bo'lsa — viloyati va qaytish pochtasiga
-   * solingan-solinmaganidan qat'i nazar — HQ darhol qabul qiladi:
+   * Bekor qilingan va filialda (ega 2026-12-21: yoki kuryerda) turgan bo'lsa —
+   * viloyati va qaytish pochtasiga solingan-solinmaganidan qat'i nazar — HQ
+   * darhol qabul qiladi:
    *
    *   - «Bekor · filialda» (pochtasiz) — `order.update` HQ ga (holat o'zgarmaydi,
    *     holder → HQ), qulf ostida shart (`hq_cancelled_receive`); tarix va
    *     custody qatori order-service'da;
+   *   - «Bekor · kuryerda» — xuddi shunday, shart `from_courier_id` bilan
+   *     (kuryer shu orada pochtaga solgan bo'lsa — 409, qayta o'qiladi);
    *   - HQ ga atalgan ochiq bekor pochtadagi («Bekor · yo'lda») — AYNAN mavjud
    *     HQ qabuli (`receiveCanceledPost`, bitta buyurtma): pochta hisoblagichi,
    *     qolganlar va yopilishi avvalgidek;
@@ -13191,6 +13198,68 @@ export class LogisticsServiceService implements OnModuleInit {
       }
       return this.applyHqScanReceive(requester, fresh, hqBranchId, false);
     };
+
+    if (decision.kind === 'courier') {
+      // Ega 2026-12-21: «kuryer qo'lida bo'lsa ham qabul qilaversin». Natija —
+      // kuryer HQ'ga bekor pochta jo'natib, HQ uni qabul qilgandek (holat
+      // `cancelled` qoladi, holder → HQ, kuryer bo'shaydi), bir qadamda.
+      try {
+        await this.updateOrder(
+          orderId,
+          { branch_id: hqBranchId, courier_id: null, assigned_at: null },
+          {
+            id: requester.id,
+            roles: requester.roles ?? [],
+            note: 'Canceled order received by HQ via scan (from courier, no post)',
+            hq_cancelled_receive: { from_courier_id: decision.courierId },
+          },
+        );
+      } catch (error) {
+        return recheck(error);
+      }
+      const [courier, fromBranch] = await Promise.all([
+        decision.courierId
+          ? this.findCourierById(decision.courierId)
+          : Promise.resolve(null),
+        decision.branchId
+          ? this.findBranchSummaryById(decision.branchId)
+          : Promise.resolve(null),
+      ]);
+      await Promise.resolve(
+        this.activityLog.log({
+          entity_type: 'Order',
+          entity_id: orderId,
+          action: 'logistics.canceled_order_hq_scan_receive',
+          ...this.auditActor(requester),
+          metadata: {
+            source: 'courier',
+            from_courier_id: decision.courierId,
+            from_branch_id: decision.branchId,
+            hq_branch_id: hqBranchId,
+          },
+        }),
+      ).catch(() => undefined);
+      return successRes(
+        {
+          order_id: orderId,
+          qr_code_token: order.qr_code_token ?? null,
+          result: 'received',
+          source: 'courier',
+          from_courier: {
+            id: decision.courierId,
+            name: courier?.name ?? null,
+          },
+          from_branch: decision.branchId
+            ? (fromBranch ?? { id: decision.branchId, name: null })
+            : null,
+          post_id: null,
+          post_closed: null,
+          remaining_count: null,
+        },
+        200,
+        'Buyurtma kuryerdan bosh ofisga qabul qilindi',
+      );
+    }
 
     if (decision.kind === 'branch') {
       try {

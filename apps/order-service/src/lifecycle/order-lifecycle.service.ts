@@ -659,6 +659,15 @@ export const HQ_CANCELLED_SCAN_RECEIVED_TRACKING_ACTION =
 export const HQ_CANCELLED_RECEIVE_CONFLICT_REASON =
   'hq_cancelled_receive_conflict';
 /**
+ * CY4FfGex `hq_cancelled_receive` belgisi: qaysi filialdan
+ * (`from_branch_id`) yoki — ega 2026-12-21 — qaysi kuryerdan
+ * (`from_courier_id`) olindi. Ikkalasidan biri.
+ */
+export type HqCancelledReceiveMarker = {
+  from_branch_id?: string | null;
+  from_courier_id?: string | null;
+};
+/**
  * Tracking: kuryer yangi pochtadagi buyurtma kelmaganini bildirdi — qaytarish
  * so'rovi («Bu buyurtma kelmagan»). Ega talabi 2026-12-04: buyurtma kuryerda
  * «Kutilmoqda» qoladi — qator `on the road → waiting` bilan yoziladi
@@ -18349,23 +18358,33 @@ export class OrderLifecycleService {
 
   /**
    * CY4FfGex «Tezkor qabul»: logistics buyurtmani qulfsiz o'qib «Bekor ·
-   * filialda» deb topgan. Yoziladi faqat hali o'sha holatda bo'lsa: bekor,
-   * qaytish pochtasida emas, holder — aynan o'sha filial. Aks holda 409 —
-   * shu orada filial pochtaga solgan, boshqa xodim qabul qilgan yoki
-   * marketga topshirilgan buyurtma HQ ga qayta yozilmaydi.
+   * filialda» (yoki ega 2026-12-21: «Bekor · kuryerda») deb topgan. Yoziladi
+   * faqat hali o'sha holatda bo'lsa: bekor, qaytish pochtasida emas, holder —
+   * aynan o'sha filial (`from_branch_id`) yoki aynan o'sha kuryer
+   * (`from_courier_id`). Aks holda 409 — shu orada filial / kuryer pochtaga
+   * solgan, boshqa xodim qabul qilgan yoki marketga topshirilgan buyurtma HQ
+   * ga qayta yozilmaydi.
    */
   private assertHqCancelledReceivable(
     order: Order,
-    marker?: { from_branch_id?: string | null } | null,
+    marker?: HqCancelledReceiveMarker | null,
   ): void {
     if (!marker) return;
+    const expectedCourierId = String(marker.from_courier_id ?? '').trim();
     const expectedBranchId = String(marker.from_branch_id ?? '').trim();
+    const holderMatches = expectedCourierId
+      ? order.holder_type === OrderHolderType.COURIER
+        ? String(order.holder_courier_id ?? '').trim() === expectedCourierId
+        : // Eski qator (holder yozilmagan) — kuryer `courier_id` da.
+          !order.holder_type &&
+          String(order.courier_id ?? '').trim() === expectedCourierId
+      : !!expectedBranchId &&
+        order.holder_type === OrderHolderType.BRANCH &&
+        String(order.holder_branch_id ?? '').trim() === expectedBranchId;
     if (
-      !expectedBranchId ||
+      !holderMatches ||
       order.status !== Order_status.CANCELLED ||
-      String(order.canceled_post_id ?? '').trim() !== '' ||
-      order.holder_type !== OrderHolderType.BRANCH ||
-      String(order.holder_branch_id ?? '').trim() !== expectedBranchId
+      String(order.canceled_post_id ?? '').trim() !== ''
     ) {
       throw new RpcException({
         statusCode: 409,
@@ -18609,7 +18628,7 @@ export class OrderLifecycleService {
        * `hq_cancelled_receive_conflict`); tarixdagi «HQ … filialidan skaner
        * bilan qabul qildi» qatori va Markaziy ombor qaytishi shundan.
        */
-      hq_cancelled_receive?: { from_branch_id?: string | null } | null;
+      hq_cancelled_receive?: HqCancelledReceiveMarker | null;
       /**
        * HQ «Filialga qaytarish»: holat o'zgarmaydi (`cancelled (sent)`),
        * shuning uchun tarixdagi «HQ filialga qaytardi» qatori shundan.
@@ -18996,14 +19015,20 @@ export class OrderLifecycleService {
           )
         : null;
 
-    // CY4FfGex «Tezkor qabul»: manba filial nomi YOZUVDAN OLDIN (tizim
-    // nomidan — HQ registratori boshqa filialni o'qiy olmaydi).
+    // CY4FfGex «Tezkor qabul»: manba filial (yoki kuryer) nomi YOZUVDAN OLDIN
+    // (tizim nomidan — HQ registratori boshqa filialni o'qiy olmaydi).
     const hqCancelledReceive = requester?.hq_cancelled_receive ?? null;
-    const hqCancelledReceiveSourceLabel = hqCancelledReceive
-      ? await this.resolveBranchTrackingLabel(
-          hqCancelledReceive.from_branch_id,
-          null,
-        )
+    const hqCancelledReceiveCourierId =
+      String(hqCancelledReceive?.from_courier_id ?? '').trim() || null;
+    const hqCancelledReceiveSourceLabel =
+      hqCancelledReceive && !hqCancelledReceiveCourierId
+        ? await this.resolveBranchTrackingLabel(
+            hqCancelledReceive.from_branch_id,
+            null,
+          )
+        : null;
+    const hqCancelledReceiveCourierName = hqCancelledReceiveCourierId
+      ? await this.resolveUserTrackingName(hqCancelledReceiveCourierId)
       : null;
 
     const writeOrderChanges = async (manager: EntityManager): Promise<void> => {
@@ -19207,7 +19232,8 @@ export class OrderLifecycleService {
 
       // CY4FfGex «Tezkor qabul»: holat bir xil (`cancelled`), shuning uchun
       // yuqoridagi status tracking'i yozilmaydi — tarixda «HQ … filialidan
-      // skaner bilan qabul qildi» qatori shu yerda (holder HQ ga o'tganda).
+      // (yoki kuryerdan) skaner bilan qabul qildi» qatori shu yerda (holder HQ
+      // ga o'tganda).
       if (
         hqCancelledReceive &&
         oldStatus === Order_status.CANCELLED &&
@@ -19220,6 +19246,14 @@ export class OrderLifecycleService {
         const sourceLabel =
           hqCancelledReceiveSourceLabel ??
           (sourceBranchId ? `branch ID: ${sourceBranchId}` : null);
+        const fromCourier = hqCancelledReceiveCourierId !== null;
+        const description = fromCourier
+          ? hqCancelledReceiveCourierName
+            ? `Bosh ofis bekor qilingan buyurtmani kuryerdan skaner bilan qabul qildi (${hqCancelledReceiveCourierName})`
+            : 'Bosh ofis bekor qilingan buyurtmani kuryerdan skaner bilan qabul qildi'
+          : sourceLabel
+            ? `Bosh ofis bekor qilingan buyurtmani ${sourceLabel} filialidan skaner bilan qabul qildi`
+            : 'Bosh ofis bekor qilingan buyurtmani filialdan skaner bilan qabul qildi';
         await this.custody.createTrackingEvent(
           {
             order_id: order.id,
@@ -19230,26 +19264,35 @@ export class OrderLifecycleService {
               ? this.custody.toTrackingRole(requester.roles)
               : 'system',
             action: HQ_CANCELLED_SCAN_RECEIVED_TRACKING_ACTION,
-            description: sourceLabel
-              ? `Bosh ofis bekor qilingan buyurtmani ${sourceLabel} filialidan skaner bilan qabul qildi`
-              : 'Bosh ofis bekor qilingan buyurtmani filialdan skaner bilan qabul qildi',
+            description,
             old_value: {
               holder_type: previousHolderType ?? null,
               holder_branch_id: previousHolderBranchId ?? null,
+              ...(fromCourier
+                ? { holder_courier_id: previousHolderCourierId ?? null }
+                : {}),
             },
             new_value: {
               holder_type: order.holder_type,
               holder_branch_id: order.holder_branch_id ?? null,
             },
             metadata: {
-              source_type: 'BRANCH',
+              source_type: fromCourier ? 'COURIER' : 'BRANCH',
               source_branch_id: sourceBranchId,
               source_branch: hqCancelledReceiveSourceLabel,
+              ...(fromCourier
+                ? {
+                    source_courier_id: hqCancelledReceiveCourierId,
+                    source_courier: hqCancelledReceiveCourierName,
+                  }
+                : {}),
               received_by_hq: true,
               received_by: requester?.id ? String(requester.id) : null,
               via: 'hq_scan',
             },
-            note: requester?.note ?? null,
+            // Izoh yo'q: frontend tarixda izohni tavsifdan oldin ko'rsatadi —
+            // logistics'ning inglizcha texnik izohi o'zbekcha jumlani yopardi.
+            note: null,
           },
           trackingRepo,
         );

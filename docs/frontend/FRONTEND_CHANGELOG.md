@@ -23,6 +23,26 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-21 — Universal qabul: kuryer qo'lidagi bekor ham qabul qilinadi
+
+Deploy: **logistics-service**, **order-service**, **api-gateway** (faqat hujjat). Migratsiya va env yo'q.
+Ega: «kuryer qo'lida bo'lsa ham qabul qilaversin».
+
+- ✏️ `POST post/cancel/hq-receive` — bekor, kuryerda turgan buyurtma (kuryer filialga topshirmagan) endi rad etilmaydi:
+  HQ darhol qabul qiladi. Holat `cancelled` qoladi, ushlovchi → Bosh ofis, kuryer bo'shaydi; pul harakati yo'q.
+  Natija kuryer HQ'ga bekor pochta jo'natib, HQ uni qabul qilgandek, faqat bir qadamda.
+  Javob: `data.source: "courier"`, `data.from_courier: { id, name }` (nom topilmasa `name: null`),
+  `data.from_branch` — kuryerning filiali (Bosh ofis kuryeri — `null`), `message`: «Buyurtma kuryerdan bosh ofisga qabul qilindi».
+- ✏️ `cancelled_with_courier` rad sababi endi qaytmaydi (lokal matni qolsa zarari yo'q).
+- 🟢 Kuryer shu orada pochtaga solgan bo'lsa — 409 `hq_cancelled_receive_conflict` emas: backend qayta o'qiydi va
+  pochta HQ'ga atalgan bo'lsa o'sha pochtadan qabul qiladi (`source: "post"`), filialga atalgan bo'lsa —
+  `cancelled_in_transit_to_branch`.
+- 🟢 Tarix: `cancelled_hq_scan_received` qatorida `metadata.source_type: "COURIER"`, `source_courier_id`, `source_courier`;
+  tavsif «Bosh ofis bekor qilingan buyurtmani kuryerdan skaner bilan qabul qildi (Ism)». Bu qatorda `note` endi `null`
+  (filialdan qabulda ham) — avval inglizcha texnik izoh o'zbekcha tavsifni yopib qo'yardi.
+- 🔧 Frontend: «Universal qabul» natija qatorida `source: "courier"` uchun matn («Kuryerdan qabul qilindi: Ism»)
+  va izoh matni («filialda yoki kuryerda turgan»).
+
 ### 2026-12-21 — Bildirishnoma havolalari: har bir rol o'z sahifasiga
 
 Deploy: **order-service**, **finance-service**, **notification-service**, **ai-service**. Migratsiya va env yo'q.
