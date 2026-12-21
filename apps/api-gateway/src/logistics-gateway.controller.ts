@@ -1608,8 +1608,9 @@ export class LogisticsGatewayController {
   }
 
   // CY4FfGex — «Pochta → Rad etilgan → Tezkor qabul»: bekor qilingan,
-  // filialda turgan buyurtma skanerlansa HQ darhol qabul qiladi (viloyat va
-  // qaytish pochtasidan qat'i nazar). Doira logistics tomonida (faqat HQ).
+  // filialda (ega 2026-12-21: yoki kuryerda) turgan buyurtma skanerlansa HQ
+  // darhol qabul qiladi (viloyat va qaytish pochtasidan qat'i nazar). Doira
+  // logistics tomonida (faqat HQ).
   @Post('post/cancel/hq-receive')
   @HttpCode(200)
   // Ketma-ket skan — skaner limiti (global 60/daq emas).
@@ -1628,9 +1629,10 @@ export class LogisticsGatewayController {
     description:
       "CY4FfGex (ega so'rovi 2026-12-03) — «Rad etilgan → Tezkor qabul». `qr_token` (yoki qo'lda `order_id`) bo'yicha buyurtma: " +
       "«Bekor · filialda» (status `cancelled`, holder — HQ bo'lmagan filial, pochtasiz) — HQ darhol qabul qiladi (holat `cancelled` qoladi, holder → HQ, tarixda «HQ … filialidan skaner bilan qabul qildi»); " +
+      "«Bekor · kuryerda» (status `cancelled`, holder — kuryer; ega 2026-12-21: «kuryer qo'lida bo'lsa ham qabul qilaversin») — xuddi shunday, kuryer bo'shaydi (natija kuryer HQ'ga pochta qilib jo'natib, HQ qabul qilgandek, bir qadamda; tarixda «… kuryerdan skaner bilan qabul qildi (kuryer)»); " +
       "HQ ga atalgan ochiq bekor pochtadagi («Bekor · yo'lda») — o'sha pochtadan HQ qabuli (`POST post/cancel/receive/:id` bilan AYNAN bir xil: pochta soni kamayadi, oxirgisida «Eski pochtalar»). Viloyat/filial tekshirilmaydi. " +
-      "Javob 200: `data.result` = `received` | `already_received` (ikkinchi skan — xato emas), `source` (`branch` | `post` | null), `from_branch` ({id, name} | null), `post_id`, `post_closed`, `remaining_count`, `order` (skaner uchun yengil ko'rinish, olinmasa — yo'q). " +
-      "Rad (hech narsa o'zgarmaydi), `data.reason` + `data.details { order_id, status }`: 400 `order_not_cancelled`, `cancelled_with_courier` («Bekor · kuryerda»), `cancelled_before_pickup` (pochtasiz, marketdan chiqmagan), `cancelled_in_transit_to_branch` (filialga ketayotgan qaytish pochtasida), `order_handed_to_market`, `order_closed`; 409 `cancelled_post_missing` / `hq_cancelled_receive_conflict` / `canceled_post_conflict` (shu orada o'zgardi — qayta skanerlang); 404 — buyurtma topilmadi. " +
+      "Javob 200: `data.result` = `received` | `already_received` (ikkinchi skan — xato emas), `source` (`branch` | `courier` | `post` | null), `from_branch` ({id, name} | null; `courier` da — kuryerning filiali, Bosh ofis kuryeri — null), `from_courier` ({id, name}, faqat `source: courier`; nom topilmasa `name: null`), `post_id`, `post_closed`, `remaining_count`, `order` (skaner uchun yengil ko'rinish, olinmasa — yo'q). " +
+      "Rad (hech narsa o'zgarmaydi), `data.reason` + `data.details { order_id, status }`: 400 `order_not_cancelled`, `cancelled_before_pickup` (pochtasiz, marketdan chiqmagan), `cancelled_in_transit_to_branch` (filialga ketayotgan qaytish pochtasida), `order_handed_to_market`, `order_closed`; 409 `cancelled_post_missing` / `hq_cancelled_receive_conflict` / `canceled_post_conflict` (shu orada o'zgardi — qayta skanerlang); 404 — buyurtma topilmadi. " +
       "Kim: superadmin, admin, HQ filialidagi menejer va registrator; boshqa filial xodimi — 403 `hq_scan_receive_hq_only`. Pulga tegilmaydi (bekor buyurtmaning HQ qabulida moliya yozuvi yo'q).",
   })
   @ApiBody({ type: HqScanReceiveCanceledOrderRequestDto })

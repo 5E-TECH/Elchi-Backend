@@ -60,6 +60,40 @@ describe('CY4FfGex — decideHqScanReceive (sof qoida)', () => {
     });
   });
 
+  it("«Bekor · kuryerda» → courier (ega 2026-12-21: kuryer qo'lida bo'lsa ham)", () => {
+    expect(
+      decideHqScanReceive(
+        {
+          status: 'cancelled',
+          holder_type: 'COURIER',
+          holder_courier_id: '9',
+          holder_branch_id: '10',
+        },
+        HQ,
+      ),
+    ).toEqual({ kind: 'courier', courierId: '9', branchId: '10' });
+    // Eski qator: holder yozilmagan, kuryer `courier_id` da.
+    expect(
+      decideHqScanReceive(
+        { status: 'cancelled', holder_type: null, courier_id: '9' },
+        HQ,
+      ),
+    ).toEqual({ kind: 'courier', courierId: '9', branchId: null });
+    // Bosh ofis kuryeri — filial nomi kerak emas.
+    expect(
+      decideHqScanReceive(
+        {
+          status: 'cancelled',
+          holder_type: 'COURIER',
+          holder_courier_id: '9',
+          holder_branch_id: HQ,
+          post_id: null,
+        },
+        HQ,
+      ),
+    ).toEqual({ kind: 'courier', courierId: '9', branchId: null });
+  });
+
   it('«Bekor · Bosh ofisda» (holder HQ yoki holder_branch = HQ) → already', () => {
     expect(
       decideHqScanReceive(
@@ -84,12 +118,8 @@ describe('CY4FfGex — decideHqScanReceive (sof qoida)', () => {
     [{ status: 'on the road' }, 'order_not_cancelled'],
     [{ status: 'sold' }, 'order_not_cancelled'],
     [
-      { status: 'cancelled', holder_type: 'COURIER', holder_courier_id: '9' },
-      'cancelled_with_courier',
-    ],
-    [
-      { status: 'cancelled', holder_type: null, courier_id: '9' },
-      'cancelled_with_courier',
+      { status: 'waiting', holder_type: 'COURIER', holder_courier_id: '9' },
+      'order_not_cancelled',
     ],
     [
       {
@@ -196,6 +226,7 @@ describe('CY4FfGex — hqScanReceiveCanceledOrder', () => {
               const toHq = String(dto.branch_id) === HQ;
               order.holder_type = toHq ? 'HQ' : 'BRANCH';
               order.holder_branch_id = toHq ? null : dto.branch_id;
+              order.holder_courier_id = null;
             }
             return of({ statusCode: 200, data: { id: orderId } });
           }
@@ -269,13 +300,24 @@ describe('CY4FfGex — hqScanReceiveCanceledOrder', () => {
       log: jest.fn().mockResolvedValue(undefined),
       query: jest.fn(),
     };
+    const identityClient = {
+      send: jest.fn((pattern: { cmd: string }, payload?: { ids?: string[] }) =>
+        pattern.cmd === 'identity.courier.find_by_ids'
+          ? of({
+              data: (payload?.ids ?? [])
+                .filter((id) => id === '15')
+                .map((id) => ({ id, name: 'Ali Valiyev' })),
+            })
+          : of({ data: [] }),
+      ),
+    };
     const service = new LogisticsServiceService(
       postRepo as any,
       {} as any,
       {} as any,
       orderClient as any,
       branchClient as any,
-      {} as any,
+      identityClient as any,
       { send: jest.fn(() => of({})) } as any,
       activityLog as any,
     );
@@ -358,6 +400,120 @@ describe('CY4FfGex — hqScanReceiveCanceledOrder', () => {
         action: 'logistics.canceled_order_hq_scan_receive',
       }),
     );
+  });
+
+  /** Ega 2026-12-21: kuryer qo'lidagi bekor (filialga topshirilmagan). */
+  const withCourier = (id: string, courierId = '15'): Row => ({
+    ...atBranch(id, '10', '14'),
+    holder_type: 'COURIER',
+    holder_branch_id: '10',
+    holder_courier_id: courierId,
+    courier_id: courierId,
+  });
+
+  it("kuryerdagi bekor — HQ ga yoziladi, kuryer bo'shaydi, javobda kuryer va filial", async () => {
+    const ctx = setup({ orders: [withCourier('601')] });
+
+    const response: any = await ctx.service.hqScanReceiveCanceledOrder(
+      hqRegistrator,
+      { qr_token: 'tok-601' },
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(response.message).toBe(
+      'Buyurtma kuryerdan bosh ofisga qabul qilindi',
+    );
+    expect(response.data).toMatchObject({
+      order_id: '601',
+      result: 'received',
+      source: 'courier',
+      from_courier: { id: '15', name: 'Ali Valiyev' },
+      from_branch: { id: '10', name: 'Samarqand' },
+      post_id: null,
+      post_closed: null,
+    });
+    const [update] = ctx.updates();
+    expect(update.dto).toEqual({
+      branch_id: HQ,
+      courier_id: null,
+      assigned_at: null,
+    });
+    expect(update.requester).toMatchObject({
+      id: '4',
+      hq_cancelled_receive: { from_courier_id: '15' },
+    });
+    expect(update.requester.hq_cancelled_receive).not.toHaveProperty(
+      'from_branch_id',
+    );
+    expect(ctx.orders.get('601')).toMatchObject({
+      status: Order_status.CANCELLED,
+      holder_type: 'HQ',
+      courier_id: null,
+    });
+    expect(ctx.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity_id: '601',
+        action: 'logistics.canceled_order_hq_scan_receive',
+        metadata: expect.objectContaining({
+          source: 'courier',
+          from_courier_id: '15',
+          from_branch_id: '10',
+        }),
+      }),
+    );
+  });
+
+  it('Bosh ofis kuryeri — from_branch null; kuryer nomi topilmasa — name null; ikkinchi skan — already', async () => {
+    const ctx = setup({
+      orders: [
+        { ...withCourier('602', '16'), holder_branch_id: HQ, branch_id: HQ },
+      ],
+    });
+
+    const first: any = await ctx.service.hqScanReceiveCanceledOrder(admin, {
+      order_id: '602',
+    });
+    expect(first.data).toMatchObject({
+      source: 'courier',
+      from_courier: { id: '16', name: null },
+      from_branch: null,
+    });
+
+    const second: any = await ctx.service.hqScanReceiveCanceledOrder(admin, {
+      order_id: '602',
+    });
+    expect(second.data.result).toBe('already_received');
+    expect(ctx.updates()).toHaveLength(1);
+  });
+
+  it("poyga: kuryer shu orada HQ'ga pochta qilib jo'natgan — o'sha pochtadan qabul qilinadi", async () => {
+    const ctx = setup({
+      orders: [withCourier('603')],
+      posts: [
+        { ...managerPostToHq, id: '79', courier_id: '15', order_quantity: 1 },
+      ],
+      conflictOn: {
+        orderId: '603',
+        mutate: {
+          status: Order_status.CANCELLED_SENT,
+          canceled_post_id: '79',
+          holder_type: 'HQ',
+          holder_courier_id: null,
+          courier_id: null,
+          branch_id: HQ,
+        },
+      },
+    });
+
+    const response: any = await ctx.service.hqScanReceiveCanceledOrder(admin, {
+      qr_token: 'tok-603',
+    });
+
+    expect(response.data).toMatchObject({
+      result: 'received',
+      source: 'post',
+      post_id: '79',
+    });
   });
 
   it("viloyatdan qat'i nazar: ikki xil viloyat filiali ketma-ket — ikkalasi qabul", async () => {
@@ -479,14 +635,6 @@ describe('CY4FfGex — hqScanReceiveCanceledOrder', () => {
 
   it.each([
     [{ status: 'on the road', holder_type: 'COURIER' }, 'order_not_cancelled'],
-    [
-      {
-        status: Order_status.CANCELLED,
-        holder_type: 'COURIER',
-        holder_courier_id: '15',
-      },
-      'cancelled_with_courier',
-    ],
     [
       { status: 'returned_to_market', holder_type: 'MARKET' },
       'order_handed_to_market',

@@ -2,7 +2,9 @@
  * CY4FfGex — «Pochta → Rad etilgan → Tezkor qabul» (ega so'rovi 2026-12-03):
  * HQ xodimi istalgan buyurtmani skanerlaydi; bekor qilingan va FILIALDA turgan
  * bo'lsa — viloyati va qaytish pochtasiga solingan-solinmaganidan qat'i nazar —
- * HQ darhol qabul qiladi.
+ * HQ darhol qabul qiladi. Ega 2026-12-21: «kuryer qo'lida bo'lsa ham qabul
+ * qilaversin» — kuryerdagi bekor ham (posilka HQ'da skanerlandi, demak shu
+ * yerda).
  *
  * Bu faylda faqat sof qoida (DB/RPC yo'q): skanerlangan buyurtmaning holati va
  * egasiga qarab nima qilinadi. Bosqichlar order-service
@@ -13,14 +15,20 @@
  *   «Bekor · yo'lda»   — status `cancelled (sent)`, qaytish pochtasida → `post`
  *                        (pochta HQ'ga atalgan bo'lsa — o'sha pochtadan HQ
  *                        qabuli, pochta izchil qoladi; filialga atalgan — rad);
+ *   «Bekor · kuryerda» — status `cancelled`, holder COURIER → `courier`
+ *                        (kuryer filialga topshirmagan; HQ to'g'ridan-to'g'ri
+ *                        oladi — kuryer HQ'ga pochta qilib jo'natib, HQ qabul
+ *                        qilgandek natija, bir qadamda);
  *   «Bekor · HQ'da»    — `already` (idempotent: ikkinchi skan);
- *   «Bekor · kuryerda», marketga topshirilgan, bekor emas — rad (aniq sabab,
- *                        hech narsa o'zgarmaydi).
+ *   marketga topshirilgan, yopilgan, bekor emas — rad (aniq sabab, hech narsa
+ *                        o'zgarmaydi).
  */
 
 /** Skan qarori. `reject` — 4xx: hech narsa yozilmaydi. */
 export type HqScanReceiveDecision =
   | { kind: 'branch'; branchId: string }
+  /** `branchId` — kuryerning egalik filiali (javobdagi nom uchun; yo'q — null). */
+  | { kind: 'courier'; courierId: string; branchId: string | null }
   | { kind: 'post'; postId: string }
   | { kind: 'already' }
   | {
@@ -32,7 +40,6 @@ export type HqScanReceiveDecision =
 
 export type HqScanReceiveRejectReason =
   | 'order_not_cancelled'
-  | 'cancelled_with_courier'
   | 'cancelled_before_pickup'
   | 'cancelled_post_missing'
   | 'cancelled_in_transit_to_branch'
@@ -140,12 +147,16 @@ export function decideHqScanReceive(
   const courierId =
     realId(order.holder_courier_id) || (holder ? '' : realId(order.courier_id));
   if (holder === 'COURIER' || (!holder && courierId)) {
+    // Ega 2026-12-21: kuryer qo'lidagi bekor ham qabul qilinadi. Kuryer id'si
+    // bo'lmasa (buzuq qator) — order-service qulf ostidagi tekshiruvi 409
+    // beradi, hech narsa yozilmaydi.
+    const courierBranchId =
+      realId(order.holder_branch_id) || realId(order.branch_id);
     return {
-      kind: 'reject',
-      statusCode: 400,
-      reason: 'cancelled_with_courier',
-      message:
-        'Buyurtma kuryerda («Bekor · kuryerda») — kuryer uni filialga topshirgach skanerlang',
+      kind: 'courier',
+      courierId: realId(order.holder_courier_id) || realId(order.courier_id),
+      branchId:
+        courierBranchId && courierBranchId !== hqId ? courierBranchId : null,
     };
   }
 
