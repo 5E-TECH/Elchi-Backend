@@ -195,6 +195,40 @@ git push origin origin/test:refs/heads/main
   Eski run'ni "Re-run" qilish eski versiyani qaytarmaydi.
 - Deploy yarim yo'lda bekor qilinmaydi: yangi push navbatda kutadi
   (navbatda faqat eng yangisi qoladi).
+- **Serverda build bo'laklab (2026-12-21).** Image'lar 3 tadan ketma-ket
+  build qilinadi, har bo'lak ko'pi bilan 10 daqiqa (odatda 2–4 daqiqa).
+  Ikkalasi ham skriptdagi doimiy qiymat (`DEPLOY_BUILD_BATCH=3`,
+  `DEPLOY_BUILD_BATCH_TIMEOUT=600`), GitHub variable emas. Oshib ketsa
+  deploy oddiy rollback bilan yiqiladi, SSH `command_timeout` gacha qotib
+  turmaydi. Sabab: 12-21 da `libs/` o'zgarib, 15 ta `nest build` birga
+  ishga tushdi. Prod server javob bermay qoldi, Cloudflare tunnel uzildi
+  (API 530, ~25 daqiqa) va run bekor qilindi. Logdagi
+  `Building … (N MB available)` qatori har bo'lakdan oldingi bo'sh
+  xotirani, `Built … in Ns` esa vaqtni ko'rsatadi. SSH `command_timeout`
+  80 daqiqa, job 90 daqiqa (15 servis 5 bo'lakda + migratsiya sig'adi).
+- **Rollback build'i faqat konteyner almashgandan keyin.** Build, image
+  olish yoki migratsiya yiqilsa (hech bir app konteyneri hali
+  almashmagan), rollback faqat kodni qaytaradi: konteynerlar baribir eski
+  kodda ishlaydi, qiynalayotgan serverda qayta build qilinmaydi (logda
+  `No app container was recreated`). Konteyner almashgandan keyingi
+  xatoda (readiness, swap) eski commit ham 3 tadan build qilinadi, keyin
+  `up --no-build`.
+- **`.git/deployed-sha` (server checkout'ining `.git/` ichida).** Konteynerlar
+  qaysi commitda ishlayotganini saqlaydi: fayl yo'q bo'lsa checkout
+  ko'chishidan oldin `HEAD` yoziladi, readiness o'tgach yangi commit,
+  rollback'da eski commit. `.git/` checkout/reset'da o'zgarmaydi va
+  image'larga kirmaydi (`.dockerignore`). Run rollback'siz to'xtasa (bekor
+  qilish, `command_timeout`), checkout yangi commitda qoladi, konteynerlar
+  esa eski kodda. Keyingi run farqni shu fayldagi commitdan hisoblaydi
+  (faqat u `HEAD` ning ajdodi bo'lsa), shuning uchun chiqmay qolgan kod
+  ham chiqadi. Boshqa holatda (yo'q, buzuq, ajdod emas) avvalgidek
+  `HEAD` olinadi.
+- **Bir martalik bootstrap (faqat prod).** 12-21 dagi bekor qilingan
+  run'dan keyin prod checkout'i `6cb67969` da, konteynerlar esa
+  `6b9403e9` da. Fayl hali yo'q va `HEAD` `6cb67969` bo'lsa, prod deploy
+  farqni (va rollback'ni) `6b9403e9` dan oladi (logda
+  `Bootstrap (2026-12-21)`). Fayl paydo bo'lgach ishlamaydi. Staging
+  skriptida qiymat bo'sh (test serverda `6cb67969` haqiqatan ishlaydi).
 
 ### 6.3 Image'larni CI'da build qilish (ZfI9nERJ, sukut o'chiq)
 
@@ -223,8 +257,9 @@ ishlaydi → muammo bo'lmasa `true`. O'chirish: variable'ni o'chiring, keyingi d
 - **Kod**: `dev` da `git revert` → §6.2 (dev → test → main). `test`/`main` ga
   force-push qilinmaydi.
 - **Shoshilinch (faqat staging)**: serverda
-  `git reset --hard <yaxshi_sha> && $DC up -d --no-deps --build <servislar>` —
-  keyingi deploy shu SHA'dan farqni hisoblaydi.
+  `git reset --hard <yaxshi_sha> && $DC up -d --no-deps --build <servislar> && git rev-parse HEAD > .git/deployed-sha` —
+  keyingi deploy shu SHA'dan farqni hisoblaydi (oxirgi qadam bo'lmasa
+  ham: ajdod bo'lmagan eski belgi e'tiborga olinmaydi).
 - **DB**: docs/ops/db-backups.md §5 — `DC` ni yuqoridagi staging `DC` bilan
   almashtiring; qo'lda dump:
   `BACKUP_COMPOSE_FILE=docker-compose.prod.yml:docker-compose.staging.yml COMPOSE_ENV_FILES=.env.staging BACKUP_DIR=./backups/manual BACKUP_PREFIX=manual bash scripts/backup-db.sh`.

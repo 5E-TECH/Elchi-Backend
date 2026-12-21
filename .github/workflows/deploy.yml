@@ -101,7 +101,7 @@ jobs:
     needs: [test, unit-tests]
     if: github.ref == 'refs/heads/main'
     environment: production
-    timeout-minutes: 60
+    timeout-minutes: 90
     # deployments: read — the staging gate reads the `staging` deployments.
     # packages: write — CI-built images (ZfI9nERJ, only with CI_IMAGES_ENABLED).
     permissions:
@@ -173,7 +173,7 @@ jobs:
           port: ${{ secrets.SERVER_SSH_PORT || 22 }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          command_timeout: 50m
+          command_timeout: 80m
           envs: CI_IMAGES,GHCR_TOKEN,GHCR_USER,DEPLOY_APP_PATH,DEPLOY_SHA,DEPLOY_REPO,DEPLOY_PREFLIGHT_SKIP
           # NOT script_stop: drone-ssh's script_stop instruments the script
           # line-by-line and treats ANY `[ test ]` in an `if` that evaluates
@@ -263,6 +263,41 @@ jobs:
             if [ "$NEW_SHA" != "$DEPLOY_SHA" ]; then
               echo "Superseded: the branch is at $NEW_SHA, this run is for $DEPLOY_SHA — nothing deployed; the newer run deploys it."
               exit 0
+            fi
+
+            # --- Last successfully deployed commit (2026-12-21) ----------------
+            # The checkout moves to NEW_SHA before anything is built. A deploy
+            # that dies WITHOUT its rollback (cancelled run, SSH command_timeout;
+            # 2026-12-21: the run was cancelled during the image build) leaves
+            # HEAD on code the containers do not run, and the next run diffed
+            # from HEAD: it saw (almost) no change and never deployed that code.
+            # $DEPLOYED_SHA_FILE holds the commit the containers run: written
+            # before the checkout moves (if missing), after the readiness gate
+            # passed, and by the rollback. Inside .git/: untouched by checkout /
+            # reset, and outside every image's build context (.dockerignore).
+            # It is used when it is a known ANCESTOR of HEAD (an interrupted
+            # deploy); anything else (missing, garbage, a manual reset of the
+            # checkout to an older commit) -> HEAD, as before. After resetting
+            # the server checkout by hand, also: git rev-parse HEAD > that file.
+            DEPLOYED_SHA_FILE=.git/deployed-sha
+            DEPLOYED_SHA="$(cat "$DEPLOYED_SHA_FILE" 2>/dev/null || true)"
+            if [ -n "$DEPLOYED_SHA" ] && [ -n "$OLD_SHA" ] && [ "$DEPLOYED_SHA" != "$OLD_SHA" ]; then
+              if printf '%s' "$DEPLOYED_SHA" | grep -Eqx '[0-9a-f]{40}' && git cat-file -e "${DEPLOYED_SHA}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$DEPLOYED_SHA" "$OLD_SHA" 2>/dev/null; then
+                echo "WARNING: the checkout is at $OLD_SHA but the last successful deploy was $DEPLOYED_SHA (an interrupted deploy?) — deploying the diff from $DEPLOYED_SHA"
+                OLD_SHA="$DEPLOYED_SHA"
+              else
+                echo "WARNING: $DEPLOYED_SHA_FILE ($DEPLOYED_SHA) is not a known ancestor of the checkout — ignored, diffing from HEAD"
+              fi
+            fi
+            # One-time bootstrap, production only (the generated staging script gets
+            # an empty value): the 2026-12-21 run for 6cb67969 was cancelled during
+            # the build, before this file existed. Production's checkout stayed on
+            # 6cb67969 while every container runs 6b9403e9 — diff (and roll back)
+            # from what really runs. Inert once the file exists.
+            DEPLOYED_SHA_BOOTSTRAP_1221="6b9403e98bd7eac30cebb6be302f5f0f547fb3d7"
+            if [ ! -s "$DEPLOYED_SHA_FILE" ] && [ -n "$DEPLOYED_SHA_BOOTSTRAP_1221" ] && [ "$OLD_SHA" = 6cb679697c34b7722335d70cca57b3359ce2e9c4 ]; then
+              echo "Bootstrap (2026-12-21): the checkout is at $OLD_SHA from the cancelled run, the containers run $DEPLOYED_SHA_BOOTSTRAP_1221 — deploying the diff from $DEPLOYED_SHA_BOOTSTRAP_1221"
+              OLD_SHA="$DEPLOYED_SHA_BOOTSTRAP_1221"
             fi
 
             # --- Release preflight (2026-11-20) ----------------------------------
@@ -411,6 +446,52 @@ jobs:
               RUN_MIGRATIONS=true
             fi
 
+            # --- Server-side image builds, a few at a time (2026-12-21) ---------
+            # One `compose build` of every changed image ran up to 15 `nest build`s
+            # at once next to the live containers. 2026-12-21 (libs/ changed, all
+            # 15): no build output after ~4 min, the box stopped answering (SSH
+            # banner, Cloudflare tunnel -> API 530 for ~25 min) and the run was
+            # cancelled. Now DEPLOY_BUILD_BATCH images per `compose build`, one
+            # batch after the other; the shared layers (npm ci, COPY) are cached
+            # after the first one. Each batch is bounded by
+            # DEPLOY_BUILD_BATCH_TIMEOUT (s): a stuck build fails the deploy into
+            # the normal rollback instead of hanging until the SSH command_timeout
+            # kills the script WITHOUT one. The free-memory note in the log shows
+            # how close a batch came. Used by the deploy and by rollback().
+            # 3 / 600 s are constants here (not passed from GitHub): change them
+            # in this file.
+            # ⚠️ Functions do not inherit `trap rollback ERR`: every fallible
+            # step ends in `|| return 1`, the failed CALL fires the trap.
+            case "${DEPLOY_BUILD_BATCH:-}" in '' | *[!0-9]* | 0) DEPLOY_BUILD_BATCH=3 ;; esac
+            case "${DEPLOY_BUILD_BATCH_TIMEOUT:-}" in '' | *[!0-9]* | 0) DEPLOY_BUILD_BATCH_TIMEOUT=600 ;; esac
+            build_batch() {
+              local t0="$SECONDS"
+              echo "Building $*  ($(awk '/^MemAvailable:/ {printf "%d MB available", $2 / 1024}' /proc/meminfo 2>/dev/null || true))"
+              timeout --kill-after=30 "$DEPLOY_BUILD_BATCH_TIMEOUT" docker compose -f docker-compose.prod.yml build "$@" || {
+                echo "!!! Building $* failed or ran over ${DEPLOY_BUILD_BATCH_TIMEOUT}s" >&2
+                return 1
+              }
+              echo "Built $* in $((SECONDS - t0))s"
+            }
+            build_in_batches() {
+              local batch="" n=0 s
+              for s in "$@"; do
+                batch="$batch $s"
+                n=$((n + 1))
+                if [ "$n" -ge "$DEPLOY_BUILD_BATCH" ]; then
+                  build_batch $batch || return 1
+                  batch=""
+                  n=0
+                fi
+              done
+              if [ -n "$batch" ]; then
+                build_batch $batch || return 1
+              fi
+            }
+            # Set to true right before the first app container is recreated; the
+            # rollback rebuilds only after that (see rollback()).
+            APP_TOUCHED=false
+
             # --- Rollback safety net -------------------------------------------
             # On ANY failure after this point (bad migration, failed build,
             # crashing container), revert the code to the previously-deployed
@@ -441,12 +522,28 @@ jobs:
                 done
                 # An empty list must never reach `up`: with no service names it
                 # would start EVERY service in the file (migration-runner too).
-                if [ -n "$ROLLBACK_SERVICES" ]; then
+                # Built a few at a time like the deploy (build_in_batches); a
+                # failed build recreates nothing (as `up --build` did before) —
+                # the images tagged now may hold this deploy's NEW code.
+                # (2026-12-21) Failed BEFORE any app container was recreated (a
+                # build / image pull / migration problem): every container still
+                # runs OLD_SHA — no rebuild on a box that may be struggling right
+                # now. The compose tags of the images built so far hold NEW code
+                # but nothing runs them; the next deploy rebuilds what it ships.
+                if [ "${APP_TOUCHED:-true}" != true ]; then
+                  echo "!!! No app container was recreated — they all still run $OLD_SHA; nothing to rebuild."
+                elif [ -n "$ROLLBACK_SERVICES" ]; then
                   echo "!!! Rebuilding from $OLD_SHA:$ROLLBACK_SERVICES"
-                  docker compose -f docker-compose.prod.yml up -d --no-deps --build $ROLLBACK_SERVICES
+                  if build_in_batches $ROLLBACK_SERVICES; then
+                    docker compose -f docker-compose.prod.yml up -d --no-deps --no-build $ROLLBACK_SERVICES
+                  else
+                    echo "!!! Rollback build FAILED — no container was recreated, some may run this deploy's images; fix manually."
+                  fi
                 else
                   echo "!!! Could not list services from the old compose file — no service was rebuilt; fix manually."
                 fi
+                # The checkout is OLD_SHA again: the next run diffs from it.
+                printf '%s\n' "$OLD_SHA" > "$DEPLOYED_SHA_FILE"
                 if [ -n "${PRE_DEPLOY_BK:-}" ]; then
                   echo "!!! Rolled back to $OLD_SHA. If migrations ran, restore the DB from this deploy's pre-deploy dump: $PRE_DEPLOY_BK (runbook: docs/ops/db-backups.md)"
                 else
@@ -461,6 +558,11 @@ jobs:
             }
             trap 'rollback' ERR
 
+            # Record what runs before the checkout moves (first run with the file,
+            # or the 12-21 bootstrap): an interrupted deploy is then recoverable.
+            if [ -n "$OLD_SHA" ] && [ ! -s "$DEPLOYED_SHA_FILE" ]; then
+              printf '%s\n' "$OLD_SHA" > "$DEPLOYED_SHA_FILE" || echo "WARNING: could not write $DEPLOYED_SHA_FILE" >&2
+            fi
             git checkout -f main
             git reset --hard origin/main
             test -f .env.production || cp -f "$ENV_BACKUP" .env.production
@@ -630,19 +732,22 @@ jobs:
             # readiness stayed red and the deploy rolled back (staging releases
             # #982, #986). A failed build stops here, before any app container
             # is touched (rollback as usual). CI_IMAGES=true: already pulled,
-            # nothing to build. migration-runner (above) and the rollback
-            # (always --build from OLD_SHA) are unchanged.
+            # nothing to build. migration-runner (above) is unchanged; the rollback
+            # always builds OLD_SHA on this server (build_in_batches, then up
+            # --no-build), and only when an app container was already recreated.
             IMAGES_READY="$CI_IMAGES"
             if [ "$CI_IMAGES" != true ]; then
               BUILD_SERVICES="$DEPLOY_SERVICES"
               [ "$GATEWAY_SWAP" != true ] || BUILD_SERVICES="$BUILD_SERVICES api-gateway"
               BUILD_SERVICES="$(echo $BUILD_SERVICES)"
               if [ -n "$BUILD_SERVICES" ]; then
-                docker compose -f docker-compose.prod.yml build $BUILD_SERVICES
+                build_in_batches $BUILD_SERVICES
               fi
               IMAGES_READY=true
             fi
 
+            # From here on app containers get recreated: a rollback must rebuild.
+            APP_TOUCHED=true
             if [ -z "$DEPLOY_SERVICES" ]; then
               echo "No (non-gateway) application service changes detected; keeping running containers as-is."
             else
@@ -705,6 +810,9 @@ jobs:
               return 1
             }
             readiness_gate
+            # Every service of NEW_SHA answered: that is what runs now (see
+            # «Last successfully deployed commit» above). Never fatal.
+            printf '%s\n' "$NEW_SHA" > "$DEPLOYED_SHA_FILE" || echo "WARNING: could not write $DEPLOYED_SHA_FILE" >&2
             # --- end readiness gate ---------------------------------------------
 
             # --- Cloudflare Tunnel connectors (ZfI9nERJ) ----------------------------
@@ -825,7 +933,7 @@ jobs:
     needs: [test, unit-tests]
     if: github.ref == 'refs/heads/test' && vars.STAGING_ENABLED == 'true'
     environment: staging
-    timeout-minutes: 60
+    timeout-minutes: 90
     # packages: write — CI-built images (ZfI9nERJ, only with CI_IMAGES_ENABLED).
     permissions:
       contents: read
@@ -859,7 +967,7 @@ jobs:
           port: ${{ secrets.SERVER_SSH_PORT || 22 }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          command_timeout: 50m
+          command_timeout: 80m
           envs: CI_IMAGES,GHCR_TOKEN,GHCR_USER,DEPLOY_APP_PATH,DEPLOY_SHA,DEPLOY_REPO,DEPLOY_PREFLIGHT_SKIP
           # script_stop: false — same reason as the production job.
           script_stop: false
@@ -982,6 +1090,41 @@ jobs:
             if [ "$NEW_SHA" != "$DEPLOY_SHA" ]; then
               echo "Superseded: the branch is at $NEW_SHA, this run is for $DEPLOY_SHA — nothing deployed; the newer run deploys it."
               exit 0
+            fi
+
+            # --- Last successfully deployed commit (2026-12-21) ----------------
+            # The checkout moves to NEW_SHA before anything is built. A deploy
+            # that dies WITHOUT its rollback (cancelled run, SSH command_timeout;
+            # 2026-12-21: the run was cancelled during the image build) leaves
+            # HEAD on code the containers do not run, and the next run diffed
+            # from HEAD: it saw (almost) no change and never deployed that code.
+            # $DEPLOYED_SHA_FILE holds the commit the containers run: written
+            # before the checkout moves (if missing), after the readiness gate
+            # passed, and by the rollback. Inside .git/: untouched by checkout /
+            # reset, and outside every image's build context (.dockerignore).
+            # It is used when it is a known ANCESTOR of HEAD (an interrupted
+            # deploy); anything else (missing, garbage, a manual reset of the
+            # checkout to an older commit) -> HEAD, as before. After resetting
+            # the server checkout by hand, also: git rev-parse HEAD > that file.
+            DEPLOYED_SHA_FILE=.git/deployed-sha
+            DEPLOYED_SHA="$(cat "$DEPLOYED_SHA_FILE" 2>/dev/null || true)"
+            if [ -n "$DEPLOYED_SHA" ] && [ -n "$OLD_SHA" ] && [ "$DEPLOYED_SHA" != "$OLD_SHA" ]; then
+              if printf '%s' "$DEPLOYED_SHA" | grep -Eqx '[0-9a-f]{40}' && git cat-file -e "${DEPLOYED_SHA}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$DEPLOYED_SHA" "$OLD_SHA" 2>/dev/null; then
+                echo "WARNING: the checkout is at $OLD_SHA but the last successful deploy was $DEPLOYED_SHA (an interrupted deploy?) — deploying the diff from $DEPLOYED_SHA"
+                OLD_SHA="$DEPLOYED_SHA"
+              else
+                echo "WARNING: $DEPLOYED_SHA_FILE ($DEPLOYED_SHA) is not a known ancestor of the checkout — ignored, diffing from HEAD"
+              fi
+            fi
+            # One-time bootstrap, production only (the generated staging script gets
+            # an empty value): the 2026-12-21 run for 6cb67969 was cancelled during
+            # the build, before this file existed. Production's checkout stayed on
+            # 6cb67969 while every container runs 6b9403e9 — diff (and roll back)
+            # from what really runs. Inert once the file exists.
+            DEPLOYED_SHA_BOOTSTRAP_1221=""
+            if [ ! -s "$DEPLOYED_SHA_FILE" ] && [ -n "$DEPLOYED_SHA_BOOTSTRAP_1221" ] && [ "$OLD_SHA" = 6cb679697c34b7722335d70cca57b3359ce2e9c4 ]; then
+              echo "Bootstrap (2026-12-21): the checkout is at $OLD_SHA from the cancelled run, the containers run $DEPLOYED_SHA_BOOTSTRAP_1221 — deploying the diff from $DEPLOYED_SHA_BOOTSTRAP_1221"
+              OLD_SHA="$DEPLOYED_SHA_BOOTSTRAP_1221"
             fi
 
             # --- Release preflight (2026-11-20) ----------------------------------
@@ -1130,6 +1273,52 @@ jobs:
               RUN_MIGRATIONS=true
             fi
 
+            # --- Server-side image builds, a few at a time (2026-12-21) ---------
+            # One `compose build` of every changed image ran up to 15 `nest build`s
+            # at once next to the live containers. 2026-12-21 (libs/ changed, all
+            # 15): no build output after ~4 min, the box stopped answering (SSH
+            # banner, Cloudflare tunnel -> API 530 for ~25 min) and the run was
+            # cancelled. Now DEPLOY_BUILD_BATCH images per `compose build`, one
+            # batch after the other; the shared layers (npm ci, COPY) are cached
+            # after the first one. Each batch is bounded by
+            # DEPLOY_BUILD_BATCH_TIMEOUT (s): a stuck build fails the deploy into
+            # the normal rollback instead of hanging until the SSH command_timeout
+            # kills the script WITHOUT one. The free-memory note in the log shows
+            # how close a batch came. Used by the deploy and by rollback().
+            # 3 / 600 s are constants here (not passed from GitHub): change them
+            # in this file.
+            # ⚠️ Functions do not inherit `trap rollback ERR`: every fallible
+            # step ends in `|| return 1`, the failed CALL fires the trap.
+            case "${DEPLOY_BUILD_BATCH:-}" in '' | *[!0-9]* | 0) DEPLOY_BUILD_BATCH=3 ;; esac
+            case "${DEPLOY_BUILD_BATCH_TIMEOUT:-}" in '' | *[!0-9]* | 0) DEPLOY_BUILD_BATCH_TIMEOUT=600 ;; esac
+            build_batch() {
+              local t0="$SECONDS"
+              echo "Building $*  ($(awk '/^MemAvailable:/ {printf "%d MB available", $2 / 1024}' /proc/meminfo 2>/dev/null || true))"
+              timeout --kill-after=30 "$DEPLOY_BUILD_BATCH_TIMEOUT" docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml build "$@" || {
+                echo "!!! Building $* failed or ran over ${DEPLOY_BUILD_BATCH_TIMEOUT}s" >&2
+                return 1
+              }
+              echo "Built $* in $((SECONDS - t0))s"
+            }
+            build_in_batches() {
+              local batch="" n=0 s
+              for s in "$@"; do
+                batch="$batch $s"
+                n=$((n + 1))
+                if [ "$n" -ge "$DEPLOY_BUILD_BATCH" ]; then
+                  build_batch $batch || return 1
+                  batch=""
+                  n=0
+                fi
+              done
+              if [ -n "$batch" ]; then
+                build_batch $batch || return 1
+              fi
+            }
+            # Set to true right before the first app container is recreated; the
+            # rollback rebuilds only after that (see rollback()).
+            APP_TOUCHED=false
+
             # --- Rollback safety net -------------------------------------------
             # On ANY failure after this point (bad migration, failed build,
             # crashing container), revert the code to the previously-deployed
@@ -1160,12 +1349,28 @@ jobs:
                 done
                 # An empty list must never reach `up`: with no service names it
                 # would start EVERY service in the file (migration-runner too).
-                if [ -n "$ROLLBACK_SERVICES" ]; then
+                # Built a few at a time like the deploy (build_in_batches); a
+                # failed build recreates nothing (as `up --build` did before) —
+                # the images tagged now may hold this deploy's NEW code.
+                # (2026-12-21) Failed BEFORE any app container was recreated (a
+                # build / image pull / migration problem): every container still
+                # runs OLD_SHA — no rebuild on a box that may be struggling right
+                # now. The compose tags of the images built so far hold NEW code
+                # but nothing runs them; the next deploy rebuilds what it ships.
+                if [ "${APP_TOUCHED:-true}" != true ]; then
+                  echo "!!! No app container was recreated — they all still run $OLD_SHA; nothing to rebuild."
+                elif [ -n "$ROLLBACK_SERVICES" ]; then
                   echo "!!! Rebuilding from $OLD_SHA:$ROLLBACK_SERVICES"
-                  docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d --no-deps --build $ROLLBACK_SERVICES
+                  if build_in_batches $ROLLBACK_SERVICES; then
+                    docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d --no-deps --no-build $ROLLBACK_SERVICES
+                  else
+                    echo "!!! Rollback build FAILED — no container was recreated, some may run this deploy's images; fix manually."
+                  fi
                 else
                   echo "!!! Could not list services from the old compose file — no service was rebuilt; fix manually."
                 fi
+                # The checkout is OLD_SHA again: the next run diffs from it.
+                printf '%s\n' "$OLD_SHA" > "$DEPLOYED_SHA_FILE"
                 if [ -n "${PRE_DEPLOY_BK:-}" ]; then
                   echo "!!! Rolled back to $OLD_SHA. If migrations ran, restore the DB from this deploy's pre-deploy dump: $PRE_DEPLOY_BK (runbook: docs/ops/db-backups.md)"
                 else
@@ -1180,6 +1385,11 @@ jobs:
             }
             trap 'rollback' ERR
 
+            # Record what runs before the checkout moves (first run with the file,
+            # or the 12-21 bootstrap): an interrupted deploy is then recoverable.
+            if [ -n "$OLD_SHA" ] && [ ! -s "$DEPLOYED_SHA_FILE" ]; then
+              printf '%s\n' "$OLD_SHA" > "$DEPLOYED_SHA_FILE" || echo "WARNING: could not write $DEPLOYED_SHA_FILE" >&2
+            fi
             git checkout -f test
             git reset --hard origin/test
             test -f .env.staging || cp -f "$ENV_BACKUP" .env.staging
@@ -1349,19 +1559,22 @@ jobs:
             # readiness stayed red and the deploy rolled back (staging releases
             # #982, #986). A failed build stops here, before any app container
             # is touched (rollback as usual). CI_IMAGES=true: already pulled,
-            # nothing to build. migration-runner (above) and the rollback
-            # (always --build from OLD_SHA) are unchanged.
+            # nothing to build. migration-runner (above) is unchanged; the rollback
+            # always builds OLD_SHA on this server (build_in_batches, then up
+            # --no-build), and only when an app container was already recreated.
             IMAGES_READY="$CI_IMAGES"
             if [ "$CI_IMAGES" != true ]; then
               BUILD_SERVICES="$DEPLOY_SERVICES"
               [ "$GATEWAY_SWAP" != true ] || BUILD_SERVICES="$BUILD_SERVICES api-gateway"
               BUILD_SERVICES="$(echo $BUILD_SERVICES)"
               if [ -n "$BUILD_SERVICES" ]; then
-                docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml build $BUILD_SERVICES
+                build_in_batches $BUILD_SERVICES
               fi
               IMAGES_READY=true
             fi
 
+            # From here on app containers get recreated: a rollback must rebuild.
+            APP_TOUCHED=true
             if [ -z "$DEPLOY_SERVICES" ]; then
               echo "No (non-gateway) application service changes detected; keeping running containers as-is."
             else
@@ -1424,6 +1637,9 @@ jobs:
               return 1
             }
             readiness_gate
+            # Every service of NEW_SHA answered: that is what runs now (see
+            # «Last successfully deployed commit» above). Never fatal.
+            printf '%s\n' "$NEW_SHA" > "$DEPLOYED_SHA_FILE" || echo "WARNING: could not write $DEPLOYED_SHA_FILE" >&2
             # --- end readiness gate ---------------------------------------------
 
             # --- Cloudflare Tunnel connectors (ZfI9nERJ) ----------------------------
