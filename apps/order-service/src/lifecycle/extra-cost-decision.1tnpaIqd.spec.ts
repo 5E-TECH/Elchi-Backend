@@ -476,6 +476,8 @@ describe('DuST9k8j — so‘rov yaratilganda market egasiga xabar', () => {
       expect.objectContaining({
         type: 'order.extra_cost_requested',
         recipient_id: '501',
+        // Bosilganda — «Tasdiqlash kutilayotgan» tab (tugmalar shu yerda).
+        link: '/extra-costs?tab=pending',
         channels: ['in_app', 'realtime', 'push', 'telegram'],
         body: expect.stringContaining("Summa: 12 000 so'm"),
         data: expect.objectContaining({
@@ -551,6 +553,8 @@ describe('1tnpaIqd — ega qarori: muddat o‘tsa avtomatik tasdiq', () => {
       expect.objectContaining({
         type: 'order.extra_cost_auto_approved',
         recipient_id: '501',
+        // Avtomatik tasdiqlanganlar «Tasdiqlangan» tabida.
+        link: '/extra-costs?tab=approved',
       }),
     );
   });
@@ -695,7 +699,10 @@ describe('AFZaUUi5 — market 24 soatda javob bermasa avtomatik tasdiq', () => {
       ([, , payload]) => payload.type === 'order.extra_cost_reminder',
     );
     expect(reminders).toHaveLength(1);
-    expect(reminders[0][2]).toMatchObject({ recipient_id: '501' });
+    expect(reminders[0][2]).toMatchObject({
+      recipient_id: '501',
+      link: '/extra-costs?tab=pending',
+    });
   });
 
   it('⭐ TC3/TC6: market qaror qilgan yoki so‘rov yopilgan (approved / rejected / void / reversed) — avtomatik tasdiq tegmaydi', async () => {

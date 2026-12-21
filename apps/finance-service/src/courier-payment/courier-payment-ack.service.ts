@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import {
   ActivityLogService,
   Cashbox_type,
@@ -125,12 +125,18 @@ export class CourierPaymentAckService {
           return { already: true, ack: existing?.ack ?? ack, history };
         }
         if (ack === 'disputed') {
+          // Bosh kassaga qabul qilgan — superadmin / admin: havola kuryer
+          // kassasiga (`/cash-box` ularni `/payments` hub'iga otardi).
+          const acceptedAtHq = await this.receivedIntoMain(manager, history);
           await this.notifications?.paymentDisputed(
             {
               payment_id: paymentId,
               courier_id: courierId,
               amount: history.amount,
-              recipient_ids: [history.created_by, ...notify],
+              recipient_ids: acceptedAtHq
+                ? notify
+                : [history.created_by, ...notify],
+              hq_recipient_ids: acceptedAtHq ? [history.created_by] : [],
             },
             manager,
           );
@@ -185,6 +191,28 @@ export class CourierPaymentAckService {
           error instanceof Error ? error.message : 'Internal server error',
       });
     }
+  }
+
+  /**
+   * Kuryer to'lovi bosh kassaga (MAIN) qabul qilinganmi — shu `transfer_id`
+   * dagi KIRIM oyog'i MAIN kassasida. Gateway: menejer faqat o'z filiali
+   * kassasiga qabul qiladi, MAIN'ga — superadmin / admin (bot kassir ham).
+   * Bog'lanmagan eski yozuv — `false` (avvalgidek `/cash-box`).
+   */
+  private async receivedIntoMain(
+    manager: EntityManager,
+    history: CashboxHistory,
+  ): Promise<boolean> {
+    if (!history.transfer_id) return false;
+    const legs = await manager.getRepository(CashboxHistory).find({
+      where: {
+        transfer_id: history.transfer_id,
+        operation_type: Operation_type.INCOME,
+        isDeleted: false,
+      },
+      relations: ['cashbox'],
+    });
+    return legs.some((leg) => leg.cashbox?.cashbox_type === Cashbox_type.MAIN);
   }
 
   /** Hisobot ro'yxati flag'i: kuryer kassasidagi to'lov qatori → javob. */
