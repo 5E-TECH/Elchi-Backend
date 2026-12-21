@@ -37,6 +37,11 @@ function jobScript(job: string): string {
   return out.join('\n');
 }
 
+/** deploy.yml dagi APP_SERVICES ro'yxati (15 ta). */
+const APP_SERVICES = /\nAPP_SERVICES="([^"]+)"/
+  .exec(jobScript('deploy'))![1]
+  .split(' ');
+
 /** Job bloki: `  name:` dan keyingi job'gacha. */
 function job(name: string): string {
   const start = deploy.indexOf(`\n  ${name}:\n`);
@@ -52,7 +57,9 @@ if [ "$1" = compose ]; then
   [ "$1" = version ] && { echo 2.30.0; exit 0; }
   while [ "$1" = -f ]; do shift 2; done
   case "$1" in
-    build) [ -z "\${FAKE_BUILD_FAIL:-}" ] || exit 1 ;;
+    build)
+      [ -z "\${FAKE_BUILD_HANG:-}" ] || /bin/sleep 30
+      [ -z "\${FAKE_BUILD_FAIL:-}" ] || exit 1 ;;
     ps)
       case "$*" in
         *"api-gateway"*) cat "$FAKE_DIR/gw" ;;
@@ -63,7 +70,7 @@ if [ "$1" = compose ]; then
       case "$*" in *"--scale api-gateway=2"*) echo new >> "$FAKE_DIR/gw" ;; esac ;;
     config)
       s="\${@: -1}"
-      if [ "$s" = --services ]; then printf '%s\\n' api-gateway identity-service; exit 0; fi
+      if [ "$s" = --services ]; then printf '%s\\n' \${FAKE_SERVICES:-api-gateway identity-service}; exit 0; fi
       # Haqiqiy compose bog'liqliklarni ham chiqaradi, tartibi kafolatsiz.
       echo "rabbitmq:3.13.7"; echo "postgres:15"; echo "proj-migration-runner"; echo "proj-$s" ;;
   esac
@@ -86,10 +93,17 @@ exit 0
 `;
 
 const FAKE_GIT = `#!/usr/bin/env bash
+echo "git $*" >> "$FAKE_LOG"
 case "$*" in
   "rev-parse HEAD") echo "$FAKE_OLD" ;;
   "rev-parse origin/"*) echo "$FAKE_NEW" ;;
   "diff --name-only"*) printf '%s\\n' $FAKE_CHANGED ;;
+  "cat-file -e "*)
+    # FAKE_KNOWN: commits the checkout has (unset = every commit).
+    [ -z "\${FAKE_KNOWN:-}" ] && exit 0
+    sha="\${3%^*}"
+    case " $FAKE_KNOWN " in *" $sha "*) exit 0 ;; *) exit 1 ;; esac ;;
+  "merge-base --is-ancestor "*) [ -z "\${FAKE_NOT_ANCESTOR:-}" ] || exit 1 ;;
 esac
 exit 0
 `;
@@ -98,11 +112,15 @@ interface Run {
   status: number | null;
   out: string;
   calls: string[];
+  /** app/.git/deployed-sha after the run (null = not written). */
+  marker: string | null;
 }
 
 function deployRun(
   name: 'deploy' | 'deploy-staging',
   env: Record<string, string> = {},
+  /** app/.git/deployed-sha before the run (what the containers run). */
+  marker?: string,
 ): Run {
   const dir = mkdtempSync(join(tmpdir(), 'deploy-run-'));
   try {
@@ -128,9 +146,13 @@ function deployRun(
     );
     writeFileSync(
       join(app, 'scripts', 'pre-deploy-backup.sh'),
-      'echo /backups/pre-deploy/x.sql.gz\n',
+      '[ -z "${FAKE_BACKUP_FAIL:-}" ] || exit 1\necho /backups/pre-deploy/x.sql.gz\n',
     );
     writeFileSync(join(app, 'scripts', 'docker-gc.sh'), 'exit 0\n');
+    mkdirSync(join(app, '.git'));
+    if (marker !== undefined) {
+      writeFileSync(join(app, '.git', 'deployed-sha'), `${marker}\n`);
+    }
     const script = jobScript(name);
     // GitHub'da `${{ }}` li matn bitta ifoda: 21000 belgidan oshsa workflow
     // umuman ishga tushmaydi (2026-10-31, test deploy shunday to'xtagan).
@@ -154,10 +176,14 @@ function deployRun(
         ...env,
       },
     });
+    const markerFile = join(app, '.git', 'deployed-sha');
     return {
       status: r.status,
       out: r.stdout + r.stderr,
       calls: readFileSync(join(dir, 'calls.log'), 'utf8').trim().split('\n'),
+      marker: existsSync(markerFile)
+        ? readFileSync(markerFile, 'utf8').trim()
+        : null,
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -224,10 +250,15 @@ describe.each(['deploy', 'deploy-staging'] as const)(
       expect(after.some((c) => c.includes('--scale api-gateway=2'))).toBe(
         false,
       );
-      // Rollback avvalgidek OLD_SHA dan --build.
-      expect(after).toContain(
-        'dc up -d --no-deps --build api-gateway identity-service',
-      );
+      // (2026-12-21) Hech bir app konteyneri hali almashmagan: rollback
+      // faqat kodni qaytaradi, qiynalayotgan serverda qayta build YO'Q.
+      expect(r.out).toContain('No app container was recreated');
+      expect(
+        after.filter((c) => /^dc (build|up -d --no-deps)/.test(c)),
+      ).toEqual([]);
+      expect(r.calls).toContain(`git reset --hard ${'b'.repeat(40)}`);
+      // Kod OLD_SHA ga qaytdi: keyingi deploy undan farq oladi.
+      expect(r.marker).toBe('b'.repeat(40));
     });
 
     it('faqat gateway o`zgargan: faqat api-gateway build, swap --no-build bilan', () => {
@@ -332,10 +363,194 @@ describe.each(['deploy', 'deploy-staging'] as const)(
       });
       expect(r.status).toBe(1);
       expect(r.out).toContain('DEPLOY FAILED');
-      expect(r.calls.join('\n')).toMatch(
-        /up -d --no-deps --build api-gateway identity-service/,
+      const calls = mutating(r);
+      const build = calls.lastIndexOf('dc build api-gateway identity-service');
+      expect(build).toBeGreaterThan(0);
+      expect(calls.slice(build + 1)).toContain(
+        'dc up -d --no-deps --no-build api-gateway identity-service',
+      );
+      expect(r.marker).toBe('b'.repeat(40));
+    });
+
+    /**
+     * (2026-12-21) 15 ta `nest build` bitta `compose build` da birga ishlab
+     * prod serverni qotirdi (API 530 ~25 daqiqa, run bekor qilindi). Endi
+     * 3 tadan bo'lib, ketma-ket; har bo'lak vaqt chegarasi bilan.
+     */
+    it('⭐ hamma image o`zgarsa — 3 tadan bo`lib ketma-ket build, hammasi konteynerlardan oldin', () => {
+      const r = deployRun(name, { FAKE_CHANGED: 'libs/common/src/x.ts' });
+      expect(r.status).toBe(0);
+      const calls = mutating(r);
+      const builds = calls
+        .filter((c) => /^dc build /.test(c))
+        .map((c) => c.slice('dc build '.length).split(' '));
+      expect(builds).toHaveLength(Math.ceil(APP_SERVICES.length / 3));
+      for (const b of builds) expect(b.length).toBeLessThanOrEqual(3);
+      const built = builds.flat();
+      expect(new Set(built).size).toBe(built.length);
+      expect([...built].sort()).toEqual([...APP_SERVICES].sort());
+      const lastBuild = calls
+        .map((c) => /^dc build /.test(c))
+        .lastIndexOf(true);
+      const firstUp = calls.findIndex((c) =>
+        c.startsWith('dc up -d --no-deps --no-build --remove-orphans'),
+      );
+      expect(firstUp).toBeGreaterThan(lastBuild);
+      expect(r.out).toMatch(/Building [a-z-]+ [a-z-]+ [a-z-]+ {2}\(/);
+    });
+
+    it('⭐ qotib qolgan build vaqt chegarasida to`xtatiladi — rollback, app konteynerlari tegilmaydi', () => {
+      const r = deployRun(name, {
+        FAKE_BUILD_HANG: '1',
+        DEPLOY_BUILD_BATCH_TIMEOUT: '1',
+      });
+      expect(r.status).toBe(1);
+      expect(r.out).toContain('ran over 1s');
+      expect(r.out).toContain('DEPLOY FAILED');
+      expect(r.out).toContain('No app container was recreated');
+      const calls = mutating(r);
+      // Qotgan bo'lakdan keyin boshqa build boshlanmaydi (rollback ham).
+      expect(calls.filter((c) => /^dc build /.test(c))).toEqual([
+        'dc build order-service api-gateway',
+      ]);
+      expect(
+        calls.some((c) => c.includes('--remove-orphans order-service')),
+      ).toBe(false);
+      expect(calls.some((c) => c.includes('--scale api-gateway=2'))).toBe(
+        false,
+      );
+    }, 30000);
+
+    it('muvaffaqiyatli deploy .git/deployed-sha ga shu commitni yozadi (readiness`dan keyin)', () => {
+      const r = deployRun(name);
+      expect(r.status).toBe(0);
+      expect(r.marker).toBe(SHA);
+    });
+
+    it('⭐ uzilgan deploy (HEAD yangi, belgi eski) — farq ishlab turgan commitdan, hammasi chiqadi', () => {
+      const deployed = 'c'.repeat(40);
+      const r = deployRun(
+        name,
+        { FAKE_OLD: SHA, FAKE_CHANGED: 'libs/common/src/x.ts' },
+        deployed,
+      );
+      expect(r.status).toBe(0);
+      expect(r.out).toContain(`last successful deploy was ${deployed}`);
+      expect(r.calls).toContain(`git diff --name-only ${deployed} ${SHA}`);
+      expect(mutating(r).filter((c) => /^dc build /.test(c)).length).toBe(
+        Math.ceil(APP_SERVICES.length / 3),
+      );
+      expect(r.marker).toBe(SHA);
+    });
+
+    it('belgi yo`q yoki HEAD bilan teng — avvalgidek HEAD dan (o`zgarish yo`q = build yo`q)', () => {
+      for (const marker of [undefined, SHA]) {
+        const r = deployRun(name, { FAKE_OLD: SHA }, marker);
+        expect(r.status).toBe(0);
+        expect(r.out).not.toContain('last successful deploy was');
+        expect(mutating(r).filter((c) => /^dc build /.test(c))).toEqual([]);
+        expect(r.marker).toBe(SHA);
+      }
+    });
+
+    it.each([
+      ['buzuq matn', 'not-a-sha; rm -rf /', {}],
+      [
+        'serverda yo`q commit',
+        'd'.repeat(40),
+        { FAKE_KNOWN: `${'a'.repeat(40)} ${'b'.repeat(40)}` },
+      ],
+      [
+        'HEAD`ning ajdodi emas (checkout qo`lda eskiga qaytarilgan)',
+        'd'.repeat(40),
+        { FAKE_NOT_ANCESTOR: '1' },
+      ],
+    ])(
+      'belgi %s bo`lsa e`tiborga olinmaydi — HEAD dan',
+      (_what, marker, env) => {
+        const r = deployRun(name, env, marker);
+        expect(r.status).toBe(0);
+        expect(r.out).toContain('is not a known ancestor of the checkout');
+        expect(r.calls).toContain(
+          `git diff --name-only ${'b'.repeat(40)} ${SHA}`,
+        );
+        expect(r.marker).toBe(SHA);
+      },
+    );
+
+    it('⭐ readiness yiqilsa (konteynerlar almashgan) — rollback 15 servisni ham 3 tadan build qiladi, keyin up --no-build', () => {
+      const r = deployRun(name, {
+        FAKE_NOT_READY: '1',
+        FAKE_CHANGED: 'libs/common/src/x.ts',
+        FAKE_SERVICES: APP_SERVICES.join(' '),
+      });
+      expect(r.status).toBe(1);
+      const reset = r.calls.indexOf(`git reset --hard ${'b'.repeat(40)}`);
+      expect(reset).toBeGreaterThan(0);
+      const after = mutating({ ...r, calls: r.calls.slice(reset + 1) });
+      const builds = after
+        .filter((c) => /^dc build /.test(c))
+        .map((c) => c.slice('dc build '.length).split(' '));
+      expect(builds).toHaveLength(Math.ceil(APP_SERVICES.length / 3));
+      for (const b of builds) expect(b.length).toBeLessThanOrEqual(3);
+      expect(after).toContain(
+        `dc up -d --no-deps --no-build ${APP_SERVICES.join(' ')}`,
+      );
+      expect(r.marker).toBe('b'.repeat(40));
+    });
+
+    it('pre-deploy backup yiqilsa (hech narsa tegilmagan) belgi o`zgarmaydi', () => {
+      const deployed = 'c'.repeat(40);
+      const r = deployRun(name, { FAKE_BACKUP_FAIL: '1' }, deployed);
+      expect(r.status).toBe(1);
+      expect(r.out).toContain('Pre-deploy DB backup FAILED');
+      expect(r.marker).toBe(deployed);
+      // Belgi yo'q edi: ko'chirishdan OLDIN HEAD yoziladi.
+      expect(deployRun(name, { FAKE_BACKUP_FAIL: '1' }).marker).toBe(
+        'b'.repeat(40),
       );
     });
+
+    it.each(['.github/workflows/deploy.yml', 'package-lock.json'])(
+      '%s o`zgarsa hamma servis qayta build qilinadi va migratsiya ishlaydi',
+      (file) => {
+        const calls = mutating(deployRun(name, { FAKE_CHANGED: file }));
+        const built = calls
+          .filter((c) => /^dc build /.test(c))
+          .flatMap((c) => c.slice('dc build '.length).split(' '));
+        expect([...built].sort()).toEqual([...APP_SERVICES].sort());
+        expect(calls).toContain(
+          'dc up --build --force-recreate --abort-on-container-exit migration-runner',
+        );
+      },
+    );
+
+    it(
+      name === 'deploy'
+        ? '⭐ 12-21 bootstrap (faqat prod): HEAD 6cb67969, belgi yo`q — farq va rollback 6b9403e9 dan'
+        : '12-21 bootstrap staging`da yo`q: HEAD 6cb67969 dan',
+      () => {
+        const head = '6cb679697c34b7722335d70cca57b3359ce2e9c4';
+        const running = '6b9403e98bd7eac30cebb6be302f5f0f547fb3d7';
+        const base = name === 'deploy' ? running : head;
+        const r = deployRun(name, {
+          FAKE_OLD: head,
+          FAKE_CHANGED: '.github/workflows/deploy.yml',
+          FAKE_NOT_READY: '1',
+          FAKE_SERVICES: APP_SERVICES.join(' '),
+        });
+        expect(r.calls).toContain(`git diff --name-only ${base} ${SHA}`);
+        expect(r.out.includes('Bootstrap (2026-12-21)')).toBe(
+          name === 'deploy',
+        );
+        // Rollback haqiqatan ishlayotgan commitga qaytadi.
+        expect(r.calls).toContain(`git reset --hard ${base}`);
+        expect(r.marker).toBe(base);
+        // Belgi bor bo'lsa bootstrap ishlamaydi.
+        const again = deployRun(name, { FAKE_OLD: head }, head);
+        expect(again.out).not.toContain('Bootstrap (2026-12-21)');
+      },
+    );
   },
 );
 

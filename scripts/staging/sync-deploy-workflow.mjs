@@ -95,6 +95,13 @@ const RULES = [
   // the logs of) the production connectors, even on a shared host.
   ['container names: cloudflared rollout', 'name="elchi-$s"', 'name="elchi-stg-$s"'],
   ['container names: hints', 'elchi-cloudflared', 'elchi-stg-cloudflared'],
+  // 2026-12-21: the one-time .git/deployed-sha bootstrap is production
+  // only — the staging server really runs 6cb67969 (its deploy succeeded).
+  [
+    'deployed-sha bootstrap is production only',
+    'DEPLOYED_SHA_BOOTSTRAP_1221="6b9403e98bd7eac30cebb6be302f5f0f547fb3d7"',
+    'DEPLOYED_SHA_BOOTSTRAP_1221=""',
+  ],
 ];
 
 /** Body lines of the `script: |` block of job `name` ([start, end) indexes). */
