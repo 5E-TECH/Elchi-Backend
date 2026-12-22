@@ -203,6 +203,61 @@ describe('tracking-audit (ega 2026-12-07, #7175)', () => {
   });
 });
 
+describe('pairTrackingWithAudit — universal qabul (staging 2026-12-22)', () => {
+  it("logistics tahriri (kuryer → HQ) skaner qatoriga bog'lanadi — alohida «tahrirladi» qatori yo'q", () => {
+    const { paired, unpaired } = pairTrackingWithAudit(
+      [
+        anchor(
+          'scan',
+          'cancelled_hq_scan_received',
+          'cancelled',
+          '2026-12-01T21:17:43',
+        ),
+      ],
+      [
+        log({
+          id: 'up',
+          action: 'updated',
+          old_value: { courier_id: '721', branch_id: '1' },
+          new_value: { courier_id: null, branch_id: '1' },
+          metadata: {
+            note: 'Bosh ofis bekor buyurtmani kuryerdan skaner bilan qabul qildi (pochtasiz)',
+          },
+          created_at: at('2026-12-01T21:17:43'),
+        }),
+      ],
+    );
+    expect(unpaired).toEqual([]);
+    const view = buildTrackingAuditView(paired.get('scan')!, 'staff');
+    expect(view?.changes).toEqual([
+      { field: 'courier_id', old: '721', new: null },
+    ]);
+  });
+
+  it("boshqa buyurtmadagi yoki vaqt oynasidan tashqaridagi tahrir bog'lanmaydi", () => {
+    const { paired, unpaired } = pairTrackingWithAudit(
+      [
+        anchor(
+          'scan',
+          'cancelled_hq_scan_received',
+          'cancelled',
+          '2026-12-01T21:17:43',
+        ),
+      ],
+      [
+        log({ id: 'other', action: 'updated', entity_id: '7176' }),
+        log({
+          id: 'later',
+          action: 'updated',
+          created_at: at('2026-12-01T21:30:00'),
+        }),
+      ],
+    );
+    expect(paired.size).toBe(0);
+    expect(unpaired.map((l) => l.id)).toEqual(['other', 'later']);
+  });
+});
+
 describe('pairTrackingWithAudit — bitta trace, ikki hodisa (staging #504)', () => {
   // Filial pochtani qabul qilib, shu so'rovning o'zida qisman sotgan.
   const logs504: TrackingAuditLog[] = [
