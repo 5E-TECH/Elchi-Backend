@@ -2075,7 +2075,7 @@ export class ApiGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Change user role (superadmin only; admin ⇄ registrator ⇄ manager ⇄ logist)',
+      'Change user role (superadmin only; admin ⇄ registrator ⇄ manager ⇄ logist ⇄ Tezkor staff: dispatcher, senior_dispatcher, finance, support)',
   })
   @ApiParam({ name: 'id', description: 'User ID' })
   @ApiBody({ type: ChangeUserRoleRequestDto })

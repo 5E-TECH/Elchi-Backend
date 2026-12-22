@@ -152,6 +152,32 @@ describe('K3scaE0W — changeUserRole', () => {
     expect(w.users.save).not.toHaveBeenCalled();
   });
 
+  it('Tezkor (BE-01): admin → dispetcher → moliya — 200; filial kassiri nishon emas — 400', async () => {
+    const w = seed();
+
+    const toDispatcher: any = await w.service.changeUserRole(
+      '2',
+      'dispatcher',
+      SUPERADMIN,
+    );
+    expect(toDispatcher.statusCode).toBe(200);
+    expect(w.rows.find((r) => r.id === '2')?.role).toBe(Roles.DISPATCHER);
+
+    const toFinance: any = await w.service.changeUserRole(
+      '2',
+      'finance',
+      SUPERADMIN,
+    );
+    expect(toFinance.statusCode).toBe(200);
+    expect(w.rows.find((r) => r.id === '2')?.role).toBe(Roles.FINANCE);
+
+    const err = await rpcError(
+      w.service.changeUserRole('10', 'branch_cashier', SUPERADMIN),
+    );
+    expect(err.statusCode).toBe(400);
+    expect(w.rows.find((r) => r.id === '10')?.role).toBe(Roles.REGISTRATOR);
+  });
+
   it("o'chirilgan / yo'q foydalanuvchi — 404", async () => {
     const w = seed();
     for (const id of ['17', '999', 'abc']) {
@@ -239,8 +265,39 @@ describe('K3scaE0W — rol katalogi (GET /roles)', () => {
 
   it("almashtiriladigan rollar — faqat pul bog'lanmagan xodimlar", () => {
     expect([...CHANGEABLE_ROLES].sort()).toEqual(
-      [Roles.ADMIN, Roles.LOGIST, Roles.MANAGER, Roles.REGISTRATOR].sort(),
+      [
+        Roles.ADMIN,
+        Roles.LOGIST,
+        Roles.MANAGER,
+        Roles.REGISTRATOR,
+        // Elchi Tezkor (BE-01): pulga bog'lanmagan xodimlar.
+        Roles.DISPATCHER,
+        Roles.SENIOR_DISPATCHER,
+        Roles.FINANCE,
+        Roles.SUPPORT,
+      ].sort(),
     );
+  });
+
+  it('Tezkor rollari (BE-01): xodim, yaratish marshrutisiz; kassir/rahbar almashtirilmaydi', () => {
+    for (const role of [
+      Roles.DISPATCHER,
+      Roles.SENIOR_DISPATCHER,
+      Roles.FINANCE,
+      Roles.SUPPORT,
+      Roles.BRANCH_CASHIER,
+      Roles.BRANCH_HEAD,
+    ]) {
+      expect(roleCatalogEntry(role)).toMatchObject({
+        staff: true,
+        creatable: false,
+        create_endpoint: null,
+        filterable: true,
+      });
+    }
+    expect(roleCatalogEntry(Roles.FINANCE)?.label).toBe('Moliya');
+    expect(roleCatalogEntry(Roles.BRANCH_CASHIER)?.changeable).toBe(false);
+    expect(roleCatalogEntry(Roles.BRANCH_HEAD)?.changeable).toBe(false);
   });
 
   it('getRoleCatalog javobi: items (label, create_endpoint) + changeable_roles', () => {
