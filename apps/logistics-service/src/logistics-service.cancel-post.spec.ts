@@ -2,10 +2,11 @@ import { of } from 'rxjs';
 import { Order_status, Post_status } from '@app/common';
 import { RpcException } from '@nestjs/microservices';
 import { LogisticsServiceService } from './logistics-service.service';
+import { expandUpdateMany } from './testing/order-update-many.mock';
 
 /** Holatli soxta order-service: `order.update` qatorni o'zgartiradi, ro'yxat filtrlanadi. */
 function statefulOrders(rows: Array<Record<string, unknown>>) {
-  return {
+  const client = {
     send: jest.fn(
       (
         pattern: { cmd: string },
@@ -14,7 +15,10 @@ function statefulOrders(rows: Array<Record<string, unknown>>) {
           dto?: Record<string, unknown>;
           query?: { canceled_post_id?: string; search_order_ids?: string[] };
         },
-      ) => {
+      ): unknown => {
+        if (pattern.cmd === 'order.update_many') {
+          return expandUpdateMany(client.send, payload as never);
+        }
         if (pattern.cmd === 'order.find_all') {
           const ids = payload?.query?.search_order_ids;
           return of({
@@ -38,6 +42,7 @@ function statefulOrders(rows: Array<Record<string, unknown>>) {
       },
     ),
   };
+  return client;
 }
 
 /**
@@ -1224,12 +1229,15 @@ describe('LogisticsServiceService createCanceledPost', () => {
         region_id: '14',
       },
     ];
-    const orderClient = {
+    const orderClient: { send: jest.Mock } = {
       send: jest.fn(
         (
           pattern: { cmd: string },
           payload?: { id?: string; dto?: Record<string, unknown> },
-        ) => {
+        ): unknown => {
+          if (pattern.cmd === 'order.update_many') {
+            return expandUpdateMany(orderClient.send, payload as never);
+          }
           if (pattern.cmd === 'order.find_all') {
             return of({
               data: {

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
@@ -114,6 +115,7 @@ import {
   resolveOrderRollbackReason,
   type ResolvedOrderRollbackReason,
   formatOrderRef,
+  captureException,
 } from '@app/common';
 
 import type { EntityManager } from 'typeorm';
@@ -302,6 +304,33 @@ import {
 } from '../cancel-return/cancel-unreceived';
 import { snapshotEditedFields } from '../domain/tracking-audit';
 
+/**
+ * Ko'p buyurtmani bitta so'rovda yangilash (`updateFullMany`) — staging
+ * 2026-12-22: filial bekor pochtasidagi 150 tani 9,75 s da qabul qildi.
+ * Logistics har buyurtmaga alohida `order.update` yuborardi, har biri esa
+ * tranzaksiya ichida filial nomini 2 marta va kuryer ismini 1 marta boshqa
+ * servisdan so'rardi (har buyurtmaga 4 ta RMQ aylanishi).
+ */
+const UPDATE_MANY_MAX_ORDERS = 500;
+const UPDATE_MANY_CONCURRENCY = 8;
+
+/**
+ * Bitta to'plam ichida filial nomi / kuryer ismi bir marta so'raladi
+ * (`updateFullMany`). To'plamdan tashqarida (yakka `updateFull`) — avvalgidek
+ * har safar so'raladi: yangi nom darhol ko'rinadi.
+ */
+const trackingLookupMemo = new AsyncLocalStorage<
+  Map<string, Promise<string | null>>
+>();
+
+export type UpdateManyResult =
+  | { id: string; ok: true }
+  | {
+      id: string;
+      ok: false;
+      error: { statusCode: number; message: string; reason?: string };
+    };
+
 /** Market bekorlar QR'i (va uning yonidagi kod) amal qilish vaqti — 2 daqiqa. */
 const MARKET_CANCELLED_QR_TTL_SECONDS = 120;
 // QR skani yoki kod bilan ochiladigan topshirish ruxsati (MHA) muddati —
@@ -470,6 +499,45 @@ const API_UPDATE_SUPERADMIN_ONLY_FIELDS = [
 ] as const;
 
 /** `value` dan `fields` olib tashlangan nusxa (asl obyekt o'zgarmaydi). */
+/**
+ * `updateFullMany` natijasidagi xato — yakka `order.update` qaytaradigan
+ * shakl (`statusCode`, `message`, `reason`): logistics ikkalasini bir xil
+ * talqin qiladi (409 `canceled_post_conflict` — «o'zgardi», 4xx — aniq rad).
+ */
+function toUpdateError(error: unknown): {
+  statusCode: number;
+  message: string;
+  reason?: string;
+} {
+  // Faqat aniq rad javobi (RpcException) matni uzatiladi; kutilmagan xato
+  // (DB va h.k.) matni foydalanuvchiga chiqmaydi — yakka yo'ldagi kabi umumiy.
+  if (!(error instanceof RpcException)) {
+    return { statusCode: 500, message: 'Buyurtma yangilanmadi' };
+  }
+  const payload = error.getError() as unknown;
+  const body =
+    payload && typeof payload === 'object'
+      ? (payload as {
+          statusCode?: unknown;
+          message?: unknown;
+          reason?: unknown;
+        })
+      : null;
+  const statusCode = Number(body?.statusCode);
+  const message =
+    typeof body?.message === 'string' && body.message.trim()
+      ? body.message
+      : typeof payload === 'string' && payload.trim()
+        ? payload
+        : 'Buyurtma yangilanmadi';
+  return {
+    statusCode:
+      Number.isFinite(statusCode) && statusCode >= 400 ? statusCode : 500,
+    message,
+    ...(typeof body?.reason === 'string' ? { reason: body.reason } : {}),
+  };
+}
+
 function omitFields<T extends object>(value: T, fields: readonly string[]): T {
   const copy = { ...value } as Record<string, unknown>;
   for (const key of fields) {
@@ -986,6 +1054,20 @@ export class OrderLifecycleService {
     throw error;
   }
 
+  /** To'plam ichida (`updateFullMany`) bir xil so'rov natijasi qayta ishlatiladi. */
+  private memoTrackingLookup(
+    key: string,
+    load: () => Promise<string | null>,
+  ): Promise<string | null> {
+    const memo = trackingLookupMemo.getStore();
+    if (!memo) return load();
+    const cached = memo.get(key);
+    if (cached) return cached;
+    const pending = load();
+    memo.set(key, pending);
+    return pending;
+  }
+
   private async resolveBranchTrackingLabel(
     branchId?: string | null,
     requester?: { id?: string; roles?: string[] } | null,
@@ -994,7 +1076,18 @@ export class OrderLifecycleService {
     if (!id) {
       return null;
     }
+    const viewer = requester?.id
+      ? `${String(requester.id)}:${(requester.roles ?? []).join(',')}`
+      : 'system';
+    return this.memoTrackingLookup(`branch:${id}:${viewer}`, () =>
+      this.fetchBranchTrackingLabel(id, requester),
+    );
+  }
 
+  private async fetchBranchTrackingLabel(
+    id: string,
+    requester?: { id?: string; roles?: string[] } | null,
+  ): Promise<string | null> {
     try {
       const response = await rmqSend<{
         data?: {
@@ -1038,6 +1131,12 @@ export class OrderLifecycleService {
   ): Promise<string | null> {
     const id = String(userId ?? '').trim();
     if (!id) return null;
+    return this.memoTrackingLookup(`user:${id}`, () =>
+      this.fetchUserTrackingName(id),
+    );
+  }
+
+  private async fetchUserTrackingName(id: string): Promise<string | null> {
     try {
       const response = await rmqSend<{
         data?: Array<{ id?: unknown; name?: unknown }>;
@@ -18527,6 +18626,74 @@ export class OrderLifecycleService {
         reason: COURIER_SCAN_CONFLICT_REASON,
       });
     }
+  }
+
+  /**
+   * Bir xil o'zgarishni ko'p buyurtmaga qo'llash — bitta RMQ so'rovi
+   * (logistics bekor pochta qabuli / «kelmadi» qaytarishi). Har buyurtma
+   * AYNAN `updateFull` orqali, o'z tranzaksiyasi va qulf/tekshiruvi bilan
+   * yoziladi; biri xato bersa qolganlari to'xtamaydi — natija har buyurtmaga
+   * alohida (`ok` yoki `error` — `statusCode` / `reason`, yakka
+   * `order.update` xatosi bilan bir xil shakl). Filial nomi / kuryer ismi
+   * to'plamda bir marta so'raladi.
+   */
+  async updateFullMany(
+    ids: unknown,
+    dto: Parameters<OrderLifecycleService['updateFull']>[1],
+    requester?: Parameters<OrderLifecycleService['updateFull']>[2],
+  ): Promise<{ results: UpdateManyResult[] }> {
+    const unique = [
+      ...new Set(
+        (Array.isArray(ids) ? ids : [])
+          .map((id) => String(id ?? '').trim())
+          .filter((id) => /^\d+$/.test(id)),
+      ),
+    ];
+    if (!unique.length) {
+      this.badRequest("Yangilanadigan buyurtmalar ro'yxati bo'sh");
+    }
+    if (unique.length > UPDATE_MANY_MAX_ORDERS) {
+      this.badRequest(
+        `Bir so'rovda ko'pi bilan ${UPDATE_MANY_MAX_ORDERS} ta buyurtma yangilanadi`,
+      );
+    }
+    const results = new Array<UpdateManyResult>(unique.length);
+    let next = 0;
+    await trackingLookupMemo.run(new Map(), () =>
+      Promise.all(
+        Array.from(
+          { length: Math.min(UPDATE_MANY_CONCURRENCY, unique.length) },
+          async () => {
+            while (next < unique.length) {
+              const index = next++;
+              const id = unique[index];
+              try {
+                // Har buyurtma o'z nusxasi bilan: `updateFull` dto'ni o'zgartirmaydi,
+                // lekin to'plamdagi buyurtmalar bir-biriga ta'sir qilmasin.
+                await this.updateFull(id, { ...dto }, requester);
+                results[index] = { id, ok: true };
+              } catch (error) {
+                if (!(error instanceof RpcException)) {
+                  // Yakka yo'lda executeAndAck Sentry'ga yuborardi.
+                  captureException(error, {
+                    rmq_pattern: 'order.update_many',
+                    order_id: id,
+                  });
+                }
+                results[index] = { id, ok: false, error: toUpdateError(error) };
+              }
+            }
+          },
+        ),
+      ),
+    );
+    const failed = results.filter((row) => !row.ok).length;
+    if (failed) {
+      this.logger.warn(
+        `order.update_many: ${unique.length} tadan ${failed} tasi yozilmadi`,
+      );
+    }
+    return { results };
   }
 
   async updateFull(
