@@ -2009,6 +2009,30 @@ export class OrderServiceController {
     );
   }
 
+  /**
+   * Bir xil o'zgarishni ko'p buyurtmaga (≤500) — bitta so'rovda (logistics
+   * bekor pochta qabuli). Har buyurtma `updateFull` bilan alohida yoziladi;
+   * javob: `{ results: [{ id, ok, error? }] }`, biri xato bersa qolgani yoziladi.
+   */
+  @MessagePattern({ cmd: 'order.update_many' })
+  updateMany(
+    @Payload()
+    data: {
+      ids: string[];
+      dto: Parameters<OrderLifecycleService['updateFullMany']>[1];
+      requester?: Parameters<OrderLifecycleService['updateFullMany']>[2];
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.lifecycleService.updateFullMany(
+        data?.ids,
+        data?.dto ?? {},
+        data?.requester,
+      ),
+    );
+  }
+
   @MessagePattern({ cmd: 'order.update_full' })
   updateFull(
     @Payload()

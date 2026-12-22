@@ -11,6 +11,7 @@ import {
   defaultPostOrdersView,
 } from './logistics-service.service';
 import { LogisticsServiceController } from './logistics-service.controller';
+import { expandUpdateMany } from './testing/order-update-many.mock';
 
 /**
  * Eski pochtalar (ega: "Eski pochtalar bo'sh, yorliq va Excel yo'q"):
@@ -40,18 +41,23 @@ function makeService(opts: {
   scopedBranchId?: string | null;
 }) {
   const posts = new Map<string, Row>([[String(opts.post.id), opts.post]]);
-  const orderSend = jest.fn((pattern: { cmd: string }) => {
-    if (pattern.cmd === 'order.post_membership.find') {
-      if (opts.memberships === 'down') {
-        return throwError(() => new Error('order-service down'));
+  const orderSend: jest.Mock = jest.fn(
+    (pattern: { cmd: string }, payload?: unknown): unknown => {
+      if (pattern.cmd === 'order.update_many') {
+        return expandUpdateMany(orderSend, payload as never);
       }
-      return of({ statusCode: 200, data: opts.memberships ?? [] });
-    }
-    if (pattern.cmd === 'order.summary_by_ids') {
-      return of({ data: [] });
-    }
-    return of({});
-  });
+      if (pattern.cmd === 'order.post_membership.find') {
+        if (opts.memberships === 'down') {
+          return throwError(() => new Error('order-service down'));
+        }
+        return of({ statusCode: 200, data: opts.memberships ?? [] });
+      }
+      if (pattern.cmd === 'order.summary_by_ids') {
+        return of({ data: [] });
+      }
+      return of({});
+    },
+  );
   const postRepo = {
     findOne: jest.fn(({ where }: { where: { id?: string } }) =>
       Promise.resolve(
@@ -1755,12 +1761,16 @@ describe('receiveCanceledPost — faqat ochilgan pochta (egizagiga tegilmaydi)',
     jest
       .spyOn(service as any, 'findBranchAssignmentByUserId')
       .mockResolvedValue({ branch_id: BRANCH, role: 'COURIER' });
-    jest.spyOn(service as any, 'updateOrder').mockImplementation(((
-      id: string,
+    jest.spyOn(service as any, 'updateOrdersInBatches').mockImplementation(((
+      ids: string[],
       dto: Row,
     ) => {
-      Object.assign(orders.find((order) => order.id === id) ?? {}, dto);
-      return Promise.resolve(undefined);
+      for (const id of ids) {
+        Object.assign(orders.find((order) => order.id === id) ?? {}, dto);
+      }
+      return Promise.resolve(
+        ids.map(() => ({ status: 'fulfilled', value: undefined })),
+      );
     }) as never);
     const requeue = jest.spyOn(
       service as any,
