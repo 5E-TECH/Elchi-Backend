@@ -84,7 +84,7 @@ const receiveDto = { branch_id: '1', courier_id: null, assigned_at: null };
 const receiveRequester = {
   id: '2',
   roles: ['admin'],
-  note: 'Canceled order received by HQ via scan (from branch, no post)',
+  note: 'Bosh ofis bekor buyurtmani filialdan skaner bilan qabul qildi (pochtasiz)',
   hq_cancelled_receive: { from_branch_id: '10' },
 };
 
@@ -234,7 +234,7 @@ describe('cancelled_hq_scan_received — kuryerdagi bekor (ega 2026-12-21)', () 
   const courierRequester = {
     id: '2',
     roles: ['admin'],
-    note: 'Canceled order received by HQ via scan (from courier, no post)',
+    note: 'Bosh ofis bekor buyurtmani kuryerdan skaner bilan qabul qildi (pochtasiz)',
     hq_cancelled_receive: { from_courier_id: '15' },
   };
   const named = (service: any) => {

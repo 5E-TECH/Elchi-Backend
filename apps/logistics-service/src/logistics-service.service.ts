@@ -13210,7 +13210,7 @@ export class LogisticsServiceService implements OnModuleInit {
           {
             id: requester.id,
             roles: requester.roles ?? [],
-            note: 'Canceled order received by HQ via scan (from courier, no post)',
+            note: 'Bosh ofis bekor buyurtmani kuryerdan skaner bilan qabul qildi (pochtasiz)',
             hq_cancelled_receive: { from_courier_id: decision.courierId },
           },
         );
@@ -13269,7 +13269,7 @@ export class LogisticsServiceService implements OnModuleInit {
           {
             id: requester.id,
             roles: requester.roles ?? [],
-            note: 'Canceled order received by HQ via scan (from branch, no post)',
+            note: 'Bosh ofis bekor buyurtmani filialdan skaner bilan qabul qildi (pochtasiz)',
             hq_cancelled_receive: { from_branch_id: decision.branchId },
           },
         );

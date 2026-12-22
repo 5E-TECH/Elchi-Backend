@@ -1040,6 +1040,64 @@ tugmasi yo'q). Topilgani:
 
 **Kutiladi:** Faqat topilgan 1 tasi tanlanadi va qabul qilinadi. Ko'rinmagan tanlanganlar bo'lsa soni yozilgan, lekin qabulga kirmaydi.
 
+## L. Universal qabul kuryer qo'lidagi bekorni ham oladi (2026-12-21)
+
+Ega 2026-12-21: «kurier qo'lida bo'lsa ham qabul qilaversin!» (BE #1061, FE #636). Kuryer→filial pochtasida yo'lda turgan buyurtma avvalgidek rad etiladi.
+
+### P78. Kuryerdagi bekor, pochtaga solinmagan (P0)
+
+**Kim:** HQ registrator  
+**Tayyorgarlik:** Bosh ofis kuryerida bekor buyurtma bor, u hech qaysi pochtaga solinmagan.
+
+1. Universal qabulda skan qilish.
+2. Kuryerning bekorlar ro'yxatini ochish.
+
+**Kutiladi:** «Kuryerdan qabul qilindi: Ism» (viloyat kuryerida «· Filial» ham). Buyurtma kuryer ro'yxatidan chiqadi, Bosh ofisda turadi. Qayta skan qilinsa «allaqachon bosh ofisda».
+
+### P79. Qabul qilinmay kuryerga qaytganini skan qilish (P0)
+
+**Kim:** HQ registrator + kuryer  
+**Tayyorgarlik:** Kuryerning 3 talik bekor pochtasi. Universal qabulda 2 tasi olingan, qolgani «Hech biri kelmadi» bilan kuryerga qaytarilgan.
+
+1. Kuryer ro'yxatida qaytganini ko'rish.
+2. Uni universal qabulda skan qilish.
+
+**Kutiladi:** Qaytgani «Qabul qilinmadi · Bosh ofis · Pochta №… · vaqt» belgisi bilan turadi. Skandan keyin u qabul qilinadi va kuryer ro'yxatidan chiqadi.
+
+### P80. Universal qabul tarixda (P1)
+
+**Kim:** Bosh ofis xodimi  
+**Tayyorgarlik:** Filialdan va kuryerdan pochtasiz skan qilingan bekor buyurtmalar.
+
+1. Buyurtma tafsilotida «Buyurtma tarixi»ni ochish.
+
+**Kutiladi:** Bitta qator: «Ro'yxatchi … bekor buyurtmani kuryerdan (Ism) / filialdan (Filial) skaner bilan bosh ofisga qabul qildi», belgisi «Skaner bilan qabul qilindi». Alohida «tahrirladi» qatori va inglizcha izoh bo'lmaydi. «Qaytarish yo'li»da «Qabul qilindi — Bosh ofis» qadami bor.
+
+## Staging natijalari 2026-12-22 (BE 87eec0c4, FE 8a0633b6)
+
+Hammasi ekran orqali bajarildi. Hisoblar: HQ registrator 9, Bosh ofis kuryeri 721 (telefon ko'rinishi), menejer 578 (sinov vaqtida filial 6 da, keyin filial 4 ga qaytarildi). Yangi TEST buyurtmalar: EL-101449 … EL-101452 («TEST Claude F Market K1»). Filial yo'li uchun №328 dagi 150 ta TEST bekor ishlatildi.
+
+| Ssenariy | Natija |
+|---|---|
+| «Faqat bekorlar» (FE #629), 721 da EL-101449 | O'TDI: «Bekorlar bajarildi / 1 ta buyurtma bekor qilindi.», «Kun yakunlandi» yo'q |
+| 721: 4 tasini bekor qilib, 3 tasini belgilab jo'natish | O'TDI: №331 da 3 ta; EL-101452 kuryerda qoldi |
+| P78 kuryerdagi bekor (EL-101452) | O'TDI: «Kuryerdan qabul qilindi: TEST Claude Sekin Internet Kuryer»; qayta skan qilinganda «allaqachon» |
+| P75 №331 dan 2 tasi skan | O'TDI: «Pochta №331 dan qabul qilindi», pochta ochiq qoldi |
+| P73/P71 «Hech biri kelmadi» (EL-101451) | O'TDI: 721 ro'yxatida «Qabul qilinmadi · Bosh ofis · Pochta №331»; karta «1 tasi qabul qilinmadi» |
+| P79 qaytganini skan qilish (EL-101451) | O'TDI: kuryerdan qabul qilindi, ro'yxatdan chiqdi |
+| Filial 6: №328 qabuli (150 ta) | O'TDI, lekin 9,75 s — 10 s chegarasiga yaqin |
+| P72 filial: №332 (6 ta), 3 tasi skan, qolgani «kelmadi» | O'TDI: filialda 3 tasi belgi bilan; filial kartasi «3 tasi qabul qilinmadi» |
+| Filialdagi bekor, pochtasiz (EL-101445) | O'TDI: «… filialidan qabul qilindi», filial ro'yxatidan chiqdi |
+| P80 tarix | XATO → tuzatildi: alohida «tahrirladi» qatori inglizcha izoh bilan, skaner qatori «bekor qildi» + «Cancelled Hq Scan Received». BE #1063 + FE #638 |
+| 721 bildirishnomalari | «Buyurtma kuryerga biriktirildi» → `/inbox/<id>` tafsilot → «Buyurtmani ochish» → `/orders/edit/<id>`. Buyurtma Bosh ofisga o'tgan bo'lsa «Bu ma'lumotni ko'rishga ruxsatingiz yo'q» chiqadi: to'g'ri, lekin sababi yozilmagan |
+
+Kuzatuvlar (tuzatilmadi):
+
+- Kuryerga «buyurtma qabul qilinmay qaytdi» degan bildirishnoma kelmaydi, faqat ro'yxatdagi belgi bor.
+- Filialning «Bosh ofisga jo'natilgan» chipidagi son faqat kutilayotganlarni sanaydi (0), ro'yxatda esa yopilgan pochtalar ham turadi.
+- Yopilgan pochta kartasidagi «qabul qilinmadi: №EL-…» ro'yxati keyin skan qilinganlarni ham ko'rsataveradi (o'sha paytdagi holat).
+- Bekorlar ro'yxatidagi katakchalarning ekran o'quvchi nomi ichki raqam bilan («№1452 ni tanlash»), EL- bilan emas.
+
 ## Ro'yxatdan tashqari xavflar
 
 Ssenariylar yozilganda topilgan, alohida qarash kerak bo'lgan joylar.
