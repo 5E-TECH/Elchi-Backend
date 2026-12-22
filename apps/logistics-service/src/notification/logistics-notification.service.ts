@@ -40,6 +40,7 @@ export const NOTIFICATION_DISPATCH_PATTERN = 'notification.dispatch';
 /** Shu servis yuboradigan turlar — kalitlar `NOTIFICATION_TYPES` katalogida. */
 export const LOGISTICS_NOTIFICATION_TYPES = [
   'logistics.batch_arrived',
+  'logistics.post_unreceived',
 ] as const;
 
 export type LogisticsNotificationType =
@@ -51,10 +52,10 @@ export const BRANCH_STAFF_LOOKUP_TIMEOUT_MS = 1500;
 export const BRANCH_STAFF_CACHE_TTL_MS = 60_000;
 
 /** Pochta qabul qiladigan filial xodimlari (branch_users.role). */
-const BRANCH_STAFF_ROLES: ReadonlySet<string> = new Set<string>([
+const BRANCH_STAFF_ROLES: readonly string[] = [
   BranchUserRole.MANAGER,
   BranchUserRole.REGISTRATOR,
-]);
+];
 
 export interface LogisticsNotificationPayload {
   type: LogisticsNotificationType;
@@ -93,6 +94,87 @@ const isId = (value: unknown): value is string | number =>
 
 /** Mijozga ko'rinadigan pochta havolasi (frontend `MailDetail`). */
 export const postLink = (postId: string) => `/mails/${postId}`;
+
+/**
+ * Pochtaning faqat QABUL QILINMAGAN buyurtmalari (frontend `MailDetail`,
+ * `view=unreceived`: pochta tarixidan «Qabul qilinmadi» belgili qatorlar).
+ */
+export const postUnreceivedLink = (postId: string) =>
+  `/mails/${postId}?view=unreceived`;
+
+export interface PostUnreceivedInput {
+  post_id: string | number | null | undefined;
+  /** Shu pochtada jami qabul qilinmagan buyurtmalar (oldingi qaytarishlar ham). */
+  unreceived_count: number;
+  /** Shu amalda qaytganlar. */
+  returned_count: number;
+  /** Kimga qaytdi: jo'natgan kuryer yoki filial. */
+  returned_to: 'COURIER' | 'BRANCH';
+  /** Qabul qilmagan tomon: Bosh ofis yoki filial (nomi bilan). */
+  by_hq: boolean;
+  by_branch_name?: string | null;
+  recipient_ids: readonly (string | number | null | undefined)[];
+}
+
+/**
+ * `logistics.post_unreceived` payload'i — POCHTAGA BITTA qator (ega 12-20:
+ * har buyurtmaga xabar yo'q). Qabul qiluvchi yoki qaytgan buyurtma yo'q —
+ * `null`.
+ */
+export function buildPostUnreceivedPayload(
+  input: PostUnreceivedInput,
+): LogisticsNotificationPayload | null {
+  const type: LogisticsNotificationType = 'logistics.post_unreceived';
+  const entry = findNotificationType(type);
+  const recipientIds = [
+    ...new Set(
+      (input.recipient_ids ?? []).filter(isId).map((id) => String(id).trim()),
+    ),
+  ];
+  const returned = Math.max(Math.trunc(Number(input.returned_count) || 0), 0);
+  if (!entry || !isId(input.post_id) || !recipientIds.length || !returned) {
+    return null;
+  }
+
+  const postId = String(input.post_id);
+  const total = Math.max(
+    Math.trunc(Number(input.unreceived_count) || 0),
+    returned,
+  );
+  const branchName = String(input.by_branch_name ?? '').trim();
+  const by = input.by_hq
+    ? 'Bosh ofis'
+    : branchName
+      ? `«${branchName}» filiali`
+      : 'Qabul qiluvchi';
+  const back =
+    input.returned_to === 'COURIER'
+      ? "bekorlaringiz ro'yxatiga qaytdi"
+      : "filial bekorlari ro'yxatiga qaytdi";
+  const data: Record<string, unknown> = {
+    post_id: postId,
+    unreceived_count: total,
+    returned_count: returned,
+    returned_to: input.returned_to,
+    by_hq: input.by_hq,
+    ...(branchName && !input.by_hq ? { by_branch_name: branchName } : {}),
+  };
+  const groupKey = renderNotificationGroupKey(entry.group_key_pattern, data);
+
+  return {
+    type,
+    category: entry.category,
+    priority: entry.priority,
+    title: `Pochta №${postId}: ${total} ta buyurtma qabul qilinmadi`,
+    // PII yo'q: faqat pochta raqami, son va qabul qiluvchi tomon.
+    body: `${by} qabul qilmadi — buyurtmalar ${back}. Keyingi pochta bilan qayta jo'nating.`,
+    data,
+    link: postUnreceivedLink(postId),
+    recipient_ids: recipientIds,
+    ...(groupKey ? { group_key: groupKey } : {}),
+    channels: [...entry.default_channels],
+  };
+}
 
 /**
  * `logistics.batch_arrived` payload'i. Qabul qiluvchi yo'q yoki hech narsa
@@ -153,17 +235,20 @@ export class LogisticsNotificationService {
   ) {}
 
   /**
-   * Filial xodimlari (MANAGER / REGISTRATOR) user id lari. HECH QACHON reject
-   * bo'lmaydi: xato / timeout / rad etish — `[]` (bildirishnoma yo'q).
+   * Filial xodimlari (sukut MANAGER / REGISTRATOR) user id lari. HECH QACHON
+   * reject bo'lmaydi: xato / timeout / rad etish — `[]` (bildirishnoma yo'q).
    */
   async resolveBranchStaffIds(
     branchId: string | number | null | undefined,
     requester?: StaffLookupRequester | null,
+    roles: readonly string[] = BRANCH_STAFF_ROLES,
   ): Promise<string[]> {
     const id = String(branchId ?? '').trim();
     if (!isId(id)) return [];
+    const wanted = new Set(roles.map((role) => role.toUpperCase()));
+    const cacheKey = `${id}:${[...wanted].sort().join(',')}`;
 
-    const cached = this.staffCache.get(id);
+    const cached = this.staffCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return [...cached.ids];
 
     try {
@@ -194,14 +279,12 @@ export class LogisticsNotificationService {
             .filter((row): row is { user_id?: unknown; role?: unknown } =>
               Boolean(row && typeof row === 'object'),
             )
-            .filter((row) =>
-              BRANCH_STAFF_ROLES.has(text(row.role).toUpperCase()),
-            )
+            .filter((row) => wanted.has(text(row.role).toUpperCase()))
             .map((row) => text(row.user_id))
             .filter(isId),
         ),
       ];
-      this.staffCache.set(id, {
+      this.staffCache.set(cacheKey, {
         ids,
         expiresAt: Date.now() + BRANCH_STAFF_CACHE_TTL_MS,
       });
@@ -251,6 +334,30 @@ export class LogisticsNotificationService {
       if (inTransaction) throw err;
       this.logger.warn(
         `logistics notification (post=${String(input.post_id ?? '')}) outbox'ga yozilmadi: ${
+          err instanceof Error ? err.message : 'unknown'
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Bekor pochtadagi buyurtmalar qabul qilinmay jo'natuvchiga qaytdi. Pochta
+   * qabuli bitta tranzaksiya emas (RMQ yozuvlar) — outbox o'z yozuvi bilan.
+   * HECH QACHON reject bo'lmaydi: bildirishnoma yiqilsa qabul natijasi
+   * o'zgarmaydi (WARN).
+   */
+  async onPostUnreceived(input: PostUnreceivedInput): Promise<void> {
+    try {
+      const payload = buildPostUnreceivedPayload(input);
+      if (!payload) return;
+      await this.outbox.enqueue(
+        NOTIFICATION_OUTBOX_TARGET,
+        NOTIFICATION_DISPATCH_PATTERN,
+        payload,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `logistics.post_unreceived (post=${String(input.post_id ?? '')}) yozilmadi: ${
           err instanceof Error ? err.message : 'unknown'
         }`,
       );

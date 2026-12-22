@@ -18,6 +18,7 @@ import {
   NOTIFICATION_DISPATCH_PATTERN,
   NOTIFICATION_OUTBOX_TARGET,
   buildBatchArrivedPayload,
+  buildPostUnreceivedPayload,
 } from './logistics-notification.service';
 
 /**
@@ -46,7 +47,10 @@ const STAFF_ROWS = [
 
 describe('katalog (Eh8y21Ha TC12 analogi)', () => {
   it('logistics yuboradigan tur katalogda', () => {
-    expect(LOGISTICS_NOTIFICATION_TYPES).toEqual(['logistics.batch_arrived']);
+    expect(LOGISTICS_NOTIFICATION_TYPES).toEqual([
+      'logistics.batch_arrived',
+      'logistics.post_unreceived',
+    ]);
     LOGISTICS_NOTIFICATION_TYPES.forEach((type) =>
       expect(isKnownNotificationType(type)).toBe(true),
     );
@@ -558,5 +562,99 @@ describe('modul ulanishi, migratsiya va TC5 analogi', () => {
   it('pattern konstantalari', () => {
     expect(NOTIFICATION_OUTBOX_TARGET).toBe('NOTIFICATION');
     expect(NOTIFICATION_DISPATCH_PATTERN).toBe('notification.dispatch');
+  });
+});
+
+describe('logistics.post_unreceived — «Pochta №N: K ta buyurtma qabul qilinmadi» (ega 2026-12-22)', () => {
+  const input = {
+    post_id: '331',
+    unreceived_count: 1,
+    returned_count: 1,
+    returned_to: 'COURIER' as const,
+    by_hq: true,
+    by_branch_name: null,
+    recipient_ids: ['7', '7', null],
+  };
+
+  it('⭐ kuryerga: pochtaga bitta qator, muhim, push; havola — faqat qabul qilinmaganlar', () => {
+    expect(buildPostUnreceivedPayload(input)).toEqual({
+      type: 'logistics.post_unreceived',
+      category: 'logistics',
+      priority: 'high',
+      title: 'Pochta №331: 1 ta buyurtma qabul qilinmadi',
+      body: "Bosh ofis qabul qilmadi — buyurtmalar bekorlaringiz ro'yxatiga qaytdi. Keyingi pochta bilan qayta jo'nating.",
+      data: {
+        post_id: '331',
+        unreceived_count: 1,
+        returned_count: 1,
+        returned_to: 'COURIER',
+        by_hq: true,
+      },
+      link: '/mails/331?view=unreceived',
+      recipient_ids: ['7'],
+      group_key: 'logistics:post:331:unreceived',
+      channels: ['in_app', 'realtime', 'push'],
+    });
+  });
+
+  it('filial menejerlariga, filial olmagan; sarlavhada pochtadagi jami son', () => {
+    const payload = buildPostUnreceivedPayload({
+      ...input,
+      unreceived_count: 3,
+      returned_count: 2,
+      returned_to: 'BRANCH',
+      by_hq: false,
+      by_branch_name: 'Navoiy',
+      recipient_ids: ['8', '18'],
+    });
+    expect(payload?.title).toBe('Pochta №331: 3 ta buyurtma qabul qilinmadi');
+    expect(payload?.body).toBe(
+      "«Navoiy» filiali qabul qilmadi — buyurtmalar filial bekorlari ro'yxatiga qaytdi. Keyingi pochta bilan qayta jo'nating.",
+    );
+    expect(payload?.data).toMatchObject({ by_branch_name: 'Navoiy' });
+    expect(payload?.recipient_ids).toEqual(['8', '18']);
+  });
+
+  it.each([
+    [{ recipient_ids: [] }],
+    [{ returned_count: 0 }],
+    [{ post_id: null }],
+  ])('%j — payload yo‘q', (overrides) => {
+    expect(
+      buildPostUnreceivedPayload({ ...input, ...(overrides as object) }),
+    ).toBeNull();
+  });
+
+  it('onPostUnreceived — outbox orqali; outbox yiqilsa reject yo‘q', async () => {
+    const outbox = { enqueue: jest.fn().mockResolvedValue({}) };
+    const notifier = new LogisticsNotificationService(
+      outbox as never,
+      {} as never,
+    );
+    await notifier.onPostUnreceived(input);
+    expect(outbox.enqueue).toHaveBeenCalledWith(
+      NOTIFICATION_OUTBOX_TARGET,
+      NOTIFICATION_DISPATCH_PATTERN,
+      expect.objectContaining({ type: 'logistics.post_unreceived' }),
+    );
+
+    outbox.enqueue.mockRejectedValueOnce(new Error('db down'));
+    await expect(notifier.onPostUnreceived(input)).resolves.toBeUndefined();
+  });
+
+  it('resolveBranchStaffIds rol bilan — faqat menejerlar; kesh rollar bo‘yicha alohida', async () => {
+    const branchClient = { send: jest.fn(() => of({ data: STAFF_ROWS })) };
+    const notifier = new LogisticsNotificationService(
+      {} as never,
+      branchClient as never,
+    );
+    await expect(
+      notifier.resolveBranchStaffIds('10', null, ['MANAGER']),
+    ).resolves.toEqual(['198']);
+    await expect(notifier.resolveBranchStaffIds('10', null)).resolves.toEqual([
+      '198',
+      '199',
+    ]);
+    expect(branchClient.send).toHaveBeenCalledTimes(2);
   });
 });
