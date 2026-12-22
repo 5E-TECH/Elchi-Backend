@@ -1,4 +1,5 @@
 import { Cashbox_type, Order_status, PaymentMethod, Roles } from '../../enums';
+import { TEZKOR_APPROVAL_KIND_LABELS } from '../tezkor/approval.contract';
 
 /**
  * JURNAL UCHUN O'ZBEKCHA YORLIQLAR VA GAPLAR (2WRzdWpZ).
@@ -50,6 +51,21 @@ const ROLE_UZ: Readonly<Record<string, string>> = {
   [Roles.BRANCH]: 'Filial',
   [Roles.INVESTOR]: 'Investor',
   [Roles.LOGIST]: 'Logist',
+  // Elchi Tezkor (BE-01).
+  [Roles.DISPATCHER]: 'Dispetcher',
+  [Roles.SENIOR_DISPATCHER]: 'Katta dispetcher',
+  [Roles.FINANCE]: 'Moliya',
+  [Roles.SUPPORT]: "Qo'llab-quvvatlash",
+  [Roles.BRANCH_CASHIER]: 'Filial kassiri',
+  [Roles.BRANCH_HEAD]: 'Filial rahbari',
+};
+
+/** (Tezkor BE-01) `approval_request.status` — jurnal gapi uchun. */
+const TEZKOR_APPROVAL_STATUS_UZ: Readonly<Record<string, string>> = {
+  pending: 'yaratildi',
+  approved: 'tasdiqlandi',
+  rejected: 'rad etildi',
+  cancelled: 'bekor qilindi',
 };
 
 const PAYMENT_METHOD_UZ: Readonly<Record<string, string>> = {
@@ -437,5 +453,27 @@ export const ActivityDescribeUz = {
     return active
       ? `Operator #${String(operatorId)} qayta faollashtirildi`
       : `Operator #${String(operatorId)} nofaol qilindi`;
+  },
+
+  /**
+   * (Tezkor BE-01) "Tasdiq so'rovi #12 (Sozlama o'zgarishi) — tasdiqlandi".
+   * Faqat so'rov raqami, turi va holati — sabab matni (erkin izoh) KIRMAYDI.
+   */
+  tezkorApprovalChanged(id: Id, kind: string, status: string): string {
+    const kindLabel =
+      (TEZKOR_APPROVAL_KIND_LABELS as Readonly<Record<string, string>>)[kind] ??
+      kind;
+    const statusLabel =
+      TEZKOR_APPROVAL_STATUS_UZ[status] ?? String(status ?? '-');
+    return `Tasdiq so'rovi #${String(id)} (${kindLabel}) — ${statusLabel}`;
+  },
+
+  /** (Tezkor BE-01) "Tezkor sozlamasi «pilot» — 2-versiya kuchga kirdi (tasdiq #12)". */
+  tezkorSettingsActivated(
+    group: string,
+    version: number,
+    approvalId: Id,
+  ): string {
+    return `Tezkor sozlamasi «${String(group)}» — ${Math.max(0, Math.trunc(Number(version) || 0))}-versiya kuchga kirdi (tasdiq #${String(approvalId)})`;
   },
 } as const;

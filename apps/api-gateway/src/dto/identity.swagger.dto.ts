@@ -775,14 +775,15 @@ export class UpdateMarketExpenseProofRequestDto {
 /**
  * K3scaE0W — PATCH /users/:id/role. Qiymat Roles enum'idan; qaysi rollar
  * almashtirilishi mumkinligini identity hal qiladi (GET /roles →
- * `changeable_roles`: admin, registrator, manager, logist), boshqasi — 400.
+ * `changeable_roles`: admin, registrator, manager, logist + Tezkor
+ * dispatcher, senior_dispatcher, finance, support), boshqasi — 400.
  */
 export class ChangeUserRoleRequestDto {
   @ApiProperty({
     example: 'manager',
     enum: Roles,
     description:
-      "Yangi rol. Faqat GET /roles javobidagi changeable_roles (hozir: admin, registrator, manager, logist) — manba rol ham shu ro'yxatda bo'lishi shart.",
+      "Yangi rol. Faqat GET /roles javobidagi changeable_roles (hozir: admin, registrator, manager, logist, dispatcher, senior_dispatcher, finance, support) — manba rol ham shu ro'yxatda bo'lishi shart.",
   })
   @IsEnum(Roles)
   role!: Roles;

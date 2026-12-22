@@ -55,10 +55,10 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 |---|---|---|---|
 | **api-gateway** | — (no DB) | — | HTTP→RMQ proxy, auth guards, RBAC, throttling, Swagger, socket.io, webhooks, excel/printer |
 | **identity-service** | `identity_schema` | `user`, `app_settings` | Users of every role, auth (login/refresh/logout/validate), profiles, markets (+telegram token), couriers/managers/registrators/admins/customers |
-| **order-service** | `order_schema` | `order`, `order_item`, `order_tracking`, `order_settlement`, `order_custody_event`, `branch` (mirror), `branch_transfer_batch(+item,+history)`, `order_batch_inbox_message`, `order_settings` (intake cutoff / day change) | The core. Order lifecycle, sell/cancel/return/rollback, per-order FIFO settlement, transfer batches, order analytics source |
+| **order-service** | `order_schema` | `order`, `order_item`, `order_tracking`, `order_settlement`, `order_custody_event`, `branch` (mirror), `branch_transfer_batch(+item,+history)`, `order_batch_inbox_message`, `order_settings` (intake cutoff / day change), `tezkor_settings` (Elchi Tezkor, BE-01) | The core. Order lifecycle, sell/cancel/return/rollback, per-order FIFO settlement, transfer batches, order analytics source |
 | **catalog-service** | `catalog_schema` | `product`, `warehouses`, `warehouse_stock`, `stock_movements`, `stock_reservations` | Market product catalog + **temporary warehouse module** (hY7uacJu: regional-branch stock, stock-in/inventory, order reserve/out/release/return RPCs) |
 | **logistics-service** | `logistics_schema` | `region`, `district`, `post`, `delivery_tariff`, `delivery_pricing_settings` | Geo (regions/districts, SATO codes) + **posts** (courier delivery batches): create/send/receive/reassign/cancel/return-requests + **delivery pricing engine** (DAqXPeSy: versioned tariffs, formula settings, `logistics.delivery.quote`) |
-| **finance-service** | `finance_schema` | `cashbox`, `cashbox_history`, `shift`, `user_salary`, `operator_earning`, `operator_payment`, `financial_balance_history`, `payment_corrections` (T6), `cashbox_receipts` (T3) | Cashboxes (main/courier/market/branch), payments, shifts, salaries, operator earnings, company P&L ledger |
+| **finance-service** | `finance_schema` | `cashbox`, `cashbox_history`, `shift`, `user_salary`, `operator_earning`, `operator_payment`, `financial_balance_history`, `payment_corrections` (T6), `cashbox_receipts` (T3), `approval_request` (Elchi Tezkor 2-step approval, BE-01) | Cashboxes (main/courier/market/branch), payments, shifts, salaries, operator earnings, company P&L ledger |
 | **branch-service** | `branch_schema` | `branch`, `branch_config`, `branch_user` | Branch tree (HQ→regional→pickup), per-branch config (ownership/compensation), branch staff, transfer-batch orchestration, branch analytics/dashboard |
 | **investor-service** | `investor_schema` | `investor`, `investment`, `profit_share` | Investor capital, investments, profit-share calculation/payout |
 | **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts`, `carrier_request_logs`, `partners` (+`partner_*_refs`, `partner_webhook_outbox`), `inbound_deal_refs`, `crm_deal_events` | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier); CRM connectors (amoCRM / Bitrix24) |
@@ -79,6 +79,17 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 
 ### identity-service (`identity_schema`)
 - **Entity:** `user` (all roles in one table; `Roles` enum, `Status`).
+- **Elchi Tezkor roles (BE-01, migration 1716000000305):** `Roles` +
+  `dispatcher`, `senior_dispatcher`, `finance`, `support`, `branch_cashier`,
+  `branch_head` (DB `admins_role_enum` too). Role catalog
+  (`roles/role-catalog.ts`): all `staff`, no create endpoint;
+  dispatcher/senior_dispatcher/finance/support are `changeable` (admin creates a
+  staff user, superadmin switches it via `PATCH /users/:id/role`);
+  branch_cashier/branch_head are NOT (bound to a branch in a later epic). They
+  get NO existing endpoint — only `/tezkor/*` (see «Elchi Tezkor» below).
+  `admins` + `legal_form` varchar(16) NULL (CHECK `yatt`/`legal`/`individual`)
+  and `inn` varchar(9) NULL (CHECK 9 digits) — columns only, not mapped in the
+  `user` entity yet (market onboarding epic).
 - **Contacts (T7 QPq2C1co, 2026-10-30, migration 1716000000185):**
   `admins.market_responsible_id` (MARKET only; NULL = default) + table
   `app_settings` (`key` UNIQUE, `value` jsonb, `updated_by`; keys
@@ -1084,7 +1095,10 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 ### branch-service (`branch_schema`)
 - **Entities:** `branch` (`BranchType`, `BranchOwnership`), `branch_config`
   (key/value: ownership, courier compensation, per-order share), `branch_user`
-  (`BranchUserRole`).
+  (`BranchUserRole`). Elchi Tezkor (BE-01, migration 305) added `CASHIER` and
+  `HEAD` to `BranchUserRole` / `branch_users_role_enum`; assignment
+  (`branch.user.assign`, `POST /branches/:id/users`) still accepts only
+  MANAGER / REGISTRATOR / COURIER (400 otherwise) until the cashier epic.
 - **Patterns:** tree/descendants/find_hq/find_by_code, CRUD, config CRUD, user
   assign/remove/find, dashboard, market analytics, new-orders branches,
   transfer-batch orchestration (`branch.transfer_batches.*`, `post.dispatch`,
@@ -1837,6 +1851,77 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   gateway controller yet** → not reachable from the frontend. (Registered in
   gateway RmqModule as `C2C` client for future wiring.)
 
+### Elchi Tezkor — foundation (BE-01, `TEZKOR_ENABLED`)
+
+Same-city COD delivery («Elchi Tezkor», TZ v0.2). BE-01 adds only the
+foundation; hub (regional) flows are unchanged. Contracts:
+`libs/common/src/tezkor/` (`approval.contract.ts`, `settings.contract.ts`).
+
+- **Feature flag:** gateway env `TEZKOR_ENABLED` (Joi boolean, default
+  `false`). `TezkorEnabledGuard` (`apps/api-gateway/src/tezkor/`) → every
+  `/tezkor/*` route answers 404 `Cannot <METHOD> <path>` while off (global
+  `JwtAuthGuard` still runs first → 401 without a token). Rollback = flag off.
+- **Migration `1716000000305-TezkorFoundation`:** 6 role enum values,
+  `BranchUserRole` CASHIER/HEAD, `admins.legal_form` / `admins.inn`,
+  `CREATE SCHEMA dispatch_schema` (empty — dispatch-service epic; also in
+  `scripts/init-schemas.sql`, `db-prepare.ts`, staging anonymize lists),
+  `order_schema.tezkor_settings`, `finance_schema.approval_request`; seeds
+  `tezkor_settings` `pilot` v1 `{"hq_couriers_only": true}` (system row,
+  `approval_id`/`created_by` NULL). down() drops tables/columns/schema; enum
+  values stay.
+- **`finance_schema.approval_request`** (finance-service, entity
+  `ApprovalRequest`): generic 2-step approval. `kind` CHECK (`t1_paid`,
+  `day_close`, `compensation`, `rollback`, `act_close`, `tariff_change`,
+  `settings_change`, `level_config`, `deposit_deduction`, `courier_payout`,
+  `click_payme`), `entity_type`/`entity_id`, `payload` jsonb, `reason` NOT
+  NULL, `status` `pending`→`approved`|`rejected`|`cancelled`, `requested_by/at`,
+  `approved_by/at`, `reject_reason`, `decided_by/at` (any terminal transition);
+  CHECK `approved_by <> requested_by`; idx (status, kind), (entity_type,
+  entity_id). Service `tezkor-approval/` — `finance.tezkor.approval.create`
+  (reason 3–1000; `single_pending` → advisory lock + 409
+  `APPROVAL_PENDING_EXISTS` `approval_id`), `.list` (status/kind/entity
+  filters, `{items, pagination}`), `.get`, `.approve`, `.reject` (reason),
+  `.cancel` (requester only, 403 `APPROVAL_NOT_REQUESTER`). Rules (row lock,
+  one transaction): requester ≠ approver → 403 `APPROVAL_SAME_USER`; approver
+  role by kind (`TEZKOR_APPROVAL_APPROVER_ROLES`: settings/tariff/levels —
+  admin+superadmin, money kinds — finance+superadmin) → 403
+  `APPROVAL_ROLE_FORBIDDEN`; only `pending` changes → 409
+  `APPROVAL_NOT_PENDING` `status`; the same user repeating the same decision →
+  200 `idempotent: true`, nothing re-written; every transition →
+  `activity_logs` via `logWithin` (entity `TezkorApproval`).
+- **Extension point — `TezkorApprovalExecutors`** (kind → executor, runs INSIDE
+  the approve transaction): only `settings_change` is wired (outbox
+  `ORDER / order.tezkor.settings.apply`). A kind without an executor cannot be
+  created (400 `APPROVAL_KIND_NOT_SUPPORTED`) — later epics register theirs
+  (finance kinds write with the same `manager`; other services via outbox +
+  idempotent handler keyed by `approval_id`).
+- **`order_schema.tezkor_settings`** (order-service, entity `TezkorSettings`):
+  versioned no-deploy settings; `group` CHECK (`calendar`, `cutoff`,
+  `cash_deadlines`, `registry`, `retry`, `geofence`, `control_thresholds`,
+  `sms`, `storage`, `pilot`, `dispatch`), `version`, `payload` jsonb (object),
+  `effective_from`, `approval_id`, `created_by`, `created_at`, `is_active`;
+  partial UNIQUE one active row per group, UNIQUE (group, version), UNIQUE
+  `approval_id`. Patterns `order.tezkor.settings.list` / `.get` (active or code
+  default `TEZKOR_SETTINGS_DEFAULTS` with `is_default: true`, + versions) /
+  `.propose` (validates group + payload — `checkTezkorSettingsPayload`, `pilot`
+  strict `{hq_couriers_only: boolean}`, others any snake_case object ≤16 KB —
+  then `finance.tezkor.approval.create` kind `settings_change`,
+  `single_pending`, no retry; finance errors forwarded as-is) / `.apply` (finance
+  outbox only: group advisory lock, idempotent by `approval_id`, old row
+  `is_active=false`, new version `max+1` active, `effective_from` = approval
+  time, audit `TezkorSettings`). Payload is the FULL group value (no partial
+  update). Scheduled (future `effective_from`) activation — not yet.
+- **Gateway routes** (`apps/api-gateway/src/tezkor/`, tag `Tezkor`):
+  `GET /tezkor/approvals` (filters, `*_by_name` enrichment), `GET
+  /tezkor/approvals/:id`, `POST /tezkor/approvals/:id/approve` | `/reject`
+  (body `{reason}`) | `/cancel` — roles superadmin, admin, finance,
+  senior_dispatcher (per-kind rules in finance). `GET /tezkor/admin/settings`,
+  `GET /tezkor/admin/settings/:group` (+ `pending` open approval, fail-open) —
+  superadmin, admin, finance; `POST /tezkor/admin/settings/:group` (body
+  `{payload, reason}`) → 201 approval — superadmin, admin. Error codes in
+  `PUBLIC_ERROR_CODES`: `APPROVAL_*`, `TEZKOR_SETTINGS_GROUP_INVALID`,
+  `TEZKOR_SETTINGS_PAYLOAD_INVALID` (`field`).
+
 ---
 
 ## 4. Shared library `libs/common`
@@ -1907,6 +1992,9 @@ Imported as `@app/common`. Top level: `enums/`, `helpers/`, `src/`.
   `undici` stays on the major bundled with Node (22 → 6.x): global `fetch` gets
   the `Agent` as `dispatcher`.
 - **`src/webhook`** — HMAC signature helpers for inbound provider webhooks.
+- **`src/tezkor`** — Elchi Tezkor contracts (BE-01): approval kinds/statuses,
+  approver roles per kind, `TEZKOR_APPROVAL_CMD`, error codes; settings
+  groups, defaults, `TEZKOR_SETTINGS_CMD`, `checkTezkorSettingsPayload`.
 
 ---
 
@@ -2645,10 +2733,13 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   tegmaslik uchun qo'lda `up -d` faqat `--no-deps` + servis ro'yxati bilan.
 - **Schemas:** `scripts/init-schemas.sql` auto-creates every `*_schema` on
   Postgres start. Per-service `DB_SCHEMA` env (defaults in `libs/common/src/config`).
+  `dispatch_schema` (Elchi Tezkor, BE-01) exists but has no tables/service yet.
 - **Migrations:** TypeORM (`typeorm.config.ts`, `migrations/`,
   `npm run migration:*`). `npm run db:prepare`.
 - **Env:** `.env.example` is the template; `.env.production` is server-managed.
   Every var is validated by a Joi schema in `libs/common/src/config/index.ts`.
+  `TEZKOR_ENABLED` (gateway only, default `false`) — Elchi Tezkor `/tezkor/*`
+  routes 404 while off.
 - **fix3 env (2026-10-01):** `AUTH_THROTTLE_LIMIT` default 30 (if
   `.env.production` still pins `AUTH_THROTTLE_LIMIT=10`, login stays at 10/min —
   remove or raise it; refresh no longer uses it); new
@@ -2691,6 +2782,7 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 | Branch tree / transfers | `apps/branch-service/src/` + order-service batch entities |
 | Provider sync / webhooks | `apps/integration-service/src/` |
 | Frontend contract | `docs/frontend/openapi.json` + guides |
+| Elchi Tezkor (2-step approval, settings, flag) | `libs/common/src/tezkor/` / `apps/finance-service/src/tezkor-approval/` / `apps/order-service/src/tezkor-settings/` / `apps/api-gateway/src/tezkor/` |
 | Existing planning docs | `docs/BRANCH_*.md` |
 
 ---
