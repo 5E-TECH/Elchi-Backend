@@ -1353,10 +1353,17 @@ export class OrderGatewayController {
       return sub && field('customer_id') === sub ? undefined : denied();
     }
     if (roles.includes(RoleEnum.COURIER)) {
-      return sub &&
+      if (
+        sub &&
         (field('courier_id') === sub || field('holder_courier_id') === sub)
-        ? undefined
-        : denied();
+      ) {
+        return;
+      }
+      // «Endi sizda emas»: o'zida bo'lgan buyurtma — qachon, kimga ketgani.
+      return this.denyOrderViewWithDeparture(
+        order,
+        sub ? { courier_id: sub } : null,
+      );
     }
     if (
       roles.includes(RoleEnum.BRANCH) ||
@@ -1375,9 +1382,15 @@ export class OrderGatewayController {
       }
       // HQ xodimi HQ qo'lidagi buyurtmani ko'radi (holder_type HQ,
       // holder_branch_id NULL — masalan filialdan qaytgan bekor qilinganlar).
-      return (await this.isHqHeldOrderForBranch(branchId, field('holder_type')))
-        ? undefined
-        : denied();
+      if (await this.isHqHeldOrderForBranch(branchId, field('holder_type'))) {
+        return;
+      }
+      return this.denyOrderViewWithDeparture(
+        order,
+        branchId
+          ? { branch_id: branchId, is_hq: await this.isHqBranchId(branchId) }
+          : null,
+      );
     }
     // 4BftLLnc (LG-S3): logist — faqat o'z viloyatidagi buyurtma.
     if (isLogistRequester(roles)) {
@@ -1386,6 +1399,84 @@ export class OrderGatewayController {
     }
     // operator / investor / unknown roles: no per-order access.
     return denied();
+  }
+
+  /**
+   * «Bu buyurtma endi sizda emas» (ega 2026-12-22): kuryer / filial xodimi
+   * ilgari o'zida bo'lgan buyurtmani ochsa — 403 ning o'zi, lekin sabab
+   * bilan (`data.reason: order_left_viewer`, `data.details`: qayerga
+   * (`to_type`), qachon (`at`), kimga / kim). Ko'ruvchi buyurtmani hech
+   * qachon ushlamagan yoki order-service javob bermasa — oddiy 403 (begona
+   * buyurtma haqida hech narsa aytilmaydi).
+   */
+  private async denyOrderViewWithDeparture(
+    order: Record<string, any>,
+    viewer: { courier_id?: string; branch_id?: string; is_hq?: boolean } | null,
+  ): Promise<never> {
+    const departure = viewer
+      ? await this.findViewerDeparture(order, viewer)
+      : null;
+    if (departure) {
+      throw new ForbiddenException({
+        message: departure.message,
+        data: {
+          reason: 'order_left_viewer',
+          details: {
+            to_type: departure.to_type,
+            to_branch_name: departure.to_branch_name,
+            to_courier_name: departure.to_courier_name,
+            at: departure.at,
+            by_name: departure.by_name,
+            current_holder_type: departure.current_holder_type,
+          },
+        },
+      });
+    }
+    throw new ForbiddenException("Bu buyurtmani ko'rishga ruxsat yo'q");
+  }
+
+  private async findViewerDeparture(
+    order: Record<string, any>,
+    viewer: { courier_id?: string; branch_id?: string; is_hq?: boolean },
+  ): Promise<{
+    message: string;
+    to_type: string;
+    to_branch_name: string | null;
+    to_courier_name: string | null;
+    at: string;
+    by_name: string | null;
+    current_holder_type: string | null;
+  } | null> {
+    const id = this.asStr(order?.id).trim();
+    if (!/^\d{1,19}$/.test(id)) return null;
+    const text = (value: unknown): string | null =>
+      typeof value === 'string' && value.trim() ? value.trim() : null;
+    try {
+      const response: unknown = await firstValueFrom(
+        this.orderClient
+          .send({ cmd: 'order.viewer_departure' }, { id, viewer })
+          .pipe(timeout(3000)),
+      );
+      const row = (response ?? null) as Record<string, unknown> | null;
+      const toType = text(row?.to_type);
+      const at = text(row?.at);
+      const message = text(row?.message);
+      if (row?.reason !== 'order_left_viewer' || !toType || !at || !message) {
+        return null;
+      }
+      return {
+        message,
+        to_type: toType,
+        to_branch_name: text(row.to_branch_name),
+        to_courier_name: text(row.to_courier_name),
+        at,
+        by_name: text(row.by_name),
+        current_holder_type: text(row.current_holder_type),
+      };
+    } catch {
+      // Sabab topilmadi (eski order-service, kechikish) — oddiy 403.
+      return null;
+    }
   }
 
   /**

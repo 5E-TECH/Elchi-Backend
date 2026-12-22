@@ -70,6 +70,12 @@ import {
   parseUzPhoneSearchPartial,
   uzPhoneDigitsLikeSql,
 } from '@app/common';
+import {
+  findViewerDeparture,
+  viewerDepartureMessage,
+  type DepartureViewer,
+  type ViewerDeparture,
+} from './custody/viewer-departure';
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
 import {
   INTAKE_PROGRESS_EXCLUDED_ACTIONS,
@@ -3681,6 +3687,79 @@ export class OrderServiceService {
       note: row.note,
       created_at: this.toUzIsoString(row.created_at),
     }));
+  }
+
+  /**
+   * «Bu buyurtma endi sizda emas» (ega 2026-12-22): ko'ruvchi (kuryer yoki
+   * filial xodimi) buyurtmani ilgari ushlagan bo'lsa — oxirgi marta qachon,
+   * kimga ketgani. Gateway buni faqat «ko'rishga ruxsat yo'q» bo'lganda
+   * so'raydi. Ko'ruvchi buyurtmani hech qachon ushlamagan — `null`.
+   */
+  async getViewerDeparture(
+    orderId: unknown,
+    viewer: DepartureViewer | null | undefined,
+  ): Promise<ViewerDeparture | null> {
+    const id =
+      typeof orderId === 'string' || typeof orderId === 'number'
+        ? String(orderId).trim()
+        : '';
+    if (!/^\d{1,19}$/.test(id) || !viewer) return null;
+    const order = await this.orderRepo.findOne({
+      where: { id },
+      select: { id: true, holder_type: true },
+    });
+    if (!order) return null;
+    const rows = await this.orderCustodyEventRepo.find({
+      where: { order_id: id },
+      order: { created_at: 'ASC' },
+    });
+    const departure = findViewerDeparture(rows, viewer);
+    if (!departure) return null;
+    const toBranchId =
+      departure.to_holder_type === 'BRANCH' ||
+      departure.to_holder_type === 'COURIER'
+        ? departure.to_branch_id
+        : null;
+    const numeric = (value: unknown) =>
+      typeof value === 'string' && /^\d{1,19}$/.test(value.trim());
+    const [toBranchName, names] = await Promise.all([
+      departure.to_holder_type === 'BRANCH' && toBranchId
+        ? this.resolveBranchPlainName(String(toBranchId))
+        : Promise.resolve(null),
+      this.loadUserNamesByIds(
+        [departure.to_courier_id, departure.changed_by].filter(numeric),
+      ),
+    ]);
+    const toCourierId =
+      departure.to_holder_type === 'COURIER' ? departure.to_courier_id : null;
+    const toCourierName = toCourierId
+      ? (names.get(String(toCourierId)) ?? null)
+      : null;
+    const byId = numeric(departure.changed_by)
+      ? String(departure.changed_by).trim()
+      : null;
+    const currentHolderType = (order.holder_type ?? null) as
+      ViewerDeparture['current_holder_type'] | null;
+    return {
+      reason: 'order_left_viewer',
+      order_id: id,
+      to_type: departure.to_holder_type,
+      to_branch_id: toBranchId ? String(toBranchId) : null,
+      to_branch_name: toBranchName,
+      to_courier_id: toCourierId ? String(toCourierId) : null,
+      to_courier_name: toCourierName,
+      at: departure.created_at.toISOString(),
+      by_id: byId,
+      by_name: byId ? (names.get(byId) ?? null) : null,
+      current_holder_type: currentHolderType,
+      message: viewerDepartureMessage({
+        to_type: departure.to_holder_type,
+        to_branch_name: toBranchName,
+        to_courier_name: toCourierName,
+        current_holder_type: currentHolderType,
+        at: departure.created_at,
+      }),
+    };
   }
 
   private stripRegionDistricts<T>(region: T): T {

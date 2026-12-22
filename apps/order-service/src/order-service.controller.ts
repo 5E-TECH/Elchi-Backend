@@ -988,6 +988,29 @@ export class OrderServiceController {
     );
   }
 
+  /**
+   * «Bu buyurtma endi sizda emas» (ega 2026-12-22): gateway «ko'rishga ruxsat
+   * yo'q» deyishdan oldin so'raydi — ko'ruvchi buyurtmani ilgari ushlagan
+   * bo'lsa, qachon va kimga ketgani; aks holda `null`.
+   */
+  @MessagePattern({ cmd: 'order.viewer_departure' })
+  viewerDeparture(
+    @Payload()
+    data: {
+      id: string;
+      viewer: {
+        courier_id?: string | null;
+        branch_id?: string | null;
+        is_hq?: boolean;
+      };
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderService.getViewerDeparture(data?.id, data?.viewer),
+    );
+  }
+
   @MessagePattern({ cmd: 'order.find_new_markets' })
   findNewMarkets(
     @Payload()
