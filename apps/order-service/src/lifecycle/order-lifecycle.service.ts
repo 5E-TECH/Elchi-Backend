@@ -18659,6 +18659,11 @@ export class OrderLifecycleService {
     }
     const results = new Array<UpdateManyResult>(unique.length);
     let next = 0;
+    // Staging o'lchovi (2026-12-22, 150 ta — 11,9 s): to'plam vaqti va eng
+    // sekin buyurtma logda bo'lsin — qaysi qismi sekinligi ko'rinadi.
+    const startedAt = Date.now();
+    let slowestMs = -1;
+    let slowestId = '';
     await trackingLookupMemo.run(new Map(), () =>
       Promise.all(
         Array.from(
@@ -18667,6 +18672,7 @@ export class OrderLifecycleService {
             while (next < unique.length) {
               const index = next++;
               const id = unique[index];
+              const orderStartedAt = Date.now();
               try {
                 // Har buyurtma o'z nusxasi bilan: `updateFull` dto'ni o'zgartirmaydi,
                 // lekin to'plamdagi buyurtmalar bir-biriga ta'sir qilmasin.
@@ -18682,12 +18688,24 @@ export class OrderLifecycleService {
                 }
                 results[index] = { id, ok: false, error: toUpdateError(error) };
               }
+              const orderMs = Date.now() - orderStartedAt;
+              if (orderMs > slowestMs) {
+                slowestMs = orderMs;
+                slowestId = id;
+              }
             }
           },
         ),
       ),
     );
     const failed = results.filter((row) => !row.ok).length;
+    const totalMs = Date.now() - startedAt;
+    const lanes = Math.min(UPDATE_MANY_CONCURRENCY, unique.length);
+    this.logger.log(
+      `order.update_many: ${unique.length} ta, jami ${totalMs} ms ` +
+        `(${lanes} yo'lak, o'rtacha ${Math.round((totalMs * lanes) / unique.length)} ms/ta), ` +
+        `eng sekini ${formatOrderRef(slowestId)} — ${Math.max(slowestMs, 0)} ms`,
+    );
     if (failed) {
       this.logger.warn(
         `order.update_many: ${unique.length} tadan ${failed} tasi yozilmadi`,

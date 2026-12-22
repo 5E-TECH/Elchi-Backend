@@ -167,7 +167,8 @@ export function buildPostUnreceivedPayload(
     priority: entry.priority,
     title: `Pochta №${postId}: ${total} ta buyurtma qabul qilinmadi`,
     // PII yo'q: faqat pochta raqami, son va qabul qiluvchi tomon.
-    body: `${by} qabul qilmadi — buyurtmalar ${back}. Keyingi pochta bilan qayta jo'nating.`,
+    // Bitta buyurtma qaytsa — birlikda (staging 2026-12-22: «buyurtmalar … qaytdi»).
+    body: `${by} qabul qilmadi — ${returned === 1 ? 'buyurtma' : 'buyurtmalar'} ${back}. Keyingi pochta bilan qayta jo'nating.`,
     data,
     link: postUnreceivedLink(postId),
     recipient_ids: recipientIds,

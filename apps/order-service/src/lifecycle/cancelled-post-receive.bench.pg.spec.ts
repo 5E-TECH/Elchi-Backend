@@ -63,8 +63,16 @@ const CONCURRENCY = 8; // logistics POST_RECEIVE_UPDATE_CONCURRENCY
 
 class CountingLogger implements TypeOrmLogger {
   count = 0;
-  logQuery() {
+  readonly seen = new Map<string, number>();
+  logQuery(query: string) {
     this.count += 1;
+    if (process.env.BENCH_SQL_DUMP) {
+      const key = query
+        .replace(/\s+/g, ' ')
+        .replace(/\$\d+/g, '?')
+        .slice(0, 260);
+      this.seen.set(key, (this.seen.get(key) ?? 0) + 1);
+    }
   }
   logQueryError() {}
   logQuerySlow() {}
@@ -202,6 +210,17 @@ describePg('bekor pochta qabuli — PG unumdorlik (150 / 300 ta)', () => {
     results[label] = row;
     // eslint-disable-next-line no-console
     console.log(`[bench] ${label}`, JSON.stringify(row));
+    if (process.env.BENCH_SQL_DUMP) {
+      // eslint-disable-next-line no-console
+      console.log(
+        '[sql]\n' +
+          [...sql.seen]
+            .sort((x, y) => y[1] - x[1])
+            .map(([q, n]) => `${n}\t${q}`)
+            .join('\n'),
+      );
+      sql.seen.clear();
+    }
     const left = await ds.query<Array<{ n: string }>>(
       `SELECT count(*)::text AS n FROM order_schema.orders
         WHERE canceled_post_id = $1::bigint`,
@@ -334,14 +353,20 @@ describePg('bekor pochta qabuli — PG unumdorlik (150 / 300 ta)', () => {
 
   // RMQ aylanishi (logistics → order va order → branch/identity) — 0, 10,
   // 50 ms. Staging'dagi 9,75 s eski yo'lda ~65 ms aylanishga to'g'ri keladi.
-  for (const latency of [0, 10, 50]) {
+  const LATENCIES = (process.env.BENCH_LATENCIES ?? '0,10,50')
+    .split(',')
+    .map((x) => Number(x.trim()))
+    .filter((x) => Number.isFinite(x) && x >= 0);
+  for (const latency of LATENCIES) {
     for (const mode of ['per_order', 'batched'] as const) {
       it(`150 ta, aylanish ${latency} ms, ${mode}`, async () => {
         await measure(`150@${latency}ms ${mode}`, 150, latency, mode);
       }, 300_000);
     }
   }
-  for (const mode of ['per_order', 'batched'] as const) {
+  for (const mode of process.env.BENCH_SKIP_300
+    ? []
+    : (['per_order', 'batched'] as const)) {
     it(`300 ta, aylanish 50 ms, ${mode}`, async () => {
       await measure(`300@50ms ${mode}`, 300, 50, mode);
     }, 300_000);
