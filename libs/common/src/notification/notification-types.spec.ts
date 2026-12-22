@@ -204,6 +204,7 @@ describe('NOTIFICATION_TYPES katalogi (Eh8y21Ha)', () => {
       'finance.shift_auto_close_warning',
       'finance.shift_late',
       'logistics.batch_arrived',
+      'logistics.post_unreceived',
       'order.cancel_daily_digest',
       'order.courier_hold_warning',
       'order.extra_cost_rejected',

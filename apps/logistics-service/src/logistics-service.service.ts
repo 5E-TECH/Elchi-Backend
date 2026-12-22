@@ -75,6 +75,7 @@ import {
   ActivityLogService,
   ActivityLogQuery,
   BranchType,
+  BranchUserRole,
   type CoverageDistrict,
   courierPostOrdersQuery,
   COURIER_LIST_HIDDEN_STATUSES,
@@ -12963,13 +12964,15 @@ export class LogisticsServiceService implements OnModuleInit {
           unreceived: new Set(returnedIds),
         })
       : { post, remainingOrderIds: [] as string[] };
+    let unreceivedOrders = settled.post.unreceived_orders ?? [];
     if (!wasOpen && returnedIds.length) {
+      unreceivedOrders = this.mergeUnreceivedOrders(
+        post,
+        new Set(returnedIds),
+        new Set(receivedIds),
+      );
       await this.postRepo.update(post.id, {
-        unreceived_orders: this.mergeUnreceivedOrders(
-          post,
-          new Set(returnedIds),
-          new Set(receivedIds),
-        ),
+        unreceived_orders: unreceivedOrders,
       });
     }
     const postClosed = settled.post.status === Post_status.CANCELED_RECEIVED;
@@ -12993,6 +12996,19 @@ export class LogisticsServiceService implements OnModuleInit {
           branch_id: targetBranchId,
           courier_id: settled.post.courier_id,
         },
+      });
+    }
+    if (returnedIds.length && destination) {
+      await this.notifyPostUnreceived({
+        post,
+        destination,
+        returnedCount: returnedIds.length,
+        unreceivedCount: new Set([
+          ...unreceivedOrders.map((entry) => String(entry.order_id)),
+          ...returnedIds,
+        ]).size,
+        isHqReceipt,
+        targetBranchId,
       });
     }
     if (
@@ -13029,6 +13045,54 @@ export class LogisticsServiceService implements OnModuleInit {
         returnedTo: destination?.type ?? null,
       }),
     );
+  }
+
+  /**
+   * «Pochta №N: K ta buyurtma qabul qilinmadi» (ega 2026-12-22) — jo'natgan
+   * kuryerga yoki jo'natuvchi filial menejerlariga, POCHTAGA BITTA qator.
+   * Qabul natijasiga ta'sir qilmaydi: xodimlarni topish yoki outbox yiqilsa —
+   * faqat WARN.
+   */
+  private async notifyPostUnreceived(params: {
+    post: Post;
+    destination: UnreceivedDestination;
+    returnedCount: number;
+    unreceivedCount: number;
+    isHqReceipt: boolean;
+    targetBranchId: string;
+  }): Promise<void> {
+    const notifier = this.logisticsNotifications;
+    if (!notifier) return;
+    try {
+      const { destination } = params;
+      const recipientIds =
+        destination.type === 'COURIER'
+          ? [destination.courierId]
+          : await notifier.resolveBranchStaffIds(
+              destination.branchId,
+              SENDER_BRANCH_SYSTEM_REQUESTER,
+              [BranchUserRole.MANAGER],
+            );
+      const byBranchName = params.isHqReceipt
+        ? null
+        : ((await this.findBranchSummaryById(params.targetBranchId))?.name ??
+          null);
+      await notifier.onPostUnreceived({
+        post_id: String(params.post.id),
+        unreceived_count: params.unreceivedCount,
+        returned_count: params.returnedCount,
+        returned_to: destination.type,
+        by_hq: params.isHqReceipt,
+        by_branch_name: byBranchName,
+        recipient_ids: recipientIds,
+      });
+    } catch (error) {
+      this.logger?.warn(
+        `post ${String(params.post.id)}: «qabul qilinmadi» bildirishnomasi yuborilmadi: ${
+          (error as Error)?.message ?? String(error)
+        }`,
+      );
+    }
   }
 
   /** Buyurtmalar turgan pochtalardan `sourcePostId` dan QAYTGANLARI (id'lar). */
