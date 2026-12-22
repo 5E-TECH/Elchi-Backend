@@ -3,6 +3,7 @@ import { of, throwError, timer } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { Order_status, Post_status } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
+import { expandUpdateMany } from './testing/order-update-many.mock';
 
 /**
  * Bekor pochtani ommaviy qabul qilish va ro'yxatlari (ega 2026-12-19: «bir
@@ -49,6 +50,8 @@ function setup(options: {
   /** Xato qaytadi, lekin yozuv o'tgan (timeout). */
   appliedDespiteError?: string[];
   totalsDown?: boolean;
+  /** `LogisticsNotificationService` o'rnida (9-argument). */
+  notifier?: unknown;
 }) {
   const orders = new Map(options.orders.map((row) => [String(row.id), row]));
   const posts = new Map(options.posts.map((row) => [String(row.id), row]));
@@ -56,8 +59,11 @@ function setup(options: {
   let inFlight = 0;
   let peak = 0;
   const updates: Row[] = [];
-  const orderClient = {
-    send: jest.fn((pattern: { cmd: string }, payload: Row) => {
+  const orderClient: { send: jest.Mock } = {
+    send: jest.fn((pattern: { cmd: string }, payload: Row): unknown => {
+      if (pattern.cmd === 'order.update_many') {
+        return expandUpdateMany(orderClient.send, payload as never);
+      }
       if (pattern.cmd === 'order.find_all') {
         const query = payload.query as Row;
         const ids = query.search_order_ids as string[] | undefined;
@@ -255,6 +261,7 @@ function setup(options: {
     identityClient as any,
     { send: jest.fn(() => of({})) } as any,
     { log: jest.fn().mockResolvedValue(undefined), query: jest.fn() } as any,
+    options.notifier as any,
   );
   return {
     service,
@@ -1125,5 +1132,140 @@ describe('returnCanceledOrdersToSender — jo‘natuvchi filial pochtada yozilga
     );
     expect(again.data.order_ids).toEqual(['1']);
     expect(ctx.updates).toHaveLength(1);
+  });
+});
+
+/**
+ * Ega 2026-12-22: «Qabul qilinmay qaytdi» haqida xabar yo'q edi. Endi pochtani
+ * jo'natgan kuryer yoki filial menejeri BITTA bildirishnoma oladi (pochtaga
+ * bitta: «Pochta №55: 1 ta buyurtma qabul qilinmadi»).
+ */
+describe('qabul qilinmadi — jo‘natuvchiga bildirishnoma', () => {
+  const atHq = (id: string): Row =>
+    order(id, { branch_id: '1', holder_type: 'HQ', holder_branch_id: null });
+  const three = () => [atHq('1'), atHq('2'), atHq('3')];
+  const makeNotifier = () => ({
+    onPostUnreceived: jest.fn().mockResolvedValue(undefined),
+    resolveBranchStaffIds: jest.fn().mockResolvedValue(['8', '18']),
+    // `receivePost` uchun (bu yerda chaqirilmaydi).
+    onBatchArrived: jest.fn(),
+  });
+
+  it('⭐ kuryer pochtasi, Bosh ofis 1 tasini olmadi — kuryerga bitta xabar', async () => {
+    const notifier = makeNotifier();
+    const ctx = setup({
+      posts: [courierPost({ branch_id: '1', order_quantity: 3 })],
+      orders: three(),
+      notifier,
+    });
+
+    await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1', '2'],
+      return_order_ids: ['3'],
+    });
+
+    expect(notifier.onPostUnreceived).toHaveBeenCalledTimes(1);
+    expect(notifier.onPostUnreceived).toHaveBeenCalledWith({
+      post_id: '55',
+      unreceived_count: 1,
+      returned_count: 1,
+      returned_to: 'COURIER',
+      by_hq: true,
+      by_branch_name: null,
+      recipient_ids: ['7'],
+    });
+    expect(notifier.resolveBranchStaffIds).not.toHaveBeenCalled();
+  });
+
+  it('⭐ filial pochtasi — jo‘natgan filial MENEJERLARIGA (tizim nomidan qidiriladi)', async () => {
+    const notifier = makeNotifier();
+    const ctx = setup({
+      posts: [
+        courierPost({
+          courier_id: '8',
+          branch_id: '1',
+          source_branch_id: '10',
+          order_quantity: 3,
+        }),
+      ],
+      orders: three(),
+      notifier,
+    });
+
+    await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1'],
+      return_order_ids: ['2', '3'],
+    });
+
+    expect(notifier.resolveBranchStaffIds).toHaveBeenCalledWith(
+      '10',
+      { id: 'system', roles: ['superadmin'] },
+      ['MANAGER'],
+    );
+    expect(notifier.onPostUnreceived).toHaveBeenCalledWith(
+      expect.objectContaining({
+        returned_to: 'BRANCH',
+        returned_count: 2,
+        unreceived_count: 2,
+        recipient_ids: ['8', '18'],
+      }),
+    );
+  });
+
+  it('filial qabul qildi, belgilanmagani kuryerga — «Navoiy» filiali olmadi', async () => {
+    const notifier = makeNotifier();
+    const ctx = setup({
+      posts: [courierPost({ order_quantity: 2 })],
+      orders: [order('1'), order('2')],
+      notifier,
+    });
+
+    await ctx.service.receiveCanceledPost(manager10, '55', {
+      order_ids: ['1'],
+    });
+
+    expect(notifier.onPostUnreceived).toHaveBeenCalledWith(
+      expect.objectContaining({
+        returned_to: 'COURIER',
+        by_hq: false,
+        by_branch_name: 'Navoiy',
+        recipient_ids: ['7'],
+      }),
+    );
+  });
+
+  it('hammasi qabul qilindi — xabar yo‘q', async () => {
+    const notifier = makeNotifier();
+    const ctx = setup({
+      posts: [courierPost({ branch_id: '1', order_quantity: 3 })],
+      orders: three(),
+      notifier,
+    });
+
+    await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1', '2', '3'],
+    });
+
+    expect(notifier.onPostUnreceived).not.toHaveBeenCalled();
+  });
+
+  it('bildirishnoma yiqilsa ham qabul natijasi o‘zgarmaydi', async () => {
+    const notifier = makeNotifier();
+    notifier.onPostUnreceived.mockRejectedValue(new Error('outbox down'));
+    const ctx = setup({
+      posts: [courierPost({ branch_id: '1', order_quantity: 3 })],
+      orders: three(),
+      notifier,
+    });
+
+    const res: any = await ctx.service.receiveCanceledPost(admin, '55', {
+      order_ids: ['1', '2'],
+      return_order_ids: ['3'],
+    });
+
+    expect(res.data).toMatchObject({
+      returned_order_ids: ['3'],
+      post_closed: true,
+    });
   });
 });

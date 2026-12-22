@@ -988,6 +988,29 @@ export class OrderServiceController {
     );
   }
 
+  /**
+   * «Bu buyurtma endi sizda emas» (ega 2026-12-22): gateway «ko'rishga ruxsat
+   * yo'q» deyishdan oldin so'raydi — ko'ruvchi buyurtmani ilgari ushlagan
+   * bo'lsa, qachon va kimga ketgani; aks holda `null`.
+   */
+  @MessagePattern({ cmd: 'order.viewer_departure' })
+  viewerDeparture(
+    @Payload()
+    data: {
+      id: string;
+      viewer: {
+        courier_id?: string | null;
+        branch_id?: string | null;
+        is_hq?: boolean;
+      };
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderService.getViewerDeparture(data?.id, data?.viewer),
+    );
+  }
+
   @MessagePattern({ cmd: 'order.find_new_markets' })
   findNewMarkets(
     @Payload()
@@ -2006,6 +2029,30 @@ export class OrderServiceController {
     // Backward compatibility: old pattern now supports full update payload too.
     return this.executeAndAck(context, () =>
       this.lifecycleService.updateFull(data.id, data.dto, data.requester),
+    );
+  }
+
+  /**
+   * Bir xil o'zgarishni ko'p buyurtmaga (≤500) — bitta so'rovda (logistics
+   * bekor pochta qabuli). Har buyurtma `updateFull` bilan alohida yoziladi;
+   * javob: `{ results: [{ id, ok, error? }] }`, biri xato bersa qolgani yoziladi.
+   */
+  @MessagePattern({ cmd: 'order.update_many' })
+  updateMany(
+    @Payload()
+    data: {
+      ids: string[];
+      dto: Parameters<OrderLifecycleService['updateFullMany']>[1];
+      requester?: Parameters<OrderLifecycleService['updateFullMany']>[2];
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.lifecycleService.updateFullMany(
+        data?.ids,
+        data?.dto ?? {},
+        data?.requester,
+      ),
     );
   }
 

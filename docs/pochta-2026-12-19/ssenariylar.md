@@ -1073,6 +1073,43 @@ Ega 2026-12-21: «kurier qo'lida bo'lsa ham qabul qilaversin!» (BE #1061, FE #6
 
 **Kutiladi:** Bitta qator: «Ro'yxatchi … bekor buyurtmani kuryerdan (Ism) / filialdan (Filial) skaner bilan bosh ofisga qabul qildi», belgisi «Skaner bilan qabul qilindi». Alohida «tahrirladi» qatori va inglizcha izoh bo'lmaydi. «Qaytarish yo'li»da «Qabul qilindi — Bosh ofis» qadami bor.
 
+## M. Bekor pochta qabuli tezligi (2026-12-22)
+
+Staging'da filial 150 talik bekor pochtani 9,75 s da qabul qildi. Logistics har buyurtmaga alohida `order.update` yuborardi. Har biri esa tranzaksiya ichida filial nomini 2 marta va kuryer ismini 1 marta boshqa servisdan so'rardi. Natijada har buyurtmaga 4 ta RMQ aylanishi bo'lardi.
+
+Endi buyurtmalar 100 tadan `order.update_many` bilan ketadi. Nomlar to'plamda bir marta so'raladi. Har buyurtma avvalgidek o'z tranzaksiyasi va qulfi bilan yoziladi.
+
+Lokal o'lchov (haqiqiy Postgres, RMQ aylanishi taqlid, `cancelled-post-receive.bench.pg.spec.ts`):
+
+| Holat | Eski yo'l | Yangi yo'l |
+|---|---|---|
+| 150 ta, aylanish 10 ms | 1,17 s | 0,53 s |
+| 150 ta, aylanish 50 ms | 4,53 s | 1,00 s |
+| 300 ta, aylanish 50 ms | 9,20 s | 1,53 s |
+
+Logistics logida har qabulning bosqichlari chiqadi: «bekor pochta qabuli #N: … jami X ms (tayyorlash, yozish, qaytarish va yopish)».
+
+### P81. 150 talik bekor pochtani filial menejeri qabul qiladi (P0)
+
+- **Rol:** filial menejeri.
+- **Qadamlar:** 150 talik bekor pochtani oching, «Barchasini tanlash», «Qabul qilish».
+- **Kutiladi:** 3 s dan kam. Natija xabari «150 ta qabul qilindi». Pochta yopiladi, logda «jami … ms».
+
+### P82. 300 talik pochta (P1)
+
+- **Qadamlar:** P81 dagidek, 300 ta.
+- **Kutiladi:** 10 s ga yetmaydi; hammasi qabul.
+
+### P83. Qisman qabul va «kelmadi» (to'plam bilan qaytarish) (P0)
+
+- **Qadamlar:** 150 tadan 140 tasini tanlang, qolgan 10 tasini «Kelmadi» qiling.
+- **Kutiladi:** 140 ta qabul, 10 tasi jo'natuvchiga «Qabul qilinmadi» belgisi bilan qaytadi, pochta yopiladi. Tarixda har buyurtmada bitta qator.
+
+### P84. Shu payt boshqa xodim bittasini qaytargan (P1)
+
+- **Qadamlar:** qabuldan oldin bitta buyurtma holatini boshqa oynadan o'zgartiring.
+- **Kutiladi:** qolgani qabul, o'sha bittasi «o'zgardi» sababi bilan. Pochta ochiq qoladi.
+
 ## Staging natijalari 2026-12-22 (BE 87eec0c4, FE 8a0633b6)
 
 Hammasi ekran orqali bajarildi. Hisoblar: HQ registrator 9, Bosh ofis kuryeri 721 (telefon ko'rinishi), menejer 578 (sinov vaqtida filial 6 da, keyin filial 4 ga qaytarildi). Yangi TEST buyurtmalar: EL-101449 … EL-101452 («TEST Claude F Market K1»). Filial yo'li uchun №328 dagi 150 ta TEST bekor ishlatildi.

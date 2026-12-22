@@ -602,6 +602,20 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       user_can_mute: true,
       default_channels: IN_APP_REALTIME_PUSH,
     }),
+    // Ega 2026-12-22 (staging sinovi): bekor pochtadagi buyurtmani qabul
+    // qiluvchi (Bosh ofis yoki filial) olmadi — buyurtma jo'natuvchining
+    // bekorlariga qaytdi. Jo'natgan kuryerga yoki filial menejerlariga;
+    // POCHTAGA BITTA qator (12-20: har buyurtmaga xabar yo'q), muhim, push.
+    def({
+      key: 'logistics.post_unreceived',
+      category: NotificationCategory.LOGISTICS,
+      priority: NotificationPriority.HIGH,
+      group_key_pattern: 'logistics:post:{{post_id}}:unreceived',
+      label_uz: 'Pochtadagi buyurtmalar qabul qilinmadi',
+      default_audience: [Roles.COURIER, Roles.MANAGER],
+      user_can_mute: true,
+      default_channels: IN_APP_REALTIME_PUSH,
+    }),
     def({
       key: 'logistics.return_approved',
       planned: true,
