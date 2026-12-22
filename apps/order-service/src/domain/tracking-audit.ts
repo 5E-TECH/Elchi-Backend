@@ -83,6 +83,11 @@ const PREFERRED_LOG_ACTIONS: Record<string, readonly string[]> = {
   partly_sold: ['order.partly_sell'],
   rollback: ['order.rollback'],
   cancelled: ['order.cancel'],
+  // Universal qabul (pochtasiz): logistics `updateFull` bilan filial/kuryerni
+  // HQ ga o'tkazadi — o'sha tahrir qatori shu skaner qatorining o'zgarishlari.
+  // Aks holda alohida «buyurtmani tahrirladi» qatori logistics izohi bilan
+  // chiqardi (staging 2026-12-22, EL-101445 / EL-101452).
+  cancelled_hq_scan_received: ['updated'],
 };
 
 /**
