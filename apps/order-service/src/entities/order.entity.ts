@@ -130,6 +130,13 @@ export enum OrderHolderType {
 @Index('IDX_orders_delivery_mode_city', ['market_id', 'createdAt'], {
   where: `"delivery_mode" = 'city'`,
 })
+/**
+ * «Limitdan oshganlar» (ega 2026-12-23) — `GET /orders?overdue=`: ifoda
+ * indeksi `COALESCE(last_handover_at, "createdAt")`, faqat bizdagi ochiq
+ * buyurtmalar. Ifoda indeksini dekorator ifodalay olmaydi — faqat qayd
+ * (`synchronize: false`); haqiqiysi migratsiya 1716000000307 da.
+ */
+@Index('IDX_orders_overdue', { synchronize: false })
 export class Order extends BaseEntity {
   @Column({ type: 'bigint' })
   market_id!: string;

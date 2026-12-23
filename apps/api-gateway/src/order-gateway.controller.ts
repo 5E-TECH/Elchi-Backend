@@ -177,6 +177,12 @@ import {
   COURIER_HOLD_ROLES,
   canViewCourierHold,
   parseCourierHoldFilter,
+  ORDER_OVERDUE_FORBIDDEN_MESSAGE,
+  ORDER_OVERDUE_HOLDERS,
+  ORDER_OVERDUE_HOURS,
+  canViewOrderOverdue,
+  parseOrderOverdueHolders,
+  parseOrderOverdueHours,
   courierPostOrdersQuery,
   FULFILLMENT_SOURCES,
   WAREHOUSE_KINDS,
@@ -383,6 +389,14 @@ type OrderListFilters = {
    */
   courier_hold?: string | string[];
   /**
+   * «Limitdan oshganlar» (ega 2026-12-23): `24` | `48` | `72` — kuryerda,
+   * filialda, HQ'da hozirgi joyida shu soatdan ko'p turgan ochiq buyurtmalar.
+   * SA/admin, menejer, logist, kuryer, market — boshqa rol 403; noto'g'ri 400.
+   */
+  overdue?: string | string[];
+  /** `overdue` bilan: `COURIER` | `BRANCH` | `HQ` (vergul — bir nechtasi). */
+  holder?: string | string[];
+  /**
    * «Pul holati» (ega 2026-12-07 «Topshirish»): `open` (topshirilmagan) |
    * `partial` (qisman / oldindan topshirilgan) | `handed` (topshirilgan) —
    * ro'yxatdagi `handover` belgisi bilan AYNI guruh. Faqat kuryer, menejer,
@@ -448,6 +462,17 @@ const CASH_HANDOVER_QUERY_DOC =
   "kuryer bo'g'ini). «Topshiriladigan pul yo'q» hech biriga kirmaydi. Faqat courier, manager, branch, superadmin, admin " +
   "— boshqa rol 403; noto'g'ri qiymat 400. Boshqa filtrlar bilan AND.";
 const CASH_HANDOVER_FILTERS = ['open', 'partial', 'handed'] as const;
+
+const ORDER_OVERDUE_QUERY_DOC =
+  "«Limitdan oshganlar» (ega 2026-12-23): `24` | `48` | `72` soat. Bizning qo'limizdagi (holder COURIER / BRANCH / HQ) " +
+  "ochiq buyurtmalar — qabul qilingan, yo'lda, kutilmoqda, mijoz kutilmoqda, bekor (marketga topshirilmagan), bekor — " +
+  "jo'natilgan — hozirgi joyida (`last_handover_at`, bo'sh bo'lsa yaratilgan payt) shu soatdan ko'p turgani. Muddat " +
+  "(limit) — kuryer muddati 48 soat (filial / HQ uchun alohida muddat yo'q). `sort_by` berilmasa — eng uzoq turgani " +
+  'birinchi. Boshqa filtrlar va rol doirasi bilan AND. Faqat superadmin, admin, manager, logist, courier, market — ' +
+  "boshqa rol 403; noto'g'ri qiymat 400.";
+const ORDER_OVERDUE_HOLDER_QUERY_DOC =
+  '`overdue` bilan: qayerda turgani — `COURIER` (kuryerda), `BRANCH` (filialda), `HQ` (Bosh ofisda); vergul bilan bir ' +
+  "nechtasi. Bo'sh — hammasi. `overdue` siz yoki noto'g'ri qiymat — 400.";
 const CASH_HANDOVER_FORBIDDEN_MESSAGE =
   '«Pul holati» filtri faqat kuryer, menejer va superadmin uchun';
 
@@ -5820,6 +5845,19 @@ export class OrderGatewayController {
     enum: CASH_HANDOVER_FILTERS,
     description: CASH_HANDOVER_QUERY_DOC,
   })
+  @ApiQuery({
+    name: 'overdue',
+    required: false,
+    enum: ORDER_OVERDUE_HOURS.map(String),
+    description: ORDER_OVERDUE_QUERY_DOC,
+  })
+  @ApiQuery({
+    name: 'holder',
+    required: false,
+    type: String,
+    description: ORDER_OVERDUE_HOLDER_QUERY_DOC,
+    example: 'COURIER',
+  })
   async findAll(
     @Query('market_id') market_id?: string,
     @Query('customer_id') customer_id?: string,
@@ -5849,6 +5887,8 @@ export class OrderGatewayController {
     @Query('warehouse_kind') warehouse_kind?: string,
     @Query('courier_hold') courier_hold?: string | string[],
     @Query('cash_handover') cash_handover?: string,
+    @Query('overdue') overdue?: string | string[],
+    @Query('holder') holder?: string | string[],
   ) {
     const request = await this.resolveOrderListRequest(
       {
@@ -5876,6 +5916,8 @@ export class OrderGatewayController {
         warehouse_kind,
         courier_hold,
         cash_handover,
+        overdue,
+        holder,
       },
       req?.user,
       page,
@@ -6072,6 +6114,19 @@ export class OrderGatewayController {
     enum: CASH_HANDOVER_FILTERS,
     description: CASH_HANDOVER_QUERY_DOC,
   })
+  @ApiQuery({
+    name: 'overdue',
+    required: false,
+    enum: ORDER_OVERDUE_HOURS.map(String),
+    description: ORDER_OVERDUE_QUERY_DOC,
+  })
+  @ApiQuery({
+    name: 'holder',
+    required: false,
+    type: String,
+    description: ORDER_OVERDUE_HOLDER_QUERY_DOC,
+    example: 'COURIER',
+  })
   async exportOrdersExcel(
     @Res() res: Response,
     @Req() req: { user: JwtUser },
@@ -6099,6 +6154,8 @@ export class OrderGatewayController {
     @Query('warehouse_kind') warehouse_kind?: string,
     @Query('courier_hold') courier_hold?: string | string[],
     @Query('cash_handover') cash_handover?: string,
+    @Query('overdue') overdue?: string | string[],
+    @Query('holder') holder?: string | string[],
   ): Promise<void> {
     const request = await this.resolveOrderListRequest(
       {
@@ -6125,6 +6182,8 @@ export class OrderGatewayController {
         warehouse_kind,
         courier_hold,
         cash_handover,
+        overdue,
+        holder,
       },
       req?.user,
     );
@@ -6332,6 +6391,19 @@ export class OrderGatewayController {
     enum: CASH_HANDOVER_FILTERS,
     description: CASH_HANDOVER_QUERY_DOC,
   })
+  @ApiQuery({
+    name: 'overdue',
+    required: false,
+    enum: ORDER_OVERDUE_HOURS.map(String),
+    description: ORDER_OVERDUE_QUERY_DOC,
+  })
+  @ApiQuery({
+    name: 'holder',
+    required: false,
+    type: String,
+    description: ORDER_OVERDUE_HOLDER_QUERY_DOC,
+    example: 'COURIER',
+  })
   async statusCounts(
     @Req() req: { user: JwtUser },
     @Query('market_id') market_id?: string,
@@ -6355,6 +6427,8 @@ export class OrderGatewayController {
     @Query('warehouse_kind') warehouse_kind?: string,
     @Query('courier_hold') courier_hold?: string | string[],
     @Query('cash_handover') cash_handover?: string,
+    @Query('overdue') overdue?: string | string[],
+    @Query('holder') holder?: string | string[],
   ) {
     const filters: OrderListFilters = {
       market_id,
@@ -6377,6 +6451,8 @@ export class OrderGatewayController {
       warehouse_kind,
       courier_hold,
       cash_handover,
+      overdue,
+      holder,
     };
     const user = req?.user;
     // Ikkala doira ham GET /orders'ning o'zi: «Barchasi» (holatsiz) va
@@ -6619,6 +6695,8 @@ export class OrderGatewayController {
       warehouse_kind,
       courier_hold,
       cash_handover,
+      overdue,
+      holder,
     } = filters;
     // onXzDc5n: kuryerdagi buyurtmalar filtri — noto'g'ri qiymat 400.
     const parsedCourierHold = parseCourierHoldFilter(courier_hold);
@@ -6628,6 +6706,25 @@ export class OrderGatewayController {
       );
     }
     const courierHold = parsedCourierHold.filter;
+    // «Limitdan oshganlar» — noto'g'ri soat yoki joy 400 (rol pastda).
+    const parsedOverdue = parseOrderOverdueHours(overdue);
+    if (parsedOverdue.invalid) {
+      throw new BadRequestException(
+        `overdue noto'g'ri: ${String(overdue)} (ruxsat: ${ORDER_OVERDUE_HOURS.join(', ')})`,
+      );
+    }
+    const parsedOverdueHolders = parseOrderOverdueHolders(holder);
+    if (parsedOverdueHolders.invalid.length) {
+      throw new BadRequestException(
+        `holder noto'g'ri: ${parsedOverdueHolders.invalid.join(', ')} (ruxsat: ${ORDER_OVERDUE_HOLDERS.join(', ')})`,
+      );
+    }
+    if (parsedOverdueHolders.holders.length && !parsedOverdue.hours) {
+      throw new BadRequestException(
+        'holder faqat overdue bilan birga ishlatiladi',
+      );
+    }
+    const overdueHours = parsedOverdue.hours;
     // «Pul holati» — noto'g'ri qiymat 400 (rol tekshiruvi pastda, doira bilan).
     const cashHandoverRaw =
       cash_handover === undefined || cash_handover === null
@@ -6726,6 +6823,11 @@ export class OrderGatewayController {
     // market (o'z doirasida). Registrator, operatorlar, logist — 403.
     if (courierHold && !canViewCourierHold(normalizedRoles)) {
       throw new ForbiddenException(COURIER_HOLD_FORBIDDEN_MESSAGE);
+    }
+    // «Limitdan oshganlar» — SA/admin, menejer, logist, kuryer, market (o'z
+    // doirasida, pastdagi odatdagi doira bilan). Boshqasi — 403.
+    if (overdueHours && !canViewOrderOverdue(normalizedRoles)) {
+      throw new ForbiddenException(ORDER_OVERDUE_FORBIDDEN_MESSAGE);
     }
 
     // 4BftLLnc: doira SERVERDA — `region_id` filtri faqat o'z to'plami ichida
@@ -7005,6 +7107,15 @@ export class OrderGatewayController {
         ...(cancelStages ? { cancel_stages: cancelStages } : {}),
         // onXzDc5n: order-service `courierHoldSql` + soat oralig'i.
         ...(courierHold ? { courier_hold: courierHold } : {}),
+        // «Limitdan oshganlar»: order-service `applyOrderOverdueFilter`.
+        ...(overdueHours
+          ? {
+              overdue_hours: overdueHours,
+              ...(parsedOverdueHolders.holders.length
+                ? { overdue_holders: parsedOverdueHolders.holders }
+                : {}),
+            }
+          : {}),
         // «Pul holati»: order-service `cash_handover` (FIFO / SQL).
         ...(cashHandover ? { cash_handover: cashHandover } : {}),
       },

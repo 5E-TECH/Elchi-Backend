@@ -103,6 +103,12 @@ import {
   type CourierHoldFilter,
 } from './courier-hold/courier-hold';
 import {
+  applyOrderOverdueFilter,
+  ORDER_OVERDUE_SINCE_ALIAS,
+  orderOverdueSinceSql,
+} from './order-overdue/order-overdue';
+import type { OrderOverdueHolder, OrderOverdueHours } from '@app/common';
+import {
   cashHandoverHandedSql,
   normalizeCashHandoverFilter,
   type CashHandoverFilter,
@@ -555,6 +561,15 @@ export type OrderListQuery = {
    * («Qaytgan» chipi; saralash oddiy). Gateway qiymat va rolni tekshiradi.
    */
   courier_hold?: CourierHoldFilter;
+  /**
+   * «Limitdan oshganlar» (ega 2026-12-23): bizning qo'limizdagi (kuryer,
+   * filial, HQ) ochiq buyurtma hozirgi joyida shu soatdan ko'p turgan
+   * (`order-overdue/order-overdue.ts`). Berilsa va `sort_by` yo'q bo'lsa —
+   * eng uzoq turgani birinchi. Gateway qiymat va rolni tekshiradi.
+   */
+  overdue_hours?: OrderOverdueHours;
+  /** `overdue_hours` bilan: qayerda turgani (bo'sh — hammasi). */
+  overdue_holders?: OrderOverdueHolder[];
   /**
    * «Pul holati» filtri (ega 2026-12-07 «Topshirish»): `open` | `partial` |
    * `handed` + kim ko'radi (gateway roldan quradi). `handed` — SQL; `open` /
@@ -1163,7 +1178,17 @@ export class OrderServiceService {
     sort: OrderListSort | null,
     courierHold?: CourierHoldFilter,
     searchRankIds: string[] = [],
+    overdueHours?: OrderOverdueHours,
   ) {
+    if (!sort && overdueHours) {
+      // «Limitdan oshganlar»: eng uzoq turgani birinchi (indeks ifodasi bilan
+      // bir xil). Alias orqali — skip/take DISTINCT ichki so'rovi xom ifodani
+      // ko'chira olmaydi.
+      qb.addSelect(orderOverdueSinceSql('order'), ORDER_OVERDUE_SINCE_ALIAS);
+      qb.orderBy(ORDER_OVERDUE_SINCE_ALIAS, 'ASC');
+      qb.addOrderBy('order.id', 'ASC');
+      return;
+    }
     if (!sort && isCourierHeldFilter(courierHold)) {
       // onXzDc5n: kuryerdagi buyurtmalar — eng uzoq turgani birinchi.
       // E01 `none` — kuryerda emas, `last_handover_at` ma'nosiz: oddiy tartib.
@@ -1415,6 +1440,7 @@ export class OrderServiceService {
       sort,
       query.courier_hold,
       this.searchRankOrderIds(query),
+      query.overdue_hours,
     );
     if (disable_pagination) {
       qb.take(MAX_FETCH_ALL);
@@ -1608,6 +1634,8 @@ export class OrderServiceService {
       unbatched_only,
       branch_physical_only,
       courier_hold,
+      overdue_hours,
+      overdue_holders,
       cash_handover,
       cash_handover_order_ids,
     } = query;
@@ -1791,6 +1819,16 @@ export class OrderServiceService {
       // onXzDc5n: kuryer qo'lidagi faol buyurtmalar + soat oralig'i;
       // E01: `none` — ochiq, lekin kuryer qo'lida emas.
       applyCourierHoldFilter(qb, courier_hold, new Date(), 'order');
+    }
+    if (overdue_hours) {
+      // «Limitdan oshganlar»: kuryer, filial, HQ — hozirgi joyida N soatdan ko'p.
+      applyOrderOverdueFilter(
+        qb,
+        overdue_hours,
+        overdue_holders,
+        new Date(),
+        'order',
+      );
     }
     this.applyCashHandoverFilter(qb, cash_handover, cash_handover_order_ids);
     if (typeof return_requested === 'boolean') {
