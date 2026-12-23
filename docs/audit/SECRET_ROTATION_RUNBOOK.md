@@ -79,7 +79,7 @@ docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate \
   postgres minio db-backup backup-offsite identity-service order-service \
   catalog-service logistics-service finance-service notification-service \
   integration-service analytics-service branch-service investor-service \
-  file-service c2c-service search-service ai-service
+  file-service c2c-service search-service ai-service dispatch-service
 bash scripts/rotate-datastore-secrets.sh gateway-swap --execute
 ```
 
