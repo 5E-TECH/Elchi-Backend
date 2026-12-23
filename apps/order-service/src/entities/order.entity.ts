@@ -655,7 +655,7 @@ export class Order extends BaseEntity {
   external_batch_size!: number | null;
 
   /**
-   * BE-135 (migratsiya 1716000000311): mijoz to'laydigan yetkazish, so'm —
+   * BE-135 (migratsiya 1716000000312): mijoz to'laydigan yetkazish, so'm —
    * hamkor `delivery_price` i, fiskal chekdagi yetkazish qatori uchun.
    *
    * ⚠️ PUL HISOBIGA KIRMAYDI: Elchi tarifi emas (`market_tariff`), summa

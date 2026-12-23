@@ -16,15 +16,15 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * yangi qatorlarga to'liq amal qiladi (306 naqshi). `lock_timeout` 5 s.
  * `IF NOT EXISTS` / mavjudlik tekshiruvi — qayta yurgizish xatosiz.
  *
- * 1716000000310 ochiq PR'da band (Tezkor dispatch), shuning uchun 311.
+ * 1716000000310 va 311 ochiq PR'larda band (Tezkor dispatch), shuning uchun 312.
  *
  * down(): shu ustunlar (cheklovlari bilan) o'chadi — saqlangan chek
  * ma'lumoti YO'QOLADI; 306 ustunlariga tegilmaydi.
  */
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
-export class PartnerReceiptFields1716000000311 implements MigrationInterface {
-  name = 'PartnerReceiptFields1716000000311';
+export class PartnerReceiptFields1716000000312 implements MigrationInterface {
+  name = 'PartnerReceiptFields1716000000312';
 
   private readonly orders: string;
   private readonly items: string;

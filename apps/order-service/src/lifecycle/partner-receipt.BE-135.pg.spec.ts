@@ -7,7 +7,7 @@ import {
   OutboxEvent,
   OutboxService,
 } from '@app/common';
-import { PartnerReceiptFields1716000000311 } from '../../../../migrations/1716000000311-PartnerReceiptFields';
+import { PartnerReceiptFields1716000000312 } from '../../../../migrations/1716000000312-PartnerReceiptFields';
 import {
   CreatePartnerShipmentRequestDto,
   UpdatePartnerShipmentRequestDto,
@@ -33,7 +33,7 @@ import { OrderLifecycleService } from './order-lifecycle.service';
  *  • pul ustunlari chekli va cheksiz posilkada bir xil;
  *  • takroriy POST, PATCH (chek bilan / cheksiz), qisman sotuv va rollback;
  *  • optovik STIRi oddiy o'qishlarda (kuryer / market javoblari) yo'q;
- *  • migratsiya 311: up, qayta up, cheklovlar, down, yana up.
+ *  • migratsiya 312: up, qayta up, cheklovlar, down, yana up.
  *
  * Faqat lokal `/elchi_e_test` (CI: warehouse-postgres-specs):
  *   ORDER_WAREHOUSE_PG_TEST_URI=postgres://postgres@127.0.0.1:5432/elchi_e_test
@@ -258,7 +258,7 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
     // Ustunlar entity'dan; migratsiya ustiga faqat CHECK'larni qo'shadi.
     const runner = db.createQueryRunner();
     await runner.startTransaction();
-    await new PartnerReceiptFields1716000000311(SCHEMA).up(runner);
+    await new PartnerReceiptFields1716000000312(SCHEMA).up(runner);
     await runner.commitTransaction();
     await runner.release();
 
@@ -803,9 +803,9 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
   });
 });
 
-describePg('BE-135 — migratsiya 1716000000311 (pg)', () => {
+describePg('BE-135 — migratsiya 1716000000312 (pg)', () => {
   const SCHEMA = `be135_mig_${process.pid}`;
-  const migration = new PartnerReceiptFields1716000000311(SCHEMA);
+  const migration = new PartnerReceiptFields1716000000312(SCHEMA);
   let db: DataSource;
 
   const run = async (direction: 'up' | 'down') => {
@@ -846,7 +846,7 @@ describePg('BE-135 — migratsiya 1716000000311 (pg)', () => {
     await db.initialize();
     await db.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
     await db.query(`CREATE SCHEMA "${SCHEMA}"`);
-    // 311 dan oldingi holat (306 ustunlari bilan), mavjud qatorlar bor.
+    // 312 dan oldingi holat (306 ustunlari bilan), mavjud qatorlar bor.
     await db.query(
       `CREATE TABLE "${SCHEMA}".orders (id bigint PRIMARY KEY, total_price numeric(14,2))`,
     );
@@ -928,7 +928,7 @@ describePg('BE-135 — migratsiya 1716000000311 (pg)', () => {
   });
 
   it('noto`g`ri sxema nomi rad etiladi', () => {
-    expect(() => new PartnerReceiptFields1716000000311('x"; DROP')).toThrow(
+    expect(() => new PartnerReceiptFields1716000000312('x"; DROP')).toThrow(
       /sxema/,
     );
   });

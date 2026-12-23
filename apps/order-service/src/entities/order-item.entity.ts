@@ -70,7 +70,7 @@ export class OrderItem extends BaseEntity {
   is_discount_line?: boolean | null;
 
   /*
-   * BE-135 (migratsiya 1716000000311) — hamkor posilkasining fiskal chek
+   * BE-135 (migratsiya 1716000000312) — hamkor posilkasining fiskal chek
    * ma'lumoti (`items[].fiscal`). ⚠️ `select: false`: optovik STIRi va qolgani
    * kuryer / market / xodim javoblariga (qatorni butunligicha qaytaradigan
    * yo'llar ko'p) chiqmaydi — faqat aniq so'ralganda o'qiladi

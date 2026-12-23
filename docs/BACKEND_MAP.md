@@ -1301,7 +1301,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   `libs/common/src/integration/partner-receipt.ts`: maydonlar to'plam, jami =
   `cod_amount`, aks holda 400 (sababi logda: gateway `UzValidationPipe`,
   integration-service `assertPartnerReceipt`; STIR qiymati logga yozilmaydi).
-  Migratsiya `1716000000311`: `order_items` + `fiscal_name`, `package_code`,
+  Migratsiya `1716000000312`: `order_items` + `fiscal_name`, `package_code`,
   `commitent_tin`, `is_commission`; `orders` + `customer_delivery_price` (NULL,
   CHECK `NOT VALID`). Narx va MXIK — 306 dagi `unit_price` / `mxik_code`;
   `line_total` yozilmaydi; `unit_code` (o'lchov birligi) ≠ `package_code`.

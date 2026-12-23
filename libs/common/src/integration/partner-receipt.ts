@@ -51,7 +51,7 @@ export interface PartnerReceiptInput {
 
 /**
  * `order_items` dagi chek ustunlari. `unit_price` va `mxik_code` Tezkor bilan
- * umumiy (migratsiya 306), qolgani — 311.
+ * umumiy (migratsiya 306), qolgani — 312.
  */
 export interface ReceiptItemColumns {
   unit_price: number;

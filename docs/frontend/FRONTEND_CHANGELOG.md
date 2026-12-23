@@ -25,7 +25,7 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 ### 2026-12-23 — Hamkor posilkasida fiskal chek maydonlari (BE-135, 1-qism)
 
-Deploy: **order-service**, **integration-service**, **api-gateway** birga (`libs/common`), migratsiya `1716000000311` (nullable ustunlar, backfill yo'q). Env yo'q.
+Deploy: **order-service**, **integration-service**, **api-gateway** birga (`libs/common`), migratsiya `1716000000312` (nullable ustunlar, backfill yo'q). Env yo'q.
 
 - ✏️ [hamkor API] `POST` / `PATCH /partner/shipments` — ixtiyoriy `items[].price`, `items[].fiscal`, `delivery_price`; `GET /partner/shipments/:id` da `receipt` (faqat chek bilan yuborilgan posilkada). Hujjat: `docs/public/MARKETPLACE_API.md` §5.2, §5.3, §5.5.
 - 🟢 Panel uchun o'zgarish shart emas. Shunday posilka qatorida (`items[]`) avval doim `null` bo'lgan `unit_price` va `mxik_code` to'lib keladi; optovik STIRi, qadoq kodi va chekdagi nom rol javoblarida **yo'q**.
