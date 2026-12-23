@@ -48,6 +48,62 @@ export function cityDeliveryModeSql(alias: string): string {
 export const isHubOrder = (order: { delivery_mode?: string | null }): boolean =>
   (order.delivery_mode ?? ORDER_DELIVERY_MODE_DEFAULT) === 'hub';
 
+/**
+ * Ro'yxat / son so'rovlaridagi `delivery_mode` filtri (BE-02 PR-B hub
+ * himoyasi). `hub` — SUKUT (mavjud hub endpointlari), `city` — faqat Tezkor,
+ * `all` — ikkalasi (faqat pul/settlement va pochta a'zolari kabi ichki
+ * chaqiruvchilar AYNAN shuni yuboradi).
+ */
+export const ORDER_LIST_DELIVERY_MODES = ['hub', 'city', 'all'] as const;
+export type OrderListDeliveryMode = (typeof ORDER_LIST_DELIVERY_MODES)[number];
+
+/** Noma'lum / bo'sh qiymat — `hub` (xavfsiz sukut: Tezkor sizib chiqmaydi). */
+export function normalizeOrderListDeliveryMode(
+  value: unknown,
+): OrderListDeliveryMode {
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return (ORDER_LIST_DELIVERY_MODES as readonly string[]).includes(text)
+    ? (text as OrderListDeliveryMode)
+    : 'hub';
+}
+
+/** Filtr sharti; `all` — `null` (shart qo'shilmaydi). */
+export function orderListDeliveryModeSql(
+  alias: string,
+  mode: OrderListDeliveryMode,
+): string | null {
+  if (mode === 'all') return null;
+  return mode === 'city'
+    ? cityDeliveryModeSql(alias)
+    : hubDeliveryModeSql(alias);
+}
+
+/** 409 matni — hub amali (qabul, skan, pochta, biriktirish) Tezkor buyurtmasiga. */
+export const CITY_ORDER_HUB_FLOW_FORBIDDEN_MESSAGE =
+  'Bu Elchi Tezkor (shahar) buyurtmasi — hub oqimida bu amal bajarilmaydi';
+
+/**
+ * Hub mutatsiyasi (qabul, skan, pochtaga qo'shish, kuryerga biriktirish)
+ * Tezkor buyurtmasiga urinilganda — `RpcException` / `ConflictException`
+ * yuki (409, `CITY_ORDER_HUB_FLOW_FORBIDDEN`, `order_id`).
+ */
+export function cityOrderHubFlowForbidden(orderId?: string | number | null): {
+  statusCode: 409;
+  message: string;
+  code: 'CITY_ORDER_HUB_FLOW_FORBIDDEN';
+  order_id: string | null;
+  data: null;
+} {
+  return {
+    statusCode: 409,
+    message: CITY_ORDER_HUB_FLOW_FORBIDDEN_MESSAGE,
+    code: 'CITY_ORDER_HUB_FLOW_FORBIDDEN',
+    order_id:
+      orderId === null || orderId === undefined ? null : String(orderId),
+    data: null,
+  };
+}
+
 /* ─── city_order ustunlari (DB CHECK bilan bir xil) ─────────────────────── */
 
 export const CITY_SERVICE_LEVELS = ['standard', 'express'] as const;
@@ -228,33 +284,75 @@ export const CITY_TRACKING_ARCHIVE_DAYS = 7;
 /** `city_order.courier_note` uzunligi (dizaynda [N] — PR-A qarori). */
 export const CITY_COURIER_NOTE_MAX = 500;
 
-/* ─── RMQ (PR-B ulaydi) ──────────────────────────────────────────────────── */
+/* ─── RMQ ─────────────────────────────────────────────────────────────── */
 
 /**
- * order-service buyruqlari (`order.city.*`). PR-A da handler YO'Q — nomlar
- * PR-B uchun oldindan qotiriladi (gateway `/tezkor/*` va dispatch-service).
+ * order-service buyruqlari (`order.city.*`). PR-B: do'kon kabineti
+ * (`/tezkor/quote`, `/tezkor/orders*`, `/tezkor/pickup-points*`,
+ * `/tezkor/drafts*`). `transition`, `assign`, `status_log` — keyingi
+ * epiklar (dispatch, kuryer, dispetcher) uchun band.
  */
 export const TEZKOR_CITY_ORDER_CMD = {
-  /** T-01: do'kon buyurtmasi (narx qotiriladi). */
+  /** M-04: narx (Yandex → zaxira), qisqa muddatli imzolangan `quote_id`. */
+  quote: 'order.city.quote',
+  /** T-01 → T-02: do'kon buyurtmasi (narx qotiriladi). */
   create: 'order.city.create',
   get: 'order.city.get',
   list: 'order.city.list',
+  /** M-14 tahrir; narx o'zgarsa — `city_order_change(pending_market)`. */
+  update: 'order.city.update',
+  /** Do'kon narx o'zgargan tahrirni tasdiqlaydi / rad etadi. */
+  changeConfirm: 'order.city.change_confirm',
+  changeReject: 'order.city.change_reject',
+  /** T-10: ushlanadigan summa (oldindan ko'rish). */
+  cancelPreview: 'order.city.cancel_preview',
+  /** T-10: bekor qilish. */
+  cancel: 'order.city.cancel',
   /** Status o'tishi (versiya bilan, `CityOrderTransitionService`). */
   transition: 'order.city.transition',
   /** T-04: dispatch-service yoki dispetcher biriktiradi. */
   assign: 'order.city.assign',
   /** Bitta buyurtmaning status jurnali. */
   statusLog: 'order.city.status_log',
+  /* M-02 olish nuqtalari */
+  pickupPointList: 'order.city.pickup_point_list',
+  pickupPointGet: 'order.city.pickup_point_get',
+  pickupPointCreate: 'order.city.pickup_point_create',
+  pickupPointUpdate: 'order.city.pickup_point_update',
+  pickupPointDelete: 'order.city.pickup_point_delete',
+  /* M-19 qoralamalar */
+  draftList: 'order.city.draft_list',
+  draftGet: 'order.city.draft_get',
+  draftCreate: 'order.city.draft_create',
+  draftUpdate: 'order.city.draft_update',
+  draftDelete: 'order.city.draft_delete',
+  /** Qoralamani yuborish — `create` bilan bir xil yo'l. */
+  draftSubmit: 'order.city.draft_submit',
 } as const;
 
-/** logistics-service: T-11 olishda `new → … → waiting` + Tezkor kunlik pochtasi. */
+/** logistics-service (`logistics.city.*`). */
 export const TEZKOR_CITY_LOGISTICS_CMD = {
+  /** T-11 olishda `new → … → waiting` + Tezkor kunlik pochtasi (keyingi epik). */
   pickup: 'logistics.city.pickup',
+  /** Narx: faol tarif, xizmat hududi, masofa (Yandex → zaxira jadval → to'g'ri chiziq). */
+  quote: 'logistics.city.quote',
 } as const;
 
-/** Outbox hodisalari (T-02 → dispatch_job). */
+/** identity-service: do'kon rekvizitlari (`admins.legal_form`, `inn`). */
+export const TEZKOR_IDENTITY_CMD = {
+  marketRequisites: 'identity.market.tezkor_requisites',
+} as const;
+
+/**
+ * Outbox hodisalari order → dispatch (`DISPATCH` navbati). dispatch-service
+ * hozircha faqat qabul qilib qo'yadi (jim handler) — `dispatch_job`
+ * dispatch epikida.
+ */
 export const TEZKOR_CITY_ORDER_EVENTS = {
-  created: 'city_order.created',
+  /** T-02: qidiruv boshlanadi. */
+  created: 'dispatch.city_order.created',
+  /** T-10: ish va taklif bekor. */
+  cancelled: 'dispatch.city_order.cancelled',
 } as const;
 
 /** Javobdagi `code` (`PUBLIC_ERROR_CODES` ga ham kiritilgan). */
@@ -268,4 +366,55 @@ export const TEZKOR_CITY_ORDER_ERROR_CODES = {
   VERSION_CONFLICT: 'CITY_ORDER_VERSION_CONFLICT',
   /** 400 — o'tish uchun majburiy kirish yo'q; `field` (`reason_code` | `gps`). */
   INPUT_REQUIRED: 'CITY_TRANSITION_INPUT_REQUIRED',
+  /**
+   * 409 — hub amali (qabul, skan, pochta, biriktirish) Tezkor buyurtmasiga;
+   * `order_id` (`cityOrderHubFlowForbidden`).
+   */
+  HUB_FLOW_FORBIDDEN: 'CITY_ORDER_HUB_FLOW_FORBIDDEN',
+  /* ─── PR-B: do'kon kabineti ─── */
+  /**
+   * 409 — ish vaqti / cut-off / bayram; `reason` (`holiday`,
+   * `non_working_day`, `outside_working_hours`, `cutoff`), `draft_allowed`
+   * (M-19: qoralama saqlash mumkin).
+   */
+  CUTOFF_PASSED: 'TEZKOR_CUTOFF_PASSED',
+  /** 409 — olish nuqtasi yopiq / tez yopiladi; `reason`, `draft_allowed`. */
+  PICKUP_POINT_CLOSED: 'PICKUP_POINT_CLOSED',
+  /** 409 — nuqta xizmat hududidan tashqarida; `field` (`pickup` | `dropoff`). */
+  OUTSIDE_SERVICE_AREA: 'OUTSIDE_SERVICE_AREA',
+  /** 409 — masofa tarifdagi chegaradan uzun; `distance_m`, `max_distance_km`. */
+  DISTANCE_TOO_LONG: 'DISTANCE_TOO_LONG',
+  /** 409 — COD > chegara; `max`. */
+  COD_LIMIT_EXCEEDED: 'COD_LIMIT_EXCEEDED',
+  /** 409 — e'lon qilingan qiymat > chegara; `max`. */
+  DECLARED_VALUE_LIMIT_EXCEEDED: 'DECLARED_VALUE_LIMIT_EXCEEDED',
+  /** 409 — do'kon rekviziti (huquqiy shakl, STIR) yo'q; `field`. */
+  MARKET_REQUISITES_PENDING: 'MARKET_REQUISITES_PENDING',
+  /** 409 — xizmat (yoki tezkor) pauzada; `scope` (`all` | `express`). */
+  SERVICE_PAUSED: 'SERVICE_PAUSED',
+  /** 409 — olish nuqtasida faol buyurtma bor (o'chirish / o'chirib qo'yish); `count`. */
+  ACTIVE_ORDERS_EXIST: 'ACTIVE_ORDERS_EXIST',
+  /** 409 — amaldagi tasdiqlangan tarif yo'q yoki parametrlari noto'g'ri; `field`. */
+  TARIFF_NOT_CONFIGURED: 'CITY_TARIFF_NOT_CONFIGURED',
+  /** 409 — faol xizmat hududi sozlanmagan. */
+  SERVICE_AREA_NOT_CONFIGURED: 'CITY_SERVICE_AREA_NOT_CONFIGURED',
+  /**
+   * 409 — `quote_id` muddati o'tgan, buzilgan yoki boshqa ma'lumotga tegishli
+   * (tarif almashgan); `reason`. FE narxni qayta so'raydi.
+   */
+  QUOTE_EXPIRED: 'CITY_QUOTE_EXPIRED',
+  /** 409 — bu statusda tahrir mumkin emas; `city_status`. */
+  NOT_EDITABLE: 'CITY_ORDER_NOT_EDITABLE',
+  /** 400 — tovar olingandan keyin COD faqat kamayadi (M-14). */
+  COD_INCREASE_NOT_ALLOWED: 'CITY_COD_INCREASE_NOT_ALLOWED',
+  /** 409 — tahrir so'rovi kutilmayapti; `status`. */
+  CHANGE_NOT_PENDING: 'CITY_ORDER_CHANGE_NOT_PENDING',
+  /** 404 — olish nuqtasi topilmadi (yoki boshqa do'konniki / o'chirilgan). */
+  PICKUP_POINT_NOT_FOUND: 'PICKUP_POINT_NOT_FOUND',
+  /** 409 — olish nuqtasi o'chirib qo'yilgan (`is_active = false`). */
+  PICKUP_POINT_INACTIVE: 'PICKUP_POINT_INACTIVE',
+  /** 404 — qoralama topilmadi. */
+  DRAFT_NOT_FOUND: 'CITY_DRAFT_NOT_FOUND',
+  /** 409 — qoralama allaqachon yuborilgan; `order_id`. */
+  DRAFT_SUBMITTED: 'CITY_DRAFT_ALREADY_SUBMITTED',
 } as const;

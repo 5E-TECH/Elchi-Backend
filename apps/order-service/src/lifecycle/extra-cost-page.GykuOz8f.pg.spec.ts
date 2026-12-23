@@ -198,7 +198,9 @@ const T = (minute: number) => new Date(Date.UTC(2026, 10, 1, 8, minute, 0));
           customer_id bigint NULL,
           extra_number varchar NULL,
           extra_cost int NOT NULL DEFAULT 0,
-          proof_files jsonb NULL
+          proof_files jsonb NULL,
+          -- Migratsiya 306 (Tezkor): sahifa faqat hub buyurtmalarini ko'radi.
+          delivery_mode varchar(8) NOT NULL DEFAULT 'hub'
         )`);
       await db.query(`
         CREATE TABLE order_schema.order_tracking (

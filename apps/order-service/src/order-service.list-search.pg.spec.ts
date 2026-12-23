@@ -226,6 +226,41 @@ const IDENTITY_SCHEMA = `srch_identity_${process.pid}`;
       resolve.mockRestore();
     });
 
+    // Elchi Tezkor (BE-02 PR-B, hub himoyasi): shahar buyurtmasi hub
+    // ro'yxatiga (find_all sukuti) va «Marketlar» qabul soniga kirmaydi;
+    // `all` — ikkalasi (pul / pochta a'zolari), `city` — faqat shahar.
+    it("⭐ Elchi Tezkor — find_all sukuti faqat hub, 'all' ikkalasi, 'city' faqat shahar", async () => {
+      await db.query(
+        `INSERT INTO "${ORDER_SCHEMA}".orders
+           (market_id, customer_id, status, delivery_mode, total_price)
+         VALUES (4242, 990, 'new', 'hub', 1000), (4242, 990, 'new', 'city', 2000)`,
+      );
+      try {
+        const modesOf = async (delivery_mode?: string) =>
+          (
+            await list({
+              market_id: '4242',
+              ...(delivery_mode ? { delivery_mode } : {}),
+            })
+          ).data
+            .map((row: { delivery_mode?: string }) => row.delivery_mode)
+            .sort();
+        expect(await modesOf()).toEqual(['hub']);
+        expect(await modesOf('hub')).toEqual(['hub']);
+        expect(await modesOf('bogus')).toEqual(['hub']);
+        expect(await modesOf('all')).toEqual(['city', 'hub']);
+        expect(await modesOf('city')).toEqual(['city']);
+        const markets = await service.findNewMarkets();
+        expect(markets.find((row) => String(row.market_id) === '4242')).toEqual(
+          { market_id: '4242', orders_count: 1, total_price_sum: 1000 },
+        );
+      } finally {
+        await db.query(
+          `DELETE FROM "${ORDER_SCHEMA}".orders WHERE market_id = 4242`,
+        );
+      }
+    });
+
     describe('migratsiya 296 indekslari ishlatiladi (EXPLAIN)', () => {
       const explain = async (sql: string, params: unknown[]) => {
         const runner = db.createQueryRunner();

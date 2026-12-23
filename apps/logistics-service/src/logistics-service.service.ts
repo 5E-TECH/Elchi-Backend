@@ -98,6 +98,11 @@ import {
   startOfBusinessDay,
   businessDayRange,
   type PostReceiveKind,
+  CITY_ORDER_HUB_FLOW_FORBIDDEN_MESSAGE,
+  cityOrderHubFlowForbidden,
+  isHubOrder,
+  type OrderListDeliveryMode,
+  TEZKOR_CITY_ORDER_ERROR_CODES,
 } from '@app/common';
 
 interface RequesterContext {
@@ -136,6 +141,38 @@ interface OrderRow {
   source?: string | null;
   /** T8: maxsus belgilar (order-service ustuni). */
   special_categories?: string[] | null;
+  /**
+   * Elchi Tezkor (BE-02 PR-B): `hub` | `city`. To'liq qatorda va yengil
+   * (`LIGHT_ORDER_LIST_COLUMNS`) qatorda bor; eski order-service javobida
+   * yo'q — `isHubOrder` uni `hub` deb oladi.
+   */
+  delivery_mode?: string | null;
+}
+
+/**
+ * Elchi Tezkor (BE-02 PR-B): `findOrders` ning `delivery_mode` qiymati.
+ * Aniq berilsa — o'sha. Aks holda pochta a'zolari / aniq id o'qishlari
+ * (`post_id`, `post_ids`, `canceled_post_id`, `search_order_ids`) — `all`:
+ * pochta soni/summasi, «pochta bo'shmi» va id bo'yicha qidiruv Tezkor
+ * qatorini ham ko'radi (chaqiruvchi `isHubOrder` bilan o'zi rad etadi).
+ * Qolgan hammasi (holat bo'yicha ro'yxatlar, hudud statistikasi, xodim
+ * ro'yxati) — order-service sukuti `hub`.
+ */
+export function findOrdersDeliveryMode(query: {
+  delivery_mode?: OrderListDeliveryMode;
+  post_id?: string;
+  post_ids?: string[];
+  canceled_post_id?: string;
+  search_order_ids?: string[];
+}): OrderListDeliveryMode | undefined {
+  if (query.delivery_mode) return query.delivery_mode;
+  const memberRead =
+    Boolean(String(query.post_id ?? '').trim()) ||
+    Boolean(String(query.canceled_post_id ?? '').trim()) ||
+    (Array.isArray(query.post_ids) && query.post_ids.length > 0) ||
+    (Array.isArray(query.search_order_ids) &&
+      query.search_order_ids.length > 0);
+  return memberRead ? 'all' : undefined;
 }
 
 interface CourierRow {
@@ -1670,6 +1707,20 @@ export class LogisticsServiceService implements OnModuleInit {
     }
   }
 
+  /**
+   * Elchi Tezkor (BE-02 PR-B): shahar (`delivery_mode = 'city'`) buyurtmasi
+   * hub oqimida (kuryerga biriktirish, skan, pochta) — HECH BIR yozuvdan
+   * oldin 409 `CITY_ORDER_HUB_FLOW_FORBIDDEN` (`order_id` — birinchisi).
+   */
+  private assertHubOrders(
+    orders: ReadonlyArray<Pick<OrderRow, 'id' | 'delivery_mode'> | null>,
+  ): void {
+    const city = orders.find((order) => order && !isHubOrder(order));
+    if (city) {
+      throw new RpcException(cityOrderHubFlowForbidden(city.id));
+    }
+  }
+
   private normalizeOrderStatus(status?: Order_status | string | null): string {
     return String(status ?? '')
       .trim()
@@ -1789,6 +1840,8 @@ export class LogisticsServiceService implements OnModuleInit {
        * egalik va pochta ustunlari (`POST_ORDER_LIST_COLUMNS_EXTRA`): pochta amallari uchun.
        */
       light?: boolean | 'post';
+      /** Elchi Tezkor (PR-B) — qarang `findOrdersDeliveryMode`. */
+      delivery_mode?: OrderListDeliveryMode;
       page?: number;
       limit?: number;
     },
@@ -1804,6 +1857,7 @@ export class LogisticsServiceService implements OnModuleInit {
         : 100;
 
       const useFetchAll = query.fetch_all === true || requestedLimit > 100;
+      const deliveryMode = findOrdersDeliveryMode(query);
 
       const res = await lastValueFrom(
         this.orderClient
@@ -1812,6 +1866,7 @@ export class LogisticsServiceService implements OnModuleInit {
             {
               query: {
                 ...query,
+                ...(deliveryMode ? { delivery_mode: deliveryMode } : {}),
                 fetch_all: useFetchAll,
                 page: query.page ?? 1,
                 limit: normalizedLimit,
@@ -9585,6 +9640,9 @@ export class LogisticsServiceService implements OnModuleInit {
     }
 
     let order = await this.findOrderByQrToken(qrToken);
+    // Elchi Tezkor (PR-B): shahar buyurtmasi hub kuryeri skanida olinmaydi
+    // (HQ va filial kuryeri, P1b skan-qabuli ham) — yozuvdan oldin 409.
+    this.assertHubOrders([order]);
     const courierAssignment = await this.findCourierAssignment(requester);
     const courierBranchId = courierAssignment.branchId;
     let orderBranchId = String(order.branch_id ?? '').trim();
@@ -10279,6 +10337,9 @@ export class LogisticsServiceService implements OnModuleInit {
         }
       }),
     );
+    // Elchi Tezkor (PR-B): shahar buyurtmasi hub kuryeriga biriktirilmaydi —
+    // butun so'rov 409 (hech narsa yozilmaydi).
+    this.assertHubOrders(rows);
 
     const blocked: Array<{ id: string; status: string }> = [];
     const alreadyAssigned: OrderRow[] = [];
@@ -10632,6 +10693,10 @@ export class LogisticsServiceService implements OnModuleInit {
     newPostRegionId: string | null;
     notes: { received: string; assigned: string };
   }): Promise<CourierMoveResult> {
+    // Elchi Tezkor (PR-B): himoya qatlami — `assignOrdersToCourier` va
+    // `dispatchPostToCourier` ikkalasi shu yerdan o'tadi; shahar buyurtmasi
+    // hub kuryer pochtasiga tushmaydi (qulf va yozuvdan oldin 409).
+    this.assertHubOrders(input.orders);
     return this.withBulkLock(
       `${COURIER_ASSIGN_LOCK_PREFIX}${input.courierId}`,
       { message: COURIER_ASSIGN_BUSY_MESSAGE, reason: 'courier_assign_busy' },
@@ -11788,6 +11853,16 @@ export class LogisticsServiceService implements OnModuleInit {
     let existingPostId: string | null = null;
     for (const order of orders) {
       const orderId = String(order.id);
+      // Elchi Tezkor (PR-B): shahar bekori hub qaytarish pochtasiga tushmaydi
+      // — qolganlari kabi `skipped` (sababi bilan), yozilmaydi.
+      if (!isHubOrder(order)) {
+        skipped.push({
+          order_id: orderId,
+          reason: TEZKOR_CITY_ORDER_ERROR_CODES.HUB_FLOW_FORBIDDEN,
+          message: CITY_ORDER_HUB_FLOW_FORBIDDEN_MESSAGE,
+        });
+        continue;
+      }
       const currentPost =
         currentPosts.get(String(order.canceled_post_id ?? '').trim()) ?? null;
       if (this.isCancelledOrder(order.status)) {
@@ -14896,6 +14971,8 @@ export class LogisticsServiceService implements OnModuleInit {
       await this.findOrders({
         post_ids: Array.from(sourcePostById.keys()),
         district_id: districtId,
+        // Elchi Tezkor (PR-B): ko'chirish — hub amali; shahar qatori olinmaydi.
+        delivery_mode: 'hub',
         fetch_all: true,
         limit: 1000,
       })

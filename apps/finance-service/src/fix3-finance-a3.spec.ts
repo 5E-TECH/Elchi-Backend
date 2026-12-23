@@ -431,6 +431,8 @@ describe('M9 — buyurtma holati sinxroni: eng eskisi birinchi, sof summa', () =
       query: {
         market_id: '201',
         status: ['partly_paid', 'sold'],
+        // Elchi Tezkor (BE-02 PR-B): pul o'qishi — shahar buyurtmasi ham.
+        delivery_mode: 'all',
         sort_by: 'created_at',
         sort_dir: 'asc',
         page: 1,

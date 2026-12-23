@@ -901,7 +901,7 @@ describe('fix3 — branch-service', () => {
       );
       expect(orderClient.send).toHaveBeenCalledWith(
         { cmd: 'order.find_all' },
-        { query: { post_id: '48', page: 1, limit: 1 } },
+        { query: { post_id: '48', delivery_mode: 'all', page: 1, limit: 1 } },
       );
     });
 
