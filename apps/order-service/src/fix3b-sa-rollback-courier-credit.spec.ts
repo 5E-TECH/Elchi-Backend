@@ -988,11 +988,14 @@ describe('fix3b M6 — superadmin uchun ham xavfsiz bo`lmagan holatlar rad etila
     // Superadmin yo'li (filialga kredit, marketga debet) — PG spec'da.
   });
 
-  it('manfiy (kredit) COURIER_SETTLED qator — qoldiq manfiy bo`la olmaydi', async () => {
+  it('manfiy (kredit) COURIER_SETTLED qator kassa qaytimiga mos emas — daftar mosligi tekshiruvi rad etadi, hech narsa o`zgarmaydi', async () => {
+    // Ega 2026-12-23: manfiy qatorning o'zi endi to'siq emas (kuryerga qarz
+    // — PG spec S6); bu yerdagi sun'iy qator esa kassa qaytimiga (140 000)
+    // mos emas — M6 mosligi tekshiruvi baribir to'xtatadi.
     const w = await remittedWorld();
     w.rowOf('7001')!.courier_amount = -4000;
 
-    await expectUnchanged(w, 400, 'manfiy (kredit)');
+    await expectUnchanged(w, 400, 'sotuv summalariga mos kelmaydi');
   });
 
   it('qator filialsiz — 400', async () => {

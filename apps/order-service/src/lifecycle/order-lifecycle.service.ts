@@ -173,7 +173,6 @@ import {
   effectiveRollbackRole,
   evaluateRollbackEligibility,
   isRemittedSale,
-  REMITTED_CREDIT_ROW_MESSAGE,
   type RollbackEligibility,
   type RollbackEligibilityContext,
 } from './rollback-eligibility';
@@ -7931,7 +7930,9 @@ export class OrderLifecycleService {
           : '') +
       (settledLedger && settledLedger.marketDebit > 0
         ? `. Market ${signedRollbackMoney(settledLedger.marketDebit)} oldindan olgan — keyingi to'lovidan ayiriladi`
-        : '');
+        : settledLedger && settledLedger.marketDebit < 0
+          ? `. Marketga ${signedRollbackMoney(-settledLedger.marketDebit)} keyingi to'lovga qo'shiladi`
+          : '');
     if (rollbackTarget === 'cancelled') {
       return successRes(
         {},
@@ -9048,11 +9049,11 @@ export class OrderLifecycleService {
     if (!settlement || !courierId) {
       deny('Kuryer hisob-kitob qatori topilmadi — rollback bajarilmadi');
     }
-    // Manfiy (kredit) qator: qoldiq manfiy bo'la olmaydi (FIFO uni 0 deb
-    // o'qiydi), ya'ni teskari yozuvni daftarda ifodalab bo'lmaydi.
-    if (toTiyin(amount) <= 0) {
-      deny(REMITTED_CREDIT_ROW_MESSAGE);
-    }
+    // Ega 2026-12-23: manfiy (kredit) qator — kuryer qo'shimcha xarajat
+    // kreditini topshiriqda ishlatgan — teskari yozuv qoldiqqa QARZ bo'lib
+    // tushadi (`remittedCarryCredit` ishorasi bilan; FIFO manfiy qoldiqni
+    // keyingi topshirishda avval yopadi — T6 qarzi kabi). Ilgari bu 400 edi
+    // va buyurtmani hech kim qaytara olmasdi.
     if (!branchId && !opts.allowHq) {
       deny(
         "Kuryer to'lovi filialsiz qatorda — rollback mumkin emas (naqd bosh ofisda)",
