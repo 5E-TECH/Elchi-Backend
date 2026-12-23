@@ -105,7 +105,7 @@ export class TezkorCourierGatewayController {
     summary:
       'Ish holati, smena, tanaffus, COD bloki, taklif kelmaslik sabablari',
     description:
-      '`eligibility` — Tezkor’da ishlash huquqi (`reason`: no_profile / application_not_approved / pilot_hq_only / user_inactive). `no_offer_reasons` — not_on_shift, on_break, on_order, gps_stale, mock_suspected, outside_hours, …',
+      '`eligibility` — Tezkor’da ishlash huquqi (`reason`: no_profile / application_not_approved / pilot_hq_only / user_inactive). `no_offer_reasons` — not_on_shift, on_break, on_order, emergency, blocked, gps_stale, outside_hours (`mock_suspected` — faqat ma’lumot, taklifni to‘xtatmaydi)',
   })
   @ApiOkResponse({ description: 'Kuryer holati' })
   state(@Req() req: AuthedRequest) {

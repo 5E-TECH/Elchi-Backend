@@ -106,6 +106,10 @@ import {
   TezkorCourierGatewayController,
   TezkorDispatchSwitchesGatewayController,
 } from './tezkor/tezkor-dispatch-gateway.controller';
+import {
+  TezkorCourierOffersGatewayController,
+  TezkorDispatchJobsGatewayController,
+} from './tezkor/tezkor-dispatch-offers.controller';
 import { TezkorApprovalsGatewayController } from './tezkor/tezkor-approvals-gateway.controller';
 import { TezkorSettingsGatewayController } from './tezkor/tezkor-settings-gateway.controller';
 import {
@@ -276,6 +280,8 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     // BE-03 PR-A: kuryer smenasi / preflight / GPS va pauza kalitlari (DP-07).
     TezkorCourierGatewayController,
     TezkorDispatchSwitchesGatewayController,
+    TezkorCourierOffersGatewayController,
+    TezkorDispatchJobsGatewayController,
     HealthController,
     // BOT-DIAG-BE: /health/notification-bot (+ /recheck) — faqat superadmin.
     NotificationBotHealthController,
