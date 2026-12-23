@@ -68,7 +68,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **file-service** | `file_schema` (bookkeeping only; objects in MinIO) | `file_objects`, `file_uploads`, `video_transcodes` | Upload/download (signed URLs), chunked upload of large proofs, background video compression (ffmpeg), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
 | **c2c-service** | `c2c_schema` | `listing`, `c2c_order`, `review`, `dispute` | Consumer-to-consumer marketplace (listings/orders/reviews/disputes). **Not yet exposed via gateway** — no c2c gateway controller |
 | **search-service** | `search_schema` | `search_document` | Global search index (upsert/remove/query); other services push index updates |
-| **dispatch-service** | `dispatch_schema` | `courier_state`, `courier_shift`, `courier_shift_break`, `courier_location` (daily range partitions), `dispatch_settings`, `dispatch_job`, `dispatch_offer`, `service_switch`, `fraud_signal`, `idempotency_keys` | **Elchi Tezkor** same-city dispatching. BE-03 PR-A: courier work state, shift preflight/start/end, breaks, GPS ingest, pause switches. BE-03 PR-B: dispatch jobs, courier selection (J-01 tick), offers, assignment (T-04/T-05), escalation (T-03), dispatcher manual assign; `outbox_events` → ORDER / GATEWAY. Port 3025, queue `dispatch_queue` |
+| **dispatch-service** | `dispatch_schema` | `courier_state`, `courier_shift`, `courier_shift_break`, `courier_location` (daily range partitions), `dispatch_settings`, `dispatch_job`, `dispatch_offer`, `service_switch`, `fraud_signal`, `idempotency_keys`, `outbox_events`, `dispatch_runtime` | **Elchi Tezkor** same-city dispatching. BE-03 PR-A: courier work state, shift preflight/start/end, breaks, GPS ingest, pause switches. BE-03 PR-B: dispatch jobs, courier selection (J-01 tick), offers, assignment (T-04/T-05), escalation (T-03), dispatcher manual assign; `outbox_events` → ORDER / GATEWAY. BE-03 PR-C: background jobs J-02/J-06/J-07/J-08 (advisory-lock single runner), `dispatch_runtime`, manual mode (DP-09). Port 3025, queue `dispatch_queue` |
 
 > Message-pattern naming convention: `{service}.{resource}.{action}` (e.g.
 > `order.sell`, `finance.cashbox.payment_courier`, `branch.transfer_batches.create`).
@@ -2050,8 +2050,116 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   (COURIER, `Idempotency-Key` optional) and `/tezkor/dispatch/jobs`,
   `/:orderId`, `/:orderId/assign` (superadmin/admin/dispatcher/
   senior_dispatcher; key required for assign).
-- **Not yet (PR-C):** J-02/J-07/J-08/J-35 background jobs (staff ack
-  timeout J-06, auto-break after unanswered offers, manual mode switch).
+- Background jobs and manual mode — see PR-C below.
+
+### Elchi Tezkor — background jobs, manual mode (BE-03 PR-C)
+
+- **Migration `1716000000311-TezkorDispatchJobs`** (dispatch_schema,
+  `IF NOT EXISTS`, `lock_timeout` 5 s): `dispatch_runtime(key PK, value
+  jsonb, updated_at)` — job heartbeats (`heartbeat:<job>`), manual-mode
+  lease (`manual_mode`), J-08 report (`day_end:<YYYY-MM-DD>`);
+  `dispatch_job.ack_escalated_at` + partial index `IDX_dispatch_job_ack_due`;
+  `courier_state.gps_alert_stage` (0 none / 1 alert / 2 escalated, CHECK),
+  `gps_alert_at`, `gps_alert_escalated_at`, `gps_alert_acked_at`,
+  `gps_alert_acked_by` + partial index `IDX_courier_state_gps_alert`.
+  No new PII.
+- **Contracts** (`libs/common/src/tezkor/dispatch-jobs.contract.ts`, pure):
+  `gpsSilenceAction` (none | offline | alert | escalate | restore),
+  `dispatchDayEnd` (due from `calendar.work_end`, after midnight still
+  yesterday until `work_start − shift_open_lead_minutes`),
+  `dispatchHealthVerdict` (`tick_disabled`, `tick_stale`, `queue_lag`),
+  `nextAutoDispatchState` (hysteresis 2), `dispatchFlagOff`, cron table,
+  `TezkorSystemStatusView`. `DispatchSettings` gained
+  `unanswered_break_threshold` (3), `auto_break_minutes` (15),
+  `gps_silent_offline_minutes` (5), `gps_silent_alert_minutes` (5),
+  `gps_silent_release_minutes` (10), `health_tick_stale_seconds` (30),
+  `health_max_lag_seconds` (60). T-05 actors now include `system`.
+- **dispatch-service** (`src/jobs/`):
+  - `DispatchJobsScheduler` — `CronJob` (`Asia/Tashkent`) per job; per-run
+    in-replica guard + `DispatchRuntimeService.runExclusive`
+    (`pg_try_advisory_lock(hashtext('<table>:<job>'))` on a dedicated
+    connection → one runner across replicas); heartbeat row after each
+    run, error → log + Sentry + error heartbeat. Env: `DISPATCH_JOBS=off`
+    (all), `DISPATCH_J02|J06|J07|J08=off` (one); all off in
+    `NODE_ENV=test`.
+  - `DispatchBackgroundService` (each courier/job in its own transaction,
+    `FOR UPDATE SKIP LOCKED`, conditional updates, `returnedRows`):
+    - **J-06** every 10 s: assigned + unacked + `assignment_ack_due_at`
+      passed → `ack_escalated_at` (once), push
+      `tezkor.dispatch.ack_overdue` to dispatcher roles. No auto-unassign —
+      dispatcher decides (unassign RPC below); job list `ack_overdue`
+      filter, overdue first.
+    - **J-02** every 30 s (E-05): silent = `COALESCE(last_seen_at,
+      state_changed_at)`. Free online courier ≥ `gps_silent_offline_minutes`
+      → `gps_lost` transition, offer withdrawn, shift closed (`gps_lost`).
+      Courier with orders/cash ≥ `gps_silent_alert_minutes` → stage 1, push
+      `tezkor.dispatch.gps_alert {stage: alert}`; +`gps_silent_release_minutes`
+      → stage 2: orders still `assigned` on the order side (snapshot RPC;
+      failure → retry next run) go back to search (job `searching`, courier
+      excluded, `order.city.unassign` actor `system`, `reason_code
+      gps_lost`, courier push `tezkor.order.unassigned`); picked-up orders
+      stay → `senior_required`. GPS back / shift closed → restore (push
+      `stage: restored`). Auto-block and «kechikmoqda» to market/recipient —
+      later epics.
+    - **J-07** every 30 s: `consecutive_unanswered ≥
+      unanswered_break_threshold` on shift (online / on_order) → break
+      `kind auto_unanswered` (`planned_end = now + auto_break_minutes`),
+      offer withdrawn, counter 0, push `tezkor.courier.state {reason:
+      auto_unanswered}`; due breaks end (`auto_timeout`) → `by_orders`
+      state, push `{reason: break_timeout}`.
+    - **J-08** every minute (works once `work_end`, default 21:00, passed):
+      free online/break couriers → shift closed (`auto_day_end`, push
+      `{reason: day_end}`); E-18 report once per date in `dispatch_runtime`
+      (searching/offered jobs, assigned jobs, couriers with orders) +
+      push to couriers with orders (`day_end_finish_orders`) + dispatcher
+      push `tezkor.dispatch.day_end`. New offers already stop after
+      `work_end` in J-01 (PR-B).
+  - Offer withdraw reason `courier_unavailable` (`withdrawUnavailableOffer`)
+    when a courier with a pending offer goes to break (manual or J-07),
+    ends the shift, goes offline (J-02/J-08) or GPS-silent (J-02 alert);
+    J-01 re-offers the job at once (offered job without a pending offer is
+    due).
+  - `DispatchSystemService` RPC: `dispatch.system.health` (verdict, tick
+    heartbeat age, queue lag, job counts, heartbeats, manual mode),
+    `dispatch.system.manual_mode {on, lease_seconds, reason}`,
+    `dispatch.gps_alert.list | ack`, `dispatch.day_end.get`;
+    `dispatch.job.unassign` (dispatcher T-05, only while order
+    `city_status = assigned`, 409 `TEZKOR_UNASSIGN_NOT_ALLOWED`).
+  - **Manual mode (DP-09):** lease in `dispatch_runtime.manual_mode`; jobs
+    created while it is active get `mode = manual` (J-01 skips them);
+    lease end (gateway `on:false`, or expiry noticed by the J-01 reconcile
+    step) → manual searching/offered jobs back to `auto`,
+    `next_action_at = now`. Event `dispatch.city_order.assigned` (from
+    order-service) → `adoptAssigned`: job `assigned`, `mode manual`,
+    `assigned_by dispatcher`, courier occupied, conflicting pending offer /
+    previous courier released. Reconcile also adopts orders assigned on the
+    order side while the job is still searching (unless that courier is in
+    `excluded_courier_ids`).
+- **order-service** (`src/city/city-manual-assign.*`):
+  `order.city.assign_manual` — dispatcher/senior/admin; checks with what
+  exists without dispatch: identity `courier_profile` (approval, block,
+  device, transport ↔ size, foot distance, thermo bag, pilot HQ, staff COD,
+  cash limit ↔ order exposure), active orders from `city_order`; rules =
+  `classifyManualAssign`. Not checked (`unchecked[]` in the reply): shift,
+  GPS, cash on hand, finance COD block (no finance courier-cash RPC). T-04
+  with `meta.manual_mode`, outbox `dispatch.city_order.assigned` (full
+  snapshot). Self-employed couriers are assigned directly (no offer).
+  `order.city.manual_queue` — searching/escalated orders, oldest first.
+- **Gateway:** `TezkorSystemStatusService` (J-35, every 10 s, 3 s RPC
+  timeout, hysteresis 2; on only when `TEZKOR_ENABLED` and
+  `TEZKOR_HEALTH_MONITOR` ≠ `off`, never in tests) — `auto_dispatch` on/off,
+  push `tezkor.system.status` to dispatcher/senior/admin/superadmin rooms on
+  change; while off it refreshes the dispatch lease every check and routes
+  `POST /tezkor/dispatch/jobs/:orderId/assign` → `order.city.assign_manual`,
+  `GET /tezkor/dispatch/jobs` (no status / `searching`) →
+  `order.city.manual_queue`. New routes: `GET /tezkor/system/status`,
+  `POST /tezkor/dispatch/jobs/:orderId/unassign` (key required),
+  `GET /tezkor/dispatch/gps-alerts`,
+  `POST /tezkor/dispatch/couriers/:courierId/gps-alert/ack`,
+  `GET /tezkor/dispatch/day-end?date=`.
+- **Open:** finance COD block / cash on hand in manual mode; J-02
+  auto-block and late notices (epics 6/11); T-25 lost; Telegram N-30;
+  SMS/TG/fiscal health in `system/status`.
 
 ### Elchi Tezkor — foundation (BE-01, `TEZKOR_ENABLED`)
 
