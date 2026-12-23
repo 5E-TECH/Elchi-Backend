@@ -15,6 +15,7 @@ import { TezkorSettings } from '../entities/tezkor-settings.entity';
 import { validCityOrderInput } from './city-order-test-helpers';
 import type { CityOrderTransitionService } from './city-order-transition.service';
 import { CityOrderService } from './city-order.service';
+import { CityPauseGuard } from './city-pause.guard';
 import { deriveCityQuoteKey, signCityQuote } from './city-quote-token';
 
 /**
@@ -86,6 +87,8 @@ function setup(
     settings?: Array<{ group: string; payload: Record<string, unknown> }>;
     requisites?: Record<string, unknown>;
     cityRow?: Record<string, unknown> | null;
+    /** BE-03 PR-A: `dispatch.switch.active` javobi (faol pauzalar). */
+    switches?: Array<Record<string, unknown>>;
   } = {},
 ) {
   const pointRepo = {
@@ -147,6 +150,13 @@ function setup(
     logCreated: jest.fn(),
   } as unknown as CityOrderTransitionService;
   const outbox = { enqueue: jest.fn() } as unknown as OutboxService;
+  const dispatch = {
+    send: jest.fn(() =>
+      of({ statusCode: 200, data: { items: opts.switches ?? [] } }),
+    ),
+  };
+  const pauseGuard = new CityPauseGuard(dispatch as never);
+  pauseGuard.now = () => NOW.getTime();
   const service = new CityOrderService(
     dataSource,
     transitions,
@@ -154,12 +164,14 @@ function setup(
     config,
     logistics as never,
     identity as never,
+    pauseGuard,
   );
   service.now = () => NOW;
   return {
     service,
     logistics,
     identity,
+    dispatch,
     transaction,
     listQb,
     pointRepo,
@@ -264,18 +276,43 @@ describe('CityOrderService.quote', () => {
 });
 
 describe('CityOrderService.create — guard’lar tranzaksiyadan oldin', () => {
-  it('⭐ pauza — 409 SERVICE_PAUSED (scope all / express)', async () => {
+  it('⭐ pauza (service_switch) — 409 SERVICE_PAUSED, umumiy matn (scope all / express)', async () => {
     const all = setup({
-      settings: [{ group: 'dispatch', payload: { service_paused: true } }],
+      switches: [
+        {
+          id: '1',
+          scope: 'all',
+          district_id: null,
+          public_text_key: 'weather',
+          started_at: '2026-12-23T06:00:00.000Z',
+          ended_at: null,
+        },
+      ],
     });
-    expect(await errorOf(all.service.create(createPayload()))).toMatchObject({
+    const error = await errorOf(all.service.create(createPayload()));
+    expect(error).toMatchObject({
       statusCode: 409,
       code: 'SERVICE_PAUSED',
       scope: 'all',
+      public_text_key: 'weather',
     });
+    // Ichki sabab order-service'ga umuman kelmaydi; matn — umumiy.
+    expect(JSON.stringify(error)).not.toContain('reason_internal');
+    expect(error.message).toContain('Ob-havo');
     expect(all.transaction).not.toHaveBeenCalled();
+    expect(all.logistics.send).not.toHaveBeenCalled();
+
     const express = setup({
-      settings: [{ group: 'dispatch', payload: { express_paused: true } }],
+      switches: [
+        {
+          id: '2',
+          scope: 'express',
+          district_id: null,
+          public_text_key: 'high_demand',
+          started_at: '2026-12-23T06:00:00.000Z',
+          ended_at: null,
+        },
+      ],
     });
     expect(
       await errorOf(
@@ -285,6 +322,64 @@ describe('CityOrderService.create — guard’lar tranzaksiyadan oldin', () => {
     // Standart pauzada emas — keyingi qadamga o'tadi (logistics chaqiriladi).
     express.transaction.mockRejectedValueOnce(new Error('tx'));
     await expect(express.service.create(createPayload())).rejects.toThrow('tx');
+  });
+
+  it('⭐ tuman pauzasi — olish yoki topshirish tumani (narxdan keyin)', async () => {
+    const district = (id: string) =>
+      setup({
+        switches: [
+          {
+            id: '3',
+            scope: 'district',
+            district_id: id,
+            public_text_key: 'district_unavailable',
+            started_at: '2026-12-23T06:00:00.000Z',
+            ended_at: null,
+          },
+        ],
+      });
+    // QUOTE_RESULT: olish tumani 7, topshirish tumani 9.
+    for (const id of ['7', '9']) {
+      const ctx = district(id);
+      expect(await errorOf(ctx.service.create(createPayload()))).toMatchObject({
+        statusCode: 409,
+        code: 'SERVICE_PAUSED',
+        scope: 'district',
+        public_text_key: 'district_unavailable',
+      });
+      expect(ctx.logistics.send).toHaveBeenCalled();
+      expect(ctx.transaction).not.toHaveBeenCalled();
+    }
+    const other = district('42');
+    other.transaction.mockRejectedValueOnce(new Error('tx'));
+    await expect(other.service.create(createPayload())).rejects.toThrow('tx');
+  });
+
+  it('pauza tugagan (ended_at o‘tgan) — yaratiladi; legacy tezkor_settings.dispatch e’tiborsiz', async () => {
+    const ctx = setup({
+      settings: [{ group: 'dispatch', payload: { service_paused: true } }],
+      switches: [
+        {
+          id: '4',
+          scope: 'all',
+          district_id: null,
+          public_text_key: 'temporary',
+          started_at: '2026-12-23T05:00:00.000Z',
+          ended_at: '2026-12-23T06:00:00.000Z',
+        },
+      ],
+    });
+    ctx.transaction.mockRejectedValueOnce(new Error('tx'));
+    await expect(ctx.service.create(createPayload())).rejects.toThrow('tx');
+  });
+
+  it('⭐ dispatch javob bermasa — fail-open (buyurtma yaratiladi)', async () => {
+    const ctx = setup();
+    ctx.dispatch.send.mockReturnValue(
+      throwError(() => new Error('dispatch down')),
+    );
+    ctx.transaction.mockRejectedValueOnce(new Error('tx'));
+    await expect(ctx.service.create(createPayload())).rejects.toThrow('tx');
   });
 
   it('⭐ rekvizit to‘ldirilmagan — 409 MARKET_REQUISITES_PENDING (field)', async () => {
