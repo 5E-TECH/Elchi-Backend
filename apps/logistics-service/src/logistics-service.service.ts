@@ -2135,7 +2135,26 @@ export class LogisticsServiceService implements OnModuleInit {
     orderIds: string[],
     dto: Record<string, unknown>,
     requester: Parameters<LogisticsServiceService['updateOrder']>[2],
+    /**
+     * Bekor jo'natish: har buyurtma o'qilgan holati bilan tekshiriladi
+     * (`canceled_send_guard`). Alohida buyruq — `order.update_many_guarded`:
+     * uni bilmaydigan eski order-service tekshiruvsiz yozib yubormasin, handler
+     * yo'q bo'lsa har buyurtma o'z tekshiruvi bilan alohida yoziladi.
+     */
+    sendGuards?: ReadonlyMap<
+      string,
+      NonNullable<
+        NonNullable<
+          Parameters<LogisticsServiceService['updateOrder']>[2]
+        >['canceled_send_guard']
+      >
+    >,
   ): Promise<PromiseSettledResult<void>[]> {
+    const cmd = sendGuards ? 'order.update_many_guarded' : 'order.update_many';
+    const requesterFor = (orderId: string) =>
+      sendGuards
+        ? { ...requester, canceled_send_guard: sendGuards.get(orderId) ?? null }
+        : requester;
     const results: PromiseSettledResult<void>[] = [];
     for (
       let start = 0;
@@ -2156,7 +2175,24 @@ export class LogisticsServiceService implements OnModuleInit {
       try {
         response = await lastValueFrom(
           this.orderClient
-            .send({ cmd: 'order.update_many' }, { ids: chunk, dto, requester })
+            .send(
+              { cmd },
+              sendGuards
+                ? {
+                    ids: chunk,
+                    dto,
+                    requester,
+                    per_order: Object.fromEntries(
+                      chunk.map((orderId) => [
+                        orderId,
+                        {
+                          canceled_send_guard: sendGuards.get(orderId) ?? null,
+                        },
+                      ]),
+                    ),
+                  }
+                : { ids: chunk, dto, requester },
+            )
             .pipe(timeout(orderUpdateManyTimeoutMs(chunk.length))),
         );
       } catch (error) {
@@ -2164,19 +2200,20 @@ export class LogisticsServiceService implements OnModuleInit {
           // Jimgina qaytmasin: logda ko'rinsin (staging 2026-12-22 — qaysi yo'l
           // ishlaganini logdan bilib bo'lmasdi).
           this.logger.warn(
-            `order.update_many topilmadi (order-service eski?) — ${chunk.length} ta buyurtma har biri alohida yoziladi`,
+            `${cmd} topilmadi (order-service eski?) — ${chunk.length} ta buyurtma har biri alohida yoziladi`,
           );
           results.push(
             ...(await this.runInPool(
               chunk,
               POST_RECEIVE_UPDATE_CONCURRENCY,
-              (orderId) => this.updateOrder(orderId, dto, requester),
+              (orderId) =>
+                this.updateOrder(orderId, dto, requesterFor(orderId)),
             )),
           );
           continue;
         }
         this.logger.warn(
-          `order.update_many (${chunk.length} ta) javob bermadi: ${
+          `${cmd} (${chunk.length} ta) javob bermadi: ${
             (error as Error)?.message ?? String(error)
           }`,
         );
@@ -11593,8 +11630,10 @@ export class LogisticsServiceService implements OnModuleInit {
    * ro'yxatni (raqamini aytmasdan) rad etardi.
    *
    * Endi:
-   *  - buyurtmalar va pochtalar bitta so'rovda o'qiladi, yozuvlar
-   *    `CANCELED_SEND_UPDATE_CONCURRENCY` tadan parallel;
+   *  - buyurtmalar va pochtalar bitta so'rovda o'qiladi, yozuvlar 100 talik
+   *    `order.update_many_guarded` bilan (har buyurtma o'z tekshiruvi bilan;
+   *    egasi o'zgargan buyurtmalarni tuzatish — `CANCELED_SEND_UPDATE_CONCURRENCY`
+   *    tadan parallel);
    *  - bitta jo'natuvchining so'rovlari advisory qulf bilan navbatda: qayta
    *    bosish birinchisini kutadi va «allaqachon jo'natilgan» oladi;
    *  - yaroqsizlari `skipped` da sababi bilan qaytadi, qolganlari jo'natiladi.
@@ -11821,31 +11860,32 @@ export class LogisticsServiceService implements OnModuleInit {
       this.rejectCanceledSend(skipped);
     }
 
+    const sendDto = (postId: string | null) => ({
+      canceled_post_id: postId,
+      status: Order_status.CANCELLED_SENT,
+      branch_id: flow.targetBranchId,
+      courier_id: null,
+      assigned_at: null,
+    });
+    const sender = (note: string) => ({
+      id: requester.id,
+      roles: requester.roles ?? [flow.fallbackRole],
+      note,
+    });
+    // O'qilgandan beri hech kim tegmagan bo'lsin (HQ skani, ikkinchi
+    // menejer, qayta ochish) — aks holda 409.
+    const sendGuard = (order: OrderRow) => ({
+      status: order.status ?? null,
+      canceled_post_id: order.canceled_post_id ?? null,
+      holder_type: order.holder_type ?? null,
+      holder_courier_id: order.holder_courier_id ?? null,
+      holder_branch_id: order.holder_branch_id ?? null,
+    });
     const writeOrder = (order: OrderRow, postId: string | null, note: string) =>
-      this.updateOrder(
-        order.id,
-        {
-          canceled_post_id: postId,
-          status: Order_status.CANCELLED_SENT,
-          branch_id: flow.targetBranchId,
-          courier_id: null,
-          assigned_at: null,
-        },
-        {
-          id: requester.id,
-          roles: requester.roles ?? [flow.fallbackRole],
-          note,
-          // O'qilgandan beri hech kim tegmagan bo'lsin (HQ skani, ikkinchi
-          // menejer, qayta ochish) — aks holda 409.
-          canceled_send_guard: {
-            status: order.status ?? null,
-            canceled_post_id: order.canceled_post_id ?? null,
-            holder_type: order.holder_type ?? null,
-            holder_courier_id: order.holder_courier_id ?? null,
-            holder_branch_id: order.holder_branch_id ?? null,
-          },
-        },
-      );
+      this.updateOrder(order.id, sendDto(postId), {
+        ...sender(note),
+        canceled_send_guard: sendGuard(order),
+      });
 
     const repairs = await this.resolveBulkWrites(
       toRepair,
@@ -11918,10 +11958,13 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     const postId = String(post.id);
 
-    const results = await this.runInPool(
-      toSend,
-      CANCELED_SEND_UPDATE_CONCURRENCY,
-      (order) => writeOrder(order, postId, flow.notes.sent),
+    // Staging 2026-12-22: 151 tani jo'natish 7,7 s (har buyurtmaga alohida
+    // `order.update`) — endi 100 talik to'plam, har buyurtma o'z tekshiruvi bilan.
+    const results = await this.updateOrdersInBatches(
+      toSend.map((order) => String(order.id)),
+      sendDto(postId),
+      sender(flow.notes.sent),
+      new Map(toSend.map((order) => [String(order.id), sendGuard(order)])),
     );
     const writes = await this.resolveBulkWrites(
       toSend,

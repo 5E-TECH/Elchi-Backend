@@ -259,6 +259,25 @@ export class ActivityLogService {
   }
 
   /**
+   * Ko'p yozuv chaqiruvchining tranzaksiyasida, bitta ko'p qatorli INSERT
+   * bilan (order-service to'plam yozuvi — bekor pochtadan 150 ta qabul).
+   * Xato chaqiruvchiga qaytadi: tranzaksiya u bilan birga bekor bo'ladi.
+   */
+  async logManyWithin(
+    manager: EntityManager,
+    inputs: ActivityLogInput[],
+  ): Promise<void> {
+    if (!inputs.length) return;
+    const repo = manager.getRepository(ActivityLog);
+    const rows = inputs.map((input) => this.buildRow(repo, input));
+    for (let start = 0; start < rows.length; start += 500) {
+      await repo.insert(
+        rows.slice(start, start + 500) as Parameters<typeof repo.insert>[0],
+      );
+    }
+  }
+
+  /**
    * Log a diff between two snapshots. Only changed fields are stored.
    * If nothing changed (after default-ignore filtering), no row is written —
    * silent updates from save() should not pollute the audit table.

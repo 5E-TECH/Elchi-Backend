@@ -389,6 +389,7 @@ jobs:
           apps/order-service/src/order-service.external-batches.Sm3LZ6EN.pg.spec.ts
           apps/order-service/src/lifecycle/order-partner-lookup.pg.spec.ts
           apps/order-service/src/lifecycle/order-special-categories.T8.pg.spec.ts
+          apps/order-service/src/lifecycle/order-batch-write.pg.spec.ts
           apps/finance-service/src/cashbox-receipt/cashbox-receipt.T3.pg.spec.ts
           apps/finance-service/src/cashbox-receipt/cashbox-receipt-link.T3.pg.spec.ts
           apps/finance-service/src/pickup-visit/pickup-visit.B824gOu5.pg.spec.ts
@@ -474,6 +475,9 @@ jobs:
           # T8: spec o'z vaqtinchalik bazasini yaratadi (migratsiya 187 `order_schema`
           # ga yozadi) va oxirida o'chiradi — elchi_e_test faqat ulanish uchun.
           ORDER_T8_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
+          # Bekor pochta ommaviy yozuvi: eski va to'plam yo'li bir xil qator
+          # yozadi; o'z vaqtinchalik bazasi, elchi_e_test faqat ulanish uchun.
+          ORDER_BATCH_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           # Operator dashboardi (ega 2026-11-11): getMarketStat operator doirasi —
           # o'z vaqtinchalik bazasi, elchi_e_test faqat ulanish uchun.
           ORDER_MARKET_STAT_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
