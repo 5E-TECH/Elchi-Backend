@@ -266,6 +266,6 @@ export const TEZKOR_CITY_ORDER_ERROR_CODES = {
    * `current_version`, `city_status` — joriy holat (FE qayta o'qiydi).
    */
   VERSION_CONFLICT: 'CITY_ORDER_VERSION_CONFLICT',
-  /** 400 — o'tish uchun majburiy kirish yo'q; `field` (`reason` | `gps`). */
+  /** 400 — o'tish uchun majburiy kirish yo'q; `field` (`reason_code` | `gps`). */
   INPUT_REQUIRED: 'CITY_TRANSITION_INPUT_REQUIRED',
 } as const;
