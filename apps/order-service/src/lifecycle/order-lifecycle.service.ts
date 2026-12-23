@@ -169,6 +169,7 @@ import {
   toSaleEngineQuote,
 } from '../pricing/sale-pricing';
 import {
+  CORRECTION_REQUIRED_NEUTRAL_MESSAGE,
   effectiveRollbackRole,
   evaluateRollbackEligibility,
   isRemittedSale,
@@ -7902,12 +7903,21 @@ export class OrderLifecycleService {
         toTiyin(chainDebitTotal(chainDebits.branchDebits))) /
       100;
     // fix3b (M6): superadmin tuzatishida kuryer krediti haqida aniq xabar.
+    // Sof summa (sotuv + shu kuryerning zanjir qarzi) manfiy bo'lishi mumkin
+    // (`courier_amount` < E): unda bu kredit emas, qarz — kassa izohidagi
+    // (`withRollbackCreditNote`) kabi ishora bilan.
+    const remittedNet = remittedCourierCredit
+      ? remittedCarryCredit(remittedCourierCredit)
+      : 0;
     const courierCreditNote =
-      (remittedCourierCredit
+      (Math.round(remittedNet) > 0 && remittedCourierCredit
         ? `. Kuryer ${remittedCourierCredit.branchId ? 'filialga' : 'bosh ofisga'} ` +
-          `topshirgan ${signedRollbackMoney(remittedCarryCredit(remittedCourierCredit))} ` +
+          `topshirgan ${signedRollbackMoney(remittedNet)} ` +
           "uning keyingi topshirig'iga hisoblanadi"
-        : '') +
+        : Math.round(remittedNet) < 0
+          ? `. Kuryerga ${signedRollbackMoney(-remittedNet)} qarz yozildi — ` +
+            "keyingi topshirig'iga qo'shiladi"
+          : '') +
       (chainCourierDebitTotal !== 0
         ? ". Qo'shimcha xarajat krediti oldingi topshirishda ishlatilgan: " +
           `kuryerga ${signedRollbackMoney(-chainCourierDebitTotal)} qarz yozildi — ` +
@@ -8403,14 +8413,22 @@ export class OrderLifecycleService {
         isSuperAdmin,
         creditsCourier,
         courierTariff: tariffs.get(orderId),
-        chainDebitCheck: {
+      });
+      const deferredChainBlocker = this.rollbackDeferredChainBlocker(
+        orderApprovals,
+        extraRows,
+        {
           courierBranch: saleBranch,
           courierCarry,
           hqBranchId,
           carryTablePresent,
         },
+      );
+      result.set(orderId, {
+        ...ctxBefore,
+        ledgerMismatch,
+        deferredChainBlocker,
       });
-      result.set(orderId, { ...ctxBefore, ledgerMismatch });
     }
     return result;
   }
@@ -8551,11 +8569,43 @@ export class OrderLifecycleService {
   }
 
   /**
+   * (ega 2026-12-23) Ishlatilgan E zanjiri uchun kuryer qarzini yozib
+   * bo'lmasa — sabab (`deferredChainDebitBlocker`, endpointdagi
+   * `prepareDeferredChainDebits` bilan AYNI shartlar); `null` — to'siq yo'q
+   * yoki reja o'zi xato (u `rollbackLedgerMismatch` da). Alohida maydon:
+   * bu holatda superadmin ham qaytara olmaydi — hamma rolga
+   * CORRECTION_REQUIRED (`evaluateRollbackEligibility`).
+   */
+  private rollbackDeferredChainBlocker(
+    approvals: OrderExtraCostApproval[],
+    extraRows: OrderSettlement[],
+    check: {
+      courierBranch: Map<string, string | null>;
+      courierCarry: Map<string, { branchId: string | null; amount: number }>;
+      hqBranchId: string | null;
+      carryTablePresent: boolean;
+    },
+  ): string | null {
+    if (!approvals.length) return null;
+    let plan: DeferredExtraCostRowPlan;
+    try {
+      plan = this.planDeferredExtraCostRows(approvals, extraRows);
+    } catch {
+      return null;
+    }
+    if (!plan.courierDebits.length) return null;
+    return deferredChainDebitBlocker({
+      debits: plan.courierDebits,
+      courierBranchOf: (id) => check.courierBranch.get(id) ?? null,
+      courierCarryOf: (id) => check.courierCarry.get(id) ?? null,
+      hqBranchId: check.hqBranchId,
+      carryTablePresent: check.carryTablePresent,
+    });
+  }
+
+  /**
    * Daftar ↔ kassa moslik xatosi (endpoint bilan AYNI hisob):
    *  • kechiktirilgan E rejasi (`planDeferredExtraCostRows`) 400 bersa;
-   *  • (ega 2026-12-23) ishlatilgan E zanjiri uchun kuryer qarzini yozib
-   *    bo'lmasa (`deferredChainDebitBlocker` — endpointdagi
-   *    `prepareDeferredChainDebits` bilan AYNI shartlar);
    *  • kuryerga kredit yoziladigan yo'lda (M6 / D1 / D2) kuryer kassasi
    *    qaytimi qator `courier_amount` (+ zanjir) ga teng bo'lmasa.
    * `null` — mos.
@@ -8569,33 +8619,14 @@ export class OrderLifecycleService {
     creditsCourier: boolean;
     /** A-F5 — oldindan (batch) o'qilgan tarif; `undefined` — o'qilmagan. */
     courierTariff?: { tariff_center?: number; tariff_home?: number };
-    /** Zanjir qarzi sharti uchun: kuryer filiali, qoldig'i, HQ, jadval. */
-    chainDebitCheck?: {
-      courierBranch: Map<string, string | null>;
-      courierCarry: Map<string, { branchId: string | null; amount: number }>;
-      hqBranchId: string | null;
-      carryTablePresent: boolean;
-    };
   }): string | null {
     const { order, sale, approvals, extraRows, isSuperAdmin, creditsCourier } =
       params;
     if (approvals.length) {
-      let plan: DeferredExtraCostRowPlan;
       try {
-        plan = this.planDeferredExtraCostRows(approvals, extraRows);
+        this.planDeferredExtraCostRows(approvals, extraRows);
       } catch (error) {
         return this.rpcMessageOf(error);
-      }
-      if (plan.courierDebits.length) {
-        const check = params.chainDebitCheck;
-        const blocker = deferredChainDebitBlocker({
-          debits: plan.courierDebits,
-          courierBranchOf: (id) => check?.courierBranch.get(id) ?? null,
-          courierCarryOf: (id) => check?.courierCarry.get(id) ?? null,
-          hqBranchId: check?.hqBranchId ?? null,
-          carryTablePresent: check?.carryTablePresent ?? false,
-        });
-        if (blocker) return blocker;
       }
     }
     if (!creditsCourier || !sale) return null;
@@ -9529,7 +9560,8 @@ export class OrderLifecycleService {
    * (ega 2026-12-23) Ishlatilgan E zanjiri — kuryer qarzi yozilishining
    * TRANZAKSIYADAN OLDINGI tekshiruvi (qat'iy o'qish, javob bo'lmasa 503).
    * Shartlar eligibility bilan AYNI (`deferredChainDebitBlocker`); rad kodi
-   * ham: superadmin — CORRECTION_REQUIRED, boshqalar — SUPERADMIN_ONLY.
+   * ham: hamma rolga CORRECTION_REQUIRED (superadmin ham qaytara olmaydi),
+   * kuryer va menejerga neytral matn.
    */
   private async prepareDeferredChainDebits(
     debits: DeferredChainCourierDebit[],
@@ -9590,10 +9622,8 @@ export class OrderLifecycleService {
     if (blocker) {
       throw new RpcException({
         statusCode: 400,
-        code: isSuperAdmin
-          ? ORDER_ROLLBACK_ERROR_CODES.CORRECTION_REQUIRED
-          : ORDER_ROLLBACK_ERROR_CODES.SUPERADMIN_ONLY,
-        message: blocker,
+        code: ORDER_ROLLBACK_ERROR_CODES.CORRECTION_REQUIRED,
+        message: isSuperAdmin ? blocker : CORRECTION_REQUIRED_NEUTRAL_MESSAGE,
       });
     }
   }

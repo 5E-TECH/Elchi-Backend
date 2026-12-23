@@ -600,3 +600,52 @@ describe('kuryer / menejer rad xabarida market to`lovi tilga olinmaydi', () => {
     expect(traced.message).not.toMatch(/market/i);
   });
 });
+
+/**
+ * Ega 2026-12-23 (#1078 review): ishlatilgan E zanjiri qarzini yozib bo'lmasa
+ * superadmin ham qaytara olmaydi — kuryer va menejerni superadminga
+ * yo'naltirmaymiz: hamma rolga CORRECTION_REQUIRED, kuryer va menejerga
+ * neytral matn (qarz va market to'lovi aytilmaydi).
+ */
+describe('ishlatilgan E zanjiri qarzini yozib bo`lmaydi (deferredChainBlocker)', () => {
+  const blocker =
+    "Kuryer endi boshqa filialda (yoki filialga biriktirilmagan) — qo'shimcha xarajat qarzini uning hisobiga yozib bo'lmaydi, rollback bajarilmadi";
+  const neutral =
+    "Bu buyurtmani avtomatik qaytarib bo'lmaydi — buxgalteriya tuzatishi kerak";
+
+  it.each([
+    ['PENDING', SettlementStatus.PENDING],
+    ['COURIER_SETTLED (D1)', SettlementStatus.COURIER_SETTLED],
+    ['BRANCH_SETTLED', SettlementStatus.BRANCH_SETTLED],
+    ['MARKET_SETTLED', SettlementStatus.MARKET_SETTLED],
+  ])('sotuv %s', (_label, status) => {
+    const sale = withSale({ status });
+    for (const actor of [base().actor, COURIER]) {
+      const res = evaluateRollbackEligibility(
+        base({ actor, sale, deferredChainBlocker: blocker }),
+      );
+      expect(res).toMatchObject({
+        allowed: false,
+        code: 'CORRECTION_REQUIRED',
+        message: neutral,
+        httpStatus: 400,
+      });
+      expect(res.message).not.toMatch(/market|qarz|superadmin/i);
+    }
+    expect(
+      evaluateRollbackEligibility(
+        base({ actor: SA, sale, deferredChainBlocker: blocker }),
+      ),
+    ).toMatchObject({
+      allowed: false,
+      code: 'CORRECTION_REQUIRED',
+      message: blocker,
+    });
+  });
+
+  it('to`siq yo`q (null) — avvalgi qaror o`zgarmaydi', () => {
+    expect(
+      evaluateRollbackEligibility(base({ deferredChainBlocker: null })),
+    ).toMatchObject({ allowed: true, path: 'plain' });
+  });
+});
