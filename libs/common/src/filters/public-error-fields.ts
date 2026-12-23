@@ -23,6 +23,8 @@ import { CITY_STATUS_ERROR_CODES as TZCS } from '../tezkor/city-status';
 import { TEZKOR_CITY_ORDER_ERROR_CODES as TZCO } from '../tezkor/city-order.contract';
 import { AI_ADVISOR_PUBLIC_ERROR_FIELDS } from '../ai/advisor.contract';
 import { AI_CONFIG_PUBLIC_ERROR_FIELDS } from '../ai/ai-config.contract';
+import { TEZKOR_DISPATCH_ERROR_CODES as TZD } from '../tezkor/dispatch.contract';
+import { COURIER_WORK_STATE_ERROR_CODES as TZW } from '../tezkor/courier-work-state';
 import {
   AI_CHECKS_NOT_ACKNOWLEDGED,
   AI_CHECKS_UNAVAILABLE,
@@ -271,8 +273,22 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   [TZCO.COD_LIMIT_EXCEEDED]: ['max'],
   [TZCO.DECLARED_VALUE_LIMIT_EXCEEDED]: ['max'],
   [TZCO.MARKET_REQUISITES_PENDING]: ['field'],
-  [TZCO.SERVICE_PAUSED]: ['scope'],
+  // BE-03 PR-A: pauza — `public_text_key` (umumiy matn kaliti; ichki sabab
+  // do'konga HECH QACHON chiqmaydi).
+  [TZCO.SERVICE_PAUSED]: ['scope', 'public_text_key'],
   [TZCO.ACTIVE_ORDERS_EXIST]: ['count'],
+  // BE-03 PR-A: kuryer smenasi, preflight, tanaffus, pauza kalitlari.
+  [TZD.COURIER_NOT_APPROVED]: ['reason'],
+  [TZD.DEVICE_NOT_APPROVED]: [],
+  [TZD.SHIFT_PREFLIGHT_FAILED]: ['failed'],
+  [TZD.SHIFT_PREFLIGHT_REQUIRED]: ['reason', 'valid_minutes'],
+  [TZD.SHIFT_NOT_OPEN]: [],
+  [TZD.BREAK_LIMIT_REACHED]: ['used', 'max_per_day'],
+  [TZD.BREAK_NOT_ACTIVE]: [],
+  [TZD.SWITCH_NOT_FOUND]: [],
+  [TZD.SWITCH_ALREADY_ACTIVE]: ['switch_id'],
+  [TZD.INPUT_INVALID]: ['field'],
+  [TZW.TRANSITION_NOT_ALLOWED]: ['from_state', 'event'],
   [TZCO.TARIFF_NOT_CONFIGURED]: ['field'],
   [TZCO.SERVICE_AREA_NOT_CONFIGURED]: [],
   [TZCO.QUOTE_EXPIRED]: ['reason'],
@@ -294,6 +310,8 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
 export const PUBLIC_ERROR_LIST_FIELDS: Readonly<
   Record<string, readonly string[]>
 > = {
+  // BE-03 PR-A: yiqilgan preflight tekshiruvlari kodlari.
+  [TZD.SHIFT_PREFLIGHT_FAILED]: ['failed'],
   [AI_CHECKS_NOT_ACKNOWLEDGED]: ['missing', 'orders'],
   [AI_DRAFT_REQUIRED]: ['indexes'],
   [AI_DRAFT_NOT_FOUND]: ['indexes'],
