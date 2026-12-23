@@ -137,8 +137,16 @@ import {
 import {
   rollbackHistoryComment,
   signedRollbackMoney,
+  withDeferredExtraCostDebitNote,
   withRollbackCreditNote,
 } from './rollback-credit-note';
+import {
+  deferredChainDebitBlocker,
+  deferredChainRowDebits,
+  sumDeferredChainLedger,
+  type DeferredChainCourierDebit,
+  type DeferredChainLedger,
+} from './deferred-chain-rollback';
 import {
   computeRollbackCourierCashboxDelta,
   computeSaleMarketPaymentLimit,
@@ -657,11 +665,21 @@ interface SettledRollbackLedger {
   };
 }
 
-/** Kuryer qoldig'iga yoziladigan kredit: sotuv qatori + birga topshirilgan zanjir (−E). */
+/** Kuryer qoldig'iga yoziladigan kredit: sotuv qatori + ishlatilgan zanjir (−E). */
 function remittedCarryCredit(credit: RemittedCourierCredit): number {
   return (
     (toTiyin(credit.amount) + toTiyin(credit.deferredChainAmount ?? 0)) / 100
   );
+}
+
+/** Zanjir qarzlari yig'indisi, so'm (manfiy — qarz). */
+function chainDebitTotal(debits: Array<{ amount: number }>): number {
+  return debits.reduce((sum, debit) => sum + toTiyin(debit.amount), 0) / 100;
+}
+
+/** Qoldiq tomonlari id tartibi (raqamli id lar uchun barqaror). */
+function byPartyId(a: string, b: string): number {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 /**
@@ -669,11 +687,15 @@ function remittedCarryCredit(credit: RemittedCourierCredit): number {
  * qilinadi (`planDeferredExtraCostRows`). Ro'yxatda yo'q qatorlar
  * boshlang'ich holatida — oddiy o'chiriladi.
  */
-interface DeferredExtraCostRowPlan {
+interface DeferredExtraCostRowPlan extends DeferredChainLedger {
   /** Boshqa buyurtma HQ→market FIFO'si ishlatgan market qatorlari (joyida qoladi, +E kompensatsiya). */
   consumedMarketRows: OrderSettlement[];
-  /** Superadmin: sotuv qatori bilan birga topshirilgan zanjir qatorlari. */
-  remittedChainRows: OrderSettlement[];
+  /**
+   * (ega 2026-12-23) Boshlang'ich holatidan o'tgan (ishlatilgan) zanjir
+   * qatorlari — o'chiriladi, ishlatilgan qismi `courierDebits` /
+   * `branchDebits` bilan qoldiqqa teskari yoziladi (`deferred-chain-rollback.ts`).
+   */
+  consumedChainRows: OrderSettlement[];
 }
 
 /**
@@ -6735,7 +6757,6 @@ export class OrderLifecycleService {
     const settledSale = rollbackPath === 'settled' ? existingSettlement : null;
     const deferredRollback = await this.loadDeferredExtraCostRollbackState(
       order,
-      remittedSale,
       decidedDeferred.get(String(order.id)) ?? null,
     );
     let remittedCourierCredit: RemittedCourierCredit | null = null;
@@ -6753,13 +6774,37 @@ export class OrderLifecycleService {
         // HQ sotuvi (`branch_id` NULL) — faqat D2 settled yo'lida (2026-11-27).
         { allowHq: creditSale === settledSale },
       );
-      const remittedChainAmount = deferredRollback.plan.remittedChainRows
-        .map((row) => Number(row.courier_amount) || 0)
-        .reduce((sum, amount) => sum + amount, 0);
-      if (deferredRollback.plan.remittedChainRows.length) {
+    }
+    /**
+     * (ega 2026-12-23) Ishlatilgan E zanjiri — qoldiqqa teskari yozuv
+     * (`planDeferredExtraCostRows`). Kuryer qarzi sotuv krediti bilan bir
+     * kuryer / filialda bo'lsa, kreditga qo'shiladi (sotuv + zanjir —
+     * `remittedCarryCredit`, avvalgi «birga topshirilgan» yo'l bilan AYNI);
+     * qolganlari alohida yoziladi (`applyDeferredChainDebits`).
+     */
+    const chainDebits: DeferredChainLedger = {
+      courierDebits: [],
+      branchDebits: deferredRollback.plan.branchDebits,
+    };
+    for (const debit of deferredRollback.plan.courierDebits) {
+      if (
+        remittedCourierCredit &&
+        debit.courierId === remittedCourierCredit.courierId &&
+        debit.branchId === remittedCourierCredit.branchId
+      ) {
         remittedCourierCredit.deferredChainAmount =
-          toTiyin(remittedChainAmount) / 100;
+          (toTiyin(remittedCourierCredit.deferredChainAmount ?? 0) +
+            toTiyin(debit.amount)) /
+          100;
+      } else {
+        chainDebits.courierDebits.push(debit);
       }
+    }
+    if (deferredRollback.plan.courierDebits.length) {
+      await this.prepareDeferredChainDebits(
+        deferredRollback.plan.courierDebits,
+        isSuperAdmin,
+      );
     }
     const settledLedger = settledSale
       ? this.planSettledRollbackLedger(settledSale)
@@ -7111,6 +7156,35 @@ export class OrderLifecycleService {
         );
       }
       /**
+       * Qoldiq (carry) qulflari — hisob-kitob qatorlarining HAR QANDAY
+       * qulfidan OLDIN, `runFifoSettlement` tartibida (avval qoldiq, keyin
+       * qatorlar): kredit yo'llari (M6 / D2) va ishlatilgan E zanjiri qarzi
+       * (ega 2026-12-23). Teskari tartib parallel topshirish bilan deadlock
+       * (40P01) berardi. Keyingi funksiyalar shu qulfni qayta oladi (no-op).
+       */
+      await this.lockRollbackCarries(tx, {
+        couriers: [
+          ...(remittedCourierCredit
+            ? [
+                {
+                  courierId: remittedCourierCredit.courierId,
+                  branchId: remittedCourierCredit.branchId,
+                },
+              ]
+            : []),
+          ...chainDebits.courierDebits,
+        ],
+        branchIds: [
+          remittedCourierCredit?.branchId ?? '',
+          settledLedger?.branchId ?? '',
+          ...chainDebits.branchDebits.map((debit) => debit.branchId),
+        ],
+        marketIds:
+          settledLedger && settledLedger.marketDebit !== 0
+            ? [settledLedger.marketId]
+            : [],
+      });
+      /**
        * B-2 — oddiy yo'l (pul kuryerda / sotuv qatori yo'q): qaror
        * tranzaksiyadan OLDIN qilingan; shu orada kuryer to'lovi qatorni
        * COURIER_SETTLED, filial → HQ to'lovi BRANCH_SETTLED qilgan bo'lsa,
@@ -7147,18 +7221,12 @@ export class OrderLifecycleService {
         );
       }
       if (deferredRollback.approvals.length) {
-        // Qulf tartibi `runFifoSettlement` bilan BIR XIL: avval qoldiq
-        // (carry) qatorlari (superadmin kredit yo'li), keyin buyurtmaning
-        // hisob-kitob qatorlari `createdAt, id` tartibida — teskari tartib
-        // kuryer to'lovi bilan deadlock (40P01) berardi.
-        if (remittedCourierCredit) {
-          await this.lockRemittedCourierCarries(tx, remittedCourierCredit);
-        }
+        // Qoldiqlar yuqorida qulflangan; endi buyurtmaning hisob-kitob
+        // qatorlari `createdAt, id` tartibida (FIFO bilan BIR XIL).
         await this.assertDeferredExtraCostRowsUnchanged(
           tx,
           String(order.id),
           deferredRollback,
-          remittedSale,
         );
       }
 
@@ -7188,6 +7256,11 @@ export class OrderLifecycleService {
           String(order.id),
           remittedCourierCredit,
         );
+      }
+      // (ega 2026-12-23) Ishlatilgan E zanjiri: kuryer / filial qarzi
+      // (sotuv krediti bilan birlashmaganlari) — qoldiq qulfi ostida.
+      if (chainDebits.courierDebits.length || chainDebits.branchDebits.length) {
+        await this.applyDeferredChainDebits(tx, chainDebits);
       }
 
       // Per-rollback idempotency epoch on every CORRECTION posting: a second
@@ -7353,6 +7426,14 @@ export class OrderLifecycleService {
                 settledLedger.marketDebit,
               )
             : rollbackComment;
+        // (ega 2026-12-23) Ishlatilgan E zanjiri qarzi — kredit bilan
+        // birlashgani `remittedCarryCredit` da (sotuv + zanjir), alohidasi
+        // o'z matni bilan («Qarz …: qo'shimcha xarajat krediti …»).
+        const saleCourierChainDebit = chainDebitTotal(
+          chainDebits.courierDebits.filter(
+            (debit) => debit.courierId === saleCourierId,
+          ),
+        );
         const courierRollbackComment =
           remittedCourierCredit &&
           remittedCourierCredit.courierId === saleCourierId
@@ -7361,7 +7442,18 @@ export class OrderLifecycleService {
                 'courier',
                 remittedCarryCredit(remittedCourierCredit),
               )
-            : rollbackComment;
+            : saleCourierChainDebit !== 0
+              ? withDeferredExtraCostDebitNote(
+                  rollbackComment,
+                  'courier',
+                  saleCourierChainDebit,
+                )
+              : rollbackComment;
+        const rbBranchChainDebit = chainDebitTotal(
+          chainDebits.branchDebits.filter(
+            (debit) => debit.branchId === String(rbBranchId ?? ''),
+          ),
+        );
         const branchRollbackComment =
           settledLedger &&
           settledLedger.branchCredit !== 0 &&
@@ -7369,9 +7461,17 @@ export class OrderLifecycleService {
             ? withRollbackCreditNote(
                 rollbackComment,
                 'branch',
-                settledLedger.branchCredit,
+                (toTiyin(settledLedger.branchCredit) +
+                  toTiyin(rbBranchChainDebit)) /
+                  100,
               )
-            : rollbackComment;
+            : rbBranchChainDebit !== 0
+              ? withDeferredExtraCostDebitNote(
+                  rollbackComment,
+                  'branch',
+                  rbBranchChainDebit,
+                )
+              : rollbackComment;
 
         // market leg (reverse)
         if (saleMarketIncome > 0) {
@@ -7696,6 +7796,23 @@ export class OrderLifecycleService {
               courier_credit_branch_id: remittedCourierCredit.branchId || null,
             }
           : {}),
+        // (ega 2026-12-23) Ishlatilgan E zanjiri — alohida yozilgan qarzlar
+        // (sotuv krediti bilan birlashgani `courier_credit_carried` ichida).
+        ...(chainDebits.courierDebits.length || chainDebits.branchDebits.length
+          ? {
+              extra_cost_chain_debits: {
+                couriers: chainDebits.courierDebits.map((debit) => ({
+                  courier_id: debit.courierId,
+                  branch_id: debit.branchId || null,
+                  amount: debit.amount,
+                })),
+                branches: chainDebits.branchDebits.map((debit) => ({
+                  branch_id: debit.branchId,
+                  amount: debit.amount,
+                })),
+              },
+            }
+          : {}),
         // D2 — superadmin: filialga kredit va marketga debet (daftar).
         ...(settledLedger
           ? {
@@ -7777,6 +7894,13 @@ export class OrderLifecycleService {
       // Tashqi sinxron best-effort — rollbackning o'zi allaqachon durable.
     }
 
+    // (ega 2026-12-23) Ishlatilgan E zanjiri: alohida kuryer qarzi va filial
+    // qoldig'ining sof o'zgarishi (D2 krediti + zanjir qarzi).
+    const chainCourierDebitTotal = chainDebitTotal(chainDebits.courierDebits);
+    const branchNetCredit =
+      (toTiyin(settledLedger?.branchCredit ?? 0) +
+        toTiyin(chainDebitTotal(chainDebits.branchDebits))) /
+      100;
     // fix3b (M6): superadmin tuzatishida kuryer krediti haqida aniq xabar.
     const courierCreditNote =
       (remittedCourierCredit
@@ -7784,9 +7908,17 @@ export class OrderLifecycleService {
           `topshirgan ${signedRollbackMoney(remittedCarryCredit(remittedCourierCredit))} ` +
           "uning keyingi topshirig'iga hisoblanadi"
         : '') +
-      (settledLedger && settledLedger.branchCredit > 0
-        ? `. Filialga ${signedRollbackMoney(settledLedger.branchCredit)} keyingi bosh ofis topshirig'iga hisoblanadi`
+      (chainCourierDebitTotal !== 0
+        ? ". Qo'shimcha xarajat krediti oldingi topshirishda ishlatilgan: " +
+          `kuryerga ${signedRollbackMoney(-chainCourierDebitTotal)} qarz yozildi — ` +
+          "keyingi topshirig'iga qo'shiladi"
         : '') +
+      (branchNetCredit > 0
+        ? `. Filialga ${signedRollbackMoney(branchNetCredit)} keyingi bosh ofis topshirig'iga hisoblanadi`
+        : branchNetCredit < 0
+          ? `. Filialga ${signedRollbackMoney(-branchNetCredit)} qarz yozildi — ` +
+            "keyingi bosh ofis topshirig'iga qo'shiladi"
+          : '') +
       (settledLedger && settledLedger.marketDebit > 0
         ? `. Market ${signedRollbackMoney(settledLedger.marketDebit)} oldindan olgan — keyingi to'lovidan ayiriladi`
         : '');
@@ -8113,6 +8245,39 @@ export class OrderLifecycleService {
           })
         : [];
 
+    /** Buyurtmaning tasdiqlangan kechiktirilgan E so'rovlari va qatorlari. */
+    const deferredRowsOf = (orderId: string) => {
+      const orderApprovals = approvalsByOrder.get(orderId) ?? [];
+      const extraRows = orderApprovals.length
+        ? (onlyOne ? extraSettlementRows : (rows ?? [])).filter(
+            (row) =>
+              (onlyOne || String(row.order_id) === orderId) &&
+              orderApprovals.some(
+                (approval) =>
+                  String(approval.id) ===
+                  String(row.extra_cost_approval_id ?? ''),
+              ),
+          )
+        : [];
+      return { orderApprovals, extraRows };
+    };
+    // (ega 2026-12-23) Ishlatilgan E zanjiri — kuryer qarzi yoziladigan
+    // kuryerlar: ularning ham filiali va qoldig'i o'qiladi (shart
+    // `deferredChainDebitBlocker`, endpoint bilan AYNI).
+    const chainDebitCouriers = new Set<string>();
+    for (const orderId of pendingIds) {
+      const { orderApprovals, extraRows } = deferredRowsOf(orderId);
+      if (!orderApprovals.length) continue;
+      try {
+        const plan = this.planDeferredExtraCostRows(orderApprovals, extraRows);
+        for (const debit of plan.courierDebits) {
+          chainDebitCouriers.add(debit.courierId);
+        }
+      } catch {
+        // Rad sababi pastda (`rollbackLedgerMismatch`) qaytadi.
+      }
+    }
+
     // D1 / D2 — kuryer krediti: sotuv kuryerining hozirgi filiali, HQ, jadval.
     const creditsCourierOf = (sale: OrderSettlement | null): boolean =>
       !isCourier &&
@@ -8130,10 +8295,11 @@ export class OrderLifecycleService {
         saleCouriers.add(this.normalizeCourierId(sale?.courier_id));
       }
     }
-    const saleBranch = await branchOf(saleCouriers);
+    const carryCouriers = new Set([...saleCouriers, ...chainDebitCouriers]);
+    const saleBranch = await branchOf(carryCouriers);
     let hqBranchId: string | null = null;
     let carryTablePresent = true;
-    if (saleCouriers.size) {
+    if (carryCouriers.size) {
       hqBranchId =
         String((await this.lookup.getHqBranchId()) ?? '').trim() || null;
       if (!hqBranchId) {
@@ -8150,13 +8316,13 @@ export class OrderLifecycleService {
       string,
       { branchId: string | null; amount: number }
     >();
-    if (saleCouriers.size && carryTablePresent) {
+    if (carryCouriers.size && carryTablePresent) {
       const carries = await this.dataSource
         .getRepository(OrderSettlementCarry)
         .find({
           where: {
             level: 'courier_to_branch',
-            party_id: In([...saleCouriers]),
+            party_id: In([...carryCouriers]),
           },
         });
       for (const carry of carries ?? []) {
@@ -8226,18 +8392,7 @@ export class OrderLifecycleService {
         continue;
       }
       const sale = saleByOrder.get(orderId) ?? null;
-      const orderApprovals = approvalsByOrder.get(orderId) ?? [];
-      const extraRows = orderApprovals.length
-        ? (onlyOne ? extraSettlementRows : (rows ?? [])).filter(
-            (row) =>
-              (onlyOne || String(row.order_id) === orderId) &&
-              orderApprovals.some(
-                (approval) =>
-                  String(approval.id) ===
-                  String(row.extra_cost_approval_id ?? ''),
-              ),
-          )
-        : [];
+      const { orderApprovals, extraRows } = deferredRowsOf(orderId);
       opts.deferredRows?.set(orderId, { approvals: orderApprovals, extraRows });
       const creditsCourier = creditsCourierOf(sale);
       const ledgerMismatch = this.rollbackLedgerMismatch({
@@ -8248,6 +8403,12 @@ export class OrderLifecycleService {
         isSuperAdmin,
         creditsCourier,
         courierTariff: tariffs.get(orderId),
+        chainDebitCheck: {
+          courierBranch: saleBranch,
+          courierCarry,
+          hqBranchId,
+          carryTablePresent,
+        },
       });
       result.set(orderId, { ...ctxBefore, ledgerMismatch });
     }
@@ -8392,6 +8553,9 @@ export class OrderLifecycleService {
   /**
    * Daftar ↔ kassa moslik xatosi (endpoint bilan AYNI hisob):
    *  • kechiktirilgan E rejasi (`planDeferredExtraCostRows`) 400 bersa;
+   *  • (ega 2026-12-23) ishlatilgan E zanjiri uchun kuryer qarzini yozib
+   *    bo'lmasa (`deferredChainDebitBlocker` — endpointdagi
+   *    `prepareDeferredChainDebits` bilan AYNI shartlar);
    *  • kuryerga kredit yoziladigan yo'lda (M6 / D1 / D2) kuryer kassasi
    *    qaytimi qator `courier_amount` (+ zanjir) ga teng bo'lmasa.
    * `null` — mos.
@@ -8405,15 +8569,33 @@ export class OrderLifecycleService {
     creditsCourier: boolean;
     /** A-F5 — oldindan (batch) o'qilgan tarif; `undefined` — o'qilmagan. */
     courierTariff?: { tariff_center?: number; tariff_home?: number };
+    /** Zanjir qarzi sharti uchun: kuryer filiali, qoldig'i, HQ, jadval. */
+    chainDebitCheck?: {
+      courierBranch: Map<string, string | null>;
+      courierCarry: Map<string, { branchId: string | null; amount: number }>;
+      hqBranchId: string | null;
+      carryTablePresent: boolean;
+    };
   }): string | null {
     const { order, sale, approvals, extraRows, isSuperAdmin, creditsCourier } =
       params;
-    const remittedSale = creditsCourier && isRemittedSale(sale) ? sale : null;
     if (approvals.length) {
+      let plan: DeferredExtraCostRowPlan;
       try {
-        this.planDeferredExtraCostRows(approvals, extraRows, remittedSale);
+        plan = this.planDeferredExtraCostRows(approvals, extraRows);
       } catch (error) {
         return this.rpcMessageOf(error);
+      }
+      if (plan.courierDebits.length) {
+        const check = params.chainDebitCheck;
+        const blocker = deferredChainDebitBlocker({
+          debits: plan.courierDebits,
+          courierBranchOf: (id) => check?.courierBranch.get(id) ?? null,
+          courierCarryOf: (id) => check?.courierCarry.get(id) ?? null,
+          hqBranchId: check?.hqBranchId ?? null,
+          carryTablePresent: check?.carryTablePresent ?? false,
+        });
+        if (blocker) return blocker;
       }
     }
     if (!creditsCourier || !sale) return null;
@@ -8561,11 +8743,6 @@ export class OrderLifecycleService {
   private async loadDeferredExtraCostRollbackState(
     order: Pick<Order, 'id' | 'extra_cost'>,
     /**
-     * FAQAT superadmin: kuryer topshirgan (COURIER_SETTLED) sotuv qatori —
-     * u bilan birga topshirilgan zanjir qatori ham qaytariladi (fix3b).
-     */
-    remittedSale: OrderSettlement | null = null,
-    /**
      * WX-1 — qaror o'qigan E tasdiqlari / qatorlari: qayta o'qilgani bilan
      * (id:status) farq qilsa — STATE_CHANGED (rejalashtirish kodsiz 400
      * bermasin).
@@ -8584,7 +8761,12 @@ export class OrderLifecycleService {
       approvals: [] as OrderExtraCostApproval[],
       extraRows: [] as OrderSettlement[],
       party: null,
-      plan: { consumedMarketRows: [], remittedChainRows: [] },
+      plan: {
+        consumedMarketRows: [],
+        consumedChainRows: [],
+        courierDebits: [],
+        branchDebits: [],
+      } as DeferredExtraCostRowPlan,
     };
     const signature = (
       approvals: OrderExtraCostApproval[],
@@ -8632,11 +8814,7 @@ export class OrderLifecycleService {
       },
     });
     assertUnchanged(approvals, extraRows ?? []);
-    const plan = this.planDeferredExtraCostRows(
-      approvals,
-      extraRows ?? [],
-      remittedSale,
-    );
+    const plan = this.planDeferredExtraCostRows(approvals, extraRows ?? []);
     const snapshot = approvals[approvals.length - 1].deferred_snapshot;
     const chargedUserId = this.numericActorId(snapshot?.charged_user_id);
     const party =
@@ -8659,18 +8837,20 @@ export class OrderLifecycleService {
    *     ochmaydi), o'rniga +E kompensatsiya qatori yoziladi
    *     (`consumedMarketRows` → `recordExtraCostMarketReversalRows`): rollback
    *     market kassasiga +E qaytaradi, daftarda esa aynan shu +E ochiq;
-   *   • FAQAT superadmin (`remittedSale`): kuryer sotuv qatori bilan birga
-   *     topshirgan zanjir qatori (ikkalasi COURIER_SETTLED, kuryer va filial
-   *     bir xil) — ikkalasining yig'indisi bugungi «tasdiqsiz E» ning bitta
-   *     qatori bilan teng, fix3b kabi qaytariladi (`remittedChainRows`:
-   *     o'chiriladi, kuryer qoldig'iga sotuv + zanjir summasi kredit);
-   *   • boshqa hamma holat — 400: zanjir krediti boshqa buyurtmaning
-   *     topshirig'ida ishlatilgan (to'lovni qaytarish buni o'zgartirmaydi).
+   *   • (ega 2026-12-23) zanjir qatori boshlang'ich holatidan o'tgan — E
+   *     krediti topshirishda (shu yoki boshqa buyurtmaniki bilan) ishlatilgan.
+   *     Qator o'chiriladi, ishlatilgan qismi qoldiqqa teskari yoziladi:
+   *     kuryer bo'g'ini — kuryerga −E qarz, filial bo'g'ini — filialga −E
+   *     qarz (`deferredChainRowDebits`). Kim bosganidan qat'i nazar (ruxsat
+   *     sotuv qatori bo'yicha `evaluateRollbackEligibility` da). Superadmin
+   *     kredit yo'lida kuryer qarzi sotuv krediti bilan qo'shiladi
+   *     (`remittedCarryCredit`: sotuv + zanjir);
+   *   • faqat kutilmagan holat (qator boshlang'ichdan orqada, noma'lum holat
+   *     yoki tur, musbat oyoq) — 400, buxgalteriya tuzatishi kerak.
    */
   private planDeferredExtraCostRows(
     approvals: OrderExtraCostApproval[],
     rows: OrderSettlement[],
-    remittedSale: OrderSettlement | null,
   ): DeferredExtraCostRowPlan {
     const startById = new Map(
       approvals.map((approval) => [
@@ -8681,64 +8861,41 @@ export class OrderLifecycleService {
         ),
       ]),
     );
-    const plan: DeferredExtraCostRowPlan = {
-      consumedMarketRows: [],
-      remittedChainRows: [],
-    };
-    const usedElsewhere =
-      "Qo'shimcha xarajat krediti boshqa buyurtma hisob-kitobida ishlatilgan — ";
-    const noPaymentReversal =
-      "to'lovni qaytarish buni o'zgartirmaydi, rollback bajarilmadi";
+    const consumedMarketRows: OrderSettlement[] = [];
+    const consumedChainRows: OrderSettlement[] = [];
+    const debitParts: Array<
+      NonNullable<ReturnType<typeof deferredChainRowDebits>>
+    > = [];
+    const unexpected = () =>
+      this.badRequest(
+        "Qo'shimcha xarajat hisob-kitob qatori kutilmagan holatda — rollback " +
+          'avtomatik bajarilmadi. Buxgalteriya tuzatishi kerak',
+      );
     for (const row of rows) {
       const start = startById.get(String(row.extra_cost_approval_id ?? ''));
       const status = String(row.status);
       if (start && row.kind === 'extra_cost_market') {
         if (status === SettlementStatus.BRANCH_SETTLED) continue;
         if (status === SettlementStatus.MARKET_SETTLED) {
-          plan.consumedMarketRows.push(row);
+          consumedMarketRows.push(row);
           continue;
         }
       } else if (start && row.kind === 'extra_cost_chain') {
         if (status === start) continue;
-        const remittedTogether =
-          remittedSale &&
-          remittedSale.status === SettlementStatus.COURIER_SETTLED &&
-          start === SettlementStatus.PENDING &&
-          status === SettlementStatus.COURIER_SETTLED &&
-          this.normalizeCourierId(row.courier_id) ===
-            this.normalizeCourierId(remittedSale.courier_id) &&
-          String(row.branch_id ?? '').trim() ===
-            String(remittedSale.branch_id ?? '').trim();
-        if (remittedTogether) {
-          plan.remittedChainRows.push(row);
+        const debits = deferredChainRowDebits(row, start);
+        if (debits) {
+          consumedChainRows.push(row);
+          debitParts.push(debits);
           continue;
         }
-        // Bekor qilishda sotuv qatori yo'q — superadmin yo'li ham yo'q, shuning
-        // uchun «keyin superadmin qaytara oladi» deb va'da berilmaydi.
-        const isCancel =
-          approvals.find(
-            (approval) =>
-              String(approval.id) === String(row.extra_cost_approval_id ?? ''),
-          )?.action === 'cancel';
-        if (
-          !isCancel &&
-          start === SettlementStatus.PENDING &&
-          status === SettlementStatus.COURIER_SETTLED
-        ) {
-          // Kuryer darajasida ishlatilgan — kuryer shu buyurtma pulini ham
-          // topshirsa, sotuv qatori bilan birga superadmin qaytara oladi.
-          this.badRequest(
-            `${usedElsewhere}hozir rollback mumkin emas (${noPaymentReversal}). ` +
-              'Kuryer bu buyurtma pulini ham topshirgach, uni superadmin qaytara oladi',
-          );
-        }
       }
-      this.badRequest(
-        `${usedElsewhere}rollback mumkin emas (${noPaymentReversal}). ` +
-          'Buxgalteriya tuzatishi kerak',
-      );
+      unexpected();
     }
-    return plan;
+    return {
+      consumedMarketRows,
+      consumedChainRows,
+      ...sumDeferredChainLedger(debitParts),
+    };
   }
 
   /**
@@ -8757,7 +8914,6 @@ export class OrderLifecycleService {
       approvals: OrderExtraCostApproval[];
       extraRows: OrderSettlement[];
     },
-    remittedSale: OrderSettlement | null,
   ): Promise<void> {
     const locked = await tx.getRepository(OrderSettlement).find({
       where: { order_id: String(orderId), isDeleted: false },
@@ -8769,7 +8925,7 @@ export class OrderLifecycleService {
       approvalIds.has(String(row.extra_cost_approval_id ?? '')),
     );
     // Qulf ostida yana o'sha qoidalar (o'tmasa — aniq sabab bilan 400).
-    this.planDeferredExtraCostRows(state.approvals, rows, remittedSale);
+    this.planDeferredExtraCostRows(state.approvals, rows);
     const signature = (list: OrderSettlement[]) =>
       list
         .map((row) => `${String(row.id)}:${String(row.status)}`)
@@ -9305,6 +9461,200 @@ export class OrderLifecycleService {
     });
 
     return courierCarry ?? null;
+  }
+
+  /**
+   * Rollback qoldiq (carry) qulflari — BIR JOYDA, `runFifoSettlement` bilan
+   * mos tartibda: hamma qoldiq buyurtmaning hisob-kitob qatorlaridan OLDIN
+   * (FIFO ham avval qoldiqni, keyin qatorlarni oladi), darajalar
+   * `courier_to_branch` → `branch_to_hq` → `hq_to_market`, har darajada id
+   * bo'yicha. FIFO bitta qoldiq qulflaydi, shuning uchun sikl yo'q. Qator
+   * yo'q bo'lsa — `INSERT … ON CONFLICT DO NOTHING` (FIFO kabi). Keyingi
+   * funksiyalar (`creditRemittedCourierCarry`, `creditSettledRollbackLedger`,
+   * `applyDeferredChainDebits`) shu qulfni qayta oladi — no-op.
+   */
+  private async lockRollbackCarries(
+    tx: EntityManager,
+    scope: {
+      couriers: Array<{ courierId: string; branchId: string }>;
+      branchIds: string[];
+      marketIds: string[];
+    },
+  ): Promise<void> {
+    const couriers = new Map<string, string>();
+    for (const courier of scope.couriers) {
+      const id = String(courier.courierId ?? '').trim();
+      if (id && !couriers.has(id)) couriers.set(id, courier.branchId);
+    }
+    const ids = (values: string[]) =>
+      [
+        ...new Set(values.map((v) => String(v ?? '').trim()).filter(Boolean)),
+      ].sort(byPartyId);
+    const branchIds = ids(scope.branchIds);
+    const marketIds = ids(scope.marketIds);
+    if (!couriers.size && !branchIds.length && !marketIds.length) return;
+    const carryRepo = tx.getRepository(OrderSettlementCarry);
+    const lock = async (
+      level: 'courier_to_branch' | 'branch_to_hq' | 'hq_to_market',
+      partyId: string,
+      branchId: string | null,
+    ) => {
+      await carryRepo
+        .createQueryBuilder()
+        .insert()
+        .values({ level, party_id: partyId, branch_id: branchId, amount: 0 })
+        .orIgnore()
+        .execute();
+      await carryRepo.findOne({
+        where: { level, party_id: partyId },
+        lock: { mode: 'pessimistic_write' },
+      });
+    };
+    for (const courierId of [...couriers.keys()].sort(byPartyId)) {
+      await lock(
+        'courier_to_branch',
+        courierId,
+        couriers.get(courierId) || null,
+      );
+    }
+    for (const branchId of branchIds) {
+      await lock('branch_to_hq', branchId, null);
+    }
+    for (const marketId of marketIds) {
+      await lock('hq_to_market', marketId, null);
+    }
+  }
+
+  /**
+   * (ega 2026-12-23) Ishlatilgan E zanjiri — kuryer qarzi yozilishining
+   * TRANZAKSIYADAN OLDINGI tekshiruvi (qat'iy o'qish, javob bo'lmasa 503).
+   * Shartlar eligibility bilan AYNI (`deferredChainDebitBlocker`); rad kodi
+   * ham: superadmin — CORRECTION_REQUIRED, boshqalar — SUPERADMIN_ONLY.
+   */
+  private async prepareDeferredChainDebits(
+    debits: DeferredChainCourierDebit[],
+    isSuperAdmin: boolean,
+  ): Promise<void> {
+    const courierIds = [...new Set(debits.map((debit) => debit.courierId))];
+    if (!courierIds.length) return;
+    const hqBranchId = String((await this.lookup.getHqBranchId()) ?? '').trim();
+    if (!hqBranchId) {
+      throw new RpcException({
+        statusCode: 503,
+        message:
+          "Bosh ofis filialini aniqlab bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+      });
+    }
+    const carryTablePresent = await this.isSettlementCarryTablePresent();
+    const branches = new Map<string, string | null>();
+    for (const courierId of courierIds) {
+      try {
+        const assignment =
+          await this.lookup.getBranchAssignmentByUserStrict(courierId);
+        branches.set(
+          courierId,
+          String(assignment?.branch_id ?? '').trim() || null,
+        );
+      } catch {
+        throw new RpcException({
+          statusCode: 503,
+          message:
+            "Kuryer filialini aniqlab bo'lmadi — birozdan so'ng qayta urinib ko'ring",
+        });
+      }
+    }
+    const carries = new Map<
+      string,
+      { branchId: string | null; amount: number }
+    >();
+    if (carryTablePresent) {
+      const rows = await this.dataSource
+        .getRepository(OrderSettlementCarry)
+        .find({
+          where: { level: 'courier_to_branch', party_id: In(courierIds) },
+        });
+      for (const row of rows ?? []) {
+        carries.set(String(row.party_id), {
+          branchId: row.branch_id ? String(row.branch_id) : null,
+          amount: Number(row.amount ?? 0) || 0,
+        });
+      }
+    }
+    const blocker = deferredChainDebitBlocker({
+      debits,
+      courierBranchOf: (id) => branches.get(id) ?? null,
+      courierCarryOf: (id) => carries.get(id) ?? null,
+      hqBranchId,
+      carryTablePresent,
+    });
+    if (blocker) {
+      throw new RpcException({
+        statusCode: 400,
+        code: isSuperAdmin
+          ? ORDER_ROLLBACK_ERROR_CODES.CORRECTION_REQUIRED
+          : ORDER_ROLLBACK_ERROR_CODES.SUPERADMIN_ONLY,
+        message: blocker,
+      });
+    }
+  }
+
+  /**
+   * (ega 2026-12-23) Ishlatilgan E zanjirining qarzlarini qoldiqqa yozish —
+   * tranzaksiya ICHIDA, qoldiqlar `lockRollbackCarries` bilan qulflangan.
+   * Kuryer: `courier_to_branch` += −E_k (qarz — keyingi topshirishda FIFO
+   * avval uni yopadi). Boshqa filialga bog'langan noldan farqli qoldiq bilan
+   * aralashmaydi (`creditRemittedCourierCarry` qoidasi) — STATE_CHANGED.
+   * Filial: `branch_to_hq` += −E_f (filial bosh ofisga qarzdor).
+   */
+  private async applyDeferredChainDebits(
+    tx: EntityManager,
+    ledger: DeferredChainLedger,
+  ): Promise<void> {
+    const carryRepo = tx.getRepository(OrderSettlementCarry);
+    for (const debit of ledger.courierDebits) {
+      const carry = await carryRepo.findOne({
+        where: { level: 'courier_to_branch', party_id: debit.courierId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!carry) {
+        this.badRequest(
+          "Kuryer qoldig'i qatorini qulflab bo'lmadi — rollback bajarilmadi",
+        );
+      }
+      const existing = Number(carry.amount ?? 0) || 0;
+      if (
+        toTiyin(existing) !== 0 &&
+        String(carry.branch_id ?? '').trim() !== debit.branchId
+      ) {
+        this.rollbackStateChanged(
+          "Rollback holati o'zgargan (kuryerda shu orada boshqa filialga tegishli qoldiq paydo bo'lgan) — qayta urinib ko'ring",
+        );
+      }
+      await carryRepo.update(
+        { id: carry.id },
+        {
+          amount: (toTiyin(existing) + toTiyin(debit.amount)) / 100,
+          branch_id: debit.branchId || null,
+        },
+      );
+    }
+    for (const debit of ledger.branchDebits) {
+      const carry = await carryRepo.findOne({
+        where: { level: 'branch_to_hq', party_id: debit.branchId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!carry) {
+        this.badRequest(
+          "Filial qoldig'i qatorini qulflab bo'lmadi — rollback bajarilmadi",
+        );
+      }
+      await carryRepo.update(
+        { id: carry.id },
+        {
+          amount: (toTiyin(carry.amount ?? 0) + toTiyin(debit.amount)) / 100,
+        },
+      );
+    }
   }
 
   /**

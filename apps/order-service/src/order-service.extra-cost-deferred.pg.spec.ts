@@ -1090,8 +1090,18 @@ type Snapshot = {
       });
     }, 120_000);
 
-    it('⭐ rollback: E krediti boshqa buyurtma topshirig`ida ishlatilgan — 400, hech narsa o`zgarmaydi', async () => {
-      await run({ approvalRequired: true }, async () => {
+    it('⭐ rollback (ega 2026-12-23): E krediti boshqa buyurtma topshirig`ida ishlatilgan — kuryer o`zi qaytaradi, unga +E qarz; qarz yopilgach yakun «E siz» bilan AYNAN', async () => {
+      const base = await run({ approvalRequired: false }, async () => {
+        await sell('7000', C2, 0);
+        await sell('7001', C, 0);
+        await rollback(COURIER, '7001');
+        await courierToBranch(C2);
+        await branchToHq(C2 - B);
+        await hqToMarket(C2 - T);
+      });
+      expect(base.unsettled).toEqual([]);
+      expect(base.carries).toEqual({});
+      const deferred = await run({ approvalRequired: true }, async () => {
         await sell('7000', C2, 0);
         expectDeferred(await sell('7001', C, E));
         await approve();
@@ -1116,25 +1126,25 @@ type Snapshot = {
           },
           { order_id: '7001', kind: 'sale', status: 'pending' },
         ]);
-        const before = await snapshot();
-        await expect(
-          lifecycle.rollbackOrderToWaiting(
-            COURIER,
-            '7001',
-            undefined,
-            'rb-used',
-          ),
-        ).rejects.toMatchObject({
-          error: expect.objectContaining({
-            message: expect.stringMatching(
-              /Qo'shimcha xarajat krediti boshqa buyurtma hisob-kitobida ishlatilgan/,
-            ),
-          }),
+        // Ilgari: 400 «krediti boshqa buyurtma hisob-kitobida ishlatilgan».
+        await rollback(COURIER, '7001');
+        expect(await approvalStatus('7001')).toEqual(['reversed']);
+        // Zanjir qatori o'chdi, kuryer kreditni ishlatgan — qoldiqda −E qarz;
+        // kassa: E (xarajat qaytdi) == Σ PENDING (0) − qoldiq (−E).
+        const mid = await snapshot();
+        expect(mid.settlement['7001']).toBeUndefined();
+        expect(mid.carries).toEqual({
+          [`courier_to_branch:${COURIER_ID}`]: -E,
         });
-        await settle();
-        expect(await snapshot()).toEqual(before);
-        expect(await approvalStatus('7001')).toEqual(['approved']);
+        expect(mid.cashboxes[`${Cashbox_type.FOR_COURIER}:${COURIER_ID}`]).toBe(
+          E,
+        );
+        // Qarz keyingi topshirishda ushlanadi.
+        await courierToBranch(E);
+        await branchToHq(C2 - B);
+        await hqToMarket(C2 - T);
       });
+      expect(deferred).toEqual(base);
     }, 120_000);
 
     it('⭐ rollback (superadmin): kuryer topshirgan + tasdiqlangan E — kassa qaytimi −(sotuv + zanjir), qoldiqqa sotuv summasi', async () => {

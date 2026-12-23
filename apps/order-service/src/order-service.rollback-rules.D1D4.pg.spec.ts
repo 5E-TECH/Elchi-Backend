@@ -4,6 +4,7 @@ import { defer, from, of } from 'rxjs';
 import { DataSource } from 'typeorm';
 import {
   Cashbox_type,
+  EXTRA_COST_ROLLBACK_COMMENT,
   IdempotencyKey,
   Order_status,
   OutboxEvent,
@@ -1994,4 +1995,370 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
     await sell(COURIER, '7001');
     await deniedRollback(NO_PERMISSION_MANAGER, '7001', 'NO_PERMISSION', 403);
   }, 60_000);
+
+  /**
+   * Ega 2026-12-23 («Ha, tuzat»): «Tasdiq bilan» marketda kechiktirilgan
+   * qo'shimcha xarajat (E) krediti BOSHQA buyurtma topshirig'ida ishlatilgan
+   * bo'lsa ham buyurtma qaytariladi. Ishlatilgan zanjir qatori o'chadi, uning
+   * o'rniga qoldiqqa qarz yoziladi: kuryer bo'g'ini — kuryerga −E, filial →
+   * HQ bo'g'ini — filialga −E (`deferred-chain-rollback.ts`). Har qadamda
+   * `assertInvariants` (kassa == daftar == «Kassa tarkibi» == branch_summary).
+   */
+  describe('Ega 2026-12-23 — ishlatilgan kechiktirilgan E zanjiri', () => {
+    const E = 20000;
+    const E_TEXT = soumText(E);
+    const MARKET_OWNER = { id: MARKET_ID, roles: ['market'] };
+    /** Bitta sotuv foydasi (tarif farqi): 220 000 − 205 000. */
+    const PROFIT = COURIER_SHARE - MARKET_SHARE;
+    const courierDebitNote =
+      `Qarz ${E_TEXT}: qo'shimcha xarajat krediti oldingi topshirishda ` +
+      "ishlatilgan — keyingi topshirishga qo'shiladi";
+    let saved: Row;
+
+    beforeEach(() => {
+      // Haqiqiy kechiktirish qarori (market sukuti — «Tasdiq bilan»).
+      saved = {
+        // Saqlanadi va afterEach'da o'sha obyektga qaytariladi (chaqirilmaydi).
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        shouldDeferExtraCost: lifecycle.shouldDeferExtraCost,
+        settlementService: lifecycle.settlementService,
+        identityClient: lifecycle.identityClient,
+      };
+      delete lifecycle.shouldDeferExtraCost;
+      Object.assign(lifecycle, {
+        settlementService: settlement,
+        identityClient: { send: jest.fn(() => of({ data: [] })) },
+      });
+    });
+    afterEach(() => {
+      Object.assign(lifecycle, saved);
+    });
+
+    const approve = async (orderId: string) => {
+      const rows: Row[] = await orderDb.query(
+        `SELECT id::text AS id FROM "${orderSchema}".order_extra_cost_approvals
+          WHERE order_id = $1 AND mode = 'deferred' AND status = 'pending'`,
+        [orderId],
+      );
+      expect(rows).toHaveLength(1);
+      await lifecycle.approveExtraCostApproval(MARKET_OWNER, rows[0].id);
+      await relay();
+      await assertInvariants();
+    };
+    const approvalStatus = async (orderId: string) =>
+      (
+        await orderDb.query(
+          `SELECT status FROM "${orderSchema}".order_extra_cost_approvals
+            WHERE order_id = $1 ORDER BY id`,
+          [orderId],
+        )
+      ).map((row: Row) => String(row.status));
+    /** Buyurtmaning tirik hisob-kitob qatorlari: `tur:holat`. */
+    const rowsOf = async (orderId: string) =>
+      (
+        await orderDb.query(
+          `SELECT kind, status::text AS status
+             FROM "${orderSchema}".order_settlement
+            WHERE order_id = $1 AND is_deleted = false
+            ORDER BY kind`,
+          [orderId],
+        )
+      ).map((row: Row) => `${row.kind}:${row.status}`);
+
+    /**
+     * 7000 (E siz) va 7001 (E, kechiktirilgan) sotildi, market tasdiqladi;
+     * kuryer 200 000 topshirdi — 7000 (220 000) sig'madi, 7001 ning zanjir
+     * krediti (−E) tortildi. 7001 sotuv puli hali kuryerda (PENDING).
+     */
+    const chainUsedByCourier = async () => {
+      await addOrder('7000');
+      await addOrder('7001');
+      await sell(COURIER, '7000');
+      await sell(COURIER, '7001', { extraCost: E });
+      expect(await approvalStatus('7001')).toEqual(['pending']);
+      await approve('7001');
+      await courierPays(COURIER_SHARE - E, 'cp-chain');
+      expect(await rowsOf('7000')).toEqual(['sale:courier_settled']);
+      expect(await rowsOf('7001')).toEqual([
+        'extra_cost_chain:courier_settled',
+        'extra_cost_market:branch_settled',
+        'sale:pending',
+      ]);
+    };
+
+    it('⭐ (a) kuryer: sotuv puli kuryerda, E krediti boshqa topshirishda ishlatilgan — kuryer o`zi qaytaradi, unga +E qarz; keyingi topshirishda ushlanadi', async () => {
+      await chainUsedByCourier();
+      // Menejer ham (o'z filiali, pul kuryerda) — ruxsat.
+      expect(await listDecision(MANAGER, '7001')).toEqual({
+        order_id: '7001',
+        allowed: true,
+        code: null,
+        message: null,
+      });
+      const equityBefore = await equity();
+      const res = await allowedRollback(COURIER, '7001', 'rb-a');
+      expect(res.message).toContain(
+        `kuryerga ${E_TEXT} qarz yozildi — keyingi topshirig'iga qo'shiladi`,
+      );
+      // Kuryer matnida market to'lovi tilga olinmaydi (ega 2026-11-27).
+      expect(res.message).not.toMatch(/[Mm]arket/);
+      expect(await approvalStatus('7001')).toEqual(['reversed']);
+      expect(await orderStatus('7001')).toBe(Order_status.WAITING);
+      expect(await rowsOf('7001')).toEqual([]);
+      // Kassa: 220 000 (7001) − 220 000 (sotuv qaytdi) + E (xarajat qaytdi).
+      expect(await snapshot()).toEqual({
+        main: 0,
+        branch: COURIER_SHARE - E,
+        courier: E,
+        market: MARKET_SHARE,
+        carries: { courier: -E, branch: 0, market: 0 },
+      });
+      expect(await equity()).toBe(equityBefore - PROFIT);
+      expect(
+        await correctionComments('7001', COURIER_ID, Cashbox_type.FOR_COURIER),
+      ).toEqual([
+        EXTRA_COST_ROLLBACK_COMMENT.sold,
+        `[ROLLBACK] EL-107001 · Sabab: Adashib bosildi · ${courierDebitNote}`,
+      ]);
+
+      // Qarz keyingi topshirishda ushlanadi: kuryer E ni topshiradi — 0.
+      await courierPays(E, 'cp-a-debt');
+      expect(await carry('courier_to_branch', COURIER_ID)).toBe(0);
+      expect(await balance(COURIER_ID, Cashbox_type.FOR_COURIER)).toBe(0);
+      // Zanjirning qolgan qismi: filial → HQ → market (7000).
+      await branchPaysHq(COURIER_SHARE, 'bp-a');
+      await hqPaysMarket(MARKET_SHARE, 'mp-a');
+      expect(await snapshot()).toEqual({
+        main: PROFIT,
+        branch: 0,
+        courier: 0,
+        market: 0,
+        carries: { courier: 0, branch: 0, market: 0 },
+      });
+      // Qayta sotish odatdagidek (eski E yo'q); yangi so'rov — yangi kalit.
+      await sell(COURIER, '7001', {}, 'sell-7001-again');
+      expect(await rowsOf('7001')).toEqual(['sale:pending']);
+    }, 60_000);
+
+    it('⭐ (a′) bekor qilish + E: kredit boshqa topshirishda ishlatilgan — kuryer o`zi qaytaradi, +E qarz', async () => {
+      await addOrder('7000');
+      await addOrder('7001');
+      await cancel(COURIER, '7001', { extraCost: E });
+      await approve('7001');
+      await sell(COURIER, '7000');
+      await courierPays(COURIER_SHARE - E, 'cp-cancel');
+      expect(await rowsOf('7001')).toEqual([
+        'extra_cost_chain:courier_settled',
+        'extra_cost_market:branch_settled',
+      ]);
+      const res = await allowedRollback(COURIER, '7001', 'rb-cancel');
+      expect(res.message).toContain(`kuryerga ${E_TEXT} qarz yozildi`);
+      expect(await approvalStatus('7001')).toEqual(['reversed']);
+      expect(await orderStatus('7001')).toBe(Order_status.WAITING);
+      expect(await rowsOf('7001')).toEqual([]);
+      expect(await snapshot()).toEqual({
+        main: 0,
+        branch: COURIER_SHARE - E,
+        courier: E,
+        market: MARKET_SHARE,
+        carries: { courier: -E, branch: 0, market: 0 },
+      });
+      await courierPays(E, 'cp-cancel-debt');
+      expect(await carry('courier_to_branch', COURIER_ID)).toBe(0);
+    }, 60_000);
+
+    it('⭐ (b) superadmin: sotuv COURIER_SETTLED, E krediti alohida topshirishda ishlatilib filial → HQ ga ham o`tgan — kuryerga sotuv − E kredit, filialga −E qarz', async () => {
+      await chainUsedByCourier();
+      await courierPays(COURIER_SHARE, 'cp-b-sale');
+      // Filial 200 000 berdi: 7000 (220 000) sig'madi — zanjirning filial
+      // krediti (−E) tortildi; 7001 sotuvi filialda (COURIER_SETTLED).
+      // Zanjirda market oyog'i 0 — kaskad uni darhol MARKET_SETTLED qiladi.
+      await branchPaysHq(COURIER_SHARE - E, 'bp-b');
+      expect(await rowsOf('7001')).toEqual([
+        'extra_cost_chain:market_settled',
+        'extra_cost_market:branch_settled',
+        'sale:courier_settled',
+      ]);
+      await deniedRollback(COURIER, '7001', 'COURIER_REMITTED');
+      const equityBefore = await equity();
+      const res = await allowedRollback(SUPERADMIN, '7001', 'rb-b');
+      expect(res.message).toContain(
+        `Kuryer filialga topshirgan ${signedRollbackMoney(COURIER_SHARE - E)}`,
+      );
+      expect(res.message).toContain(
+        `Filialga ${E_TEXT} qarz yozildi — keyingi bosh ofis topshirig'iga qo'shiladi`,
+      );
+      expect(await rowsOf('7001')).toEqual([]);
+      expect(await snapshot()).toEqual({
+        main: COURIER_SHARE - E,
+        branch: COURIER_SHARE,
+        courier: -(COURIER_SHARE - E),
+        market: MARKET_SHARE,
+        carries: { courier: COURIER_SHARE - E, branch: -E, market: 0 },
+      });
+      expect(await equity()).toBe(equityBefore - PROFIT);
+      expect(
+        await correctionComments('7001', COURIER_ID, Cashbox_type.FOR_COURIER),
+      ).toEqual([
+        EXTRA_COST_ROLLBACK_COMMENT.sold,
+        `[ROLLBACK] EL-107001 · Sabab: Adashib bosildi · Kredit ${soumText(COURIER_SHARE - E)}: bu buyurtma pulini topshirgansiz — keyingi topshirishdan ayriladi`,
+      ]);
+      // Filial qarzi keyingi bosh ofis topshirig'ida ushlanadi.
+      await branchPaysHq(E, 'bp-b-debt');
+      expect(await carry('branch_to_hq', BRANCH)).toBe(0);
+      await hqPaysMarket(MARKET_SHARE, 'mp-b');
+      expect(await snapshot()).toEqual({
+        main: PROFIT,
+        branch: COURIER_SHARE - E,
+        courier: -(COURIER_SHARE - E),
+        market: 0,
+        carries: { courier: COURIER_SHARE - E, branch: 0, market: 0 },
+      });
+    }, 60_000);
+
+    /** 7000 va 7001 to'liq topshirildi: kuryer → filial → HQ (BRANCH_SETTLED). */
+    const chainAndSaleAtHq = async () => {
+      await chainUsedByCourier();
+      await courierPays(COURIER_SHARE, 'cp-c-sale');
+      await branchPaysHq(2 * COURIER_SHARE - E, 'bp-c');
+      expect(await rowsOf('7001')).toEqual([
+        'extra_cost_chain:market_settled',
+        'extra_cost_market:branch_settled',
+        'sale:branch_settled',
+      ]);
+    };
+
+    it('⭐ (c) superadmin: sotuv BRANCH_SETTLED, E zanjiri HQ`ga o`tgan — kuryerga va filialga (sotuv − E) kredit; menejer/kuryer SUPERADMIN_ONLY', async () => {
+      await chainAndSaleAtHq();
+      for (const actor of [COURIER, MANAGER]) {
+        await deniedRollback(actor, '7001', 'SUPERADMIN_ONLY');
+      }
+      const equityBefore = await equity();
+      const res = await allowedRollback(SUPERADMIN, '7001', 'rb-c-bs');
+      expect(res.message).toContain(
+        `Filialga ${signedRollbackMoney(COURIER_SHARE - E)} keyingi bosh ofis topshirig'iga hisoblanadi`,
+      );
+      expect(await rowsOf('7001')).toEqual([]);
+      expect(await snapshot()).toEqual({
+        main: 2 * COURIER_SHARE - E,
+        branch: 0,
+        courier: -(COURIER_SHARE - E),
+        market: MARKET_SHARE,
+        carries: {
+          courier: COURIER_SHARE - E,
+          branch: COURIER_SHARE - E,
+          market: 0,
+        },
+      });
+      expect(await equity()).toBe(equityBefore - PROFIT);
+    }, 60_000);
+
+    it('⭐ (c′) superadmin: sotuv MARKET_SETTLED, E zanjiri va market qatori ham ishlatilgan — filial va HQ oyoqlari, market oldindan olgan', async () => {
+      await chainAndSaleAtHq();
+      // HQ marketga 7000 + 7001 − E ni to'ladi: market qatori (−E) ham tortildi.
+      await hqPaysMarket(2 * MARKET_SHARE - E, 'mp-c');
+      expect(await rowsOf('7001')).toEqual([
+        'extra_cost_chain:market_settled',
+        'extra_cost_market:market_settled',
+        'sale:market_settled',
+      ]);
+      const equityBefore = await equity();
+      const res = await allowedRollback(SUPERADMIN, '7001', 'rb-c-ms');
+      expect(res.message).toContain(
+        `Filialga ${signedRollbackMoney(COURIER_SHARE - E)} keyingi bosh ofis topshirig'iga hisoblanadi`,
+      );
+      expect(res.message).toContain(
+        `Market ${signedRollbackMoney(MARKET_SHARE)} oldindan olgan`,
+      );
+      // Ishlatilgan market qatori tarixda qoladi, +E teskari qatori ochiq.
+      expect(await rowsOf('7001')).toEqual([
+        'extra_cost_market:market_settled',
+        'extra_cost_reversal:branch_settled',
+      ]);
+      expect(await snapshot()).toEqual({
+        main: 2 * COURIER_SHARE - E - (2 * MARKET_SHARE - E),
+        branch: 0,
+        courier: -(COURIER_SHARE - E),
+        market: -(MARKET_SHARE - E),
+        carries: {
+          courier: COURIER_SHARE - E,
+          branch: COURIER_SHARE - E,
+          market: MARKET_SHARE,
+        },
+      });
+      expect(await equity()).toBe(equityBefore - PROFIT);
+      // HQ neti: −filial krediti + market oldindan olgani + ochiq +E = −foyda emas, 0.
+      const s = await snapshot();
+      expect(s.main - s.carries.branch + s.carries.market - E).toBe(PROFIT);
+    }, 60_000);
+
+    it('⭐ (d) qayta urinish: muvaffaqiyatli qaytarishdan keyin xuddi shu so`rov — 400, qarz ikki marta yozilmaydi', async () => {
+      await chainUsedByCourier();
+      await rollback(COURIER, '7001', 'rb-d-retry');
+      const after = await snapshot();
+      expect(after.carries.courier).toBe(-E);
+      const error = await rejection(COURIER, '7001', 'rb-d-retry');
+      expect(error).toMatchObject({ statusCode: 400 });
+      await relay();
+      expect(await snapshot()).toEqual(after);
+      expect(await approvalStatus('7001')).toEqual(['reversed']);
+    }, 60_000);
+
+    it.each([
+      [
+        'kuryer topshirig`i zanjirni ishlatdi (PENDING → COURIER_SETTLED)',
+        false,
+      ],
+      [
+        'filial → HQ topshirig`i zanjirni o`tkazdi (COURIER_SETTLED → BRANCH_SETTLED)',
+        true,
+      ],
+    ])(
+      '⭐ (d) bir vaqtdagi FIFO: qaror va tranzaksiya orasida %s — 400 STATE_CHANGED, hech narsa yozilmaydi; qayta urinish o`tadi',
+      async (_label, chainConsumedBefore) => {
+        await addOrder('7000');
+        await addOrder('7001');
+        await sell(COURIER, '7000');
+        await sell(COURIER, '7001', { extraCost: E });
+        await approve('7001');
+        if (chainConsumedBefore) {
+          await courierPays(COURIER_SHARE - E, 'cp-d');
+        }
+        let between: Awaited<ReturnType<typeof snapshot>> | null = null;
+        const error = await rollbackWithInterleave(
+          COURIER,
+          '7001',
+          'rb-d-race',
+          async () => {
+            if (chainConsumedBefore) {
+              await branchPaysHq(COURIER_SHARE - E, 'bp-d-race');
+            } else {
+              await courierPays(COURIER_SHARE - E, 'cp-d-race');
+            }
+            between = await snapshot();
+          },
+        );
+        expect(error).toMatchObject({ statusCode: 400, code: 'STATE_CHANGED' });
+        await relay();
+        expect(await snapshot()).toEqual(between);
+        expect(await approvalStatus('7001')).toEqual(['approved']);
+        expect(await orderStatus('7001')).toBe(Order_status.SOLD);
+        // Qayta urinish yangi holat bilan o'tadi.
+        await allowedRollback(COURIER, '7001', 'rb-d-retry2');
+        expect(await carry('courier_to_branch', COURIER_ID)).toBe(-E);
+        expect(await carry('branch_to_hq', BRANCH)).toBe(
+          chainConsumedBefore ? -E : 0,
+        );
+      },
+      60_000,
+    );
+
+    it('kuryer boshqa filialga o`tkazilgan — qarzni yozib bo`lmaydi: kuryer SUPERADMIN_ONLY, superadmin CORRECTION_REQUIRED, hech narsa o`zgarmaydi', async () => {
+      await chainUsedByCourier();
+      courierBranch.set(COURIER_ID, OTHER_BRANCH);
+      const error = await deniedRollback(COURIER, '7001', 'SUPERADMIN_ONLY');
+      expect(error.message).toMatch(/qo'shimcha xarajat qarzini/);
+      await deniedRollback(SUPERADMIN, '7001', 'CORRECTION_REQUIRED');
+    }, 60_000);
+  });
 });
