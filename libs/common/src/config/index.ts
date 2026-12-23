@@ -514,6 +514,9 @@ export const orderValidationSchema = Joi.object({
   // orqali ai-service'ga boradi. `required()` emas — kalit yo'q bo'lsa ham
   // order-service ko'tariladi.
   RABBITMQ_AI_QUEUE: Joi.string().empty('').default('ai_queue'),
+  // Elchi Tezkor (BE-02 PR-B) — outbox maqsadi DISPATCH (`dispatch.city_order.*`).
+  // Kalitsiz ham ko'tariladi (gateway / dispatch-service bilan bir xil sukut).
+  RABBITMQ_DISPATCH_QUEUE: Joi.string().empty('').default('dispatch_queue'),
   ...salePricingKeys,
 });
 
@@ -557,6 +560,10 @@ export const logisticsValidationSchema = Joi.object({
   RABBITMQ_SEARCH_QUEUE: Joi.string().required(),
   // (DAqXPeSy) Yetkazish narxi — mahsulot o'lchovini catalog'dan o'qish.
   RABBITMQ_CATALOG_QUEUE: Joi.string().default('catalog_queue'),
+  // Elchi Tezkor (BE-02 PR-B) — Yandex Router (yo'l masofasi). Ixtiyoriy:
+  // bo'sh — narx zaxira yo'ldan (tuman jadvali / to'g'ri chiziq × 1,4),
+  // `price_needs_review = true`.
+  YANDEX_ROUTER_API_KEY: Joi.string().allow('').optional(),
 });
 
 export const financeValidationSchema = Joi.object({

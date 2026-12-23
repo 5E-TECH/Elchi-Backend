@@ -76,6 +76,10 @@ import { CityOrderRequest } from './entities/city-order-request.entity';
 import { CityOrderDraft } from './entities/city-order-draft.entity';
 import { PickupPoint } from './entities/pickup-point.entity';
 import { CityOrderTransitionService } from './city/city-order-transition.service';
+import { CityOrderController } from './city/city-order.controller';
+import { CityOrderService } from './city/city-order.service';
+import { CityPickupPointService } from './city/city-pickup-point.service';
+import { CityOrderDraftService } from './city/city-order-draft.service';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -102,6 +106,10 @@ import { CityOrderTransitionService } from './city/city-order-transition.service
     // maqsadi sifatida (OrderNotificationService) — to'g'ridan-to'g'ri
     // rmqSend TAQIQ (tranzaksiya rollback bo'lsa ham xabar ketib qolardi).
     RmqModule.register({ name: 'NOTIFICATION' }),
+    // Elchi Tezkor (BE-02 PR-B) — `dispatch.city_order.*` FAQAT outbox
+    // maqsadi (T-02 qidiruv, T-10 bekor). RABBITMQ_DISPATCH_QUEUE sukuti
+    // `dispatch_queue` — mavjud `.env.production` o'zgarmaydi.
+    RmqModule.register({ name: 'DISPATCH' }),
     DatabaseModule,
     IdempotencyModule.forService(),
     OutboxModule.forService({
@@ -114,6 +122,7 @@ import { CityOrderTransitionService } from './city/city-order-transition.service
         'INTEGRATION',
         'BRANCH',
         'NOTIFICATION',
+        'DISPATCH',
       ],
       // (OA16fdSq) Bildirishnoma javobi KUTILMAYDI: dispatch Telegram'ni ham
       // kutadi (10 s gacha), notification-service yiqilsa esa har hodisa
@@ -174,6 +183,8 @@ import { CityOrderTransitionService } from './city/city-order-transition.service
     IntegrationOrderViewsController,
     // Elchi Tezkor BE-01 — `order.tezkor.settings.*` (2 bosqichli sozlamalar).
     TezkorSettingsController,
+    // Elchi Tezkor BE-02 PR-B — do'kon kabineti (`order.city.*`).
+    CityOrderController,
   ],
   providers: [
     CustomerSegmentService,
@@ -215,6 +226,9 @@ import { CityOrderTransitionService } from './city/city-order-transition.service
     TezkorSettingsService,
     // Elchi Tezkor BE-02 — `city_status` o'tishini atomik qo'llash (RMQ'siz).
     CityOrderTransitionService,
+    CityOrderService,
+    CityPickupPointService,
+    CityOrderDraftService,
   ],
 })
 export class OrderServiceModule {}
