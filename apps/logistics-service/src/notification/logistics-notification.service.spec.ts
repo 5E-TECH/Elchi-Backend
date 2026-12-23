@@ -582,7 +582,7 @@ describe('logistics.post_unreceived — «Pochta №N: K ta buyurtma qabul qilin
       category: 'logistics',
       priority: 'high',
       title: 'Pochta №331: 1 ta buyurtma qabul qilinmadi',
-      body: "Bosh ofis qabul qilmadi — buyurtmalar bekorlaringiz ro'yxatiga qaytdi. Keyingi pochta bilan qayta jo'nating.",
+      body: "Bosh ofis qabul qilmadi — buyurtma bekorlaringiz ro'yxatiga qaytdi. Keyingi pochta bilan qayta jo'nating.",
       data: {
         post_id: '331',
         unreceived_count: 1,

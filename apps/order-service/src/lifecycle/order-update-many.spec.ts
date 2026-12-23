@@ -118,6 +118,44 @@ describe('OrderLifecycleService.updateFullMany', () => {
     });
   });
 
+  it('to‘plam vaqti logda: soni, yo‘lak, o‘rtacha va eng sekin buyurtma', async () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+
+    await service.updateFullMany(['1', '4'], {}, undefined);
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(
+      /^order\.update_many: 2 ta, jami \d+ ms; alohida 2 ta \(2 yo'lak, o'rtacha \d+ ms\/ta\), eng sekini №EL-10000[14] — \d+ ms$/,
+    );
+  });
+
+  it('jo‘natish: har buyurtmaga O‘Z tekshiruvi (`per_order`), qolgani umumiy', async () => {
+    const guard = (holder: string) => ({
+      status: 'cancelled',
+      canceled_post_id: null,
+      holder_type: 'COURIER',
+      holder_courier_id: holder,
+      holder_branch_id: '6',
+    });
+    const requester = {
+      id: '7',
+      roles: ['courier'],
+      note: 'Canceled post created',
+    };
+
+    await service.updateFullMany(['1', '4'], {}, requester, {
+      '1': { canceled_send_guard: guard('7') },
+      '4': { canceled_send_guard: guard('8') },
+    });
+
+    expect(updateFull.mock.calls.map(([id, , req]) => [id, req])).toEqual([
+      ['1', { ...requester, canceled_send_guard: guard('7') }],
+      ['4', { ...requester, canceled_send_guard: guard('8') }],
+    ]);
+  });
+
   it('nomlar to‘plamda bir marta so‘raladi (4 buyurtma — 3 so‘rov, 12 emas)', async () => {
     await service.updateFullMany(['1', '4', '5', '6'], {});
 

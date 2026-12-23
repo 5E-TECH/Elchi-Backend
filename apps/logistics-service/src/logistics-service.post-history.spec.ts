@@ -11,7 +11,10 @@ import {
   defaultPostOrdersView,
 } from './logistics-service.service';
 import { LogisticsServiceController } from './logistics-service.controller';
-import { expandUpdateMany } from './testing/order-update-many.mock';
+import {
+  expandUpdateMany,
+  isUpdateManyCmd,
+} from './testing/order-update-many.mock';
 
 /**
  * Eski pochtalar (ega: "Eski pochtalar bo'sh, yorliq va Excel yo'q"):
@@ -43,7 +46,7 @@ function makeService(opts: {
   const posts = new Map<string, Row>([[String(opts.post.id), opts.post]]);
   const orderSend: jest.Mock = jest.fn(
     (pattern: { cmd: string }, payload?: unknown): unknown => {
-      if (pattern.cmd === 'order.update_many') {
+      if (isUpdateManyCmd(pattern.cmd)) {
         return expandUpdateMany(orderSend, payload as never);
       }
       if (pattern.cmd === 'order.post_membership.find') {

@@ -98,7 +98,7 @@ echo "   4. Recreate the services, then swap the gateway (no API gap):"
 # node name is the container id. A new container opens an empty mnesia, the broker
 # users are gone and no service can connect (qUEE0Bgd). --no-deps + an explicit
 # list leaves it alone. cloudflared is rolled by hand (docs/ops/secret-rotation.md §8).
-echo "      docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate postgres minio db-backup backup-offsite identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service"
+echo "      docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate postgres minio db-backup backup-offsite identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service dispatch-service"
 echo "      bash scripts/rotate-datastore-secrets.sh gateway-swap --execute"
 echo "   5. Keep INTEGRATION_CREDENTIAL_SECRET_PREVIOUS until every integration was saved again and"
 echo "      notification-service logged the web push key as re-encrypted, then remove it."

@@ -23,6 +23,23 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-23 — Elchi Tezkor BE-01 PR-2: dispatch-service skeleti
+
+Deploy: yangi konteyner **dispatch-service** (port 3025) + hamma servislar (`libs/common`). Migratsiya va yangi env yo'q.
+
+- 🟢 [gateway] `GET /health/readiness` — `services[]` da 15-qator: `DISPATCH` (`dispatch.health`). «Tizim holati» sahifasi (`HEALTH_SERVICE_KEYS`, `systemHealth.ts`) uni hozircha noma'lum kalit sifatida ko'rsatadi (`known: false`, nomi — `DISPATCH`); xohlansa ro'yxatga «Dispetcherlik (Tezkor)» yorlig'i bilan qo'shiladi. Asosiy xizmat EMAS (S1 ro'yxati o'zgarmaydi).
+- Yangi HTTP marshrut yo'q (`openapi.json` o'zgarmagan).
+
+### 2026-12-22 — Elchi Tezkor BE-01: yangi rollar, 2 bosqichli tasdiq, sozlamalar
+
+Deploy: **api-gateway**, **identity-service**, **order-service**, **finance-service**, **branch-service** (enum), migratsiya `1716000000305`.
+Env: `TEZKOR_ENABLED` (sukut `false` — barcha `/tezkor/*` 404). Hub oqimi o'zgarmaydi.
+
+- 🟢 [identity] `GET /roles` katalogida 6 ta yangi xodim roli: `dispatcher`, `senior_dispatcher`, `finance`, `support` (almashtiriladi — `PATCH /users/:id/role`), `branch_cashier`, `branch_head` (almashtirilmaydi). Hech biriga yaratish marshruti yo'q. Rol tanlovchilari katalogdan quriladi — qo'shimcha ish shart emas.
+- 🆕 [gateway → finance] `GET /tezkor/approvals`, `GET /tezkor/approvals/:id`, `POST /tezkor/approvals/:id/approve` / `reject` (`{reason}`) / `cancel` — umumiy 2 bosqichli tasdiq navbati (superadmin, admin, finance, senior_dispatcher). Kodlar: 403 `APPROVAL_SAME_USER` (o'z so'rovi), 403 `APPROVAL_ROLE_FORBIDDEN`, 403 `APPROVAL_NOT_REQUESTER`, 409 `APPROVAL_NOT_PENDING` (`status`), 409 `APPROVAL_PENDING_EXISTS` (`approval_id`); takroriy bosish — 200 `idempotent: true`.
+- 🆕 [gateway → order] `GET /tezkor/admin/settings`, `GET /tezkor/admin/settings/:group` (faol qiymat + versiyalar + `pending`), `POST /tezkor/admin/settings/:group` (`{payload, reason}`) — sozlama darhol o'zgarmaydi, tasdiq so'rovi (201) qaytadi; boshqa admin tasdiqlagach yangi versiya kuchga kiradi. Kodlar: 400 `TEZKOR_SETTINGS_GROUP_INVALID`, 400 `TEZKOR_SETTINGS_PAYLOAD_INVALID` (`field`).
+- Frontend (Elchi Tezkor paneli) — keyingi epiklarda; hozir faqat xabardorlik.
+
 ### 2026-12-21 — Universal qabul: kuryer qo'lidagi bekor ham qabul qilinadi
 
 Deploy: **logistics-service**, **order-service**, **api-gateway** (faqat hujjat). Migratsiya va env yo'q.

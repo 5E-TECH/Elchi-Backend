@@ -50,8 +50,8 @@ const deployCommands = deploy
   .join('\n');
 
 describe('qUEE0Bgd: image root ostida ishlamaydi', () => {
-  it('15 servis bor (ro`yxat eskirmagan)', () => {
-    expect(APP_SERVICES).toHaveLength(15);
+  it('16 servis bor (ro`yxat eskirmagan)', () => {
+    expect(APP_SERVICES).toHaveLength(16);
   });
 
   it.each(APP_SERVICES)('%s: runtime bosqichi USER node', (svc) => {

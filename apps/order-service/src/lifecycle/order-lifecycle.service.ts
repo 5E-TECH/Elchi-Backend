@@ -44,6 +44,11 @@ import {
 } from '../entities/order.entity';
 import { OrderTracking } from '../entities/order-tracking.entity';
 import { OrderCustodyEvent } from '../entities/order-custody-event.entity';
+import {
+  OrderBatchUnsupportedError,
+  OrderBatchWriteScope,
+  orderBatchWrite,
+} from './order-batch-write';
 import { OrderSettlement } from '../entities/order-settlement.entity';
 import { OrderSettlementCarry } from '../entities/order-settlement-carry.entity';
 import { BranchTransferBatch } from '../entities/branch-transfer-batch.entity';
@@ -64,6 +69,7 @@ import {
   ActivityAction,
   ActivityDescribeUz,
   ActivityLogService,
+  type ActivityLogInput,
   BranchType,
   BranchTransferBatchAction,
   BranchTransferBatchStatus,
@@ -18637,11 +18643,142 @@ export class OrderLifecycleService {
    * `order.update` xatosi bilan bir xil shakl). Filial nomi / kuryer ismi
    * to'plamda bir marta so'raladi.
    */
+  /**
+   * To'plam yozuvi faqat bekor pochta oqimlarida (qabul, qabul qilinmadi,
+   * jo'natish): ular uchun eski yo'l bilan tenglik testi bor
+   * (`order-batch-write.pg.spec.ts`).
+   */
+  private canBatchUpdate(
+    dto: Parameters<OrderLifecycleService['updateFull']>[1],
+    requester: Parameters<OrderLifecycleService['updateFull']>[2],
+  ): boolean {
+    if (dto.items) return false;
+    return Boolean(
+      String(requester?.canceled_post_guard?.post_id ?? '').trim() ||
+      requester?.canceled_send_guard,
+    );
+  }
+
+  /**
+   * Hamma buyurtma bitta tranzaksiyada: bitta qulf, bitta yuklash, `updateFull`
+   * xotirada, keyin bitta UPDATE va ko'p qatorli INSERT'lar. Buyurtmaning aniq
+   * radi (409 / 400 / 404) — faqat o'sha buyurtma; kutilmagan holat — to'plam
+   * bekor, chaqiruvchi hammasini eski yo'l bilan yozadi. Ombordan
+   * yuboriladigan (`WAREHOUSE`) buyurtmalar eski yo'lda — ombor hook'i DB
+   * bilan o'zi ishlaydi.
+   */
+  private async updateFullBatch(
+    ids: string[],
+    dto: Parameters<OrderLifecycleService['updateFull']>[1],
+    requesterFor: (
+      id: string,
+    ) => Parameters<OrderLifecycleService['updateFull']>[2],
+    results: UpdateManyResult[],
+    fail: (index: number, id: string, error: unknown) => void,
+  ): Promise<{ legacy: Array<{ id: string; index: number }>; note: string }> {
+    const legacy: Array<{ id: string; index: number }> = [];
+    const startedAt = Date.now();
+    let loadedAt = startedAt;
+    let computedAt = startedAt;
+    let rejected = 0;
+    let scope: OrderBatchWriteScope | null = null;
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    try {
+      const manager = queryRunner.manager;
+      const repo = manager.getRepository(Order);
+      // Bitta qulf (id tartibida), keyin `findById` shaklida bitta yuklash.
+      await repo.find({
+        select: { id: true },
+        where: { id: In(ids), isDeleted: false },
+        order: { id: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const rows = await repo.find({
+        where: { id: In(ids), isDeleted: false },
+        relations: { items: true, branch: true },
+      });
+      const warehouse = new Set(
+        rows
+          .filter((row) => row.fulfillment_source === 'WAREHOUSE')
+          .map((row) => String(row.id)),
+      );
+      scope = new OrderBatchWriteScope(
+        manager,
+        rows.filter((row) => !warehouse.has(String(row.id))),
+      );
+      loadedAt = Date.now();
+      for (let index = 0; index < ids.length; index += 1) {
+        const id = ids[index];
+        if (warehouse.has(id)) {
+          legacy.push({ id, index });
+          continue;
+        }
+        if (!scope.has(id)) {
+          try {
+            this.notFound(`Buyurtma ${formatOrderRef(id)} topilmadi`);
+          } catch (error) {
+            fail(index, id, error);
+            rejected += 1;
+          }
+          continue;
+        }
+        scope.begin(id);
+        try {
+          const batchScope = scope;
+          await orderBatchWrite.run({ scope: batchScope, id }, () =>
+            this.updateFull(id, { ...dto }, requesterFor(id)),
+          );
+          scope.commit(id);
+          results[index] = { id, ok: true };
+        } catch (error) {
+          scope.discard(id);
+          // Kutilmagan xato (to'plam mexanizmi) — hammasi eski yo'lga.
+          if (!(error instanceof RpcException)) throw error;
+          fail(index, id, error);
+          rejected += 1;
+        }
+      }
+      computedAt = Date.now();
+      await scope.flush((activityManager, inputs) =>
+        this.activityLog.logManyWithin(activityManager, inputs),
+      );
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+    scope.runAfterCommit();
+    const writtenAt = Date.now();
+    return {
+      legacy,
+      note:
+        `${scope.writtenCount} ta yozildi, ${rejected} ta rad ` +
+        `(yuklash ${loadedAt - startedAt}, hisoblash ${computedAt - loadedAt}, ` +
+        `yozish ${writtenAt - computedAt} ms)`,
+    };
+  }
+
   async updateFullMany(
     ids: unknown,
     dto: Parameters<OrderLifecycleService['updateFull']>[1],
     requester?: Parameters<OrderLifecycleService['updateFull']>[2],
+    /**
+     * Buyurtmaga xos tekshiruv — bekor jo'natishda har buyurtma o'qilgan
+     * holati bilan (`canceled_send_guard`), qolgani umumiy `requester`.
+     */
+    perOrder?: Record<
+      string,
+      { canceled_send_guard?: CanceledSendGuard | null } | null | undefined
+    > | null,
   ): Promise<{ results: UpdateManyResult[] }> {
+    const requesterFor = (id: string) => {
+      const own = perOrder?.[id]?.canceled_send_guard;
+      return own ? { ...requester, canceled_send_guard: own } : requester;
+    };
     const unique = [
       ...new Set(
         (Array.isArray(ids) ? ids : [])
@@ -18658,42 +18795,129 @@ export class OrderLifecycleService {
       );
     }
     const results = new Array<UpdateManyResult>(unique.length);
-    let next = 0;
-    await trackingLookupMemo.run(new Map(), () =>
-      Promise.all(
+    const fail = (index: number, id: string, error: unknown) => {
+      if (!(error instanceof RpcException)) {
+        // Yakka yo'lda executeAndAck Sentry'ga yuborardi.
+        captureException(error, {
+          rmq_pattern: 'order.update_many',
+          order_id: id,
+        });
+      }
+      results[index] = { id, ok: false, error: toUpdateError(error) };
+    };
+    // Staging o'lchovi (2026-12-22, 150 ta — 11,9 s, 10,6 s shu yerda):
+    // to'plam vaqti logda bo'lsin — qaysi qismi sekinligi ko'rinadi.
+    const startedAt = Date.now();
+    let pending = unique.map((id, index) => ({ id, index }));
+    let batchNote: string | null = null;
+    let slowestMs = -1;
+    let slowestId = '';
+    await trackingLookupMemo.run(new Map(), async () => {
+      if (this.canBatchUpdate(dto, requesterFor(unique[0]))) {
+        try {
+          const batch = await this.updateFullBatch(
+            unique,
+            dto,
+            requesterFor,
+            results,
+            fail,
+          );
+          pending = batch.legacy;
+          batchNote = batch.note;
+        } catch (error) {
+          results.fill(undefined as unknown as UpdateManyResult);
+          this.logger.warn(
+            `order.update_many: to'plam yozilmadi (${unique.length} ta) — har biri alohida: ${
+              error instanceof Error ? error.message : 'unknown'
+            }`,
+          );
+          if (
+            !(error instanceof OrderBatchUnsupportedError) &&
+            !(error instanceof RpcException)
+          ) {
+            captureException(error, { rmq_pattern: 'order.update_many' });
+          }
+        }
+      }
+      let next = 0;
+      await Promise.all(
         Array.from(
-          { length: Math.min(UPDATE_MANY_CONCURRENCY, unique.length) },
+          { length: Math.min(UPDATE_MANY_CONCURRENCY, pending.length) },
           async () => {
-            while (next < unique.length) {
-              const index = next++;
-              const id = unique[index];
+            while (next < pending.length) {
+              const { id, index } = pending[next++];
+              const orderStartedAt = Date.now();
               try {
                 // Har buyurtma o'z nusxasi bilan: `updateFull` dto'ni o'zgartirmaydi,
                 // lekin to'plamdagi buyurtmalar bir-biriga ta'sir qilmasin.
-                await this.updateFull(id, { ...dto }, requester);
+                await this.updateFull(id, { ...dto }, requesterFor(id));
                 results[index] = { id, ok: true };
               } catch (error) {
-                if (!(error instanceof RpcException)) {
-                  // Yakka yo'lda executeAndAck Sentry'ga yuborardi.
-                  captureException(error, {
-                    rmq_pattern: 'order.update_many',
-                    order_id: id,
-                  });
-                }
-                results[index] = { id, ok: false, error: toUpdateError(error) };
+                fail(index, id, error);
+              }
+              const orderMs = Date.now() - orderStartedAt;
+              if (orderMs > slowestMs) {
+                slowestMs = orderMs;
+                slowestId = id;
               }
             }
           },
         ),
-      ),
-    );
+      );
+    });
     const failed = results.filter((row) => !row.ok).length;
+    const totalMs = Date.now() - startedAt;
+    const lanes = Math.min(UPDATE_MANY_CONCURRENCY, pending.length);
+    this.logger.log(
+      `order.update_many: ${unique.length} ta, jami ${totalMs} ms` +
+        (batchNote ? `; to'plam: ${batchNote}` : '') +
+        (pending.length
+          ? `; alohida ${pending.length} ta (${lanes} yo'lak, o'rtacha ${Math.round((totalMs * lanes) / pending.length)} ms/ta), ` +
+            `eng sekini ${formatOrderRef(slowestId)} — ${Math.max(slowestMs, 0)} ms`
+          : ''),
+    );
     if (failed) {
       this.logger.warn(
         `order.update_many: ${unique.length} tadan ${failed} tasi yozilmadi`,
       );
     }
     return { results };
+  }
+
+  /** `updateFull` jurnal yozuvi — yakka yo'l va to'plam yozuvi uchun bitta. */
+  private updateFullActivity(
+    orderId: string,
+    dto: Parameters<OrderLifecycleService['updateFull']>[1],
+    previousValues: Record<string, unknown>,
+    oldStatus: Order_status,
+    newStatus: Order_status,
+    requester: Parameters<OrderLifecycleService['updateFull']>[2],
+  ): ActivityLogInput {
+    const { items, proof_files, ...scalarChanges } = dto;
+    const changeSet: Record<string, unknown> = { ...scalarChanges };
+    if (items) changeSet.items_count = items.length;
+    if (typeof proof_files !== 'undefined')
+      changeSet.proof_files_count = proof_files?.length ?? 0;
+    const before: Record<string, unknown> = {
+      ...previousValues,
+      ...(oldStatus !== newStatus ? { status: oldStatus } : {}),
+    };
+    return {
+      entity_type: 'Order',
+      entity_id: String(orderId),
+      action:
+        oldStatus !== newStatus
+          ? ActivityAction.STATUS_CHANGE
+          : ActivityAction.UPDATED,
+      old_value: Object.keys(before).length ? before : null,
+      new_value: changeSet,
+      ...this.custody.auditActor(requester),
+      metadata: requester?.note ? { note: requester.note } : null,
+      description:
+        oldStatus !== newStatus
+          ? ActivityDescribeUz.orderStatusChanged(orderId, oldStatus, newStatus)
+          : ActivityDescribeUz.orderUpdated(orderId),
+    };
   }
 
   async updateFull(
@@ -18887,7 +19111,12 @@ export class OrderLifecycleService {
       suppressExternalSync?: boolean;
     },
   ) {
-    const order = await this.findById(id);
+    // To'plam yozuvi (`updateFullMany`): buyurtma to'plam boshida bitta
+    // so'rov bilan qulflangan va yuklangan, yozuvlar yig'iladi.
+    const batchSlot = externalManager ? undefined : orderBatchWrite.getStore();
+    const batch =
+      batchSlot && batchSlot.id === String(id) ? batchSlot.scope : null;
+    const order = batch ? batch.takeOrder(String(id)) : await this.findById(id);
     this.assertPostBranchReassignable(order, requester?.post_branch_reassign);
     this.assertCanceledPostUnchanged(order, requester?.canceled_post_guard);
     this.assertCanceledSendUnchanged(order, requester?.canceled_send_guard);
@@ -19824,6 +20053,29 @@ export class OrderLifecycleService {
       return order;
     }
 
+    if (batch) {
+      // Yozuvlar yig'iladi; `updateFullMany` ularni bitta tranzaksiyada yozadi.
+      await writeOrderChanges(batch.manager);
+      const batchId = String(order.id);
+      batch.recordAfterCommit(batchId, () =>
+        this.syncExternalAfterUpdate(order, oldStatus, options),
+      );
+      if (requester?.audit !== false) {
+        batch.recordActivity(
+          batchId,
+          this.updateFullActivity(
+            order.id,
+            dto,
+            previousValues,
+            oldStatus,
+            order.status,
+            requester,
+          ),
+        );
+      }
+      return order;
+    }
+
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -19846,37 +20098,16 @@ export class OrderLifecycleService {
     // richer domain event (audit: false). `items` is summarised to a count so
     // a large line-item array doesn't bloat the audit row.
     if (requester?.audit !== false) {
-      const { items, proof_files, ...scalarChanges } = dto;
-      const changeSet: Record<string, unknown> = { ...scalarChanges };
-      if (items) changeSet.items_count = items.length;
-      if (typeof proof_files !== 'undefined')
-        changeSet.proof_files_count = proof_files?.length ?? 0;
-      await this.activityLog.log({
-        entity_type: 'Order',
-        entity_id: String(order.id),
-        action:
-          oldStatus !== newStatus
-            ? ActivityAction.STATUS_CHANGE
-            : ActivityAction.UPDATED,
-        old_value: (() => {
-          const before: Record<string, unknown> = {
-            ...previousValues,
-            ...(oldStatus !== newStatus ? { status: oldStatus } : {}),
-          };
-          return Object.keys(before).length ? before : null;
-        })(),
-        new_value: changeSet,
-        ...this.custody.auditActor(requester),
-        metadata: requester?.note ? { note: requester.note } : null,
-        description:
-          oldStatus !== newStatus
-            ? ActivityDescribeUz.orderStatusChanged(
-                order.id,
-                oldStatus,
-                newStatus,
-              )
-            : ActivityDescribeUz.orderUpdated(order.id),
-      });
+      await this.activityLog.log(
+        this.updateFullActivity(
+          order.id,
+          dto,
+          previousValues,
+          oldStatus,
+          newStatus,
+          requester,
+        ),
+      );
     }
     return updated;
   }

@@ -37,7 +37,7 @@ function jobScript(job: string): string {
   return out.join('\n');
 }
 
-/** deploy.yml dagi APP_SERVICES ro'yxati (15 ta). */
+/** deploy.yml dagi APP_SERVICES ro'yxati (16 ta). */
 const APP_SERVICES = /\nAPP_SERVICES="([^"]+)"/
   .exec(jobScript('deploy'))![1]
   .split(' ');
@@ -577,7 +577,7 @@ describe.each(['deploy', 'deploy-staging'] as const)(
       },
     );
 
-    it('⭐ readiness yiqilsa (konteynerlar almashgan) — rollback 15 servisni ham 3 tadan build qiladi, keyin up --no-build', () => {
+    it('⭐ readiness yiqilsa (konteynerlar almashgan) — rollback 16 servisni ham 3 tadan build qiladi, keyin up --no-build', () => {
       const r = deployRun(name, {
         FAKE_NOT_READY: '1',
         FAKE_CHANGED: 'libs/common/src/x.ts',
@@ -777,12 +777,12 @@ esac
     });
   const log = () => readFileSync(join(dir, 'log'), 'utf8');
 
-  it('15 servis + ops: kichik harfli repo, sha tag, push', () => {
+  it('16 servis + ops: kichik harfli repo, sha tag, push', () => {
     const r = run();
     expect(r.status).toBe(0);
     const repo = 'ghcr.io/5e-tech/elchi-backend';
     const apps = readdirSync(join(ROOT, 'apps'));
-    expect(apps).toHaveLength(15);
+    expect(apps).toHaveLength(16);
     for (const s of [...apps, 'ops']) {
       expect(log()).toContain(`docker push ${repo}/${s}:${SHA}`);
     }
@@ -817,7 +817,7 @@ esac
     const first = log().match(/docker push (\S+)/)![1];
     // Birinchi image 3 marta (2 yiqilgan + 1 o'tgan), qolganlari bir martadan.
     expect(log().split(`docker push ${first}\n`)).toHaveLength(4);
-    expect(log().match(/docker push /g)).toHaveLength(16 + 2);
+    expect(log().match(/docker push /g)).toHaveLength(17 + 2);
     expect(r.stderr).toContain('retrying');
   });
 

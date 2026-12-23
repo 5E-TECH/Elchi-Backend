@@ -1,7 +1,10 @@
 import { of, throwError } from 'rxjs';
 import { Order_status, Post_status } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
-import { expandUpdateMany } from './testing/order-update-many.mock';
+import {
+  expandUpdateMany,
+  isUpdateManyCmd,
+} from './testing/order-update-many.mock';
 
 /**
  * FIX3 LC-06 → egasi qarori (2026-11-03): HQ bekor pochtani QISMAN qabul
@@ -72,7 +75,7 @@ describe('FIX3 LC-06 — HQ qabulida qolganlar pochtada, qaytarish faqat tugma b
           pattern: { cmd: string },
           payload?: { id?: string; dto?: Row; query?: Row },
         ): unknown => {
-          if (pattern.cmd === 'order.update_many') {
+          if (isUpdateManyCmd(pattern.cmd)) {
             return expandUpdateMany(orderClient.send, payload as never);
           }
           if (pattern.cmd === 'order.find_all') {

@@ -202,6 +202,9 @@ export const gatewayValidationSchema = Joi.object({
   RABBITMQ_FILE_QUEUE: Joi.string().required(),
   RABBITMQ_C2C_QUEUE: Joi.string().required(),
   RABBITMQ_SEARCH_QUEUE: Joi.string().required(),
+  // Elchi Tezkor (BE-01 PR-2): dispatch-service — hozircha faqat readiness
+  // (`dispatch.health`). Sukutli: mavjud `.env.production` kalitsiz ham ishlaydi.
+  RABBITMQ_DISPATCH_QUEUE: Joi.string().empty('').default('dispatch_queue'),
   // Global throttle: how many requests per IP within the window (ms).
   // Auth endpoints (login/refresh) override these with stricter limits.
   THROTTLE_TTL_MS: Joi.number().integer().min(1000).default(60_000),
@@ -342,6 +345,17 @@ export const gatewayValidationSchema = Joi.object({
    * chiqqach koordinator yoqadi). Faqat api-gateway o'qiydi.
    */
   AI_BILLING_ENABLED: Joi.boolean()
+    .truthy('true', '1', 'yes')
+    .falsy('false', '0', 'no')
+    .empty('')
+    .default(false),
+  /**
+   * Elchi Tezkor (BE-01, TZ 4.12): `false` (sukut) — BARCHA `/tezkor/*`
+   * marshrutlari 404 (`TezkorEnabledGuard`). Orqaga qaytish — bayroqni
+   * o'chirish; faqat api-gateway o'qiydi (qayta yaratiladi). Hub (viloyat)
+   * oqimiga ta'sir qilmaydi.
+   */
+  TEZKOR_ENABLED: Joi.boolean()
     .truthy('true', '1', 'yes')
     .falsy('false', '0', 'no')
     .empty('')
@@ -975,6 +989,24 @@ export const searchValidationSchema = Joi.object({
   RABBITMQ_SEARCH_QUEUE: Joi.string().required(),
 });
 
+/**
+ * Elchi Tezkor (BE-01 PR-2): dispatch-service — shahar ichidagi yetkazishni
+ * taqsimlash (taklif, biriktirish, marshrut, muammolar, pauza kalitlari).
+ * Hozircha skelet: jadval va biznes mantiq keyingi epiklarda.
+ *
+ * ⚠️ Yangi kalitlarning hammasi SUKUTLI: barcha servislar bitta
+ * `.env.production` ni o'qiydi va unga hech narsa qo'shilmasdan servis
+ * ko'tarilishi kerak (deploy yangi sir/kalit talab qilmaydi). `.empty('')` —
+ * qiymatsiz yozilgan `RABBITMQ_DISPATCH_QUEUE=` boot'ni yiqitmasin.
+ */
+export const dispatchValidationSchema = Joi.object({
+  ...observabilityKeys,
+  POSTGRES_URI: Joi.string().required(),
+  DB_SCHEMA: Joi.string().default('dispatch_schema'),
+  RABBITMQ_URI: Joi.string().required(),
+  RABBITMQ_DISPATCH_QUEUE: Joi.string().empty('').default('dispatch_queue'),
+});
+
 /** D8: env kaliti ham UI bilan bir xil format qoidasida. Qiymat xabarga tushmaydi. */
 const aiEnvKeyFormat: Joi.CustomValidator<string> = (value, helpers) => {
   if (value === '') return value;
@@ -1005,7 +1037,10 @@ function aiMasterSecretFile(): Joi.StringSchema {
       }
       if (content.length < AI_MASTER_SECRET_MIN)
         return helpers.error('aiSecret.short');
-      const weak = rejectWeakSecret(content, helpers);
+      const weak = rejectWeakSecret(
+        content,
+        helpers as Joi.CustomHelpers<string>,
+      );
       if (weak !== content) return helpers.error('aiSecret.weak');
       return path;
     }, 'ai master secret file')

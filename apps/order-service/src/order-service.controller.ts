@@ -2044,6 +2044,8 @@ export class OrderServiceController {
       ids: string[];
       dto: Parameters<OrderLifecycleService['updateFullMany']>[1];
       requester?: Parameters<OrderLifecycleService['updateFullMany']>[2];
+      /** Buyurtmaga xos tekshiruv (bekor jo'natish: `canceled_send_guard`). */
+      per_order?: Parameters<OrderLifecycleService['updateFullMany']>[3];
     },
     @Ctx() context: RmqContext,
   ) {
@@ -2052,8 +2054,44 @@ export class OrderServiceController {
         data?.ids,
         data?.dto ?? {},
         data?.requester,
+        data?.per_order,
       ),
     );
+  }
+
+  /**
+   * Bekor jo'natish to'plami: har buyurtma o'z `canceled_send_guard` i bilan.
+   * Alohida buyruq — uni bilmaydigan eski order-service `per_order` ni
+   * e'tiborsiz qoldirib tekshiruvsiz yozmasin (logistics handler yo'q bo'lsa
+   * har buyurtmani alohida yozadi).
+   */
+  @MessagePattern({ cmd: 'order.update_many_guarded' })
+  updateManyGuarded(
+    @Payload()
+    data: {
+      ids: string[];
+      dto: Parameters<OrderLifecycleService['updateFullMany']>[1];
+      requester?: Parameters<OrderLifecycleService['updateFullMany']>[2];
+      per_order?: Parameters<OrderLifecycleService['updateFullMany']>[3];
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () => {
+      const ids = Array.isArray(data?.ids) ? data.ids.map(String) : [];
+      const perOrder = data?.per_order ?? {};
+      if (ids.some((id) => !perOrder[id]?.canceled_send_guard)) {
+        throw new RpcException({
+          statusCode: 400,
+          message: "Har buyurtma uchun jo'natish tekshiruvi kerak",
+        });
+      }
+      return this.lifecycleService.updateFullMany(
+        ids,
+        data?.dto ?? {},
+        data?.requester,
+        perOrder,
+      );
+    });
   }
 
   @MessagePattern({ cmd: 'order.update_full' })

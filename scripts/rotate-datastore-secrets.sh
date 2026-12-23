@@ -44,7 +44,7 @@ PG_IMG="postgres:15"
 READINESS_URL="${READINESS_URL:-https://api.elchipochta.uz/health/readiness}"
 MQ_NEW_USER="${MQ_NEW_USER:-elchi}"
 
-APP_SERVICES="api-gateway identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service"
+APP_SERVICES="api-gateway identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service dispatch-service"
 # Every app service gets POSTGRES_URI from env_file (simplest: recreate them all)
 # + the long-lived sidecars that read it (db-reconcile / activity-log-prune only
 # when they are running).

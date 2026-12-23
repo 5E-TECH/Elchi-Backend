@@ -102,6 +102,8 @@ import { AiConfigGatewayController } from './ai-config-gateway.controller';
 import { AiConfigKeyThrottlerGuard } from './auth/ai-config-key-throttler.guard';
 // (KwodkKWY) POST /csp-report — brauzer CSP buzilish hisobotlari (@Public).
 import { CspReportController } from './csp-report/csp-report.controller';
+import { TezkorApprovalsGatewayController } from './tezkor/tezkor-approvals-gateway.controller';
+import { TezkorSettingsGatewayController } from './tezkor/tezkor-settings-gateway.controller';
 import type { StringValue } from 'ms';
 import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
 
@@ -162,6 +164,10 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     RmqModule.register({ name: 'FILE' }),
     RmqModule.register({ name: 'C2C' }),
     RmqModule.register({ name: 'SEARCH' }),
+    // Elchi Tezkor (BE-01 PR-2): dispatch-service. Hozircha faqat readiness
+    // (`dispatch.health`); navbat RABBITMQ_DISPATCH_QUEUE (sukut
+    // 'dispatch_queue'). Marshrutlar keyingi epiklarda.
+    RmqModule.register({ name: 'DISPATCH' }),
     // AI buyurtma (ai-service): ai-parse/ai-confirm, /ai/* admin va /health
     // holati. Navbat nomi RABBITMQ_AI_QUEUE (sukut 'ai_queue').
     RmqModule.register({ name: 'AI' }),
@@ -249,6 +255,10 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     WarehouseGatewayController,
     // KwodkKWY: CSP Report-Only kuzatuvi — `POST /csp-report` (log, 204).
     CspReportController,
+    // Elchi Tezkor BE-01: 2 bosqichli tasdiq va deploy'siz sozlamalar
+    // (`/tezkor/*`; `TEZKOR_ENABLED=false` — 404).
+    TezkorApprovalsGatewayController,
+    TezkorSettingsGatewayController,
     HealthController,
     // BOT-DIAG-BE: /health/notification-bot (+ /recheck) — faqat superadmin.
     NotificationBotHealthController,
