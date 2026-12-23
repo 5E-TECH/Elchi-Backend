@@ -21,7 +21,10 @@ import {
 } from '@app/common';
 import { dispatchFail, requireId } from '../common/dispatch-fail';
 import { DispatchSettingsService } from '../common/dispatch-settings.service';
-import { DispatchAssignService, type DispatchAssignActor } from './dispatch-assign.service';
+import {
+  DispatchAssignService,
+  type DispatchAssignActor,
+} from './dispatch-assign.service';
 import { DispatchCandidateService } from './dispatch-candidate.service';
 import { DispatchEventsService } from './dispatch-events.service';
 import {
@@ -89,7 +92,9 @@ const invalid = (field: string, message: string): never =>
 /** Rollar ichidan eng kattasi (T-04 aktori va limit oshirish uchun). */
 export function dispatchRequesterRole(roles: unknown): string | null {
   const list = Array.isArray(roles) ? roles.map(String) : [];
-  const override = TEZKOR_CASH_OVERRIDE_ROLES.find((role) => list.includes(role));
+  const override = TEZKOR_CASH_OVERRIDE_ROLES.find((role) =>
+    list.includes(role),
+  );
   if (override) return override;
   return TEZKOR_DISPATCH_JOB_ROLES.find((role) => list.includes(role)) ?? null;
 }
@@ -319,7 +324,8 @@ export class DispatchOfferService {
   async decline(payload: CourierOfferPayload) {
     const courierId = requireId(payload?.courier_id, 'courier_id');
     const orderId = requireId(payload?.id, 'id');
-    const reason = String(payload?.reason ?? '').trim();
+    const reason =
+      typeof payload?.reason === 'string' ? payload.reason.trim() : '';
     if (!(DISPATCH_DECLINE_REASONS as readonly string[]).includes(reason)) {
       invalid('reason', 'Sabab tanlanishi shart');
     }
@@ -358,9 +364,12 @@ export class DispatchOfferService {
   /* ─── dispetcher ─────────────────────────────────────────────────────── */
 
   async list(payload: JobListPayload) {
-    const status = payload?.status === undefined || payload?.status === ''
-      ? null
-      : String(payload.status);
+    const status =
+      payload?.status === undefined || payload?.status === ''
+        ? null
+        : typeof payload.status === 'string'
+          ? payload.status
+          : '';
     if (status !== null && !JOB_STATUSES.includes(status)) {
       invalid('status', 'Holat noto‘g‘ri');
     }
@@ -423,7 +432,7 @@ export class DispatchOfferService {
     return {
       success: true,
       data: {
-        ...this.jobView(job!),
+        ...this.jobView(job),
         offers: offers.map((offer) => ({
           id: offer.id,
           courier_id: offer.courier_id,
@@ -530,7 +539,10 @@ export class DispatchOfferService {
               }
             : {}),
           ...(decision.code === CODES.TRANSPORT_SIZE_MISMATCH
-            ? { transport: profile?.transport ?? null, size_class: job.size_class }
+            ? {
+                transport: profile?.transport ?? null,
+                size_class: job.size_class,
+              }
             : {}),
         });
       }
@@ -604,7 +616,8 @@ export class DispatchOfferService {
   async codBlockChanged(payload: CodBlockChangedPayload) {
     const courierId = requireId(payload?.courier_id, 'courier_id');
     let full: CourierCodBlockReason[] | null = null;
-    let single: { reason: CourierCodBlockReason; blocked: boolean } | null = null;
+    let single: { reason: CourierCodBlockReason; blocked: boolean } | null =
+      null;
     if (Array.isArray(payload?.reasons)) {
       if (!payload.reasons.every(isCourierCodBlockReason)) {
         invalid('reasons', 'COD bloki sababi noma’lum');
@@ -744,8 +757,10 @@ export class DispatchOfferService {
 
   private rejectReason(value: unknown): string {
     if (value === undefined || value === null || value === '') return 'other';
-    const reason = String(value);
-    if (!(DISPATCH_OFFER_REJECT_REASONS as readonly string[]).includes(reason)) {
+    const reason = typeof value === 'string' ? value : '';
+    if (
+      !(DISPATCH_OFFER_REJECT_REASONS as readonly string[]).includes(reason)
+    ) {
       invalid('reason', 'Rad etish sababi noto‘g‘ri');
     }
     return reason;

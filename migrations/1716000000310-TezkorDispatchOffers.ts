@@ -51,7 +51,9 @@ export class TezkorDispatchOffers1716000000310 implements MigrationInterface {
 
   constructor(dispatchSchema = 'dispatch_schema') {
     if (!SCHEMA_NAME.test(dispatchSchema)) {
-      throw new Error(`TezkorDispatchOffers: noto'g'ri sxema: ${dispatchSchema}`);
+      throw new Error(
+        `TezkorDispatchOffers: noto'g'ri sxema: ${dispatchSchema}`,
+      );
     }
     this.dispatch = dispatchSchema;
   }

@@ -12,6 +12,22 @@ export interface DispatchTables {
   state: string;
 }
 
+/**
+ * TypeORM (postgres) `query()`: UPDATE/DELETE … RETURNING → `[rows, rowCount]`,
+ * INSERT/SELECT → `rows`. Shartli UPDATE natijasini to'g'ri o'qish uchun.
+ */
+export function returnedRows<T>(result: unknown): T[] {
+  if (
+    Array.isArray(result) &&
+    result.length === 2 &&
+    Array.isArray(result[0]) &&
+    typeof result[1] === 'number'
+  ) {
+    return result[0] as T[];
+  }
+  return Array.isArray(result) ? (result as T[]) : [];
+}
+
 export function dispatchTables(manager: EntityManager): DispatchTables {
   const connection = manager.connection;
   return {
@@ -177,7 +193,7 @@ export async function occupyCourier(
     allowOfferId?: string | null;
   },
 ): Promise<boolean> {
-  const rows = await manager.query<Array<{ courier_id: string }>>(
+  const result: unknown = await manager.query(
     `UPDATE ${tables.state} SET
         "active_city_orders" = "active_city_orders" + 1,
         "work_state" = 'on_order',
@@ -194,7 +210,7 @@ export async function occupyCourier(
       RETURNING "courier_id"::text AS courier_id`,
     [input.courierId, input.maxActive, input.now, input.allowOfferId ?? null],
   );
-  return rows.length > 0;
+  return returnedRows(result).length > 0;
 }
 
 /**

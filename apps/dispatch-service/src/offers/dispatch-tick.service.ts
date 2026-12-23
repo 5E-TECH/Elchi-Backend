@@ -169,7 +169,13 @@ export class DispatchTickService implements OnModuleInit, OnModuleDestroy {
       if (!job) return null;
       await manager.query('SAVEPOINT dispatch_job_step');
       try {
-        const outcome = await this.processJob(manager, tables, job, settings, now);
+        const outcome = await this.processJob(
+          manager,
+          tables,
+          job,
+          settings,
+          now,
+        );
         await manager.query('RELEASE SAVEPOINT dispatch_job_step');
         return { order_id: job.order_id, outcome };
       } catch (error) {

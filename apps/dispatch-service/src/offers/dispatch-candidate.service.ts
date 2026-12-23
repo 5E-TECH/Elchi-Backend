@@ -255,7 +255,10 @@ export class DispatchCandidateService {
       settings,
     );
     const byId = new Map(top.map((item) => [item.state.courier_id, item]));
-    return scored.map((entry) => ({ ...byId.get(entry.courier_id)!, scored: entry }));
+    return scored.map((entry) => ({
+      ...byId.get(entry.courier_id)!,
+      scored: entry,
+    }));
   }
 
   /** Oxirgi N javob berilgan / muddati o'tgan avtomatik takliflardan qabul ulushi. */

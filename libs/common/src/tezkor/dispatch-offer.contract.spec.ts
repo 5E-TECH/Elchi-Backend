@@ -97,58 +97,248 @@ describe('1-qadam filtri (evaluateDispatchCandidate)', () => {
 
   const table: Array<[string, Patch, DispatchCandidateRejectReason]> = [
     // (1) smena / holat / signal / qurilma
-    ['offline', (i) => { i.state.work_state = 'offline'; i.state.shift_id = null; }, 'not_on_shift'],
-    ['tanaffusda', (i) => { i.state.work_state = 'break'; }, 'not_available'],
-    ['favqulodda', (i) => { i.state.work_state = 'emergency'; }, 'not_available'],
-    ['bloklangan', (i) => { i.state.work_state = 'blocked'; }, 'not_available'],
-    ['signal 61 s eski', (i) => { i.state.last_seen_at = new Date(NOW.getTime() - 61_000); }, 'gps_stale'],
-    ['koordinata yo‘q', (i) => { i.state.lat = null; i.state.lng = null; }, 'gps_stale'],
-    ['qurilma boshqa', (i) => { i.state.device_id = 'dev-2'; }, 'device_not_approved'],
-    ['tasdiqlangan qurilma yo‘q', (i) => { i.profile!.approved_device_id = null; }, 'device_not_approved'],
+    [
+      'offline',
+      (i) => {
+        i.state.work_state = 'offline';
+        i.state.shift_id = null;
+      },
+      'not_on_shift',
+    ],
+    [
+      'tanaffusda',
+      (i) => {
+        i.state.work_state = 'break';
+      },
+      'not_available',
+    ],
+    [
+      'favqulodda',
+      (i) => {
+        i.state.work_state = 'emergency';
+      },
+      'not_available',
+    ],
+    [
+      'bloklangan',
+      (i) => {
+        i.state.work_state = 'blocked';
+      },
+      'not_available',
+    ],
+    [
+      'signal 61 s eski',
+      (i) => {
+        i.state.last_seen_at = new Date(NOW.getTime() - 61_000);
+      },
+      'gps_stale',
+    ],
+    [
+      'koordinata yo‘q',
+      (i) => {
+        i.state.lat = null;
+        i.state.lng = null;
+      },
+      'gps_stale',
+    ],
+    [
+      'qurilma boshqa',
+      (i) => {
+        i.state.device_id = 'dev-2';
+      },
+      'device_not_approved',
+    ],
+    [
+      'tasdiqlangan qurilma yo‘q',
+      (i) => {
+        i.profile!.approved_device_id = null;
+      },
+      'device_not_approved',
+    ],
     // profil
-    ['ariza tasdiqlanmagan', (i) => { i.profile!.application_status = 'submitted'; }, 'profile_not_approved'],
-    ['akkaunt faol emas', (i) => { i.profile!.user_active = false; }, 'profile_not_approved'],
-    ['profil bloklangan', (i) => { i.profile!.blocked_until = '2026-12-24T00:00:00Z'; }, 'profile_not_approved'],
-    ['profil yo‘q (identity javob bermadi)', (i) => { i.profile = null; }, 'profile_not_approved'],
-    ['pilot: HQ emas', (i) => { i.profile!.home_branch_id = '2'; }, 'pilot_hq_only'],
+    [
+      'ariza tasdiqlanmagan',
+      (i) => {
+        i.profile!.application_status = 'submitted';
+      },
+      'profile_not_approved',
+    ],
+    [
+      'akkaunt faol emas',
+      (i) => {
+        i.profile!.user_active = false;
+      },
+      'profile_not_approved',
+    ],
+    [
+      'profil bloklangan',
+      (i) => {
+        i.profile!.blocked_until = '2026-12-24T00:00:00Z';
+      },
+      'profile_not_approved',
+    ],
+    [
+      'profil yo‘q (identity javob bermadi)',
+      (i) => {
+        i.profile = null;
+      },
+      'profile_not_approved',
+    ],
+    [
+      'pilot: HQ emas',
+      (i) => {
+        i.profile!.home_branch_id = '2';
+      },
+      'pilot_hq_only',
+    ],
     // (2) transport ↔ o'lcham
-    ['velosiped + L', (i) => { i.job.size_class = 'L'; }, 'transport_size'],
-    ['piyoda + M', (i) => { i.profile!.transport = 'foot'; i.job.size_class = 'M'; }, 'transport_size'],
-    ['piyoda + 4 km yo‘l', (i) => { i.profile!.transport = 'foot'; i.job.distance_m = 4_000; }, 'foot_too_far'],
-    ['transport yo‘q', (i) => { i.profile!.transport = null; }, 'transport_size'],
+    [
+      'velosiped + L',
+      (i) => {
+        i.job.size_class = 'L';
+      },
+      'transport_size',
+    ],
+    [
+      'piyoda + M',
+      (i) => {
+        i.profile!.transport = 'foot';
+        i.job.size_class = 'M';
+      },
+      'transport_size',
+    ],
+    [
+      'piyoda + 4 km yo‘l',
+      (i) => {
+        i.profile!.transport = 'foot';
+        i.job.distance_m = 4_000;
+      },
+      'foot_too_far',
+    ],
+    [
+      'transport yo‘q',
+      (i) => {
+        i.profile!.transport = null;
+      },
+      'transport_size',
+    ],
     // (3) issiqlik sumkasi + sanitariya
-    ['oziq-ovqat, sumka yo‘q', (i) => { i.job.requires_thermo = true; }, 'thermo_required'],
-    ['oziq-ovqat, sanitariya muddati o‘tgan', (i) => {
-      i.job.requires_thermo = true;
-      i.profile!.thermo_bag_approved = true;
-      i.profile!.sanitary_valid_until = '2026-12-22';
-    }, 'thermo_required'],
+    [
+      'oziq-ovqat, sumka yo‘q',
+      (i) => {
+        i.job.requires_thermo = true;
+      },
+      'thermo_required',
+    ],
+    [
+      'oziq-ovqat, sanitariya muddati o‘tgan',
+      (i) => {
+        i.job.requires_thermo = true;
+        i.profile!.thermo_bag_approved = true;
+        i.profile!.sanitary_valid_until = '2026-12-22';
+      },
+      'thermo_required',
+    ],
     // (4) COD bloki
-    ['naqd buyurtma, qarz bloki', (i) => { i.job.cod_amount = 50_000; i.state.cod_block_reasons = ['overdue_debt']; }, 'cod_blocked'],
-    ['naqd buyurtma, depozit kamomadi (ega qarori)', (i) => { i.job.cod_amount = 50_000; i.state.cod_block_reasons = ['deposit_deficit']; }, 'cod_blocked'],
-    ['naqd buyurtma, shtat shartnomasiz', (i) => {
-      i.job.cod_amount = 50_000;
-      i.profile!.employment_type = 'staff';
-      i.profile!.staff_liability_contract = false;
-    }, 'cod_blocked'],
+    [
+      'naqd buyurtma, qarz bloki',
+      (i) => {
+        i.job.cod_amount = 50_000;
+        i.state.cod_block_reasons = ['overdue_debt'];
+      },
+      'cod_blocked',
+    ],
+    [
+      'naqd buyurtma, depozit kamomadi (ega qarori)',
+      (i) => {
+        i.job.cod_amount = 50_000;
+        i.state.cod_block_reasons = ['deposit_deficit'];
+      },
+      'cod_blocked',
+    ],
+    [
+      'naqd buyurtma, shtat shartnomasiz',
+      (i) => {
+        i.job.cod_amount = 50_000;
+        i.profile!.employment_type = 'staff';
+        i.profile!.staff_liability_contract = false;
+      },
+      'cod_blocked',
+    ],
     // (5) naqd limiti
-    ['qo‘ldagi naqd + xavf > limit', (i) => { i.state.cash_on_hand = 450_000; }, 'cash_limit'],
+    [
+      'qo‘ldagi naqd + xavf > limit',
+      (i) => {
+        i.state.cash_on_hand = 450_000;
+      },
+      'cash_limit',
+    ],
     // (6)/(7) faol buyurtmalar
-    ['faol Tezkor buyurtma (MVP 1)', (i) => { i.state.work_state = 'on_order'; i.state.active_city_orders = 1; }, 'busy'],
-    ['hub buyurtma', (i) => { i.state.active_hub_orders = 1; }, 'busy'],
-    ['qaytarayotgan kuryer', (i) => { i.state.has_returning = true; }, 'busy'],
-    ['tezkor buyurtma, kuryerda buyurtma bor', (i) => {
-      i.settings = { ...DISPATCH_SETTINGS_DEFAULTS, max_active_city_orders: 2 };
-      i.job.service_level = 'express';
-      i.state.active_city_orders = 1;
-    }, 'express_busy'],
+    [
+      'faol Tezkor buyurtma (MVP 1)',
+      (i) => {
+        i.state.work_state = 'on_order';
+        i.state.active_city_orders = 1;
+      },
+      'busy',
+    ],
+    [
+      'hub buyurtma',
+      (i) => {
+        i.state.active_hub_orders = 1;
+      },
+      'busy',
+    ],
+    [
+      'qaytarayotgan kuryer',
+      (i) => {
+        i.state.has_returning = true;
+      },
+      'busy',
+    ],
+    [
+      'tezkor buyurtma, kuryerda buyurtma bor',
+      (i) => {
+        i.settings = {
+          ...DISPATCH_SETTINGS_DEFAULTS,
+          max_active_city_orders: 2,
+        };
+        i.job.service_level = 'express';
+        i.state.active_city_orders = 1;
+      },
+      'express_busy',
+    ],
     // (8) taklif
-    ['boshqa ochiq taklif', (i) => { i.state.pending_offer_id = '99'; }, 'pending_offer'],
-    ['shu ishda oldin (T-05 / rad)', (i) => { i.job.excluded_courier_ids = ['7']; }, 'excluded'],
+    [
+      'boshqa ochiq taklif',
+      (i) => {
+        i.state.pending_offer_id = '99';
+      },
+      'pending_offer',
+    ],
+    [
+      'shu ishda oldin (T-05 / rad)',
+      (i) => {
+        i.job.excluded_courier_ids = ['7'];
+      },
+      'excluded',
+    ],
     // (9) radius
-    ['radiusdan tashqarida', (i) => { i.radiusM = 1_000; }, 'outside_radius'],
+    [
+      'radiusdan tashqarida',
+      (i) => {
+        i.radiusM = 1_000;
+      },
+      'outside_radius',
+    ],
     // (10) ish kuni oxiri
-    ['21:00 dan keyin', (i) => { i.offerWindowOpen = false; }, 'after_cutoff'],
+    [
+      '21:00 dan keyin',
+      (i) => {
+        i.offerWindowOpen = false;
+      },
+      'after_cutoff',
+    ],
   ];
 
   it.each(table)('%s → %s', (_name, patch, reason) => {
@@ -209,7 +399,10 @@ describe('1-qadam filtri (evaluateDispatchCandidate)', () => {
     ).toEqual([]);
     expect(
       reasonsOf((i) => {
-        i.settings = { ...DISPATCH_SETTINGS_DEFAULTS, max_active_city_orders: 2 };
+        i.settings = {
+          ...DISPATCH_SETTINGS_DEFAULTS,
+          max_active_city_orders: 2,
+        };
         i.state.work_state = 'on_order';
         i.state.active_city_orders = 1;
       }),
@@ -271,7 +464,11 @@ describe('qo‘lda biriktirish (classifyManualAssign)', () => {
   });
 
   it('transport mos emas — 409 TRANSPORT_SIZE_MISMATCH', () => {
-    expect(decide((i) => { i.job.size_class = 'L'; })).toMatchObject({
+    expect(
+      decide((i) => {
+        i.job.size_class = 'L';
+      }),
+    ).toMatchObject({
       ok: false,
       statusCode: 409,
       code: CODES.TRANSPORT_SIZE_MISMATCH,
@@ -302,7 +499,9 @@ describe('qo‘lda biriktirish (classifyManualAssign)', () => {
       code: CODES.CASH_LIMIT_EXCEEDED,
       max_override_pct: 20,
     });
-    expect(decide(over, 'dispatcher', 'kassaga ketyapti', 450_000)).toMatchObject({
+    expect(
+      decide(over, 'dispatcher', 'kassaga ketyapti', 450_000),
+    ).toMatchObject({
       ok: false,
       statusCode: 403,
       code: CODES.CASH_OVERRIDE_FORBIDDEN,
@@ -320,7 +519,11 @@ describe('qo‘lda biriktirish (classifyManualAssign)', () => {
         'kassaga ketyapti',
         560_000,
       ),
-    ).toMatchObject({ ok: false, statusCode: 409, code: CODES.CASH_LIMIT_EXCEEDED });
+    ).toMatchObject({
+      ok: false,
+      statusCode: 409,
+      code: CODES.CASH_LIMIT_EXCEEDED,
+    });
   });
 });
 
@@ -346,11 +549,46 @@ describe('ball va tartib', () => {
   it('yaqinroq yaxshi; teng ETA — kam yuklangan; qabul foizi yuqori — oldin; teng — courier_id', () => {
     const ranked = rankDispatchCandidates(
       [
-        { courier_id: '30', eta_seconds: 600, eta_source: 'yandex', rating: null, today_orders: 0, acceptance_rate: 1 },
-        { courier_id: '10', eta_seconds: 300, eta_source: 'yandex', rating: null, today_orders: 5, acceptance_rate: 1 },
-        { courier_id: '20', eta_seconds: 300, eta_source: 'yandex', rating: null, today_orders: 0, acceptance_rate: 0.2 },
-        { courier_id: '5', eta_seconds: 300, eta_source: 'yandex', rating: null, today_orders: 0, acceptance_rate: 1 },
-        { courier_id: '4', eta_seconds: 300, eta_source: 'yandex', rating: null, today_orders: 0, acceptance_rate: 1 },
+        {
+          courier_id: '30',
+          eta_seconds: 600,
+          eta_source: 'yandex',
+          rating: null,
+          today_orders: 0,
+          acceptance_rate: 1,
+        },
+        {
+          courier_id: '10',
+          eta_seconds: 300,
+          eta_source: 'yandex',
+          rating: null,
+          today_orders: 5,
+          acceptance_rate: 1,
+        },
+        {
+          courier_id: '20',
+          eta_seconds: 300,
+          eta_source: 'yandex',
+          rating: null,
+          today_orders: 0,
+          acceptance_rate: 0.2,
+        },
+        {
+          courier_id: '5',
+          eta_seconds: 300,
+          eta_source: 'yandex',
+          rating: null,
+          today_orders: 0,
+          acceptance_rate: 1,
+        },
+        {
+          courier_id: '4',
+          eta_seconds: 300,
+          eta_source: 'yandex',
+          rating: null,
+          today_orders: 0,
+          acceptance_rate: 1,
+        },
       ],
       weights,
     );
@@ -372,7 +610,11 @@ describe('ball va tartib', () => {
 
 describe('radius jadvali va vaqtlar', () => {
   const steps = DISPATCH_SETTINGS_DEFAULTS.radius_steps_m;
-  const plan = (radiusM: number, radiusAttempts: number, noCandidates = false) =>
+  const plan = (
+    radiusM: number,
+    radiusAttempts: number,
+    noCandidates = false,
+  ) =>
     planDispatchRadius({
       radiusM,
       radiusAttempts,
@@ -396,27 +638,41 @@ describe('radius jadvali va vaqtlar', () => {
       expanded: true,
       at_max: true,
     });
-    expect(plan(8_000, 9)).toMatchObject({ radius_m: 8_000, expanded: false, at_max: true });
+    expect(plan(8_000, 9)).toMatchObject({
+      radius_m: 8_000,
+      expanded: false,
+      at_max: true,
+    });
   });
 
   it('nomzod yo‘q — kutmasdan keyingi bosqich', () => {
-    expect(plan(3_000, 0, true)).toMatchObject({ radius_m: 5_000, expanded: true });
-    expect(plan(8_000, 0, true)).toMatchObject({ radius_m: 8_000, expanded: false });
+    expect(plan(3_000, 0, true)).toMatchObject({
+      radius_m: 5_000,
+      expanded: true,
+    });
+    expect(plan(8_000, 0, true)).toMatchObject({
+      radius_m: 8_000,
+      expanded: false,
+    });
   });
 
   it('eskalatsiya: standart +10 daq, tezkor +5 daq', () => {
-    expect(dispatchEscalateAt(NOW, 'standard', DISPATCH_SETTINGS_DEFAULTS)).toEqual(
-      new Date(NOW.getTime() + 10 * 60_000),
-    );
-    expect(dispatchEscalateAt(NOW, 'express', DISPATCH_SETTINGS_DEFAULTS)).toEqual(
-      new Date(NOW.getTime() + 5 * 60_000),
-    );
+    expect(
+      dispatchEscalateAt(NOW, 'standard', DISPATCH_SETTINGS_DEFAULTS),
+    ).toEqual(new Date(NOW.getTime() + 10 * 60_000));
+    expect(
+      dispatchEscalateAt(NOW, 'express', DISPATCH_SETTINGS_DEFAULTS),
+    ).toEqual(new Date(NOW.getTime() + 5 * 60_000));
   });
 
   it('taklif oynasi: Toshkent 20:59 — ochiq, 21:00 — yopiq', () => {
     const calendar = { work_end: 21 * 60 };
-    expect(dispatchOfferWindowOpen(new Date('2026-12-23T15:59:00Z'), calendar)).toBe(true);
-    expect(dispatchOfferWindowOpen(new Date('2026-12-23T16:00:00Z'), calendar)).toBe(false);
+    expect(
+      dispatchOfferWindowOpen(new Date('2026-12-23T15:59:00Z'), calendar),
+    ).toBe(true);
+    expect(
+      dispatchOfferWindowOpen(new Date('2026-12-23T16:00:00Z'), calendar),
+    ).toBe(false);
   });
 });
 
@@ -455,9 +711,9 @@ describe('ish surati va sozlamalar', () => {
       created_at: NOW,
     });
     expect(isCompleteDispatchSnapshot(snapshot)).toBe(true);
-    expect(
-      isCompleteDispatchSnapshot({ order_id: '1', market_id: '1' }),
-    ).toBe(false);
+    expect(isCompleteDispatchSnapshot({ order_id: '1', market_id: '1' })).toBe(
+      false,
+    );
   });
 
   it('daromad surati: masofalar va qo‘lga oladigan naqd (tarif komponentlari hali yo‘q)', () => {
@@ -474,7 +730,9 @@ describe('ish surati va sozlamalar', () => {
       service_level: 'express',
       cash_to_collect: 19_000,
     });
-    expect(dispatchRouteDistanceM({ ...job, distance_m: null })).toBeGreaterThan(2_000);
+    expect(
+      dispatchRouteDistanceM({ ...job, distance_m: null }),
+    ).toBeGreaterThan(2_000);
   });
 
   it('PR-B sozlamalari: sukut, chegaradan tashqari — sukut, radius ro‘yxati tekshiriladi', () => {
@@ -489,8 +747,8 @@ describe('ish surati va sozlamalar', () => {
     expect(
       parseDispatchSettings({ radius_steps_m: [5_000, 3_000] }).radius_steps_m,
     ).toEqual([3_000, 5_000, 8_000]);
-    expect(parseDispatchSettings({ radius_steps_m: [] }).radius_steps_m).toEqual([
-      3_000, 5_000, 8_000,
-    ]);
+    expect(
+      parseDispatchSettings({ radius_steps_m: [] }).radius_steps_m,
+    ).toEqual([3_000, 5_000, 8_000]);
   });
 });

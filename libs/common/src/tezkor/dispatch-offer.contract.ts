@@ -58,7 +58,8 @@ export const TEZKOR_DISPATCH_OFFER_CMD = {
  * `{ courier_id, reason, blocked: boolean }` (bitta sabab). Ichki RPC
  * sifatida ham ishlaydi (testlar, qo'lda tuzatish).
  */
-export const TEZKOR_DISPATCH_COD_BLOCK_CHANGED = 'dispatch.courier.cod_block_changed';
+export const TEZKOR_DISPATCH_COD_BLOCK_CHANGED =
+  'dispatch.courier.cod_block_changed';
 
 /** dispatch → gateway `realtime.notify` hodisalari (kuryer `user:<id>` xonasi). */
 export const TEZKOR_DISPATCH_REALTIME_EVENTS = {
@@ -358,10 +359,7 @@ export function evaluateDispatchCandidate(
   // (1) smena, holat, signal, qurilma
   if (state.work_state === 'offline' || !state.shift_id) {
     reasons.add('not_on_shift');
-  } else if (
-    state.work_state !== 'online' &&
-    state.work_state !== 'on_order'
-  ) {
+  } else if (state.work_state !== 'online' && state.work_state !== 'on_order') {
     reasons.add('not_available');
   }
   const lastSeen = state.last_seen_at
@@ -489,7 +487,11 @@ export function evaluateDispatchCandidate(
 /* ─── qo'lda biriktirish ─────────────────────────────────────────────── */
 
 export type DispatchManualAssignDecision =
-  | { ok: true; cash_override: boolean; overridden: DispatchCandidateRejectReason[] }
+  | {
+      ok: true;
+      cash_override: boolean;
+      overridden: DispatchCandidateRejectReason[];
+    }
   | {
       ok: false;
       statusCode: 403 | 409;
@@ -766,7 +768,11 @@ export function isCompleteDispatchSnapshot(
 }
 
 const optionalId = (value: unknown): string | null =>
-  value === null || value === undefined || value === '' ? null : String(value);
+  typeof value === 'string' && value !== ''
+    ? value
+    : typeof value === 'number' && Number.isFinite(value)
+      ? String(value)
+      : null;
 const optionalNum = (value: unknown): number | null => {
   if (value === null || value === undefined || value === '') return null;
   const parsed = Number(value);

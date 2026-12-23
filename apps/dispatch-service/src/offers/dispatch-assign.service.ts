@@ -13,6 +13,7 @@ import {
   clearPendingOffer,
   lockCourierState,
   occupyCourier,
+  returnedRows,
   type DispatchTables,
   type JobRow,
   type OfferRow,
@@ -79,14 +80,16 @@ export class DispatchAssignService {
     );
     const offer = inserted[0];
     if (!offer) return null;
-    const claimed = await manager.query<Array<{ courier_id: string }>>(
-      `UPDATE ${tables.state} SET "pending_offer_id" = $2, "updated_at" = $3
+    const claimed = returnedRows<{ courier_id: string }>(
+      await manager.query(
+        `UPDATE ${tables.state} SET "pending_offer_id" = $2, "updated_at" = $3
         WHERE "courier_id" = $1
           AND "pending_offer_id" IS NULL
           AND "shift_id" IS NOT NULL
           AND "work_state" IN ('online', 'on_order')
         RETURNING "courier_id"::text AS courier_id`,
-      [input.courierId, offer.id, input.now],
+        [input.courierId, offer.id, input.now],
+      ),
     );
     if (!claimed.length) {
       await manager.query(`DELETE FROM ${tables.offer} WHERE "id" = $1`, [
@@ -187,10 +190,15 @@ export class DispatchAssignService {
       earning_snapshot: input.earning,
       request_id: `dispatch:assign:${job.order_id}:${job.version + 1}`,
     });
-    await this.events.notifyCourier(manager, input.courierId, RT.orderAssigned, {
-      order_id: job.order_id,
-      ack_due_at: ackDue.toISOString(),
-    });
+    await this.events.notifyCourier(
+      manager,
+      input.courierId,
+      RT.orderAssigned,
+      {
+        order_id: job.order_id,
+        ack_due_at: ackDue.toISOString(),
+      },
+    );
     return true;
   }
 
@@ -213,11 +221,13 @@ export class DispatchAssignService {
     );
     if (!pending) return null;
     await lockCourierState(manager, tables, pending.courier_id);
-    const updated = await manager.query<OfferRow[]>(
-      `UPDATE ${tables.offer} SET "status" = $2
-        WHERE "id" = $1 AND "status" = 'pending'
-        RETURNING ${OFFER_COLUMNS}`,
-      [pending.id, reason === 'expired' ? 'expired' : 'cancelled'],
+    const updated = returnedRows<OfferRow>(
+      await manager.query(
+        `UPDATE ${tables.offer} SET "status" = $2
+          WHERE "id" = $1 AND "status" = 'pending'
+          RETURNING ${OFFER_COLUMNS}`,
+        [pending.id, reason === 'expired' ? 'expired' : 'cancelled'],
+      ),
     );
     if (!updated.length) return null;
     await clearPendingOffer(

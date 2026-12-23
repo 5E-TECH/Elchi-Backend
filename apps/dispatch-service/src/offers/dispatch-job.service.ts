@@ -87,7 +87,9 @@ export class DispatchJobService {
   }
 
   /** Surat → ish (bor bo'lsa — o'zgarmaydi). */
-  async insert(snapshot: CityDispatchSnapshot): Promise<DispatchJobCreateResult> {
+  async insert(
+    snapshot: CityDispatchSnapshot,
+  ): Promise<DispatchJobCreateResult> {
     const settings = await this.settings.current();
     const seed = dispatchJobFromSnapshot(snapshot);
     const now = this.now();
@@ -212,7 +214,9 @@ export class DispatchJobService {
     }
 
     const tables = dispatchTables(this.dataSource.manager);
-    const before = new Date(this.now().getTime() - DISPATCH_RECONCILE_MIN_AGE_MS);
+    const before = new Date(
+      this.now().getTime() - DISPATCH_RECONCILE_MIN_AGE_MS,
+    );
     const active = await this.dataSource.query<
       Array<{ order_id: string; status: string }>
     >(

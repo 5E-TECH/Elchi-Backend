@@ -10,6 +10,7 @@ import {
   IDENTITY_TABLES_309,
   TezkorDispatchCore1716000000309,
 } from '../../../migrations/1716000000309-TezkorDispatchCore';
+import { TezkorDispatchOffers1716000000310 } from '../../../migrations/1716000000310-TezkorDispatchOffers';
 import { DISPATCH_ENTITIES } from './entities';
 import { CourierDevice } from '../../identity-service/src/entities/courier-device.entity';
 import { CourierProfile } from '../../identity-service/src/entities/courier-profile.entity';
@@ -102,13 +103,21 @@ describePg('migratsiya 309 — Tezkor dispatch yadrosi', () => {
   let db: DataSource;
   let dispatchDb: DataSource;
   const migration = new TezkorDispatchCore1716000000309(DISPATCH, IDENTITY);
+  // PR-B: 310 (outbox, dispatch_job ustunlari) — entity ↔ jadval tekshiruvi uchun.
+  const migration310 = new TezkorDispatchOffers1716000000310(DISPATCH);
 
   const run = async (direction: 'up' | 'down') => {
     const runner = db.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
     try {
-      await migration[direction](runner);
+      if (direction === 'up') {
+        await migration.up(runner);
+        await migration310.up(runner);
+      } else {
+        await migration310.down(runner);
+        await migration.down(runner);
+      }
       await runner.commitTransaction();
     } catch (error) {
       await runner.rollbackTransaction();

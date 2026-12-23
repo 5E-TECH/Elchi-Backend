@@ -20,15 +20,19 @@ describe('DispatchServiceController', () => {
       getPattern: () => JSON.stringify({ cmd: 'dispatch.health' }),
     } as unknown as RmqContext;
     const jobs = {
-      createFromEvent: jest.fn(async (payload: { order_id: unknown }) => ({
-        created: true,
-        order_id: String(payload.order_id),
-      })),
-      cancelFromEvent: jest.fn(async () => ({
-        cancelled: false,
-        order_id: '7',
-        status: null,
-      })),
+      createFromEvent: jest.fn((payload: { order_id: unknown }) =>
+        Promise.resolve({
+          created: true,
+          order_id: String(payload.order_id),
+        }),
+      ),
+      cancelFromEvent: jest.fn(() =>
+        Promise.resolve({
+          cancelled: false,
+          order_id: '7',
+          status: null,
+        }),
+      ),
     };
     return {
       controller: new DispatchServiceController(

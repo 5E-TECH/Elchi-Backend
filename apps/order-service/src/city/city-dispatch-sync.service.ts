@@ -49,7 +49,7 @@ export interface CitySyncResult {
 }
 
 interface LockedRow {
-  city_status: string;
+  city_status: CityStatus;
   version: number;
   assigned_courier_id: string | null;
   assignment_ack_at: Date | null;
@@ -79,6 +79,18 @@ const idOf = (value: unknown, field: string): string => {
       : '';
   return ID_RE.test(id) ? id : fail(`${field} noto'g'ri`, field);
 };
+
+/** ISO vaqt (dispatch yuboradi); yo'q / noto'g'ri — hozir. */
+const timeOf = (value: unknown): Date => {
+  const at =
+    typeof value === 'string' || value instanceof Date
+      ? new Date(value)
+      : new Date(NaN);
+  return Number.isFinite(at.getTime()) ? at : new Date();
+};
+
+const optionalIdOf = (value: unknown): string | null =>
+  typeof value === 'string' || typeof value === 'number' ? String(value) : null;
 
 const requestIdOf = (value: unknown): string | null =>
   typeof value === 'string' && value.trim()
@@ -156,16 +168,15 @@ export class CityDispatchSyncService {
     const orderId = idOf(command?.order_id, 'order_id');
     const courierId = idOf(command?.courier_id, 'courier_id');
     const actor = this.actor(command?.actor, 'system');
-    const assignedAt = command?.assigned_at
-      ? new Date(String(command.assigned_at))
-      : new Date();
+    const assignedAt = timeOf(command?.assigned_at);
     const earning =
       command?.earning_snapshot && typeof command.earning_snapshot === 'object'
         ? (command.earning_snapshot as Record<string, unknown>)
         : null;
     return this.dataSource.transaction(async (manager) => {
       const row = await this.lock(manager, orderId);
-      if (!row) return { order_id: orderId, applied: false, reason: 'not_found' };
+      if (!row)
+        return { order_id: orderId, applied: false, reason: 'not_found' };
       if (row.city_status === CityStatus.ASSIGNED) {
         return {
           order_id: orderId,
@@ -214,11 +225,9 @@ export class CityDispatchSyncService {
           requestId: requestIdOf(command?.request_id),
           meta: {
             courier_id: courierId,
-            offer_id:
-              command?.offer_id === null || command?.offer_id === undefined
-                ? null
-                : String(command.offer_id),
-            assigned_by: command?.assigned_by === 'dispatcher' ? 'dispatcher' : 'auto',
+            offer_id: optionalIdOf(command?.offer_id),
+            assigned_by:
+              command?.assigned_by === 'dispatcher' ? 'dispatcher' : 'auto',
           },
         },
         manager,
@@ -232,11 +241,15 @@ export class CityDispatchSyncService {
         [
           orderId,
           courierId,
-          Number.isFinite(assignedAt.getTime()) ? assignedAt : new Date(),
+          assignedAt,
           earning ? JSON.stringify(earning) : null,
         ],
       );
-      return { order_id: orderId, applied: true, city_status: CityStatus.ASSIGNED };
+      return {
+        order_id: orderId,
+        applied: true,
+        city_status: CityStatus.ASSIGNED,
+      };
     });
   }
 
@@ -254,7 +267,8 @@ export class CityDispatchSyncService {
     const actor = this.actor(command?.actor, 'courier');
     return this.dataSource.transaction(async (manager) => {
       const row = await this.lock(manager, orderId);
-      if (!row) return { order_id: orderId, applied: false, reason: 'not_found' };
+      if (!row)
+        return { order_id: orderId, applied: false, reason: 'not_found' };
       if (
         row.city_status !== CityStatus.ASSIGNED ||
         row.assigned_courier_id !== courierId
@@ -288,7 +302,11 @@ export class CityDispatchSyncService {
           WHERE order_id = $1`,
         [orderId],
       );
-      return { order_id: orderId, applied: true, city_status: CityStatus.SEARCHING };
+      return {
+        order_id: orderId,
+        applied: true,
+        city_status: CityStatus.SEARCHING,
+      };
     });
   }
 
@@ -300,7 +318,8 @@ export class CityDispatchSyncService {
     const orderId = idOf(command?.order_id, 'order_id');
     return this.dataSource.transaction(async (manager) => {
       const row = await this.lock(manager, orderId);
-      if (!row) return { order_id: orderId, applied: false, reason: 'not_found' };
+      if (!row)
+        return { order_id: orderId, applied: false, reason: 'not_found' };
       if (row.city_status !== CityStatus.SEARCHING) {
         return {
           order_id: orderId,
@@ -324,7 +343,11 @@ export class CityDispatchSyncService {
         },
         manager,
       );
-      return { order_id: orderId, applied: true, city_status: CityStatus.ESCALATED };
+      return {
+        order_id: orderId,
+        applied: true,
+        city_status: CityStatus.ESCALATED,
+      };
     });
   }
 
@@ -335,14 +358,17 @@ export class CityDispatchSyncService {
   }): Promise<CitySyncResult> {
     const orderId = idOf(command?.order_id, 'order_id');
     const courierId = idOf(command?.courier_id, 'courier_id');
-    const at = command?.acked_at ? new Date(String(command.acked_at)) : new Date();
-    const rows = await this.dataSource.query<Array<{ order_id: string }>>(
+    const at = timeOf(command?.acked_at);
+    // TypeORM (postgres): UPDATE … RETURNING → `[rows, rowCount]`.
+    const [rows] = await this.dataSource.query<
+      [Array<{ order_id: string }>, number]
+    >(
       `UPDATE ${this.table(this.dataSource.manager)}
           SET assignment_ack_at = COALESCE(assignment_ack_at, $3), updated_at = now()
         WHERE order_id = $1 AND assigned_courier_id = $2
           AND city_status = 'assigned'
         RETURNING order_id::text AS order_id`,
-      [orderId, courierId, Number.isFinite(at.getTime()) ? at : new Date()],
+      [orderId, courierId, at],
     );
     return {
       order_id: orderId,
@@ -392,7 +418,8 @@ export class CityDispatchSyncService {
         : [];
     } else {
       const after =
-        payload?.after_order_id === null || payload?.after_order_id === undefined
+        payload?.after_order_id === null ||
+        payload?.after_order_id === undefined
           ? null
           : idOf(payload.after_order_id, 'after_order_id');
       const limit = Math.min(
@@ -407,39 +434,42 @@ export class CityDispatchSyncService {
         [after, limit],
       );
     }
-    const items: Array<CityDispatchSnapshot & { assigned_courier_id: string | null }> =
-      rows.map((row) => ({
-        order_id: String(row.order_id),
-        market_id: String(row.market_id),
-        city_status: String(row.city_status),
-        service_level: row.service_level as CityDispatchSnapshot['service_level'],
-        size_class: row.size_class as CityDispatchSnapshot['size_class'],
-        pickup_point_id: (row.pickup_point_id as string | null) ?? null,
-        pickup_lat: row.pickup_lat === null ? NaN : Number(row.pickup_lat),
-        pickup_lng: row.pickup_lng === null ? NaN : Number(row.pickup_lng),
-        pickup_district_id: null,
-        dropoff_lat: row.dropoff_lat === null ? null : Number(row.dropoff_lat),
-        dropoff_lng: row.dropoff_lng === null ? null : Number(row.dropoff_lng),
-        dropoff_district_id: (row.dropoff_district_id as string | null) ?? null,
-        payment_method: row.payment_method as CityDispatchSnapshot['payment_method'],
-        fee_payer: row.fee_payer as CityDispatchSnapshot['fee_payer'],
-        cod_amount: Number(row.cod_amount ?? 0),
-        declared_value: Number(row.declared_value ?? 0),
-        is_food: row.is_food === true,
-        distance_m:
-          row.distance_m === null || row.distance_m === undefined
-            ? null
-            : Number(row.distance_m),
-        delivery_fee:
-          row.delivery_fee === null || row.delivery_fee === undefined
-            ? null
-            : Number(row.delivery_fee),
-        assigned_courier_id: (row.assigned_courier_id as string | null) ?? null,
-        created_at: new Date(row.created_at as string).toISOString(),
-      }));
+    const items: Array<
+      CityDispatchSnapshot & { assigned_courier_id: string | null }
+    > = rows.map((row) => ({
+      order_id: String(row.order_id),
+      market_id: String(row.market_id),
+      city_status: String(row.city_status),
+      service_level: row.service_level as CityDispatchSnapshot['service_level'],
+      size_class: row.size_class as CityDispatchSnapshot['size_class'],
+      pickup_point_id: (row.pickup_point_id as string | null) ?? null,
+      pickup_lat: row.pickup_lat === null ? NaN : Number(row.pickup_lat),
+      pickup_lng: row.pickup_lng === null ? NaN : Number(row.pickup_lng),
+      pickup_district_id: null,
+      dropoff_lat: row.dropoff_lat === null ? null : Number(row.dropoff_lat),
+      dropoff_lng: row.dropoff_lng === null ? null : Number(row.dropoff_lng),
+      dropoff_district_id: (row.dropoff_district_id as string | null) ?? null,
+      payment_method:
+        row.payment_method as CityDispatchSnapshot['payment_method'],
+      fee_payer: row.fee_payer as CityDispatchSnapshot['fee_payer'],
+      cod_amount: Number(row.cod_amount ?? 0),
+      declared_value: Number(row.declared_value ?? 0),
+      is_food: row.is_food === true,
+      distance_m:
+        row.distance_m === null || row.distance_m === undefined
+          ? null
+          : Number(row.distance_m),
+      delivery_fee:
+        row.delivery_fee === null || row.delivery_fee === undefined
+          ? null
+          : Number(row.delivery_fee),
+      assigned_courier_id: (row.assigned_courier_id as string | null) ?? null,
+      created_at: new Date(row.created_at as string).toISOString(),
+    }));
     // Olish nuqtasi koordinatasi yo'q (o'chirilgan qator) — dispatch ochmaydi.
     const valid = items.filter(
-      (item) => Number.isFinite(item.pickup_lat) && Number.isFinite(item.pickup_lng),
+      (item) =>
+        Number.isFinite(item.pickup_lat) && Number.isFinite(item.pickup_lng),
     );
     if (valid.length !== items.length) {
       this.logger.warn(

@@ -1,7 +1,8 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-export const YANDEX_MATRIX_URL = 'https://api.routing.yandex.net/v2/distancematrix';
+export const YANDEX_MATRIX_URL =
+  'https://api.routing.yandex.net/v2/distancematrix';
 /** Tanlash tick'i kutmasin: qisqa taym-aut, xatoda to'g'ri chiziq. */
 export const YANDEX_MATRIX_TIMEOUT_MS = 1_500;
 /** Dizayn: 60 s kesh. */
@@ -66,18 +67,26 @@ export class YandexMatrixClient {
       'origins',
       missing.map(({ origin }) => `${origin.lat},${origin.lng}`).join('|'),
     );
-    url.searchParams.set('destinations', `${destination.lat},${destination.lng}`);
+    url.searchParams.set(
+      'destinations',
+      `${destination.lat},${destination.lng}`,
+    );
     url.searchParams.set('mode', 'driving');
     url.searchParams.set('apikey', key);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), YANDEX_MATRIX_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => controller.abort(),
+      YANDEX_MATRIX_TIMEOUT_MS,
+    );
     try {
       const response = await this.fetchImpl(url.toString(), {
         method: 'GET',
         signal: controller.signal,
       });
       if (!response.ok) {
-        this.logger.warn(`Yandex Matrix HTTP ${response.status} — to'g'ri chiziq`);
+        this.logger.warn(
+          `Yandex Matrix HTTP ${response.status} — to'g'ri chiziq`,
+        );
         return null;
       }
       const seconds = parseYandexMatrixDurations(
@@ -127,8 +136,7 @@ export function parseYandexMatrixDurations(
     const elements = (row as { elements?: unknown } | null)?.elements;
     const element = Array.isArray(elements)
       ? (elements[0] as
-          | { status?: unknown; duration?: { value?: unknown } }
-          | undefined)
+          { status?: unknown; duration?: { value?: unknown } } | undefined)
       : undefined;
     const value = element?.duration?.value;
     return element?.status === 'OK' &&
