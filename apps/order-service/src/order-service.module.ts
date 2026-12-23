@@ -78,6 +78,8 @@ import { PickupPoint } from './entities/pickup-point.entity';
 import { CityOrderTransitionService } from './city/city-order-transition.service';
 import { CityPauseGuard } from './city/city-pause.guard';
 import { CityOrderController } from './city/city-order.controller';
+import { CityDispatchSyncController } from './city/city-dispatch-sync.controller';
+import { CityDispatchSyncService } from './city/city-dispatch-sync.service';
 import { CityOrderService } from './city/city-order.service';
 import { CityPickupPointService } from './city/city-pickup-point.service';
 import { CityOrderDraftService } from './city/city-order-draft.service';
@@ -142,8 +144,9 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
           // sekin bo'lsa, ketma-ket publisher'da ortidagi pul hodisalari
           // (FINANCE) har urinishda 5 s osilardi. Xabar baribir durable
           // `dispatch_queue` da qoladi; yo'qolgan/qayta ishlanmagan hodisa uchun
-          // dispatch tomonida `searching` holatidagi buyurtmalarni solishtiruvchi
-          // sweeper bo'ladi (BE-03).
+          // dispatch tomonida sverka bor (BE-03 PR-B, ~15 s): `searching` /
+          // `escalated` buyurtmalar ishsiz qolmaydi, bekor qilinganlari yopiladi
+          // (`order.city.dispatch_snapshots`).
           'dispatch.city_order.*',
         ],
         // 6kHnNH9j: ombor bandi/chiqimi/qaytishi — holat hodisasi, poison
@@ -193,6 +196,7 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     TezkorSettingsController,
     // Elchi Tezkor BE-02 PR-B — do'kon kabineti (`order.city.*`).
     CityOrderController,
+    CityDispatchSyncController,
   ],
   providers: [
     CustomerSegmentService,
@@ -234,6 +238,7 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     TezkorSettingsService,
     // Elchi Tezkor BE-02 — `city_status` o'tishini atomik qo'llash (RMQ'siz).
     CityOrderTransitionService,
+    CityDispatchSyncService,
     // BE-03 PR-A: pauza kalitlari (DP-07) — dispatch RPC, kesh, fail-open.
     CityPauseGuard,
     CityOrderService,

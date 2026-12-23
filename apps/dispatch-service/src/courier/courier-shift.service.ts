@@ -81,7 +81,6 @@ interface StateRow {
 }
 
 const DEVICE_ID_RE = /^[A-Za-z0-9._:-]{4,128}$/;
-const OFFER_STALE_SECONDS = 60;
 
 /** Holat o'tish xatosi → RpcException (409). */
 function failTransition(
@@ -746,11 +745,12 @@ export class CourierShiftService {
     if (
       shift &&
       (!Number.isFinite(lastSeen) ||
-        now.getTime() - lastSeen > OFFER_STALE_SECONDS * 1000)
+        now.getTime() - lastSeen > settings.gps_fresh_seconds * 1000)
     ) {
       noOffer.push('gps_stale');
     }
-    if (state.mock_suspected) noOffer.push('mock_suspected');
+    // `mock_suspected` taklifni TO'XTATMAYDI (ega qarori 2026-12-22:
+    // avtomatik firibgarlik detektorlari pilotdan keyin) — sabab emas.
     if (!window.open) noOffer.push('outside_hours');
     const preflightAt = state.last_preflight_at
       ? new Date(state.last_preflight_at)

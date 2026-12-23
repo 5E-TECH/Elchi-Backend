@@ -6,6 +6,7 @@ import {
   AppLoggerModule,
   DatabaseModule,
   IdempotencyModule,
+  OutboxModule,
   RmqModule,
   dispatchValidationSchema,
 } from '@app/common';
@@ -19,6 +20,14 @@ import { CourierLocationService } from './courier/courier-location.service';
 import { CourierLocationPartitionScheduler } from './courier/courier-location-partition.scheduler';
 import { ServiceSwitchController } from './switch/service-switch.controller';
 import { ServiceSwitchService } from './switch/service-switch.service';
+import { DispatchAssignService } from './offers/dispatch-assign.service';
+import { DispatchCandidateService } from './offers/dispatch-candidate.service';
+import { DispatchEventsService } from './offers/dispatch-events.service';
+import { DispatchJobService } from './offers/dispatch-job.service';
+import { DispatchOfferController } from './offers/dispatch-offer.controller';
+import { DispatchOfferService } from './offers/dispatch-offer.service';
+import { DispatchTickService } from './offers/dispatch-tick.service';
+import { YandexMatrixClient } from './offers/yandex-matrix.client';
 
 /**
  * Elchi Tezkor dispatch-service.
@@ -26,12 +35,15 @@ import { ServiceSwitchService } from './switch/service-switch.service';
  * BE-01 PR-2 — skelet; BE-03 PR-A — ma'lumotlar modeli (`dispatch_schema`,
  * migratsiya 1716000000309), kuryer smenasi / preflight / tanaffus, GPS
  * qabul qilish (`courier_location` kunlik bo'limlari, J-29 cron'i) va
- * pauza kalitlari (DP-07). Takliflar va biriktirish — PR-B, ishlar va
- * qo'lda rejim — PR-C.
+ * pauza kalitlari (DP-07). PR-B — `dispatch_job` (buyurtma hodisalari +
+ * sverka), tanlash / takliflar / biriktirish (J-01, `DispatchTickService`),
+ * kuryer va dispetcher RPC'lari, COD bloki; qo'lda rejim, J-02/J-07/J-08 —
+ * PR-C.
  *
  * RMQ mijozlari: IDENTITY (kuryer profili), BRANCH (HQ filiali), ORDER
- * (`tezkor_settings`). Navbat nomlari Joi sukutlari bilan (env kalitsiz
- * ham ko'tariladi).
+ * (`tezkor_settings`, buyurtma suratlari, T-04/T-05/T-03 outbox), GATEWAY
+ * (`realtime.notify`; navbat sozlanmagan bo'lsa push yozilmaydi). Navbat
+ * nomlari Joi sukutlari bilan (env kalitsiz ham ko'tariladi).
  */
 @Module({
   imports: [
@@ -45,15 +57,26 @@ import { ServiceSwitchService } from './switch/service-switch.service';
     RmqModule.register({ name: 'IDENTITY' }),
     RmqModule.register({ name: 'BRANCH' }),
     RmqModule.register({ name: 'ORDER' }),
+    RmqModule.register({ name: 'GATEWAY' }),
     ScheduleModule.forRoot(),
     DatabaseModule,
     TypeOrmModule.forFeature(DISPATCH_ENTITIES),
     IdempotencyModule.forService(),
+    OutboxModule.forService({
+      targets: ['ORDER', 'GATEWAY'],
+      options: {
+        // T-04 / T-05 / T-03 — yetkazilguncha (order-service handler'lari
+        // holat bo'yicha idempotent). Push — javob kutilmaydi.
+        persistentPatterns: ['order.city.*'],
+        fireAndForgetPatterns: ['realtime.notify'],
+      },
+    }),
   ],
   controllers: [
     DispatchServiceController,
     CourierController,
     ServiceSwitchController,
+    DispatchOfferController,
   ],
   providers: [
     DispatchExternalsService,
@@ -62,6 +85,13 @@ import { ServiceSwitchService } from './switch/service-switch.service';
     CourierLocationService,
     CourierLocationPartitionScheduler,
     ServiceSwitchService,
+    YandexMatrixClient,
+    DispatchEventsService,
+    DispatchCandidateService,
+    DispatchAssignService,
+    DispatchJobService,
+    DispatchOfferService,
+    DispatchTickService,
   ],
 })
 export class DispatchServiceModule {}

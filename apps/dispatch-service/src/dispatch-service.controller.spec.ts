@@ -5,6 +5,7 @@ import {
   type RmqService,
 } from '@app/common';
 import { DispatchServiceController } from './dispatch-service.controller';
+import type { DispatchJobService } from './offers/dispatch-job.service';
 
 /**
  * Elchi Tezkor BE-01 PR-2 — dispatch-service skeleti: `dispatch.health` va
@@ -18,11 +19,26 @@ describe('DispatchServiceController', () => {
     const context = {
       getPattern: () => JSON.stringify({ cmd: 'dispatch.health' }),
     } as unknown as RmqContext;
+    const jobs = {
+      createFromEvent: jest.fn(async (payload: { order_id: unknown }) => ({
+        created: true,
+        order_id: String(payload.order_id),
+      })),
+      cancelFromEvent: jest.fn(async () => ({
+        cancelled: false,
+        order_id: '7',
+        status: null,
+      })),
+    };
     return {
-      controller: new DispatchServiceController(rmq),
+      controller: new DispatchServiceController(
+        rmq,
+        jobs as unknown as DispatchJobService,
+      ),
       ack,
       nackForError,
       context,
+      jobs,
     };
   };
 
@@ -42,21 +58,46 @@ describe('DispatchServiceController', () => {
     expect(nackForError).not.toHaveBeenCalled();
   });
 
-  it('BE-02 PR-B: dispatch.city_order.created/cancelled qabul qilinadi va ACK (outbox poison bo`lmaydi)', async () => {
-    const { controller, ack, nackForError, context } = makeController();
+  it('BE-03 PR-B: created → ish ochiladi, cancelled → ish yopiladi; noto‘g‘ri payload — ACK (poison emas)', async () => {
+    const { controller, ack, nackForError, context, jobs } = makeController();
 
     await expect(
       controller.cityOrderCreated({ order_id: '42' }, context),
-    ).resolves.toEqual({ accepted: true, order_id: '42' });
+    ).resolves.toEqual({
+      accepted: true,
+      order_id: '42',
+      applied: true,
+      reason: null,
+    });
+    expect(jobs.createFromEvent).toHaveBeenCalledWith({ order_id: '42' });
     await expect(
       controller.cityOrderCancelled({ order_id: 7 }, context),
-    ).resolves.toEqual({ accepted: true, order_id: '7' });
+    ).resolves.toEqual({
+      accepted: true,
+      order_id: '7',
+      applied: false,
+      reason: 'no_job',
+    });
     await expect(controller.cityOrderCreated(null, context)).resolves.toEqual({
       accepted: true,
       order_id: null,
+      applied: false,
+      reason: 'invalid_payload',
     });
+    expect(jobs.createFromEvent).toHaveBeenCalledTimes(1);
     expect(ack).toHaveBeenCalledTimes(3);
     expect(nackForError).not.toHaveBeenCalled();
+  });
+
+  it('dispatchValidationSchema: PR-B kalitlari ixtiyoriy (bo‘sh ham)', () => {
+    const { error } = dispatchValidationSchema.validate({
+      POSTGRES_URI: 'postgres://u:p@127.0.0.1:5432/db',
+      RABBITMQ_URI: 'amqp://u:p@127.0.0.1:5672',
+      DISPATCH_TICK: '',
+      RABBITMQ_GATEWAY_QUEUE: '',
+      YANDEX_ROUTER_API_KEY: '',
+    });
+    expect(error).toBeUndefined();
   });
 });
 

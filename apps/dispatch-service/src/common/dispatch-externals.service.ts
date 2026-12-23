@@ -1,9 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ClientProxy } from '@nestjs/microservices';
 import {
+  TEZKOR_CITY_ORDER_CMD,
   TEZKOR_COURIER_PROFILE_CMD,
   TEZKOR_SETTINGS_CMD,
   rmqSend,
+  type CityDispatchSnapshot,
   type TezkorCourierProfileView,
 } from '@app/common';
 import { rethrowRemote } from './dispatch-fail';
@@ -11,6 +13,7 @@ import { rethrowRemote } from './dispatch-fail';
 const PROFILE_TIMEOUT_MS = 3_000;
 const SETTINGS_TIMEOUT_MS = 3_000;
 const HQ_TIMEOUT_MS = 3_000;
+const SNAPSHOT_TIMEOUT_MS = 5_000;
 /** Tezkor sozlamalari keshi (pilot, calendar, storage). */
 export const TEZKOR_SETTINGS_CACHE_MS = 30_000;
 /** HQ filiali kamdan-kam o'zgaradi. */
@@ -103,6 +106,25 @@ export class DispatchExternalsService {
   }
 
   /** HQ filiali id'si (`branch.find_hq`); topilmasa — null. */
+  /**
+   * BE-03 PR-B: buyurtma suratlari (`order.city.dispatch_snapshots`) —
+   * `order_ids` bo'yicha yoki `searching`/`escalated` ro'yxati (kursor).
+   * Xato — chaqiruvchiga (sverka keyingi turda qayta urinadi).
+   */
+  async orderSnapshots(payload: {
+    order_ids?: string[];
+    after_order_id?: string | null;
+    limit?: number;
+  }): Promise<CityDispatchSnapshot[]> {
+    const res = await rmqSend<{ data?: { items?: CityDispatchSnapshot[] } }>(
+      this.order,
+      { cmd: TEZKOR_CITY_ORDER_CMD.dispatchSnapshots },
+      payload,
+      { timeoutMs: SNAPSHOT_TIMEOUT_MS, retries: 1, attachRequestId: false },
+    );
+    return Array.isArray(res?.data?.items) ? res.data.items : [];
+  }
+
   async hqBranchId(): Promise<string | null> {
     const now = this.now();
     if (this.hq && now - this.hq.at < HQ_BRANCH_CACHE_MS) return this.hq.value;

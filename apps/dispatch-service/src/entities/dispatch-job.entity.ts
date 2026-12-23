@@ -7,10 +7,10 @@ export type DispatchJobStatus =
 
 /**
  * Elchi Tezkor (BE-03) — har Tezkor buyurtmaga bitta qidiruv ishi
- * (`dispatch_schema.dispatch_job`, migratsiya 1716000000309). Barcha
+ * (`dispatch_schema.dispatch_job`, migratsiyalar 1716000000309, 310). Barcha
  * taymerlar shu yerda (`next_action_at` + `SKIP LOCKED`, J-01).
- * PR-A faqat jadvalni yaratadi; `dispatch.city_order.created` dan ochish,
- * tanlash va biriktirish — PR-B, qo'lda rejim (`mode = manual`) — PR-C.
+ * PR-B: `dispatch.city_order.created` dan ochiladi (+ sverka), tanlash,
+ * takliflar, biriktirish; qo'lda rejim (`mode = manual`) — PR-C.
  */
 @Entity({ name: 'dispatch_job' })
 @Index('IDX_dispatch_job_due', ['next_action_at'], {
@@ -98,6 +98,39 @@ export class DispatchJob {
 
   @Column({ type: 'integer', default: 1 })
   version!: number;
+
+  /* ─── 1716000000310 (PR-B) ─── */
+
+  @Column({ type: 'bigint', nullable: true })
+  pickup_point_id!: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  payment_method!: string | null;
+
+  /** Yo'l masofasi (pickup → dropoff), m. */
+  @Column({ type: 'integer', nullable: true })
+  distance_m!: number | null;
+
+  @Column({ ...money, nullable: true })
+  delivery_fee!: number | null;
+
+  /** Shu ishda qayta taklif qilinmaydi (T-05, shtat kuryeri). */
+  @Column({ type: 'bigint', array: true, default: () => "'{}'" })
+  excluded_courier_ids!: string[];
+
+  /** Joriy radius bosqichidagi takliflar. */
+  @Column({ type: 'integer', default: 0 })
+  radius_attempts!: number;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  assignment_ack_at!: Date | null;
+
+  /** Katta dispetcher naqd limitidan oshirgani (audit). */
+  @Column({ type: 'jsonb', nullable: true })
+  cash_override!: Record<string, unknown> | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  cancelled_at!: Date | null;
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   created_at!: Date;

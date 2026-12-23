@@ -10,6 +10,7 @@ import {
   TEZKOR_CITY_ORDER_EVENTS,
   executeAndAck,
 } from '@app/common';
+import { DispatchJobService } from './offers/dispatch-job.service';
 
 /** `dispatch.health` javobi — gateway readiness (`/health/readiness`) uchun. */
 export interface DispatchHealthResponse {
@@ -22,20 +23,26 @@ export interface DispatchHealthResponse {
 export interface DispatchCityOrderEventAck {
   accepted: true;
   order_id: string | null;
+  /** `created` — ish ochildimi; `cancelled` — ish bekor qilindimi. */
+  applied: boolean;
+  reason?: string | null;
 }
 
-const cityOrderEventAck = (payload: unknown): DispatchCityOrderEventAck => {
+const ORDER_ID_RE = /^[1-9]\d{0,18}$/;
+
+const orderIdOf = (payload: unknown): string | null => {
   const id = (payload as { order_id?: unknown } | null)?.order_id;
-  return {
-    accepted: true,
-    order_id:
-      typeof id === 'string' || typeof id === 'number' ? String(id) : null,
-  };
+  const value =
+    typeof id === 'string' || typeof id === 'number' ? String(id).trim() : '';
+  return ORDER_ID_RE.test(value) ? value : null;
 };
 
 @Controller()
 export class DispatchServiceController {
-  constructor(private readonly rmqService: RmqService) {}
+  constructor(
+    private readonly rmqService: RmqService,
+    private readonly jobs: DispatchJobService,
+  ) {}
 
   /**
    * Gateway `HealthController` har servisni `{service}.health` bilan so'raydi
@@ -52,23 +59,60 @@ export class DispatchServiceController {
   }
 
   /**
-   * Elchi Tezkor (BE-02 PR-B) — order-service outbox'i T-02 da
-   * `dispatch.city_order.created` yuboradi. `dispatch_job` / taklif mantiqi
-   * dispatch epikida; hozircha hodisa QABUL QILINADI va javob qaytadi —
-   * aks holda outbox 10 marta urinib hodisani `failed` (poison) qiladi.
+   * Elchi Tezkor (BE-03 PR-B) — order-service outbox'i T-02 da
+   * `dispatch.city_order.created` yuboradi → `dispatch_job(searching)`
+   * (idempotent: `order_id` PK). Noto'g'ri payload — ACK, ish ochilmaydi
+   * (outbox poison bo'lmaydi); surat olinmasa — xato (outbox qayta
+   * urinadi, sverka ham ochadi).
    */
   @MessagePattern({ cmd: TEZKOR_CITY_ORDER_EVENTS.created })
-  cityOrderCreated(@Payload() payload: unknown, @Ctx() context: RmqContext) {
-    return executeAndAck(this.rmqService, context, () =>
-      cityOrderEventAck(payload),
-    );
+  cityOrderCreated(
+    @Payload() payload: unknown,
+    @Ctx() context: RmqContext,
+  ): Promise<DispatchCityOrderEventAck> {
+    return executeAndAck(this.rmqService, context, async () => {
+      const orderId = orderIdOf(payload);
+      if (!orderId) {
+        return {
+          accepted: true as const,
+          order_id: null,
+          applied: false,
+          reason: 'invalid_payload',
+        };
+      }
+      const result = await this.jobs.createFromEvent(payload);
+      return {
+        accepted: true as const,
+        order_id: orderId,
+        applied: result.created,
+        reason: result.reason ?? null,
+      };
+    });
   }
 
-  /** T-10: buyurtma bekor — dispatch epikida ish/taklif yopiladi. */
+  /** T-10: buyurtma bekor — ish va takliflar yopiladi, kuryer bo'shatiladi. */
   @MessagePattern({ cmd: TEZKOR_CITY_ORDER_EVENTS.cancelled })
-  cityOrderCancelled(@Payload() payload: unknown, @Ctx() context: RmqContext) {
-    return executeAndAck(this.rmqService, context, () =>
-      cityOrderEventAck(payload),
-    );
+  cityOrderCancelled(
+    @Payload() payload: unknown,
+    @Ctx() context: RmqContext,
+  ): Promise<DispatchCityOrderEventAck> {
+    return executeAndAck(this.rmqService, context, async () => {
+      const orderId = orderIdOf(payload);
+      if (!orderId) {
+        return {
+          accepted: true as const,
+          order_id: null,
+          applied: false,
+          reason: 'invalid_payload',
+        };
+      }
+      const result = await this.jobs.cancelFromEvent(payload);
+      return {
+        accepted: true as const,
+        order_id: orderId,
+        applied: result.cancelled,
+        reason: result.cancelled ? null : (result.status ?? 'no_job'),
+      };
+    });
   }
 }

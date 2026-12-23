@@ -28,6 +28,7 @@ import {
   rmqSend,
   withCityCodCommission,
   type CityCancelFeeResult,
+  type CityDispatchSnapshot,
   type CityFeeBreakdown,
   type CityPriceSource,
   type CityQuoteRequest,
@@ -480,15 +481,30 @@ export class CityOrderService {
       await this.outbox.enqueue(
         'DISPATCH',
         TEZKOR_CITY_ORDER_EVENTS.created,
+        // BE-03 PR-B: to'liq surat (`CityDispatchSnapshot`) — dispatch ishni
+        // qo'shimcha so'rovsiz ochadi.
         {
           order_id: orderId,
           market_id: marketId,
+          city_status: CityStatus.SEARCHING,
           pickup_point_id: data.pickup_point_id,
           service_level: data.service_level,
           size_class: data.size_class,
+          pickup_lat: Number(point.lat),
+          pickup_lng: Number(point.lng),
+          pickup_district_id: price.pickup_district_id,
+          dropoff_lat: data.dropoff.lat,
+          dropoff_lng: data.dropoff.lng,
           dropoff_district_id: price.dropoff_district_id,
+          payment_method: data.payment_method,
+          fee_payer: data.fee_payer,
+          cod_amount: money.cod_amount,
+          declared_value: money.declared_value,
+          is_food: data.is_food,
+          distance_m: price.distance_m,
+          delivery_fee: price.breakdown.delivery_fee,
           created_at: now.toISOString(),
-        },
+        } satisfies CityDispatchSnapshot,
         { manager },
       );
       await hooks.afterInsert?.(manager, orderId);
