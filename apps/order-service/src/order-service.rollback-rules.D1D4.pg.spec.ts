@@ -23,6 +23,7 @@ import { OrderSettlementBranchMarketCarry } from './entities/order-settlement-br
 import { OrderExtraCostApproval } from './entities/order-extra-cost-approval.entity';
 import { OrderLifecycleService } from './lifecycle/order-lifecycle.service';
 import { signedRollbackMoney } from './lifecycle/rollback-credit-note';
+import { extraCostWithheldNote } from './lifecycle/extra-cost-withheld-note';
 import { OrderSettlementService } from './settlement/order-settlement.service';
 import { HandoverStatusService } from './settlement/handover-status.service';
 import { FinanceServiceService } from '../../finance-service/src/finance-service.service';
@@ -1152,6 +1153,126 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       expect(hqCarry).toEqual({ amount: -XC, branch_id: null });
       expect(await carry('branch_to_hq', BRANCH)).toBe(0);
       expect(await equity()).toBe(equityBefore);
+    }, 60_000);
+  });
+
+  /**
+   * Staging 2026-12-23 (EL-101460): sotuv/bekorda avtomatik yozilgan
+   * «!!! … ushlab qolingan» qatori rollbackdan keyin `order.comment` da
+   * qolib, qayta sotuv qatori izohida ham chiqardi. Rollback faqat shu
+   * qatorni oladi; foydalanuvchi izohi (buyurtma va amal izohi) qoladi.
+   */
+  describe('Qaytarishda «ushlab qolingan» izohi tozalanadi', () => {
+    const E = 10000;
+    const NOTE = extraCostWithheldNote(E);
+    const USER_NOTE = 'Mijoz kechqurun oladi';
+    const orderComment = async (id: string) =>
+      (
+        await orderDb.query(
+          `SELECT comment FROM "${orderSchema}".orders WHERE id = $1`,
+          [id],
+        )
+      )[0]?.comment as string | null;
+    const lastHistoryId = async () =>
+      String(
+        (
+          await financeDb.query(
+            `SELECT COALESCE(MAX(id), 0)::text AS id
+               FROM "${financeSchema}".cashbox_history`,
+          )
+        )[0].id,
+      );
+    const historyCommentsSince = async (orderId: string, afterId: string) =>
+      (
+        await financeDb.query(
+          `SELECT comment FROM "${financeSchema}".cashbox_history
+            WHERE source_id = $1 AND id > $2::bigint ORDER BY id`,
+          [orderId, afterId],
+        )
+      ).map((row: Row) => String(row.comment ?? ''));
+
+    it('⭐ S6 (bekor + E, kredit topshirilgan): menejer qaytaradi — faqat avtomatik qator olinadi; qayta sotuvda na izohda, na kassa qatorida', async () => {
+      await addOrder('7001', { comment: USER_NOTE });
+      await addOrder('7002');
+      await cancel(COURIER, '7001', { extraCost: E });
+      expect(await orderComment('7001')).toBe(`${USER_NOTE}\ntest\n${NOTE}`);
+      await sell(COURIER, '7002');
+      await courierPays(
+        await balance(COURIER_ID, Cashbox_type.FOR_COURIER),
+        'cp-note-s6',
+      );
+      expect((await saleRow('7001'))?.status).toBe(
+        SettlementStatus.COURIER_SETTLED,
+      );
+
+      await allowedRollback(MANAGER, '7001', 'rb-note-s6');
+      expect(await orderStatus('7001')).toBe(Order_status.WAITING);
+      expect(await orderComment('7001')).toBe(`${USER_NOTE}\ntest`);
+
+      const since = await lastHistoryId();
+      await sell(COURIER, '7001', {}, 'sell-7001-again');
+      expect(await orderComment('7001')).toBe(`${USER_NOTE}\ntest`);
+      const comments = await historyCommentsSince('7001', since);
+      expect(comments.length).toBeGreaterThan(0);
+      for (const comment of comments) {
+        expect(comment).not.toContain('ushlab qolingan');
+      }
+    }, 60_000);
+
+    it('sotuv + E (pul kuryerda): menejer `waiting` ga, qayta sotuvdan keyin `cancelled` ga qaytaradi — har safar qator olinadi, ikkilanmaydi', async () => {
+      await addOrder('7001', { comment: USER_NOTE });
+      await sell(COURIER, '7001', { extraCost: E, comment: 'Eshik oldida' });
+      expect(await orderComment('7001')).toBe(
+        `${USER_NOTE}\nEshik oldida\n${NOTE}`,
+      );
+
+      await allowedRollback(MANAGER, '7001', 'rb-note-w');
+      expect(await orderComment('7001')).toBe(`${USER_NOTE}\nEshik oldida`);
+
+      await sell(COURIER, '7001', { extraCost: E }, 'sell-7001-again');
+      // Bitta qator — eskisi olib tashlangan, yangisi qo'shilgan.
+      expect(await orderComment('7001')).toBe(
+        `${USER_NOTE}\nEshik oldida\n${NOTE}`,
+      );
+
+      await allowedRollback(MANAGER, '7001', 'rb-note-c', 'cancelled');
+      expect(await orderStatus('7001')).toBe(Order_status.CANCELLED);
+      expect(await orderComment('7001')).toBe(`${USER_NOTE}\nEshik oldida`);
+    }, 60_000);
+
+    it('superadmin: sotuv + E, HQ marketga to`lagan (PAID) — qator olinadi; izohda faqat shu qator bo`lsa — bo`sh', async () => {
+      await addOrder('7001', { comment: USER_NOTE });
+      await addOrder('7002');
+      await sell(COURIER, '7001', { extraCost: E });
+      await sell(COURIER, '7002', { extraCost: E });
+      expect(await orderComment('7002')).toBe(NOTE);
+      await courierPays(
+        await balance(COURIER_ID, Cashbox_type.FOR_COURIER),
+        'cp-note-p',
+      );
+      await branchPaysHq(
+        await balance(BRANCH, Cashbox_type.BRANCH),
+        'bp-note-p',
+      );
+      await hqPaysMarket(
+        await balance(MARKET_ID, Cashbox_type.FOR_MARKET),
+        'mp-note-p',
+      );
+      // finance `writeOrderPayment` (bu harness'da order mijozi mock) —
+      // HQ marketga to'lagach buyurtma PAID bo'ladi.
+      await orderDb.query(
+        `UPDATE "${orderSchema}".orders
+            SET status = 'paid', paid_amount = to_be_paid
+          WHERE id IN ('7001', '7002')`,
+      );
+      expect(await orderStatus('7001')).toBe(Order_status.PAID);
+
+      await allowedRollback(SUPERADMIN, '7001', 'rb-note-p1');
+      await allowedRollback(SUPERADMIN, '7002', 'rb-note-p2');
+      expect(await orderStatus('7001')).toBe(Order_status.WAITING);
+      expect(await orderComment('7001')).toBe(USER_NOTE);
+      // `updateFull` `null` ni «o'zgarmasin» deb o'qiydi — bo'sh matn yoziladi.
+      expect(await orderComment('7002')).toBe('');
     }, 60_000);
   });
 

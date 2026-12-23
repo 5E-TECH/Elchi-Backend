@@ -145,6 +145,10 @@ import {
   withRollbackCreditNote,
 } from './rollback-credit-note';
 import {
+  extraCostWithheldNote,
+  stripExtraCostWithheldNote,
+} from './extra-cost-withheld-note';
+import {
   deferredChainDebitBlocker,
   deferredChainRowDebits,
   sumDeferredChainLedger,
@@ -2179,9 +2183,7 @@ export class OrderLifecycleService {
     if (orderComment?.trim()) parts.push(orderComment.trim());
     if (dtoComment?.trim()) parts.push(dtoComment.trim());
     if ((extraCost ?? 0) > 0) {
-      parts.push(
-        `!!! Bu buyurtmadan qo'shimcha ${extraCost} miqdorda pul ushlab qolingan`,
-      );
+      parts.push(extraCostWithheldNote(Number(extraCost)));
     }
 
     for (const note of notes) {
@@ -7601,6 +7603,17 @@ export class OrderLifecycleService {
       // eski sotuvchining tarifini olardi (menejer sotib qaytarsa, kuryerga
       // menejer tarifi qo'llanardi).
       const saleTariffReset = { courier_tariff: null };
+      // Staging 2026-12-23 (EL-101460): sotuv/bekorda avtomatik yozilgan
+      // «!!! … ushlab qolingan» qatori izohda qolsa, qayta sotuvda yangi
+      // sotuv qatori izohida ham chiqardi. E yuqorida qaytarildi — faqat shu
+      // qator olinadi, foydalanuvchi izohi qoladi (qulf ostidagi qiymatdan).
+      // Izohda boshqa narsa qolmasa — `''`: `updateFull` izohni
+      // `dto.comment ?? order.comment` bilan yozadi, `null` eskisini qoldirardi.
+      const withheldComment = stripExtraCostWithheldNote(locked.comment);
+      const withheldNoteReset =
+        withheldComment !== locked.comment
+          ? { comment: withheldComment ?? '' }
+          : {};
 
       // Single final status write inside the transaction, then commit.
       if (
@@ -7630,6 +7643,7 @@ export class OrderLifecycleService {
               : {}),
             ...extraCostReset,
             ...saleMarketPaidReset,
+            ...withheldNoteReset,
           },
           {
             id: requester.id,
@@ -7662,6 +7676,7 @@ export class OrderLifecycleService {
             ...extraCostReset,
             ...saleMarketPaidReset,
             ...saleTariffReset,
+            ...withheldNoteReset,
           },
           {
             id: requester.id,
@@ -7685,6 +7700,7 @@ export class OrderLifecycleService {
             ...extraCostReset,
             ...saleMarketPaidReset,
             ...saleTariffReset,
+            ...withheldNoteReset,
           },
           {
             id: requester.id,
