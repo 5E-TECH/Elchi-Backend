@@ -144,8 +144,15 @@ export function sameAuditValue(a: unknown, b: unknown): boolean {
   );
 }
 
-/** Tahrir jurnali uchun o'tkazib yuboriladigan (katta/massiv) maydonlar. */
-const SNAPSHOT_SKIP = new Set(['items', 'proof_files']);
+/**
+ * Tahrir jurnali uchun o'tkazib yuboriladigan maydonlar: katta/massiv va
+ * `select: false` ustun (BE-135 — eski qiymati yuklanmaydi, `null` yolg'on).
+ */
+const SNAPSHOT_SKIP = new Set([
+  'items',
+  'proof_files',
+  'customer_delivery_price',
+]);
 
 /**
  * `updateFull` tahriri: dto'dagi va haqiqatan O'ZGARAYOTGAN maydonlarning

@@ -1,4 +1,5 @@
 import { RpcException } from '@nestjs/microservices';
+import { pickReceiptColumns, type ReceiptItemColumns } from '@app/common';
 
 /**
  * QISMAN SOTUV: so'rovdagi qatorlarni buyurtma qatorlariga moslash.
@@ -22,13 +23,14 @@ type ExistingOrderItem = {
   product_id: string | null;
   product_name?: string | null;
   quantity: number;
-};
+} & { [K in keyof ReceiptItemColumns]?: ReceiptItemColumns[K] | null };
 
+/** Chek ustunlari (BE-135) — faqat hamkor chekli qatorda. */
 export type PartlySellCancelledItem = {
   product_id: string | null;
   product_name: string | null;
   quantity: number;
-};
+} & Partial<ReceiptItemColumns>;
 
 const fail = (statusCode: 400 | 404, message: string): never => {
   throw new RpcException({ statusCode, message });
@@ -103,6 +105,7 @@ export function matchPartlySellItems<T extends ExistingOrderItem>(
       product_name:
         item.product_id === null ? (item.product_name ?? null) : null,
       quantity: Number(item.quantity) - quantity,
+      ...pickReceiptColumns(item),
     }));
 
   return { matches, cancelledItems };
@@ -120,7 +123,8 @@ const productKey = (item: ExistingOrderItem): string =>
  * Qisman sotuv HAQIQATAN arzonroqmi (ega, e2e 2026-12-16) — izohdagi
  * «!!! Buyurtma arzonroqqa sotildi!» faqat shunda yoziladi.
  *
- * Buyurtma qatorlarida birlik narxi YO'Q (faqat buyurtma summasi), shuning
+ * Buyurtma qatorlarida birlik narxi YO'Q (faqat buyurtma summasi; hamkor
+ * chekidagi `unit_price` — BE-135 — bu yerda ishlatilmaydi), shuning
  * uchun faqat aniq bilinadigan holatlarda «ha»:
  *  • narx tushirib sotuv (mahsulot soni o'zgarmagan, summa kam) — doim;
  *  • hamma qator bitta mahsulot turi — birlik narxi = summa / jami dona;

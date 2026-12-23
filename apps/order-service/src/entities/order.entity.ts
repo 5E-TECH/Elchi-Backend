@@ -655,6 +655,24 @@ export class Order extends BaseEntity {
   external_batch_size!: number | null;
 
   /**
+   * BE-135 (migratsiya 1716000000312): mijoz to'laydigan yetkazish, so'm —
+   * hamkor `delivery_price` i, fiskal chekdagi yetkazish qatori uchun.
+   *
+   * ⚠️ PUL HISOBIGA KIRMAYDI: Elchi tarifi emas (`market_tariff`), summa
+   * `total_price` ICHIDA turibdi — qo'shib yuborilmasin. `select: false`:
+   * mavjud javoblar o'zgarmaydi. NULL — chek ma'lumoti kelmagan.
+   */
+  @Column({
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    select: false,
+    transformer: numericTransformer,
+  })
+  customer_delivery_price?: number | null;
+
+  /**
    * HAMKOR POSILKASI SKANERGACHA YASHIRIN (ega 2026-12-09, Rizo qopi).
    *
    * `true` — Partner API oldindan yuklagan, Elchi xodimi hali jismonan

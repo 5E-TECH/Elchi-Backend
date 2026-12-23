@@ -1293,6 +1293,28 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   yo'li bilan yangi market; yopilgan sotuvchi → 409
   `PARTNER_SELLER_DETACHED` (+`elchi_market_id`). Hujjat «Hamkor API»
   (`docs/public/MARKETPLACE_API.md` §6.5.1).
+- **Hamkor posilkasida fiskal chek maydonlari (BE-135, 1-qism, 2026-12-23).**
+  `POST` / `PATCH /partner/shipments`: `items[].price`, `items[].fiscal
+  {name, mxik_code, package_code, commitent_tin, commission}`,
+  `delivery_price` — ixtiyoriy, faqat QABUL va SAQLASH (chek chiqarish va
+  kassa provayderi — 2-qism, yo'q). Yagona qoida —
+  `libs/common/src/integration/partner-receipt.ts`: maydonlar to'plam, jami =
+  `cod_amount`, aks holda 400 (sababi logda: gateway `UzValidationPipe`,
+  integration-service `assertPartnerReceipt`; STIR qiymati logga yozilmaydi).
+  Migratsiya `1716000000312`: `order_items` + `fiscal_name`, `package_code`,
+  `commitent_tin`, `is_commission`; `orders` + `customer_delivery_price` (NULL,
+  CHECK `NOT VALID`). Narx va MXIK — 306 dagi `unit_price` / `mxik_code`;
+  `line_total` yozilmaydi; `unit_code` (o'lchov birligi) ≠ `package_code`.
+  ⚠️ Yangi ustunlar entity'da `select: false` — optovik STIRi rol javoblariga
+  chiqmaydi; o'qish faqat `order.partner_receipt` (integration-service →
+  `getPartnerReceipt`). Qatorni ko'chiradigan yo'l ularni o'zi ko'chirsin:
+  `lifecycle/order-item-receipt.ts` (`updateFull` `items` — ayni mahsulot
+  cheki saqlanadi, chekli qator qolmasa `customer_delivery_price` ham NULL;
+  qisman sotuvdagi bola; rollback). Hamkor `GET` da
+  `receipt {complete, problem, total, delivery_price, items}` — joriy holatdan;
+  takroriy POST farqi `mismatched_fields: ["receipt"]`. Pul mantig'i bu
+  maydonlarni o'qimaydi. Deploy: order-service, integration-service,
+  api-gateway — birga (aks holda maydon jimgina yo'qoladi).
 - **Qisman sotuv va qolgan qism — hamkor webhooki (E6 / holat-13,
   2026-12-11).** `partlySellOrder` sotuv hodisasiga `partial_sale` uzatadi
   (`splitPartlySellItems` — tranzaksiyadan OLDIN, asl miqdor), keyin bola

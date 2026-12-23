@@ -11,6 +11,7 @@ import {
   CARRIER_DISPATCH_ORDER_STATUS_EVENT,
   RmqService,
   executeAndAck,
+  type PartnerItemFiscal,
 } from '@app/common';
 import { IntegrationServiceService } from './integration-service.service';
 
@@ -334,9 +335,12 @@ export class IntegrationServiceController {
         name?: string;
         quantity?: number;
         external_product_id?: string | null;
+        price?: number | null;
+        fiscal?: PartnerItemFiscal | null;
       }>;
       cod_amount?: number;
       subtotal?: number;
+      delivery_price?: number | null;
       comment?: string | null;
     },
     @Ctx() context: RmqContext,
@@ -372,7 +376,10 @@ export class IntegrationServiceController {
         name?: string;
         quantity?: number;
         external_product_id?: string | null;
+        price?: number | null;
+        fiscal?: PartnerItemFiscal | null;
       }>;
+      delivery_price?: number | null;
       comment?: string | null;
     },
     @Ctx() context: RmqContext,
