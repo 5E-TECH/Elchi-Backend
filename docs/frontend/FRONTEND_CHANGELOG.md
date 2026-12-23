@@ -23,6 +23,22 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-23 — «Limitdan oshganlar»: `GET /orders?overdue=24|48|72&holder=`
+
+Deploy: **api-gateway**, **order-service** (`libs/common`), migratsiya `1716000000307` (faqat indeks
+`IDX_orders_overdue`, ustun/backfill yo'q). Env yo'q.
+
+- ✏️ [gateway → order] `GET /orders`, `GET /orders/export/excel`, `GET /orders/status-counts` — yangi `overdue`
+  (`24` | `48` | `72` soat): bizning qo'limizdagi (kuryer, filial, HQ) ochiq buyurtmalar — qabul qilingan, yo'lda,
+  kutilmoqda, mijoz kutilmoqda, bekor (marketga topshirilmagan), bekor — jo'natilgan — hozirgi joyida
+  (`last_handover_at`, bo'sh bo'lsa `createdAt`) shu soatdan ko'p turgani. Muddat (limit) — kuryer muddati 48 soat
+  (filial / HQ uchun alohida muddat yo'q). `holder` — `COURIER` | `BRANCH` | `HQ` (vergul bilan bir nechtasi; faqat
+  `overdue` bilan). Qolgan filtrlar (market, filial, viloyat, kuryer, holat, sana, qidiruv) va rol doirasi bilan AND.
+  `sort_by` berilmasa — eng uzoq turgani birinchi. Rollar: superadmin, admin, manager, logist, courier, market —
+  boshqasi 403; noto'g'ri qiymat 400. Qatorda `holder_type` va `last_handover_at` allaqachon bor.
+- 🔧 FE: Buyurtmalar sarlavhasida «Limitdan oshganlar» tugmasi — `/orders?overdue=48` rejimi (eski
+  «Kuryerdagi buyurtmalar» o'rniga, `courier_hold` filtri o'zgarmagan).
+
 ### 2026-12-23 — Elchi Tezkor BE-01 PR-2: dispatch-service skeleti
 
 Deploy: yangi konteyner **dispatch-service** (port 3025) + hamma servislar (`libs/common`). Migratsiya va yangi env yo'q.

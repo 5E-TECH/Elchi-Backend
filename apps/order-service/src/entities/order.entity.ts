@@ -121,6 +121,13 @@ export enum OrderHolderType {
   where:
     "\"holder_type\" = 'COURIER' AND \"status\" IN ('on the road', 'waiting', 'waiting_customer') AND \"is_deleted\" = false",
 })
+/**
+ * «Limitdan oshganlar» (ega 2026-12-23) — `GET /orders?overdue=`: ifoda
+ * indeksi `COALESCE(last_handover_at, "createdAt")`, faqat bizdagi ochiq
+ * buyurtmalar. Ifoda indeksini dekorator ifodalay olmaydi — faqat qayd
+ * (`synchronize: false`); haqiqiysi migratsiya 1716000000307 da.
+ */
+@Index('IDX_orders_overdue', { synchronize: false })
 export class Order extends BaseEntity {
   @Column({ type: 'bigint' })
   market_id!: string;

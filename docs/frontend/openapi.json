@@ -3221,6 +3221,30 @@
             }
           },
           {
+            "name": "holder",
+            "required": false,
+            "in": "query",
+            "description": "`overdue` bilan: qayerda turgani — `COURIER` (kuryerda), `BRANCH` (filialda), `HQ` (Bosh ofisda); vergul bilan bir nechtasi. Bo'sh — hammasi. `overdue` siz yoki noto'g'ri qiymat — 400.",
+            "schema": {
+              "example": "COURIER",
+              "type": "string"
+            }
+          },
+          {
+            "name": "overdue",
+            "required": false,
+            "in": "query",
+            "description": "«Limitdan oshganlar» (ega 2026-12-23): `24` | `48` | `72` soat. Bizning qo'limizdagi (holder COURIER / BRANCH / HQ) ochiq buyurtmalar — qabul qilingan, yo'lda, kutilmoqda, mijoz kutilmoqda, bekor (marketga topshirilmagan), bekor — jo'natilgan — hozirgi joyida (`last_handover_at`, bo'sh bo'lsa yaratilgan payt) shu soatdan ko'p turgani. Muddat (limit) — kuryer muddati 48 soat (filial / HQ uchun alohida muddat yo'q). `sort_by` berilmasa — eng uzoq turgani birinchi. Boshqa filtrlar va rol doirasi bilan AND. Faqat superadmin, admin, manager, logist, courier, market — boshqa rol 403; noto'g'ri qiymat 400.",
+            "schema": {
+              "enum": [
+                "24",
+                "48",
+                "72"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "cancel_stage",
             "required": false,
             "in": "query",
@@ -4101,6 +4125,30 @@
             }
           },
           {
+            "name": "holder",
+            "required": false,
+            "in": "query",
+            "description": "`overdue` bilan: qayerda turgani — `COURIER` (kuryerda), `BRANCH` (filialda), `HQ` (Bosh ofisda); vergul bilan bir nechtasi. Bo'sh — hammasi. `overdue` siz yoki noto'g'ri qiymat — 400.",
+            "schema": {
+              "example": "COURIER",
+              "type": "string"
+            }
+          },
+          {
+            "name": "overdue",
+            "required": false,
+            "in": "query",
+            "description": "«Limitdan oshganlar» (ega 2026-12-23): `24` | `48` | `72` soat. Bizning qo'limizdagi (holder COURIER / BRANCH / HQ) ochiq buyurtmalar — qabul qilingan, yo'lda, kutilmoqda, mijoz kutilmoqda, bekor (marketga topshirilmagan), bekor — jo'natilgan — hozirgi joyida (`last_handover_at`, bo'sh bo'lsa yaratilgan payt) shu soatdan ko'p turgani. Muddat (limit) — kuryer muddati 48 soat (filial / HQ uchun alohida muddat yo'q). `sort_by` berilmasa — eng uzoq turgani birinchi. Boshqa filtrlar va rol doirasi bilan AND. Faqat superadmin, admin, manager, logist, courier, market — boshqa rol 403; noto'g'ri qiymat 400.",
+            "schema": {
+              "enum": [
+                "24",
+                "48",
+                "72"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "cancel_stage",
             "required": false,
             "in": "query",
@@ -4329,6 +4377,30 @@
                 "open",
                 "partial",
                 "handed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "holder",
+            "required": false,
+            "in": "query",
+            "description": "`overdue` bilan: qayerda turgani — `COURIER` (kuryerda), `BRANCH` (filialda), `HQ` (Bosh ofisda); vergul bilan bir nechtasi. Bo'sh — hammasi. `overdue` siz yoki noto'g'ri qiymat — 400.",
+            "schema": {
+              "example": "COURIER",
+              "type": "string"
+            }
+          },
+          {
+            "name": "overdue",
+            "required": false,
+            "in": "query",
+            "description": "«Limitdan oshganlar» (ega 2026-12-23): `24` | `48` | `72` soat. Bizning qo'limizdagi (holder COURIER / BRANCH / HQ) ochiq buyurtmalar — qabul qilingan, yo'lda, kutilmoqda, mijoz kutilmoqda, bekor (marketga topshirilmagan), bekor — jo'natilgan — hozirgi joyida (`last_handover_at`, bo'sh bo'lsa yaratilgan payt) shu soatdan ko'p turgani. Muddat (limit) — kuryer muddati 48 soat (filial / HQ uchun alohida muddat yo'q). `sort_by` berilmasa — eng uzoq turgani birinchi. Boshqa filtrlar va rol doirasi bilan AND. Faqat superadmin, admin, manager, logist, courier, market — boshqa rol 403; noto'g'ri qiymat 400.",
+            "schema": {
+              "enum": [
+                "24",
+                "48",
+                "72"
               ],
               "type": "string"
             }
