@@ -654,7 +654,10 @@ describe('⭐ fix3b M6 — SA rollback → qayta sotuv → keyingi FIFO: daftar 
 
     await w.svc.rollbackOrderToWaiting(SUPERADMIN, '7001', undefined, 'rb-1');
 
-    expect(w.events).toEqual([
+    // Qoldiqlar tranzaksiya boshida bir joyda qulflanadi (`lockRollbackCarries`,
+    // ega 2026-12-23); kredit funksiyalari shu tranzaksiyada qayta oladi —
+    // no-op. Tartib birinchi qulf bo'yicha tekshiriladi.
+    expect([...new Set(w.events)]).toEqual([
       `lock:carry:courier_to_branch:${COURIER_ID}`,
       `lock:carry:branch_to_hq:${BRANCH}`,
       'lock:settlement:7001',

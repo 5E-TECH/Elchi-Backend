@@ -84,3 +84,30 @@ export function withRollbackCreditNote(
   const note = rollbackCreditNote(party, amount);
   return note ? `${comment} · ${note}` : comment;
 }
+
+/**
+ * Ega 2026-12-23 — ishlatilgan kechiktirilgan qo'shimcha xarajat krediti
+ * teskari yozilganda qarz matni (`deferred-chain-rollback.ts`). Sabab bilan,
+ * chunki bu qarz buyurtma pulidan emas, oldingi topshirishdagi E krediti
+ * bilan bog'liq. Summa 0 yoki noto'g'ri — `''`.
+ */
+export function deferredExtraCostDebitNote(
+  party: 'courier' | 'branch',
+  amount: number,
+): string {
+  const value = Number(amount);
+  if (!Number.isFinite(value) || Math.round(Math.abs(value)) === 0) return '';
+  return party === 'courier'
+    ? `Qarz ${money(value)}: qo'shimcha xarajat krediti oldingi topshirishda ishlatilgan — keyingi topshirishga qo'shiladi`
+    : `Qarz ${money(value)}: qo'shimcha xarajat krediti bosh ofisga topshirishda ishlatilgan — keyingi to'lovga qo'shiladi`;
+}
+
+/** `[ROLLBACK] …` izohi + qo'shimcha xarajat qarzi matni. */
+export function withDeferredExtraCostDebitNote(
+  comment: string,
+  party: 'courier' | 'branch',
+  amount: number,
+): string {
+  const note = deferredExtraCostDebitNote(party, amount);
+  return note ? `${comment} · ${note}` : comment;
+}
