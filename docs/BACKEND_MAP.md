@@ -2149,6 +2149,97 @@ operator's active markets — foreign → 403, ambiguous write → 400; a body
   append-only trigger disabled only inside the anonymize transaction;
   `verify.sql` checks them.
 
+### Elchi Tezkor — admin, labels, codes (BE-02 PR-C)
+
+Admin settings for city delivery (tariff, service area, fallback distances,
+calendar / cut-off), the market's label PDF, recipient lookup,
+«Mening tovarlarim» fiscal fields and the real per-order secrets. All
+gateway routes are behind `TezkorEnabledGuard` (404 while
+`TEZKOR_ENABLED=false`). No migration (all columns exist since 306).
+
+- **Tariff (2-step, `tariff_change`)** — gateway
+  `apps/api-gateway/src/tezkor/tezkor-admin-gateway.controller.ts`
+  (`/tezkor/admin/*`, read: superadmin/admin/finance, write: superadmin/admin),
+  logistics `apps/logistics-service/src/city-admin/` (`CityAdminService`):
+  `GET /tezkor/admin/tariffs` (`status`, `limit`; + `active_tariff_version_id`),
+  `GET /tezkor/admin/tariffs/:id`, `POST /tezkor/admin/tariffs/calculate`
+  (200; draft `params` / `tariff_version_id` / active → the SAME pure
+  `computeCityFee`), `POST /tezkor/admin/tariffs` (`params`, optional
+  `effective_from` ≤ 90 days ahead, `reason`). Propose = advisory lock
+  `city_tariff_version:propose` → `city_tariff_version` row `pending`
+  (= draft, version max+1) → finance `approval.create` (`kind=tariff_change`,
+  `entity_type=city_tariff`, `entity_id=city_km`, `single_pending`, payload
+  `{tariff_version_id, version, params, effective_from, base_tariff_version_id}`)
+  → `approval_id` stored. Open draft → 409 `CITY_TARIFF_PENDING_EXISTS`
+  (`tariff_version_id`, `approval_id`); finance rejects → draft `cancelled`;
+  finance timeout → 503, draft kept and treated as orphan after 2 min.
+  Params are checked strictly (`checkCityTariffParamsStrict`: unknown key,
+  money integer 0..10 000 000, km ≤ 200, minutes ≤ 1440, pct ≤ 100,
+  coefficients 1..10, `max_distance_km ≥ base_km`) → 400
+  `CITY_TARIFF_PARAMS_INVALID` (`field`).
+  Finance `TezkorApprovalExecutors.tariff_change`: approve → outbox
+  LOGISTICS `logistics.city.tariff.apply` (same transaction as the approval;
+  requester ≠ approver is the generic finance rule); reject / cancel →
+  `logistics.city.tariff.release`. Apply = lock → row FOR UPDATE →
+  `approved`, `effective_from = max(requested, approved_at)` (idempotent by
+  `approval_id`; another approval → 409; not pending → `applied:false`).
+  The active-tariff query already picks `approved AND effective_from ≤ now`,
+  so a future version switches on by itself (no job). Audit
+  (`tezkorTariffDecided`).
+- **Service area** (`GET|PUT /tezkor/admin/service-area`, admin + audit,
+  no 2-step): GeoJSON `Polygon` / `MultiPolygon` / `Feature` →
+  `checkCityServiceAreaGeoJson` (closed rings ≥ 4 points, ≤ 2000 points,
+  ≤ 512 KB, lng/lat ranges, no self-intersection, holes inside, non-zero
+  area) → 400 `CITY_SERVICE_AREA_INVALID` (`field`). PUT deactivates the
+  same-name active row and inserts version+1 (old/new polygon in the audit).
+- **Fallback distances** (`GET|PUT /tezkor/admin/fallback-distances`):
+  bulk upsert (`unnest` + `ON CONFLICT`), 1..5000 pairs, `distance_m`
+  1..200 000, `symmetric` adds reverse pairs; unknown district → 400
+  `CITY_DISTRICT_NOT_FOUND` (`district_ids`); only changed pairs audited.
+- **Calendar / cut-off** (`GET /tezkor/admin/calendar`, `PUT
+  /tezkor/admin/calendar`, `PUT /tezkor/admin/cutoff` → 201): thin typed
+  wrappers over `tezkor_settings` groups `calendar` / `cutoff` — still
+  `settings_change` 2-step via order-service `TEZKOR_SETTINGS_CMD.propose`.
+  `checkTezkorSettingsPayload` now runs strict validators for these groups
+  (`checkCityCalendarPayload`: `HH:MM` start < end, weekdays 1..7 unique,
+  real `YYYY-MM-DD` holidays ≤ 366; `checkCityCutoffPayload`) — on propose
+  AND apply.
+- **Secrets** (`libs/common/src/tezkor/city-secrets.ts`, order-service
+  `city/city-order-secrets.ts`): key = HKDF(`TEZKOR_SECRETS_KEY` or
+  `ACCESS_TOKEN_KEY`, ≥ 32 chars; missing → create 503). Per order at create:
+  `tracking_token_hash` = sha256(HMAC-derived 128-bit token, re-derivable —
+  the public link is BE-13), `handover_code_hash` = HMAC of the 4-digit
+  code, `pickup_pin_enc` / `return_pin_enc` = AES-256-GCM of random 6-digit
+  PINs (weak PINs rejected, AAD bound to order + kind), `label_qr_token`
+  (random 128-bit, label QR `ETL1:<token>`). `attemptHandoverCode` —
+  row lock + `handover_attempts` / `code_blocked_at` (5 tries). The
+  courier verify endpoint and PIN attempt counters are BE-04.
+- **Labels** (`GET /tezkor/orders/:id/label?format=a6|58|80`,
+  `GET /tezkor/orders/labels?ids=1,2&format=` ≤ 50; roles market +
+  market_operator; registered before `orders/:id`): order-service
+  `order.city.label_data` (market-scoped; any missing / foreign id → 404
+  `CITY_ORDER_NOT_FOUND` with `order_ids`) → gateway
+  `tezkor-label.pdf.ts` (pdfkit + Noto via `registerReportFonts`, QR,
+  number `ET-<id>`, recipient name, district + address, COD). No phone on
+  the label.
+- **Recipient lookup** (`GET /tezkor/recipients/lookup?phone=`, 30/min per
+  user): `order.city.recipients_lookup` — the market's OWN city orders of the
+  last 365 days matching `recipient_phone` / `recipient_phone2`, distinct
+  name + address, newest first, ≤ 5; phone not echoed.
+- **«Mening tovarlarim»** (`GET /tezkor/products`, `PATCH /tezkor/products/:id`
+  — fiscal fields only, via `catalog.product.update_own`): catalog product
+  create / update accept optional `mxik_code` (17 digits), `unit_code`,
+  `vat_rate` (0..100, ≤ 2 decimals), `has_marking`
+  (`checkProductFiscalFields`, `null` / '' clears).
+- **RMQ:** finance → LOGISTICS (outbox target, `RABBITMQ_LOGISTICS_QUEUE`);
+  logistics → FINANCE (`approval.create`, `RABBITMQ_FINANCE_QUEUE`) —
+  `docs/ops/rmq-service-users.md` updated.
+- **Env:** `TEZKOR_SECRETS_KEY` (order-service, optional, ≥ 32 chars; empty
+  → `ACCESS_TOKEN_KEY`). Rotating it invalidates existing tokens / codes /
+  PINs.
+- **Staging:** `anonymize.sql` clears `city_order.pickup_pin_enc` /
+  `return_pin_enc` (`verify.sql` checks); token / code are HMAC hashes only.
+
 ---
 
 ## 4. Shared library `libs/common`
@@ -2994,7 +3085,8 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 - **Env:** `.env.example` is the template; `.env.production` is server-managed.
   Every var is validated by a Joi schema in `libs/common/src/config/index.ts`.
   `TEZKOR_ENABLED` (gateway only, default `false`) — Elchi Tezkor `/tezkor/*`
-  routes 404 while off.
+  routes 404 while off. `TEZKOR_SECRETS_KEY` (order-service, optional,
+  ≥ 32 chars, empty → `ACCESS_TOKEN_KEY`) — city order token / code / PIN key.
 - **fix3 env (2026-10-01):** `AUTH_THROTTLE_LIMIT` default 30 (if
   `.env.production` still pins `AUTH_THROTTLE_LIMIT=10`, login stays at 10/min —
   remove or raise it; refresh no longer uses it); new
@@ -3039,6 +3131,7 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 | Frontend contract | `docs/frontend/openapi.json` + guides |
 | Elchi Tezkor (2-step approval, settings, flag) | `libs/common/src/tezkor/` / `apps/finance-service/src/tezkor-approval/` / `apps/order-service/src/tezkor-settings/` / `apps/api-gateway/src/tezkor/` |
 | Elchi Tezkor city order (model, `city_status` machine, transition applier) | `libs/common/src/tezkor/city-status.ts` / `apps/order-service/src/entities/city-order*.entity.ts` / `apps/order-service/src/city/` / migration `1716000000306` |
+| Elchi Tezkor admin (tariff 2-step, service area, fallback distances, calendar/cut-off), labels, recipient lookup, secrets | `apps/logistics-service/src/city-admin/` / `apps/api-gateway/src/tezkor/tezkor-admin-gateway.controller.ts`, `tezkor-city-labels-gateway.controller.ts`, `tezkor-label.pdf.ts`, `tezkor-products-gateway.controller.ts` / `apps/order-service/src/city/city-order-label.service.ts`, `city-order-secrets.ts` / `libs/common/src/tezkor/city-admin.contract.ts`, `city-secrets.ts` |
 | Elchi Tezkor dispatching (offers, assignment, routes — skeleton) | `apps/dispatch-service/` (`dispatch_schema`, `dispatch_queue`, port 3025) |
 | Existing planning docs | `docs/BRANCH_*.md` |
 

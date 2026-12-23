@@ -272,6 +272,10 @@ SELECT pg_temp.setcol('order_schema', 'city_order', 'courier_note', '''[staging]
 SELECT pg_temp.setcol('order_schema', 'city_order', 'receiver_name', '''Qabul qiluvchi #'' || order_id');
 SELECT pg_temp.scrubcol('order_schema', 'city_order', 'fail_comment');
 SELECT pg_temp.scrubcol('order_schema', 'city_order', 'cancelled_reason');
+-- BE-02 PR-C: olish/qaytarish PIN'i prod kaliti bilan shifrlangan — staging
+-- kaliti boshqa bo'lsa ham saqlanmaydi (token/kod — faqat HMAC xesh, qoladi).
+SELECT pg_temp.clear('order_schema', 'city_order', 'pickup_pin_enc');
+SELECT pg_temp.clear('order_schema', 'city_order', 'return_pin_enc');
 SELECT pg_temp.setcol('order_schema', 'pickup_point', 'contact_name', '''Xodim #'' || id');
 SELECT pg_temp.setcol('order_schema', 'pickup_point', 'contact_phone', 'pg_temp.mask_phone(id)');
 SELECT pg_temp.clear('order_schema', 'pickup_point', 'contact_tg_chat_id');

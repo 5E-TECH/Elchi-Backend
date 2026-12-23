@@ -33408,6 +33408,754 @@
         ]
       }
     },
+    "/tezkor/admin/tariffs": {
+      "get": {
+        "description": "`is_active` — hozir narx shu versiya bilan; `is_scheduled` — tasdiqlangan, `effective_from` hali kelmagan. `status`: pending (qoralama, tasdiq kutmoqda), approved, rejected, cancelled.",
+        "operationId": "TezkorAdminGatewayController_listTariffs",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TezkorTariffListResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tezkor tarif versiyalari (eng yangisi birinchi)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "finance"
+        ]
+      },
+      "post": {
+        "description": "Tarif DARHOL o'zgarmaydi: `city_tariff_version(status = pending)` qoralama va `approval_request(kind = tariff_change)` yaratiladi (201). BOSHQA admin/superadmin `POST /tezkor/approvals/:id/approve` qilgach versiya `approved` bo'ladi va `effective_from` (yoki tasdiq vaqti) dan narx shu bilan hisoblanadi; rad / bekor — qoralama `rejected` / `cancelled`. Xatolar: 400 `CITY_TARIFF_PARAMS_INVALID` (`field`), 409 `CITY_TARIFF_PENDING_EXISTS` (`tariff_version_id`, `approval_id`), 409 `APPROVAL_PENDING_EXISTS`, 503 — moliya javob bermadi.",
+        "operationId": "TezkorAdminGatewayController_proposeTariff",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorTariffProposeRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TezkorTariffProposeResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Yangi tarif versiyasini taklif qilish (2 bosqichli)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/tezkor/admin/tariffs/calculate": {
+      "post": {
+        "description": "Qoralama `params` yoki `tariff_version_id` (bo'sh — amaldagi tarif) bilan narx: do'kon narxi bilan BIR XIL formula (`computeCityFee`). Hech narsa saqlanmaydi.",
+        "operationId": "TezkorAdminGatewayController_calculate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorTariffCalculateRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TezkorTariffCalculateResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tarif kalkulyatori (AD-02)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "finance"
+        ]
+      }
+    },
+    "/tezkor/admin/tariffs/{id}": {
+      "get": {
+        "operationId": "TezkorAdminGatewayController_getTariff",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "3",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TezkorTariffResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bitta tarif versiyasi",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "finance"
+        ]
+      }
+    },
+    "/tezkor/admin/service-area": {
+      "get": {
+        "operationId": "TezkorAdminGatewayController_getServiceArea",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Xizmat hududi: faol poligon(lar) va oxirgi versiyalar",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "finance"
+        ]
+      },
+      "put": {
+        "description": "Dizayn bo'yicha 2 bosqichli EMAS: shu nomdagi faol versiya o'chadi, yangisi (`version + 1`) darhol faol. `activity_logs` — eski va yangi poligon. Xato — 400 `CITY_SERVICE_AREA_INVALID` (`field`).",
+        "operationId": "TezkorAdminGatewayController_putServiceArea",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorServiceAreaPutRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Xizmat hududini almashtirish (darhol, audit bilan)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/tezkor/admin/fallback-distances": {
+      "get": {
+        "description": "Yandex javob bermaganda narx shu jadvaldan (`price_source = fallback_table`, `price_needs_review = true`).",
+        "operationId": "TezkorAdminGatewayController_listFallback",
+        "parameters": [
+          {
+            "name": "district_id",
+            "required": false,
+            "in": "query",
+            "description": "Shu tuman qatnashgan juftliklar",
+            "schema": {
+              "example": "101",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Zaxira masofa jadvali (tuman → tuman, metr)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "finance"
+        ]
+      },
+      "put": {
+        "description": "Xatolar: 400 `CITY_FALLBACK_DISTANCE_INVALID` (`field`, `index`), 400 `CITY_DISTRICT_NOT_FOUND` (`district_ids`).",
+        "operationId": "TezkorAdminGatewayController_putFallback",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorFallbackDistancesPutRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Zaxira masofa jadvalini ommaviy yangilash (upsert, darhol, audit)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/tezkor/admin/calendar": {
+      "get": {
+        "description": "`tezkor_settings` guruhlari `calendar` va `cutoff` ustida qobiq (`GET /tezkor/admin/settings/:group` bilan bir xil ma'lumot).",
+        "operationId": "TezkorAdminGatewayController_getCalendar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ish kalendari va cut-off: faol qiymat va tasdiq kutayotgan o‘zgarish",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "finance"
+        ]
+      },
+      "put": {
+        "description": "`settings_change` (guruh `calendar`) yaratiladi (201); BOSHQA admin tasdiqlagach kuchga kiradi. Xatolar: 400 `TEZKOR_SETTINGS_PAYLOAD_INVALID` (`field`), 409 `APPROVAL_PENDING_EXISTS`.",
+        "operationId": "TezkorAdminGatewayController_putCalendar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorCalendarPutRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TezkorApprovalResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ish kalendari o'zgarishini taklif qilish (2 bosqichli)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/tezkor/admin/cutoff": {
+      "put": {
+        "description": "`settings_change` (guruh `cutoff`) yaratiladi (201). Ko'rsatilmagan ixtiyoriy maydon — `null`. Xatolar: 400 `TEZKOR_SETTINGS_PAYLOAD_INVALID` (`field`), 409 `APPROVAL_PENDING_EXISTS`.",
+        "operationId": "TezkorAdminGatewayController_putCutoff",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorCutoffPutRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TezkorApprovalResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cut-off o'zgarishini taklif qilish (2 bosqichli)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin"
+        ]
+      }
+    },
+    "/tezkor/orders/labels": {
+      "get": {
+        "description": "`ids` — vergul bilan 1…50 id. Bittasi ham topilmasa / boshqa do'konniki — 404 `CITY_ORDER_NOT_FOUND` (`order_ids`). Yorliqda: `ET-<id>`, QR, do'kon raqami, oluvchi ismi, olish → topshirish manzili, o'lcham, COD, sana (telefon va kodlar YO'Q).",
+        "operationId": "TezkorCityLabelsGatewayController_labels",
+        "parameters": [
+          {
+            "name": "market_id",
+            "required": false,
+            "in": "query",
+            "description": "Faqat 2+ marketli operator: doira ICHIDAN market tanlovi",
+            "schema": {
+              "example": "12",
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "required": false,
+            "in": "query",
+            "description": "a6 — 105×148 mm; 58 / 80 — termoprinter lentasi kengligi, mm",
+            "schema": {
+              "default": "a6",
+              "type": "string",
+              "enum": [
+                "a6",
+                "58",
+                "80"
+              ]
+            }
+          },
+          {
+            "name": "ids",
+            "required": true,
+            "in": "query",
+            "description": "Vergul bilan buyurtma id’lari (ko‘pi bilan 50)",
+            "schema": {
+              "example": "101,102,103",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "application/pdf"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bir nechta buyurtma yorlig‘i (M-15) — bitta PDF, har biri alohida sahifa",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "market",
+          "market_operator"
+        ]
+      }
+    },
+    "/tezkor/orders/{id}/label": {
+      "get": {
+        "operationId": "TezkorCityLabelsGatewayController_label",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "1024",
+              "type": "string"
+            }
+          },
+          {
+            "name": "market_id",
+            "required": false,
+            "in": "query",
+            "description": "Faqat 2+ marketli operator: doira ICHIDAN market tanlovi",
+            "schema": {
+              "example": "12",
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "required": false,
+            "in": "query",
+            "description": "a6 — 105×148 mm; 58 / 80 — termoprinter lentasi kengligi, mm",
+            "schema": {
+              "default": "a6",
+              "type": "string",
+              "enum": [
+                "a6",
+                "58",
+                "80"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "application/pdf"
+          },
+          "404": {
+            "description": "Yo'q yoki boshqa do'konniki — `CITY_ORDER_NOT_FOUND`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Buyurtma yorlig‘i (M-15) — PDF",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "market",
+          "market_operator"
+        ]
+      }
+    },
+    "/tezkor/recipients/lookup": {
+      "get": {
+        "description": "Telefon bo'yicha FAQAT shu do'kon(lar)ning Tezkor buyurtmalaridan oxirgi 5 ta har xil (ism + manzil), 365 kun ichida. Boshqa do'kon ma'lumoti hech qachon qaytmaydi. 30 so'rov/daqiqa.",
+        "operationId": "TezkorCityLabelsGatewayController_recipientsLookup",
+        "parameters": [
+          {
+            "name": "market_id",
+            "required": false,
+            "in": "query",
+            "description": "Faqat 2+ marketli operator: doira ICHIDAN market tanlovi",
+            "schema": {
+              "example": "12",
+              "type": "string"
+            }
+          },
+          {
+            "name": "phone",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "example": "+998901234567",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TezkorRecipientLookupResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Oldingi oluvchi (M-03): shu do‘konning buyurtmalaridan",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "market",
+          "market_operator"
+        ]
+      }
+    },
+    "/tezkor/products": {
+      "get": {
+        "description": "`GET /product/my-products` bilan bir xil ro'yxat (sahifalangan); har qatorda `mxik_code`, `unit_code`, `vat_rate`, `has_marking`.",
+        "operationId": "TezkorProductsGatewayController_list",
+        "parameters": [
+          {
+            "name": "market_id",
+            "required": false,
+            "in": "query",
+            "description": "Faqat 2+ marketli operator: doira ICHIDAN market tanlovi",
+            "schema": {
+              "example": "12",
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Nom / kod bo‘yicha qidiruv",
+            "schema": {
+              "example": "Pepsi",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ data, total, page, limit }`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Do'kon mahsulotlari (tanlash uchun) — MXIK maydonlari bilan",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "market",
+          "market_operator"
+        ]
+      }
+    },
+    "/tezkor/products/{id}": {
+      "patch": {
+        "description": "Faqat o'z mahsuloti (boshqasi — 403). Faqat shu 4 maydon; nom, narx, o'lchov — xodim orqali. `null` — tozalash.",
+        "operationId": "TezkorProductsGatewayController_patchFiscal",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "501",
+              "type": "string"
+            }
+          },
+          {
+            "name": "market_id",
+            "required": false,
+            "in": "query",
+            "description": "Faqat 2+ marketli operator: doira ICHIDAN market tanlovi",
+            "schema": {
+              "example": "12",
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Nom / kod bo‘yicha qidiruv",
+            "schema": {
+              "example": "Pepsi",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorProductFiscalPatchDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Mahsulotning fiskal maydonlari (MXIK, birlik, QQS, markirovka)",
+        "tags": [
+          "Tezkor"
+        ],
+        "x-roles": [
+          "market",
+          "market_operator"
+        ]
+      }
+    },
     "/tezkor/quote": {
       "post": {
         "description": "Masofa: Yandex Router → tuman jadvali → to'g'ri chiziq × 1,4 (`price_needs_review`). Faol tarif yo'q — 409 `CITY_TARIFF_NOT_CONFIGURED`; hududdan tashqari — 409 `OUTSIDE_SERVICE_AREA`; uzoq — 409 `DISTANCE_TOO_LONG`.",
@@ -36620,6 +37368,31 @@
             "maxLength": 512,
             "example": "4780000000007",
             "description": "Zavod shtrix kodi (EAN-13/8, UPC-A, UPC-E, GTIN-14, GS1 DataMatrix/QR yoki zavod QR matni). Ixtiyoriy; bo'sh / null — kodsiz. EAN/UPC/GTIN nazorat raqami tekshiriladi; market ichida yagona (409). GTIN KANONIK shaklda saqlanadi va javobda shunday qaytadi: UPC-A (12) va GTIN-14 → 13 xonali EAN shakli (`036000291452` → `0036000291452`), UPC-E (8 xona, 0/1 bilan boshlanadi) → kengaytirilgan UPC-A ning shu shakli (`04963406` → `0049000006346`), GTIN-8 → 8 xona, indikatorli GTIN-14 o'zicha; DataMatrix/QR'dan GTIN ajratiladi. Satr sifatida yuboring (boshidagi nollar saqlansin). `ELC-P-…` (Elchi kodi) bu yerga yozilmaydi."
+          },
+          "mxik_code": {
+            "type": "string",
+            "nullable": true,
+            "example": "06402001001000000",
+            "description": "MXIK (IKPU) kodi — 17 ta raqam (soliq.uz klassifikatori). Ixtiyoriy; `null` / '' — tozalash. Naqd Tezkor buyurtmasida chek uchun kerak."
+          },
+          "unit_code": {
+            "type": "string",
+            "nullable": true,
+            "example": "796",
+            "maxLength": 16,
+            "description": "O'lchov birligi kodi (soliq klassifikatori, masalan `796` — dona). Ixtiyoriy; `null` / '' — tozalash."
+          },
+          "vat_rate": {
+            "type": "object",
+            "example": 12,
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "QQS stavkasi, % (0…100, ko'pi bilan 2 kasr). Ixtiyoriy; `null` / '' — tozalash."
+          },
+          "has_marking": {
+            "type": "boolean",
+            "description": "Markirovkali tovar (topshirishda markirovka kodi kerak). Ixtiyoriy; yaratishda berilmasa — false."
           }
         },
         "required": [
@@ -36833,6 +37606,31 @@
             "maxLength": 512,
             "example": "4780000000007",
             "description": "Zavod shtrix kodi (EAN-13/8, UPC-A, UPC-E, GTIN-14, GS1 DataMatrix/QR yoki zavod QR matni). Ixtiyoriy; bo'sh / null — kodsiz. EAN/UPC/GTIN nazorat raqami tekshiriladi; market ichida yagona (409). GTIN KANONIK shaklda saqlanadi va javobda shunday qaytadi: UPC-A (12) va GTIN-14 → 13 xonali EAN shakli (`036000291452` → `0036000291452`), UPC-E (8 xona, 0/1 bilan boshlanadi) → kengaytirilgan UPC-A ning shu shakli (`04963406` → `0049000006346`), GTIN-8 → 8 xona, indikatorli GTIN-14 o'zicha; DataMatrix/QR'dan GTIN ajratiladi. Satr sifatida yuboring (boshidagi nollar saqlansin). `ELC-P-…` (Elchi kodi) bu yerga yozilmaydi."
+          },
+          "mxik_code": {
+            "type": "string",
+            "nullable": true,
+            "example": "06402001001000000",
+            "description": "MXIK (IKPU) kodi — 17 ta raqam (soliq.uz klassifikatori). Ixtiyoriy; `null` / '' — tozalash. Naqd Tezkor buyurtmasida chek uchun kerak."
+          },
+          "unit_code": {
+            "type": "string",
+            "nullable": true,
+            "example": "796",
+            "maxLength": 16,
+            "description": "O'lchov birligi kodi (soliq klassifikatori, masalan `796` — dona). Ixtiyoriy; `null` / '' — tozalash."
+          },
+          "vat_rate": {
+            "type": "object",
+            "example": 12,
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "QQS stavkasi, % (0…100, ko'pi bilan 2 kasr). Ixtiyoriy; `null` / '' — tozalash."
+          },
+          "has_marking": {
+            "type": "boolean",
+            "description": "Markirovkali tovar (topshirishda markirovka kodi kerak). Ixtiyoriy; yaratishda berilmasa — false."
           }
         }
       },
@@ -53384,6 +54182,717 @@
           "payload",
           "reason"
         ]
+      },
+      "TezkorTariffVersionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "3"
+          },
+          "version": {
+            "type": "number",
+            "example": 3
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "cancelled"
+            ],
+            "example": "pending"
+          },
+          "effective_from": {
+            "type": "string",
+            "example": "2027-01-01T00:00:00.000Z"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "example": {
+              "base_price": 15000,
+              "base_km": 3,
+              "per_km": 2000,
+              "min_price": 15000,
+              "max_distance_km": 40,
+              "size_m_surcharge": 5000,
+              "size_l_surcharge": 10000,
+              "express_coefficient": 1.5,
+              "cod_commission_pct": 0,
+              "late_cancel_fee": 5000,
+              "cancel_grace_minutes": 3,
+              "call_fee": 8000,
+              "straight_line_coefficient": 1.4,
+              "pickup_wait_free_minutes": 10,
+              "pickup_wait_per_minute": 500,
+              "pickup_wait_max_minutes": 30,
+              "dropoff_wait_free_minutes": 10,
+              "dropoff_wait_per_minute": 500,
+              "dropoff_wait_max_minutes": 30,
+              "return_fee": 10000,
+              "storage_free_days": 3,
+              "storage_fee_per_day": 2000,
+              "failed_delivery_pct": 50
+            }
+          },
+          "approval_id": {
+            "type": "object",
+            "example": "12",
+            "nullable": true
+          },
+          "created_by": {
+            "type": "object",
+            "example": "5",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-12-23T07:00:00.000Z"
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Hozir narx shu versiya bilan hisoblanadi"
+          },
+          "is_scheduled": {
+            "type": "boolean",
+            "description": "Tasdiqlangan, lekin `effective_from` hali kelmagan"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "status",
+          "effective_from",
+          "params",
+          "created_at",
+          "is_active",
+          "is_scheduled"
+        ]
+      },
+      "TezkorTariffListDataDto": {
+        "type": "object",
+        "properties": {
+          "active_tariff_version_id": {
+            "type": "object",
+            "example": "2",
+            "nullable": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TezkorTariffVersionDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "TezkorTariffListResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "Tezkor tarif versiyalari"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TezkorTariffListDataDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "TezkorTariffCalculateRequestDto": {
+        "type": "object",
+        "properties": {
+          "params": {
+            "type": "object",
+            "description": "Qoralama parametrlar (to'liq sxema, `POST /tezkor/admin/tariffs` bilan bir xil). Bo'sh bo'lsa — `tariff_version_id` yoki amaldagi tarif.",
+            "example": {
+              "base_price": 15000,
+              "base_km": 3,
+              "per_km": 2000,
+              "min_price": 15000,
+              "max_distance_km": 40,
+              "size_m_surcharge": 5000,
+              "size_l_surcharge": 10000,
+              "express_coefficient": 1.5,
+              "cod_commission_pct": 0,
+              "late_cancel_fee": 5000,
+              "cancel_grace_minutes": 3,
+              "call_fee": 8000,
+              "straight_line_coefficient": 1.4,
+              "pickup_wait_free_minutes": 10,
+              "pickup_wait_per_minute": 500,
+              "pickup_wait_max_minutes": 30,
+              "dropoff_wait_free_minutes": 10,
+              "dropoff_wait_per_minute": 500,
+              "dropoff_wait_max_minutes": 30,
+              "return_fee": 10000,
+              "storage_free_days": 3,
+              "storage_fee_per_day": 2000,
+              "failed_delivery_pct": 50
+            },
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "tariff_version_id": {
+            "type": "string",
+            "example": "3",
+            "description": "Mavjud versiya id"
+          },
+          "distance_km": {
+            "type": "number",
+            "example": 7.5,
+            "minimum": 0,
+            "maximum": 200
+          },
+          "size_class": {
+            "type": "string",
+            "enum": [
+              "S",
+              "M",
+              "L"
+            ],
+            "default": "S"
+          },
+          "service_level": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "express"
+            ],
+            "default": "standard"
+          },
+          "cod_amount": {
+            "type": "number",
+            "example": 300000,
+            "description": "Naqdda COD komissiyasi asosi (tovar summasi), so‘m"
+          }
+        },
+        "required": [
+          "distance_km"
+        ]
+      },
+      "TezkorTariffCalculateDataDto": {
+        "type": "object",
+        "properties": {
+          "fee": {
+            "type": "number",
+            "example": 24000,
+            "description": "Jami (yetkazish + COD komissiyasi)"
+          },
+          "exceeds_max_distance": {
+            "type": "boolean",
+            "description": "Masofa tarifdagi chegaradan uzun"
+          },
+          "breakdown": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Do‘kon narxidagi `breakdown` bilan bir xil tuzilma"
+          }
+        },
+        "required": [
+          "fee",
+          "exceeds_max_distance",
+          "breakdown"
+        ]
+      },
+      "TezkorTariffCalculateResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "Tarif hisobi"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TezkorTariffCalculateDataDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "TezkorTariffResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "Tezkor tarif versiyasi"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TezkorTariffVersionDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "TezkorTariffProposeRequestDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "example": "Yanvardan yoqilg‘i narxi oshdi",
+            "minLength": 3,
+            "maxLength": 1000
+          },
+          "params": {
+            "type": "object",
+            "description": "Tarifning TO'LIQ parametrlari (qisman yangilash yo'q). Majburiy: `base_price`, `base_km`, `per_km`, `min_price`, `max_distance_km` (> 0, ≥ `base_km`), `size_m_surcharge`, `size_l_surcharge`, `express_coefficient` (1…10), `cod_commission_pct` (0…100), `late_cancel_fee`, `cancel_grace_minutes`, `call_fee`. Ixtiyoriy: `straight_line_coefficient` (1…10, sukut 1,4), kutish (`pickup_wait_*`, `dropoff_wait_*`: `_free_minutes`, `_per_minute`, `_max_minutes`), `return_fee`, `storage_free_days`, `storage_fee_per_day`, `failed_delivery_pct`, kuryer haqi (`courier_base_fee`, `courier_per_km`, `courier_empty_run_per_km`, `courier_express_share_pct`, `courier_wait_share_pct`, `courier_return_fee`, `courier_late_cancel_share_pct`, `courier_call_share_pct`, `courier_guaranteed_min_per_hour`). Pul — butun so'm 0…10 000 000; km 0…200; daqiqa/kun — butun; % 0…100. Noma'lum kalit — 400 `CITY_TARIFF_PARAMS_INVALID` (`field`).",
+            "example": {
+              "base_price": 15000,
+              "base_km": 3,
+              "per_km": 2000,
+              "min_price": 15000,
+              "max_distance_km": 40,
+              "size_m_surcharge": 5000,
+              "size_l_surcharge": 10000,
+              "express_coefficient": 1.5,
+              "cod_commission_pct": 0,
+              "late_cancel_fee": 5000,
+              "cancel_grace_minutes": 3,
+              "call_fee": 8000,
+              "straight_line_coefficient": 1.4,
+              "pickup_wait_free_minutes": 10,
+              "pickup_wait_per_minute": 500,
+              "pickup_wait_max_minutes": 30,
+              "dropoff_wait_free_minutes": 10,
+              "dropoff_wait_per_minute": 500,
+              "dropoff_wait_max_minutes": 30,
+              "return_fee": 10000,
+              "storage_free_days": 3,
+              "storage_fee_per_day": 2000,
+              "failed_delivery_pct": 50
+            },
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "effective_from": {
+            "type": "string",
+            "example": "2027-01-01T00:00:00+05:00",
+            "description": "Kuchga kirish vaqti (ISO, ko'pi bilan 90 kun keyin). Bo'sh — tasdiqlangan zahoti. Tasdiq bu vaqtdan kech bo'lsa — tasdiq vaqti."
+          }
+        },
+        "required": [
+          "reason",
+          "params"
+        ]
+      },
+      "TezkorTariffProposeDataDto": {
+        "type": "object",
+        "properties": {
+          "tariff_version": {
+            "$ref": "#/components/schemas/TezkorTariffVersionDto"
+          },
+          "approval": {
+            "$ref": "#/components/schemas/TezkorApprovalDto"
+          }
+        },
+        "required": [
+          "tariff_version",
+          "approval"
+        ]
+      },
+      "TezkorTariffProposeResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 201
+          },
+          "message": {
+            "type": "string",
+            "example": "Tarif qoralamasi yaratildi — boshqa admin tasdiqlashi kerak"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TezkorTariffProposeDataDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "TezkorServiceAreaPutRequestDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Toshkent",
+            "maxLength": 128,
+            "description": "Hudud nomi (sukut «Toshkent»); shu nomdagi faol versiya almashadi"
+          },
+          "polygon": {
+            "type": "object",
+            "description": "GeoJSON `Polygon` / `MultiPolygon` (yoki shunday `Feature`), `[lng, lat]`. Har halqa yopiq (birinchi = oxirgi), ≥ 4 nuqta, takrorsiz, o'zini kesmaydi, teshiklar tashqi halqa ichida; halqada ≤ 2000 nuqta, ≤ 512 KB. Xato — 400 `CITY_SERVICE_AREA_INVALID` (`field`).",
+            "example": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    69.1,
+                    41.2
+                  ],
+                  [
+                    69.4,
+                    41.2
+                  ],
+                  [
+                    69.4,
+                    41.4
+                  ],
+                  [
+                    69.1,
+                    41.4
+                  ],
+                  [
+                    69.1,
+                    41.2
+                  ]
+                ]
+              ]
+            },
+            "additionalProperties": true
+          },
+          "max_distance_km": {
+            "type": "object",
+            "example": 35,
+            "nullable": true,
+            "description": "Hudud bo'yicha masofa chegarasi, km (tarifdagidan kichigi amal qiladi)"
+          },
+          "reason": {
+            "type": "string",
+            "example": "Sergeli qo‘shildi",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "polygon"
+        ]
+      },
+      "TezkorFallbackDistanceItemDto": {
+        "type": "object",
+        "properties": {
+          "from_district_id": {
+            "type": "string",
+            "example": "101"
+          },
+          "to_district_id": {
+            "type": "string",
+            "example": "105"
+          },
+          "distance_m": {
+            "type": "number",
+            "example": 8200,
+            "minimum": 1,
+            "maximum": 200000
+          }
+        },
+        "required": [
+          "from_district_id",
+          "to_district_id",
+          "distance_m"
+        ]
+      },
+      "TezkorFallbackDistancesPutRequestDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "description": "1…5000 juftlik; takror juftlik — 400. Bor juftlik yangilanadi, yo'g'i qo'shiladi (o'chirish yo'q).",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TezkorFallbackDistanceItemDto"
+            }
+          },
+          "symmetric": {
+            "type": "boolean",
+            "default": false,
+            "description": "true — teskari juftlik ham yoziladi (alohida berilmagan bo'lsa)"
+          },
+          "reason": {
+            "type": "string",
+            "example": "Yandex o‘lchovidan",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "TezkorCalendarDto": {
+        "type": "object",
+        "properties": {
+          "work_start": {
+            "type": "string",
+            "example": "09:00",
+            "description": "Ish boshlanishi (Toshkent)"
+          },
+          "work_end": {
+            "type": "string",
+            "example": "21:00",
+            "description": "Ish tugashi (> work_start)"
+          },
+          "working_weekdays": {
+            "example": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "description": "1 — dushanba … 7 — yakshanba; takrorsiz, kamida bitta",
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "holidays": {
+            "example": [
+              "2027-01-01",
+              "2027-03-21"
+            ],
+            "description": "Bayramlar \"YYYY-MM-DD\" (ko'pi bilan 366; bo'sh ro'yxat ham mumkin)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "work_start",
+          "work_end",
+          "working_weekdays",
+          "holidays"
+        ]
+      },
+      "TezkorCalendarPutRequestDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "example": "Yanvardan yoqilg‘i narxi oshdi",
+            "minLength": 3,
+            "maxLength": 1000
+          },
+          "calendar": {
+            "$ref": "#/components/schemas/TezkorCalendarDto"
+          }
+        },
+        "required": [
+          "reason",
+          "calendar"
+        ]
+      },
+      "TezkorCutoffDto": {
+        "type": "object",
+        "properties": {
+          "standard_until": {
+            "type": "object",
+            "example": "18:00",
+            "nullable": true,
+            "description": "Standart buyurtma shu vaqtgacha (null — ish vaqti oxirigacha)"
+          },
+          "express_until": {
+            "type": "object",
+            "example": "20:00",
+            "nullable": true,
+            "description": "Tezkor buyurtma shu vaqtgacha (null — ish vaqti oxirigacha)"
+          },
+          "standard_min_point_open_minutes": {
+            "type": "number",
+            "example": 60,
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "Olish nuqtasi kamida shuncha daqiqa ochiq bo‘lsin (standart)"
+          },
+          "express_min_point_open_minutes": {
+            "type": "object",
+            "example": 30,
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "Tezkor uchun (null — standart qiymati)"
+          }
+        },
+        "required": [
+          "standard_min_point_open_minutes"
+        ]
+      },
+      "TezkorCutoffPutRequestDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "example": "Yanvardan yoqilg‘i narxi oshdi",
+            "minLength": 3,
+            "maxLength": 1000
+          },
+          "cutoff": {
+            "$ref": "#/components/schemas/TezkorCutoffDto"
+          }
+        },
+        "required": [
+          "reason",
+          "cutoff"
+        ]
+      },
+      "TezkorRecipientLookupItemDto": {
+        "type": "object",
+        "properties": {
+          "recipient_name": {
+            "type": "string",
+            "example": "Aziza"
+          },
+          "recipient_lang": {
+            "type": "string",
+            "example": "uz"
+          },
+          "dropoff_address": {
+            "type": "string",
+            "example": "Chilonzor 9-kvartal, 12-uy"
+          },
+          "dropoff_landmark": {
+            "type": "object",
+            "nullable": true
+          },
+          "entrance": {
+            "type": "object",
+            "nullable": true
+          },
+          "floor": {
+            "type": "object",
+            "nullable": true
+          },
+          "apartment": {
+            "type": "object",
+            "nullable": true
+          },
+          "intercom": {
+            "type": "object",
+            "nullable": true
+          },
+          "dropoff_lat": {
+            "type": "object",
+            "example": 41.28,
+            "nullable": true
+          },
+          "dropoff_lng": {
+            "type": "object",
+            "example": 69.2,
+            "nullable": true
+          },
+          "dropoff_district_id": {
+            "type": "object",
+            "example": "101",
+            "nullable": true
+          },
+          "last_order_at": {
+            "type": "string",
+            "example": "2026-12-20T09:15:00.000Z"
+          }
+        },
+        "required": [
+          "recipient_name",
+          "recipient_lang",
+          "dropoff_address",
+          "last_order_at"
+        ]
+      },
+      "TezkorRecipientLookupDataDto": {
+        "type": "object",
+        "properties": {
+          "found": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TezkorRecipientLookupItemDto"
+            }
+          }
+        },
+        "required": [
+          "found",
+          "items"
+        ]
+      },
+      "TezkorRecipientLookupResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "Oldingi oluvchilar"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TezkorRecipientLookupDataDto"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message",
+          "data"
+        ]
+      },
+      "TezkorProductFiscalPatchDto": {
+        "type": "object",
+        "properties": {
+          "mxik_code": {
+            "type": "string",
+            "nullable": true,
+            "example": "06402001001000000",
+            "description": "MXIK (IKPU) kodi — 17 ta raqam; `null` — tozalash"
+          },
+          "unit_code": {
+            "type": "string",
+            "nullable": true,
+            "example": "796",
+            "description": "O'lchov birligi kodi (≤ 16); `null` — tozalash"
+          },
+          "vat_rate": {
+            "type": "object",
+            "example": 12,
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "QQS stavkasi, %; `null` — tozalash"
+          },
+          "has_marking": {
+            "type": "boolean",
+            "description": "Markirovkali tovar"
+          }
+        }
       },
       "TezkorPointDto": {
         "type": "object",

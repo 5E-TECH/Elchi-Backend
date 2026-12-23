@@ -131,6 +131,7 @@ SELECT pg_temp.chkcol('order_tracking: old/new_value left', 'order_schema', 'ord
 SELECT pg_temp.chkcol('city_order: recipient_name not masked', 'order_schema', 'city_order', 'recipient_name', 'recipient_name !~ ''^Oluvchi #''');
 SELECT pg_temp.chkcol('city_order: dropoff_address not masked', 'order_schema', 'city_order', 'dropoff_address', 'dropoff_address !~ ''^Staging manzil''');
 SELECT pg_temp.chkcol('city_order: apartment/intercom left', 'order_schema', 'city_order', 'apartment', 'apartment IS NOT NULL OR intercom IS NOT NULL OR entrance IS NOT NULL OR floor IS NOT NULL OR dropoff_landmark IS NOT NULL');
+SELECT pg_temp.chkcol('city_order: pickup/return PIN left', 'order_schema', 'city_order', 'pickup_pin_enc', 'pickup_pin_enc IS NOT NULL OR return_pin_enc IS NOT NULL');
 SELECT pg_temp.chkcol('pickup_point: contact_name not masked', 'order_schema', 'pickup_point', 'contact_name', 'contact_name IS NOT NULL AND contact_name !~ ''^Xodim #''');
 SELECT pg_temp.chkcol('city_order_draft: payload left', 'order_schema', 'city_order_draft', 'payload', 'payload <> ''{}''::jsonb');
 SELECT pg_temp.chkcol('city_order_change: old/new left', 'order_schema', 'city_order_change', 'old', 'old IS NOT NULL OR new IS NOT NULL');
