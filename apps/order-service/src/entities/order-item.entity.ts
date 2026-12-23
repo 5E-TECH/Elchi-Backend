@@ -1,5 +1,5 @@
 import { Column, Entity, ManyToOne, JoinColumn } from 'typeorm';
-import { BaseEntity } from '@app/common';
+import { BaseEntity, numericTransformer } from '@app/common';
 import { Order } from './order.entity';
 
 @Entity({ name: 'order_items' })
@@ -16,6 +16,55 @@ export class OrderItem extends BaseEntity {
 
   @Column({ type: 'int', default: 1 })
   quantity!: number;
+
+  /*
+   * Elchi Tezkor (BE-02, migratsiya 1716000000306) — chek va COD qatorlari
+   * (M-03, M-14, fiskal). Hammasi NULL: hub buyurtmalari yozmaydi va
+   * o'qimaydi. COD faqat tovar qatorlaridan hisoblanadi.
+   */
+  @Column({
+    type: 'numeric',
+    precision: 20,
+    scale: 2,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  unit_price?: number | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 20,
+    scale: 2,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  line_total?: number | null;
+
+  /** MXIK (IKPU) kodi — 17 raqam (`CHK_order_items_mxik_code`). */
+  @Column({ type: 'varchar', length: 17, nullable: true })
+  mxik_code?: string | null;
+
+  /** O'lchov birligi kodi (soliq klassifikatori). */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  unit_code?: string | null;
+
+  /** QQS stavkasi, % (0…100). */
+  @Column({
+    type: 'numeric',
+    precision: 5,
+    scale: 2,
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  vat_rate?: number | null;
+
+  /** Markirovka kodi (markirovkali tovarda). */
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  marking_code?: string | null;
+
+  /** Chegirma qatori (COD/chekda manfiy summa). */
+  @Column({ type: 'boolean', nullable: true })
+  is_discount_line?: boolean | null;
 
   @ManyToOne(() => Order, (order) => order.items, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'order_id' })
