@@ -1309,7 +1309,8 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   chiqmaydi; o'qish faqat `order.partner_receipt` (integration-service →
   `getPartnerReceipt`). Qatorni ko'chiradigan yo'l ularni o'zi ko'chirsin:
   `lifecycle/order-item-receipt.ts` (`updateFull` `items` — ayni mahsulot
-  cheki saqlanadi; qisman sotuvdagi bola; rollback). Hamkor `GET` da
+  cheki saqlanadi, chekli qator qolmasa `customer_delivery_price` ham NULL;
+  qisman sotuvdagi bola; rollback). Hamkor `GET` da
   `receipt {complete, problem, total, delivery_price, items}` — joriy holatdan;
   takroriy POST farqi `mismatched_fields: ["receipt"]`. Pul mantig'i bu
   maydonlarni o'qimaydi. Deploy: order-service, integration-service,

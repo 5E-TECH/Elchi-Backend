@@ -75,8 +75,20 @@ const RECEIPT_BODY = {
   region_id: '3',
   district_id: '31',
   items: [
-    { name: 'Quloqchin #12', quantity: 2, price: 100_000, fiscal: fiscal() },
-    { name: 'G‘ilof #13', quantity: 1, price: 50_000, fiscal: CASE_FISCAL },
+    {
+      name: 'Quloqchin #12',
+      quantity: 2,
+      external_product_id: '12',
+      price: 100_000,
+      fiscal: fiscal(),
+    },
+    {
+      name: 'G‘ilof #13',
+      quantity: 1,
+      external_product_id: '13',
+      price: 50_000,
+      fiscal: CASE_FISCAL,
+    },
   ],
   delivery_price: 25_000,
   cod_amount: 275_000,
@@ -84,10 +96,17 @@ const RECEIPT_BODY = {
 const PLAIN_BODY = {
   ...RECEIPT_BODY,
   external_order_id: 'ORD-2',
-  items: RECEIPT_BODY.items.map(({ name, quantity }) => ({ name, quantity })),
+  items: RECEIPT_BODY.items.map(({ name, quantity, external_product_id }) => ({
+    name,
+    quantity,
+    external_product_id,
+  })),
   delivery_price: undefined,
 };
+/** Hamkor mahsuloti → Elchi katalog mahsuloti. */
+const CATALOG: Record<string, string> = { '12': '41', '13': '42' };
 const STORED_12 = {
+  product_id: '41',
   product_name: 'Quloqchin #12',
   quantity: 2,
   unit_price: '100000.00',
@@ -98,6 +117,7 @@ const STORED_12 = {
   is_commission: true,
 };
 const STORED_13 = {
+  product_id: '42',
   product_name: 'G‘ilof #13',
   quantity: 1,
   unit_price: '50000.00',
@@ -123,7 +143,15 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
   let db: DataSource;
   let lifecycle: OrderLifecycleService;
   let integration: IntegrationServiceService;
+  let lifecycleMocks: {
+    logger: { warn: jest.Mock };
+    activityLog: { log: jest.Mock };
+    syncOrderToSearch: jest.Mock;
+    queueExternalStatusSync: jest.Mock;
+  };
   let refs: Row[] = [];
+  /** Hamkor yangilashida katalog bog'lanishi o'qilmadi. */
+  let catalogDown = false;
 
   const pipe = new UzValidationPipe({
     whitelist: true,
@@ -156,7 +184,7 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
 
   const itemRows = (orderId: string): Promise<Row[]> =>
     db.query(
-      `SELECT product_name, quantity, unit_price, mxik_code, fiscal_name,
+      `SELECT product_id::text, product_name, quantity, unit_price, mxik_code, fiscal_name,
               package_code, commitent_tin, is_commission
          FROM "${SCHEMA}".order_items WHERE order_id = $1 ORDER BY id`,
       [orderId],
@@ -177,6 +205,31 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
         WHERE id = $1`,
       [id, COURIER_ID],
     );
+
+  /** Qisman sotuv rollbacki: bola qatorlari ota buyurtmaga qaytadi. */
+  const mergeBack = async (id: string) => {
+    const parent = await db.getRepository(Order).findOneByOrFail({ id });
+    await db.transaction((manager) =>
+      (lifecycle as unknown as Row).mergePartialChildrenBack(manager, parent, {
+        id: '1',
+      }),
+    );
+  };
+  /** Quloqchin 2 → 1, g'ilof 1 → 0 sotildi. */
+  const sellPart = async (id: string) => {
+    await toCourier(id);
+    const ids: Row[] = await db.query(
+      `SELECT id::text FROM "${SCHEMA}".order_items WHERE order_id = $1 ORDER BY id`,
+      [id],
+    );
+    await lifecycle.partlySellOrder(COURIER, id, {
+      order_item_info: [
+        { order_item_id: ids[0].id as string, quantity: 1 },
+        { order_item_id: ids[1].id as string, quantity: 0 },
+      ],
+      totalPrice: 125_000,
+    });
+  };
 
   beforeAll(async () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -274,6 +327,7 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
       resolveBranchIdForOrder: jest.fn().mockResolvedValue('1'),
     });
     lifecycle = instance as OrderLifecycleService;
+    lifecycleMocks = instance as unknown as typeof lifecycleMocks;
 
     // integration-service → order-service: RMQ o'rnida to'g'ridan-to'g'ri
     // chaqiruv (JSON orqali, haqiqiy navbatdagi kabi).
@@ -302,8 +356,18 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
         findOne: jest.fn().mockResolvedValue({ id: '1' }),
       },
       partnerProductRefRepo: {
-        findOne: jest.fn().mockResolvedValue(null),
-        find: jest.fn().mockResolvedValue([]),
+        findOne: ({ where }: { where: Row }) => {
+          if (catalogDown) return Promise.reject(new Error('catalog down'));
+          const id = CATALOG[String(where.external_product_id)];
+          return Promise.resolve(id ? { elchi_product_id: id } : null);
+        },
+        find: () =>
+          Promise.resolve(
+            Object.entries(CATALOG).map(([external, elchi]) => ({
+              external_product_id: external,
+              elchi_product_id: elchi,
+            })),
+          ),
       },
       partnerShipmentRefRepo: {
         findOne: ({ where }: { where: Row }) =>
@@ -336,7 +400,11 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
 
   beforeEach(async () => {
     refs = [];
-    await db.query(`TRUNCATE "${SCHEMA}".orders RESTART IDENTITY CASCADE`);
+    catalogDown = false;
+    jest.clearAllMocks();
+    await db.query(
+      `TRUNCATE "${SCHEMA}".orders, "${SCHEMA}".outbox_events RESTART IDENTITY CASCADE`,
+    );
   });
 
   it('⭐ TC1: to`liq chek — 201 VA hamma qiymat bazada', async () => {
@@ -356,6 +424,7 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
         {
           name: 'Quloqchin #12',
           quantity: 2,
+          external_product_id: '12',
           price: 100_000,
           fiscal: fiscal(),
         },
@@ -369,8 +438,8 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
     const plain = String((await post(PLAIN_BODY)).data.shipment_id);
 
     expect(await itemRows(plain)).toEqual([
-      { product_name: 'Quloqchin #12', quantity: 2, ...NO_RECEIPT },
-      { product_name: 'G‘ilof #13', quantity: 1, ...NO_RECEIPT },
+      { ...STORED_12, ...NO_RECEIPT },
+      { ...STORED_13, ...NO_RECEIPT },
     ]);
     const comparable = async (id: string) => {
       const row = await orderRow(id);
@@ -451,19 +520,81 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
       const id = String((await post(RECEIPT_BODY)).data.shipment_id);
       const res = await patch(id, {
         items: [
-          { name: 'Quloqchin #12', quantity: 1 },
+          { name: 'Quloqchin #12', quantity: 1, external_product_id: '12' },
           { name: 'Yangi tovar', quantity: 1 },
         ],
       });
       expect(await itemRows(id)).toEqual([
         { ...STORED_12, quantity: 1 },
-        { product_name: 'Yangi tovar', quantity: 1, ...NO_RECEIPT },
+        {
+          product_id: null,
+          product_name: 'Yangi tovar',
+          quantity: 1,
+          ...NO_RECEIPT,
+        },
       ]);
       expect((await orderRow(id)).customer_delivery_price).toBe('25000.00');
       expect(res.data.receipt).toMatchObject({
         complete: false,
         problem: "items[1].price yo'q",
       });
+    });
+
+    it('katalog javob bermadi (product_id yo`q) — chek nom bo`yicha ko`chadi', async () => {
+      const id = String((await post(RECEIPT_BODY)).data.shipment_id);
+      catalogDown = true;
+      await patch(id, { items: PLAIN_BODY.items });
+      expect(await itemRows(id)).toEqual([
+        { ...STORED_12, product_id: null },
+        { ...STORED_13, product_id: null },
+      ]);
+    });
+
+    it('bir mahsulot ikki narxda, teskari tartibda qayta yuborildi — har narx o`z miqdorida', async () => {
+      const [first] = RECEIPT_BODY.items;
+      const id = String(
+        (
+          await post({
+            ...RECEIPT_BODY,
+            items: [first, { ...first, quantity: 5, price: 1_000 }],
+            cod_amount: 230_000,
+          })
+        ).data.shipment_id,
+      );
+      const line = { name: first.name, external_product_id: '12' };
+      const res = await patch(id, {
+        items: [
+          { ...line, quantity: 5 },
+          { ...line, quantity: 2 },
+        ],
+      });
+      expect(
+        (await itemRows(id)).map((row) => [row.unit_price, row.quantity]),
+      ).toEqual([
+        ['1000.00', 5],
+        ['100000.00', 2],
+      ]);
+      expect(res.data.receipt).toMatchObject({ complete: true });
+    });
+
+    it('⭐ hamma chekli mahsulot cheksiz almashdi — yetkazish summasi ham eskirib QOLMAYDI', async () => {
+      const id = String(
+        (
+          await post({
+            ...RECEIPT_BODY,
+            items: [RECEIPT_BODY.items[0]],
+            cod_amount: 225_000,
+          })
+        ).data.shipment_id,
+      );
+      const res = await patch(id, {
+        items: [{ name: 'Boshqa tovar', quantity: 1 }],
+      });
+      expect((await orderRow(id)).customer_delivery_price).toBeNull();
+      expect(res.data).not.toHaveProperty('receipt');
+      expect(lifecycleMocks.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("chek ma'lumoti olib tashlandi"),
+      );
     });
 
     it('faqat manzil — chekka tegilmaydi', async () => {
@@ -487,20 +618,7 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
 
   it('⭐ qisman sotuv: bola qatorida chek saqlanadi; rollback asl qatorlarga qaytaradi', async () => {
     const id = String((await post(RECEIPT_BODY)).data.shipment_id);
-    await toCourier(id);
-    const ids: Row[] = await db.query(
-      `SELECT id::text FROM "${SCHEMA}".order_items WHERE order_id = $1 ORDER BY id`,
-      [id],
-    );
-
-    // Quloqchin 2 → 1, g'ilof 1 → 0.
-    await lifecycle.partlySellOrder(COURIER, id, {
-      order_item_info: [
-        { order_item_id: ids[0].id as string, quantity: 1 },
-        { order_item_id: ids[1].id as string, quantity: 0 },
-      ],
-      totalPrice: 125_000,
-    });
+    await sellPart(id);
 
     expect(await itemRows(id)).toEqual([
       { ...STORED_12, quantity: 1 },
@@ -511,23 +629,114 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
         WHERE parent_order_id = $1`,
       [id],
     );
+    // Katalog mahsulotida bola qatori nomsiz (avvalgi qoida) — chek esa bor.
     expect(await itemRows(String(child.id))).toEqual([
-      { ...STORED_12, quantity: 1 },
-      STORED_13,
+      { ...STORED_12, quantity: 1, product_name: null },
+      { ...STORED_13, product_name: null },
     ]);
+    expect(await lifecycle.getPartnerReceipt(String(child.id))).toMatchObject({
+      delivery_price: null,
+      items: [
+        { product_id: '41', quantity: 1, price: 100_000, fiscal: fiscal() },
+        { product_id: '42', quantity: 1, price: 50_000, fiscal: CASE_FISCAL },
+      ],
+    });
     // Yetkazish asl posilkada qoladi — bolaga ko'chirilmaydi (ochiq savol).
     expect(child.customer_delivery_price).toBeNull();
     expect((await orderRow(id)).customer_delivery_price).toBe('25000.00');
 
-    const parent = await db
-      .getRepository(Order)
-      .findOneByOrFail({ id: String(id) });
-    await db.transaction((manager) =>
-      (lifecycle as unknown as Row).mergePartialChildrenBack(manager, parent, {
-        id: '1',
-      }),
-    );
+    await mergeBack(id);
     expect(await itemRows(id)).toEqual([STORED_12, STORED_13]);
+  });
+
+  it('rollback: ota qatori yo`q bo`lsa chek bilan qayta yaratiladi', async () => {
+    const id = String((await post(RECEIPT_BODY)).data.shipment_id);
+    await sellPart(id);
+    await db.query(
+      `DELETE FROM "${SCHEMA}".order_items WHERE order_id = $1 AND product_id = 42`,
+      [id],
+    );
+    await mergeBack(id);
+    expect(await itemRows(id)).toEqual([
+      STORED_12,
+      { ...STORED_13, product_name: null },
+    ]);
+  });
+
+  it('⭐ qisman sotuv puli (kassa oyoqlari, daftar, buyurtma) chekli va cheksiz posilkada bir xil', async () => {
+    const money = async (body: Row) => {
+      const id = String((await post(body)).data.shipment_id);
+      await sellPart(id);
+      const outbox: Row[] = await db.query(
+        `SELECT * FROM "${SCHEMA}".outbox_events ORDER BY id`,
+      );
+      const settlement: Row[] = await db.query(
+        `SELECT courier_amount, branch_amount, market_amount
+           FROM "${SCHEMA}".order_settlement WHERE order_id = $1`,
+        [id],
+      );
+      const order = await orderRow(id);
+      await db.query(
+        `TRUNCATE "${SCHEMA}".orders, "${SCHEMA}".outbox_events, "${SCHEMA}".order_settlement CASCADE`,
+      );
+      return {
+        legs: outbox
+          .map((event) => event.payload as Row)
+          .filter((payload) => payload?.amount !== undefined)
+          .map(({ cashbox_type, amount, operation_type, source_type }) => ({
+            cashbox_type,
+            amount,
+            operation_type,
+            source_type,
+          })),
+        settlement,
+        order: [
+          'total_price',
+          'to_be_paid',
+          'paid_amount',
+          'market_tariff',
+          'courier_tariff',
+          'courier_share',
+          'sale_collectible_amount',
+          'status',
+          'comment',
+        ].map((key) => order[key]),
+      };
+    };
+    const withReceipt = await money(RECEIPT_BODY);
+    const plain = await money(PLAIN_BODY);
+    expect(withReceipt.legs.length).toBeGreaterThan(0);
+    expect(withReceipt.settlement).toHaveLength(1);
+    expect(withReceipt).toEqual(plain);
+  });
+
+  it('⭐ STIR jurnal, qidiruv indeksi, hamkor webhooki va outbox`ga ham tushmaydi', async () => {
+    const id = String((await post(RECEIPT_BODY)).data.shipment_id);
+    await patch(id, {
+      items: RECEIPT_BODY.items,
+      delivery_price: 25_000,
+      comment: 'izoh',
+    });
+    await sellPart(id);
+    const { activityLog, syncOrderToSearch, queueExternalStatusSync } =
+      lifecycleMocks;
+    const side = [
+      activityLog.log.mock.calls,
+      // 2-argument — EntityManager (siklik), faqat buyurtma tekshiriladi.
+      syncOrderToSearch.mock.calls.map(([order]: unknown[]) => order),
+      queueExternalStatusSync.mock.calls,
+      await db.query(`SELECT * FROM "${SCHEMA}".outbox_events`),
+    ];
+    for (const calls of side) {
+      expect(calls).not.toHaveLength(0);
+      expect(JSON.stringify(calls)).not.toMatch(
+        new RegExp(`${TIN}|${TIN_2}|commitent_tin`),
+      );
+    }
+    // Jurnalda soxta «null → 25000» yo'q (eski qiymat `select: false`).
+    expect(JSON.stringify(activityLog.log.mock.calls)).not.toContain(
+      'customer_delivery_price',
+    );
   });
 
   it('bir mahsulot ikki xil narxda: rollback har birini O`Z qatoriga qaytaradi', async () => {
@@ -553,14 +762,7 @@ describePg('BE-135 — chek maydonlari bazagacha (pg)', () => {
       ],
       totalPrice: 126_000,
     });
-    const parent = await db
-      .getRepository(Order)
-      .findOneByOrFail({ id: String(id) });
-    await db.transaction((manager) =>
-      (lifecycle as unknown as Row).mergePartialChildrenBack(manager, parent, {
-        id: '1',
-      }),
-    );
+    await mergeBack(id);
     expect(
       (await itemRows(id)).map((row) => [row.unit_price, row.quantity]),
     ).toEqual([

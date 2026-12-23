@@ -640,8 +640,9 @@ Elchi'da **saqlangan** chek ma'lumoti (chek chiqarilganini bildirmaydi):
 - `complete: false` — ma'lumot joyida, lekin **hozirgi** posilkaga mos emas:
   narx, mahsulotlar yoki COD keyin o'zgargan (`PATCH`, qisman sotuv, narx
   tushirish). Sababi `problem` da.
-- Chek maydonlarisiz yuborilgan posilkada `receipt` **kelmaydi**; `null` —
-  Elchi uni vaqtincha o'qiy olmagan.
+- Chek maydonlarisiz yuborilgan posilkada, yoki chekli mahsulotlarning
+  **hammasi** keyin cheksiz almashtirilgan bo'lsa, `receipt` **kelmaydi**;
+  `null` — Elchi uni vaqtincha o'qiy olmagan.
 
 #### ⚠️ Pul maydonlarini aralashtirmang
 
@@ -717,8 +718,8 @@ yuboring: `items` (har qatorda `price` + `fiscal`) va `delivery_price`; jami
 yangilangandan keyingi `cod_amount` ga teng bo'lmasa — **400**. `items` chek
 maydonlarisiz yuborilsa, avval ham bor bo'lgan mahsulotning saqlangan cheki
 o'zida qoladi, yangi mahsulot cheksiz bo'ladi. Narx yoki mahsulotni cheksiz
-o'zgartirsangiz javobdagi `receipt.complete` ga qarang — `false` bo'lsa chekni
-ham yangilang.
+o'zgartirsangiz javobdagi `receipt` ga qarang — `complete: false` bo'lsa yoki
+`receipt` kelmasa chekni ham yangilang.
 
 ### 5.6 Ko'p posilka holati — bitta so'rovda
 

@@ -11564,6 +11564,7 @@ export class OrderLifecycleService {
    * BE-135: `hadReceipt` — eski satrlarda chek ma'lumoti bor. Chek maydonisiz
    * kelgan satrga ayni mahsulotning eski chek ustunlari ko'chadi
    * (`carryReceiptColumns`) — tahrir ularni jimgina yo'qotmasin.
+   * `receiptLost` — chekli satr umuman qolmadi (hamma mahsulot almashdi).
    */
   private async replaceOrderItems(
     orderId: string,
@@ -11576,7 +11577,7 @@ export class OrderLifecycleService {
     >,
     manager: EntityManager,
     hadReceipt = false,
-  ): Promise<number> {
+  ): Promise<{ receiptLost: boolean }> {
     const itemRepo = manager.getRepository(OrderItem);
     const receiptItems = hadReceipt
       ? await loadReceiptItems(itemRepo, orderId)
@@ -11594,7 +11595,10 @@ export class OrderLifecycleService {
     // Use explicit insert so order_id is always written and never treated as DEFAULT/null.
     await itemRepo.createQueryBuilder().insert().values(rows).execute();
 
-    return rows.reduce((sum, item) => sum + item.quantity, 0);
+    return {
+      receiptLost:
+        receiptItems.length > 0 && !rows.some((row) => row.commitent_tin),
+    };
   }
 
   /**
@@ -19404,6 +19408,9 @@ export class OrderLifecycleService {
   ): ActivityLogInput {
     const { items, proof_files, ...scalarChanges } = dto;
     const changeSet: Record<string, unknown> = { ...scalarChanges };
+    // BE-135: chekdagi yetkazish — `select: false`, ESKI qiymati noma'lum;
+    // jurnalda «null → summa» degan yolg'on qator chiqmasin (izi — `note` da).
+    delete changeSet.customer_delivery_price;
     if (items) changeSet.items_count = items.length;
     if (typeof proof_files !== 'undefined')
       changeSet.proof_files_count = proof_files?.length ?? 0;
@@ -20043,12 +20050,21 @@ export class OrderLifecycleService {
         this.assertPostReceiveUnchanged(locked, requester?.post_receive_guard);
       }
       if (replacementItems) {
-        await this.replaceOrderItems(
+        const { receiptLost } = await this.replaceOrderItems(
           order.id,
           replacementItems,
           manager,
           hadReceipt,
         );
+        if (receiptLost) {
+          // BE-135: chekli mahsulot qolmadi — yetkazish summasi eski chekniki,
+          // yolg'iz o'zi «chek bor» degan yolg'on belgi bo'lib qolmasin.
+          order.customer_delivery_price = null;
+          this.logger.warn(
+            `BE-135: buyurtma ${order.id} — hamma chekli mahsulot chek ` +
+              "maydonisiz almashtirildi, saqlangan chek ma'lumoti olib tashlandi",
+          );
+        }
       }
       await orderRepo.save(order);
 

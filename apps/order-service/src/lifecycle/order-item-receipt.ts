@@ -57,7 +57,12 @@ export function loadReceiptItems(
 ): Promise<OrderItem[]> {
   return repo.find({
     where: { order_id: orderId, commitent_tin: Not(IsNull()) },
-    select: { ...RECEIPT_SELECT, product_id: true, product_name: true },
+    select: {
+      ...RECEIPT_SELECT,
+      product_id: true,
+      product_name: true,
+      quantity: true,
+    },
     order: { id: 'ASC' },
   });
 }
@@ -65,41 +70,49 @@ export function loadReceiptItems(
 type ProductRef = {
   product_id?: string | number | null;
   product_name?: string | null;
+  quantity?: number;
 };
 
-const productKey = (item: ProductRef): string =>
-  item.product_id !== null &&
-  item.product_id !== undefined &&
-  String(item.product_id) !== ''
-    ? `p:${String(item.product_id)}`
-    : `n:${String(item.product_name ?? '').trim()}`;
+const idOf = (item: ProductRef): string => String(item.product_id ?? '');
+const nameOf = (item: ProductRef): string =>
+  String(item.product_name ?? '').trim();
+
+/**
+ * Ayni mahsulotmi: ikkalasida katalog id bo'lsa — faqat id; bittasi
+ * katalogsiz bo'lsa (hamkor yangilashida katalog vaqtincha javob bermadi) —
+ * nom bo'yicha, aks holda chek o'sha mahsulotda yo'qolardi.
+ */
+const sameProduct = (a: ProductRef, b: ProductRef): boolean =>
+  idOf(a) && idOf(b)
+    ? idOf(a) === idOf(b)
+    : nameOf(a) !== '' && nameOf(a) === nameOf(b);
 
 /**
  * Buyurtma qatorlari almashtirilganda (`updateFull` `items`) chek maydonisiz
  * kelgan qatorga ESKI qatordagi AYNI mahsulotniki ko'chadi: narx va kodlar
  * bir donaga tegishli, son o'zgarsa ham amal qiladi. Yangi mahsulot cheksiz
  * qoladi. Jami COD ga endi teng bo'lmasa buni o'quvchi
- * (`partnerReceiptProblem`) aytadi — bu yerda hech narsa o'chirilmaydi.
+ * (`partnerReceiptProblem`) aytadi.
+ *
+ * Bir mahsulot ikki qatorda (har xil narx) bo'lsa: avval soni teng, keyin
+ * hali olinmagan eski qator; ortiqcha yangi qator — birinchi mosini oladi.
  */
 export function carryReceiptColumns<
   T extends ProductRef & Partial<ReceiptItemColumns>,
 >(next: T[], previous: OrderItem[]): T[] {
-  const pool = new Map<string, Array<Partial<ReceiptItemColumns>>>();
-  for (const item of previous) {
-    const columns = pickReceiptColumns(item);
-    if (!columns.commitent_tin) continue;
-    const key = productKey(item);
-    pool.set(key, [...(pool.get(key) ?? []), columns]);
-  }
-  if (!pool.size) return next;
+  const free = new Set(previous.filter((row) => row.commitent_tin));
+  if (!free.size) return next;
+  const all = [...free];
   return next.map((item) => {
     if (item.commitent_tin) return item;
-    const candidates = pool.get(productKey(item));
-    if (!candidates) return item;
-    // Bir mahsulot ikki qatorda (har xil narx) — tartib bo'yicha; ortiqcha
-    // yangi qator oxirgisini oladi.
-    const columns = candidates.length > 1 ? candidates.shift() : candidates[0];
-    return { ...item, ...columns };
+    const candidates = [...free].filter((row) => sameProduct(row, item));
+    const match =
+      candidates.find((row) => row.quantity === item.quantity) ??
+      candidates[0] ??
+      all.find((row) => sameProduct(row, item));
+    if (!match) return item;
+    free.delete(match);
+    return { ...item, ...pickReceiptColumns(match) };
   });
 }
 
