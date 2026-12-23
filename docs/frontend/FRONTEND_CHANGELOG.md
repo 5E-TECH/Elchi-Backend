@@ -36,6 +36,22 @@ Hammasi `TEZKOR_ENABLED=true` bo'lgandagina ishlaydi (aks holda 404). Rollar: `m
 - Xato kodlari (`code` + qo'shimcha maydonlar): 409 `TEZKOR_CUTOFF_PASSED` / `PICKUP_POINT_CLOSED` (`reason`, `draft_allowed: true` — «Qoralama sifatida saqlash» taklif qiling), `SERVICE_PAUSED` (`scope`), `MARKET_REQUISITES_PENDING` (`field`), `OUTSIDE_SERVICE_AREA` (`field`), `DISTANCE_TOO_LONG` (`distance_m`, `max_distance_km`), `COD_LIMIT_EXCEEDED` / `DECLARED_VALUE_LIMIT_EXCEEDED` (`max`), `CITY_TARIFF_NOT_CONFIGURED`, `CITY_SERVICE_AREA_NOT_CONFIGURED`, `CITY_QUOTE_EXPIRED` (`reason` — narxni qayta so'rang), `CITY_ORDER_NOT_EDITABLE`, `CITY_ORDER_CHANGE_NOT_PENDING`, `ACTIVE_ORDERS_EXIST` (`count`), `PICKUP_POINT_INACTIVE`, `CITY_DRAFT_ALREADY_SUBMITTED` (`order_id`), `CITY_ORDER_VERSION_CONFLICT` (`current_version`); 404 `CITY_ORDER_NOT_FOUND`, `PICKUP_POINT_NOT_FOUND`, `CITY_DRAFT_NOT_FOUND`; 400 `CITY_COD_INCREASE_NOT_ALLOWED`.
 - Hub sahifalari o'zgarmaydi: Tezkor buyurtmalari hub ro'yxatlari, hisoblagichlari, qabul/skan va kuryer pochtalariga tushmaydi (hub amali urinilsa — 409 `CITY_ORDER_HUB_FLOW_FORBIDDEN`).
 
+### 2026-12-23 — «Limitdan oshganlar»: `GET /orders?overdue=24|48|72&holder=`
+
+Deploy: **api-gateway**, **order-service** (`libs/common`), migratsiya `1716000000307` (faqat indeks
+`IDX_orders_overdue`, ustun/backfill yo'q). Env yo'q.
+
+- ✏️ [gateway → order] `GET /orders`, `GET /orders/export/excel`, `GET /orders/status-counts` — yangi `overdue`
+  (`24` | `48` | `72` soat): bizning qo'limizdagi (kuryer, filial, HQ) ochiq buyurtmalar — qabul qilingan, yo'lda,
+  kutilmoqda, mijoz kutilmoqda, bekor (marketga topshirilmagan), bekor — jo'natilgan — hozirgi joyida
+  (`last_handover_at`, bo'sh bo'lsa `createdAt`) shu soatdan ko'p turgani. Muddat (limit) — kuryer muddati 48 soat
+  (filial / HQ uchun alohida muddat yo'q). `holder` — `COURIER` | `BRANCH` | `HQ` (vergul bilan bir nechtasi; faqat
+  `overdue` bilan). Qolgan filtrlar (market, filial, viloyat, kuryer, holat, sana, qidiruv) va rol doirasi bilan AND.
+  `sort_by` berilmasa — eng uzoq turgani birinchi. Rollar: superadmin, admin, manager, logist, courier, market —
+  boshqasi 403; noto'g'ri qiymat 400. Qatorda `holder_type` va `last_handover_at` allaqachon bor.
+- 🔧 FE: Buyurtmalar sarlavhasida «Limitdan oshganlar» tugmasi — `/orders?overdue=48` rejimi (eski
+  «Kuryerdagi buyurtmalar» o'rniga, `courier_hold` filtri o'zgarmagan).
+
 ### 2026-12-23 — Elchi Tezkor BE-01 PR-2: dispatch-service skeleti
 
 Deploy: yangi konteyner **dispatch-service** (port 3025) + hamma servislar (`libs/common`). Migratsiya va yangi env yo'q.
