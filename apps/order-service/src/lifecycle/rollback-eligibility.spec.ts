@@ -95,8 +95,23 @@ describe('evaluateRollbackEligibility (D1–D4)', () => {
     ).toMatchObject({ allowed: false, code: 'COURIER_REMITTED' });
   });
 
+  it('Ega 2026-12-23: manfiy (kredit) D1 qator — to`siq emas (kuryerga qarz): menejer va superadmin courier_remitted, kuryer COURIER_REMITTED', () => {
+    const sale = withSale({
+      status: SettlementStatus.COURIER_SETTLED,
+      courier_amount: -4000,
+    });
+    for (const actor of [base().actor, SA]) {
+      expect(evaluateRollbackEligibility(base({ sale, actor }))).toMatchObject({
+        allowed: true,
+        path: 'courier_remitted',
+      });
+    }
+    expect(
+      evaluateRollbackEligibility(base({ sale, actor: COURIER })),
+    ).toMatchObject({ allowed: false, code: 'COURIER_REMITTED' });
+  });
+
   it.each([
-    ['manfiy qator', { courier_amount: -4000 }, {}, 'manfiy (kredit)'],
     ['filialsiz qator', { branch_id: null }, {}, 'filialsiz'],
     ['HQ qatori', { branch_id: '1' }, {}, 'bosh ofisga yozilgan'],
     [
@@ -523,7 +538,7 @@ describe('HQ sotuvi (branch_id NULL) — superadmin settled yo`li', () => {
     }
   });
 
-  it('HQ qatorida manfiy (kredit) summa yoki filial to`lovi — CORRECTION_REQUIRED', () => {
+  it('HQ qatorida manfiy (kredit) summa — ruxsat (kuryerning HQ qoldig`iga qarz, ega 2026-12-23); filial to`lovi — CORRECTION_REQUIRED', () => {
     expect(
       evaluateRollbackEligibility(
         hqBase(SettlementStatus.BRANCH_SETTLED, {
@@ -534,7 +549,7 @@ describe('HQ sotuvi (branch_id NULL) — superadmin settled yo`li', () => {
           }),
         }),
       ),
-    ).toMatchObject({ allowed: false, code: 'CORRECTION_REQUIRED' });
+    ).toMatchObject({ allowed: true, path: 'settled' });
     expect(
       evaluateRollbackEligibility(
         hqBase(SettlementStatus.BRANCH_SETTLED, {

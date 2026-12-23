@@ -196,17 +196,6 @@ export function isRemittedSale(
 }
 
 /**
- * S6 — kuryer qo'shimcha xarajat krediti (manfiy qator) bilan bekor qilgan
- * va uni topshiriqda ishlatgan buyurtma: avtomatik qaytarish kuryer
- * qoldig'ini manfiy qilardi. Xabar foydalanuvchiga YO'L ko'rsatadi (T6 —
- * to'lovni qaytarish / tahrirlash, keyin qator yana ochiq bo'ladi).
- */
-export const REMITTED_CREDIT_ROW_MESSAGE =
-  "Bu buyurtmada qo'shimcha xarajat krediti (manfiy (kredit) summa) bor va kuryer pulni filialga " +
-  "topshirib bo'lgan — avtomatik qaytarib bo'lmaydi. Superadmin: Moliya → kuryer to'lovlari " +
-  "tarixida shu topshiriqni qaytaring yoki tahrirlang (T6); shundan keyin buyurtmani qaytarish mumkin bo'ladi";
-
-/**
  * M6 — kuryer topshirgan summani uning qoldig'iga kredit qilish xavfsizmi.
  * `null` — xavfsiz; aks holda aniq sabab. `prepareRemittedCourierCredit`
  * bilan AYNAN bir xil shartlar.
@@ -226,9 +215,10 @@ export function remittedCreditBlocker(
   if (!sale || !norm(sale.courier_id)) {
     return 'Kuryer hisob-kitob qatori topilmadi — rollback bajarilmadi';
   }
-  if (toTiyin(sale.courier_amount) <= 0) {
-    return REMITTED_CREDIT_ROW_MESSAGE;
-  }
+  // Ega 2026-12-23: manfiy (kredit) qator — kuryer qo'shimcha xarajat
+  // kreditini topshiriqda ishlatgan — endi to'siq emas: teskari yozuv
+  // qoldiqqa QARZ bo'lib tushadi (FIFO manfiy qoldiqni keyingi topshirishda
+  // avval yopadi), kechiktirilgan E zanjiridagi kabi.
   const branchId = norm(sale.branch_id);
   if (!branchId) {
     return "Kuryer to'lovi filialsiz qatorda — rollback mumkin emas (naqd bosh ofisda)";
@@ -286,9 +276,10 @@ export function hqCourierCreditBlocker(
   if (!sale || !norm(sale.courier_id)) {
     return 'Kuryer hisob-kitob qatori topilmadi — rollback bajarilmadi';
   }
-  if (toTiyin(sale.courier_amount) <= 0) {
-    return REMITTED_CREDIT_ROW_MESSAGE;
-  }
+  // Ega 2026-12-23: manfiy (kredit) qator — kuryer qo'shimcha xarajat
+  // kreditini topshiriqda ishlatgan — endi to'siq emas: teskari yozuv
+  // qoldiqqa QARZ bo'lib tushadi (FIFO manfiy qoldiqni keyingi topshirishda
+  // avval yopadi), kechiktirilgan E zanjiridagi kabi.
   if (!ctx.carryTablePresent) {
     return (
       "Hisob-kitob qoldig'i jadvali topilmadi — kuryer kreditini yozib bo'lmaydi, " +
