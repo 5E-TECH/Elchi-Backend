@@ -2,7 +2,11 @@ import { of } from 'rxjs';
 import { Order_status, Post_status } from '@app/common';
 import { RpcException } from '@nestjs/microservices';
 import { LogisticsServiceService } from './logistics-service.service';
-import { expandUpdateMany } from './testing/order-update-many.mock';
+import {
+  expandUpdateMany,
+  isUpdateManyCmd,
+  routeUpdateMany,
+} from './testing/order-update-many.mock';
 
 /** Holatli soxta order-service: `order.update` qatorni o'zgartiradi, ro'yxat filtrlanadi. */
 function statefulOrders(rows: Array<Record<string, unknown>>) {
@@ -16,7 +20,7 @@ function statefulOrders(rows: Array<Record<string, unknown>>) {
           query?: { canceled_post_id?: string; search_order_ids?: string[] };
         },
       ): unknown => {
-        if (pattern.cmd === 'order.update_many') {
+        if (isUpdateManyCmd(pattern.cmd)) {
           return expandUpdateMany(client.send, payload as never);
         }
         if (pattern.cmd === 'order.find_all') {
@@ -100,7 +104,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       identityClient as any,
       {} as any,
@@ -167,7 +171,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -257,7 +261,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -325,7 +329,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -405,7 +409,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -486,7 +490,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -573,7 +577,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -639,7 +643,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -698,7 +702,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -796,7 +800,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -884,7 +888,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -972,7 +976,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -1036,7 +1040,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -1107,7 +1111,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -1172,7 +1176,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,
@@ -1235,7 +1239,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
           pattern: { cmd: string },
           payload?: { id?: string; dto?: Record<string, unknown> },
         ): unknown => {
-          if (pattern.cmd === 'order.update_many') {
+          if (isUpdateManyCmd(pattern.cmd)) {
             return expandUpdateMany(orderClient.send, payload as never);
           }
           if (pattern.cmd === 'order.find_all') {
@@ -1286,7 +1290,7 @@ describe('LogisticsServiceService createCanceledPost', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,

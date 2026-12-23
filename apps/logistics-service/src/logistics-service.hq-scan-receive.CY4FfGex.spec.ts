@@ -2,7 +2,10 @@ import { of, throwError } from 'rxjs';
 import { Order_status, Post_status } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
 import { decideHqScanReceive } from './cancelled-hq-scan-receive';
-import { expandUpdateMany } from './testing/order-update-many.mock';
+import {
+  expandUpdateMany,
+  isUpdateManyCmd,
+} from './testing/order-update-many.mock';
 
 /**
  * CY4FfGex — «Pochta → Rad etilgan → Tezkor qabul» (ega so'rovi 2026-12-03):
@@ -181,7 +184,7 @@ describe('CY4FfGex — hqScanReceiveCanceledOrder', () => {
             requester?: Row;
           },
         ): any => {
-          if (pattern.cmd === 'order.update_many') {
+          if (isUpdateManyCmd(pattern.cmd)) {
             return expandUpdateMany(orderClient.send, payload as any);
           }
           if (pattern.cmd === 'order.find_by_id') {

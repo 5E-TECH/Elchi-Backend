@@ -3,7 +3,11 @@ import { of, throwError, timer } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { Order_status, Post_status } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
-import { expandUpdateMany } from './testing/order-update-many.mock';
+import {
+  expandUpdateMany,
+  isUpdateManyCmd,
+  routeUpdateMany,
+} from './testing/order-update-many.mock';
 
 /**
  * Bekor pochtani ommaviy qabul qilish va ro'yxatlari (ega 2026-12-19: «bir
@@ -61,7 +65,7 @@ function setup(options: {
   const updates: Row[] = [];
   const orderClient: { send: jest.Mock } = {
     send: jest.fn((pattern: { cmd: string }, payload: Row): unknown => {
-      if (pattern.cmd === 'order.update_many') {
+      if (isUpdateManyCmd(pattern.cmd)) {
         return expandUpdateMany(orderClient.send, payload as never);
       }
       if (pattern.cmd === 'order.find_all') {
@@ -256,7 +260,7 @@ function setup(options: {
     postRepo as any,
     {} as any,
     {} as any,
-    orderClient as any,
+    routeUpdateMany(orderClient) as any,
     branchClient as any,
     identityClient as any,
     { send: jest.fn(() => of({})) } as any,

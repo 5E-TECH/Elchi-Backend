@@ -130,6 +130,88 @@ describe('updateOrdersInBatches (order.update_many)', () => {
     );
   });
 
+  describe('bekor jo‘natish — har buyurtma o‘z tekshiruvi bilan', () => {
+    const guard = (id: string) => ({
+      status: 'cancelled',
+      canceled_post_id: null,
+      holder_type: 'COURIER',
+      holder_courier_id: '7',
+      holder_branch_id: id === '1000' ? '6' : '1',
+    });
+    const runGuarded = (service: LogisticsServiceService, orderIds: string[]) =>
+      (service as any).updateOrdersInBatches(
+        orderIds,
+        { status: 'cancelled (sent)', canceled_post_id: '55' },
+        { id: '7', roles: ['courier'], note: 'Canceled post created' },
+        new Map(orderIds.map((id) => [id, guard(id)])),
+      ) as Promise<PromiseSettledResult<void>[]>;
+
+    it('⭐ alohida buyruq, har buyurtmaning tekshiruvi `per_order` da', async () => {
+      const send = jest.fn((_pattern: { cmd: string }, payload: any) =>
+        of({
+          data: {
+            results: payload.ids.map((id: string) => ({ id, ok: true })),
+          },
+        }),
+      );
+      const results = await runGuarded(makeService(send), ids(2));
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0]).toEqual({
+        cmd: 'order.update_many_guarded',
+      });
+      expect(send.mock.calls[0][1]).toEqual({
+        ids: ['1000', '1001'],
+        dto: { status: 'cancelled (sent)', canceled_post_id: '55' },
+        requester: {
+          id: '7',
+          roles: ['courier'],
+          note: 'Canceled post created',
+        },
+        per_order: {
+          '1000': { canceled_send_guard: guard('1000') },
+          '1001': { canceled_send_guard: guard('1001') },
+        },
+      });
+      expect(results.every((row) => row.status === 'fulfilled')).toBe(true);
+    });
+
+    it('eski order-service (buyruq yo‘q) — har buyurtma O‘Z tekshiruvi bilan alohida', async () => {
+      const send = jest.fn((pattern: { cmd: string }) =>
+        pattern.cmd === 'order.update_many_guarded'
+          ? throwError(() => ({
+              status: 'error',
+              message:
+                'There is no matching message handler defined in the remote service.',
+            }))
+          : of({ statusCode: 200 }),
+      );
+      const results = await runGuarded(makeService(send), ids(2));
+
+      expect(send.mock.calls.slice(1)).toEqual([
+        [
+          { cmd: 'order.update' },
+          expect.objectContaining({
+            id: '1000',
+            requester: expect.objectContaining({
+              canceled_send_guard: guard('1000'),
+            }),
+          }),
+        ],
+        [
+          { cmd: 'order.update' },
+          expect.objectContaining({
+            id: '1001',
+            requester: expect.objectContaining({
+              canceled_send_guard: guard('1001'),
+            }),
+          }),
+        ],
+      ]);
+      expect(results.every((row) => row.status === 'fulfilled')).toBe(true);
+    });
+  });
+
   it('javob kechiksa — to‘plamdagi hammasi 502 (keyin qayta o‘qiladi), keyingi to‘plam davom etadi', async () => {
     jest.useFakeTimers();
     try {

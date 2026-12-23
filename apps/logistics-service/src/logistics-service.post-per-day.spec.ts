@@ -1,6 +1,7 @@
 import { of } from 'rxjs';
 import { Order_status, Post_status, startOfTashkentDay } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
+import { routeUpdateMany } from './testing/order-update-many.mock';
 
 /**
  * Egasi qarori (2026-11-03, BeePost kabi): filial va kuryerning pochta
@@ -31,7 +32,9 @@ describe('har kun — alohida pochta (Toshkent kuni)', () => {
       options.postRepo as any,
       {} as any,
       {} as any,
-      (options.orderClient ?? { send: jest.fn(() => of({})) }) as any,
+      routeUpdateMany(
+        options.orderClient ?? { send: jest.fn(() => of({})) },
+      ) as any,
       (options.branchClient ?? {
         send: jest.fn(() => of({ data: null })),
       }) as any,

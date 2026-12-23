@@ -4,6 +4,7 @@ import { of, throwError, type Observable } from 'rxjs';
 import { ActivityAction, Order_status, Post_status } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
 import { LogisticsServiceController } from './logistics-service.controller';
+import { routeUpdateMany } from './testing/order-update-many.mock';
 
 /**
  * Buyurtma ↔ filial qamrovi — logistics tomoni. Viloyat qoidasi (ega qarori,
@@ -179,7 +180,7 @@ describe('logistics.district.set_serving_branch / find_by_branch / clear_serving
       {} as any,
       {} as any,
       districtRepo as any,
-      { send: jest.fn(() => of({})) } as any,
+      routeUpdateMany({ send: jest.fn(() => of({})) }) as any,
       branchClient as any,
       { send: jest.fn(() => of({})) } as any,
       { send: jest.fn(() => of({})) } as any,
@@ -582,7 +583,7 @@ describe('assignOrdersToCourier — tuman qamrovi to‘sig‘i', () => {
       postRepo as any,
       {} as any,
       districtRepo as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       identityClient as any,
       { send: jest.fn(() => of({})) } as any,
@@ -834,7 +835,7 @@ describe('scanAssignOrder — tuman qamrovi to‘sig‘i', () => {
       postRepo as any,
       {} as any,
       districtRepo as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       { send: jest.fn(() => of({})) } as any,
       { send: jest.fn(() => of({})) } as any,
@@ -1045,7 +1046,7 @@ describe('createCanceledPost — begona CANCELLED_SENT kuryer pochtasiga tortilm
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       {} as any,
       {} as any,

@@ -5,6 +5,7 @@ import {
   CANCELED_SEND_BUSY_MESSAGE,
   LogisticsServiceService,
 } from './logistics-service.service';
+import { routeUpdateMany } from './testing/order-update-many.mock';
 
 type Row = Record<string, any>;
 
@@ -107,7 +108,7 @@ describe('bekor buyurtmalarni ommaviy jo‘natish', () => {
       postRepo as any,
       {} as any,
       {} as any,
-      orderClient as any,
+      routeUpdateMany(orderClient) as any,
       branchClient as any,
       { send: jest.fn(() => of({})) } as any,
       { send: jest.fn(() => of({})) } as any,
