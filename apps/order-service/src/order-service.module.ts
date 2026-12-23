@@ -137,6 +137,13 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
           // javob kutilmaydi (ketma-ket outbox pul hodisalarini kechiktirmasin).
           'integration.dispatch.courier_changed',
           'integration.dispatch.order_status',
+          // Elchi Tezkor: dispatch-service javobi KUTILMAYDI — u yiqilsa yoki
+          // sekin bo'lsa, ketma-ket publisher'da ortidagi pul hodisalari
+          // (FINANCE) har urinishda 5 s osilardi. Xabar baribir durable
+          // `dispatch_queue` da qoladi; yo'qolgan/qayta ishlanmagan hodisa uchun
+          // dispatch tomonida `searching` holatidagi buyurtmalarni solishtiruvchi
+          // sweeper bo'ladi (BE-03).
+          'dispatch.city_order.*',
         ],
         // 6kHnNH9j: ombor bandi/chiqimi/qaytishi — holat hodisasi, poison
         // bo'lmaydi (catalog idempotent; `out`/`release` — `lenient`).

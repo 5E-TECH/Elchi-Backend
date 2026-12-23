@@ -2050,7 +2050,16 @@ operator's active markets — foreign → 403, ambiguous write → 400; a body
   identity `identity.market.tezkor_requisites` (`legal_form`, `inn`).
   Outbox → DISPATCH (`dispatch_queue`): `dispatch.city_order.created` /
   `dispatch.city_order.cancelled` (dispatch-service ACKs only; dispatch logic
-  is a later epic).
+  is a later epic). These are in order-service `fireAndForgetPatterns`
+  (`dispatch.city_order.*`): a slow/down dispatch-service must not stall the
+  sequential outbox (FINANCE money events behind it). The message still sits
+  in the durable `dispatch_queue`; BE-03 adds a dispatch-side sweeper that
+  reconciles `searching` orders without a dispatch job.
+- **Planner statistics:** migration `1716000000308-AnalyzeOrdersDeliveryMode`
+  runs `ANALYZE order_schema.orders (delivery_mode)` — 306 added the column
+  metadata-only (no `pg_statistic` row), and the PR-B hub filters
+  (`delivery_mode = 'hub'`) would otherwise be estimated at ~0.5% and flip
+  hub list/analytics joins to nested loops until autoanalyze.
 - **Pricing** (`libs/common/src/tezkor/city-pricing.ts` pure +
   logistics `city-pricing/`): ACTIVE `city_tariff_version` (approved,
   `effective_from ≤ now`, newest) — none / incomplete params → 409
