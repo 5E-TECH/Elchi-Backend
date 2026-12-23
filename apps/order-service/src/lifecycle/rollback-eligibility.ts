@@ -87,6 +87,13 @@ export interface RollbackEligibilityContext {
    */
   ledgerMismatch: string | null;
   /**
+   * (ega 2026-12-23) Ishlatilgan kechiktirilgan E zanjiri uchun kuryer
+   * qarzini yozib bo'lmaydi (`deferredChainDebitBlocker`): hech kim, superadmin
+   * ham, avtomatik qaytara olmaydi — hamma rolga CORRECTION_REQUIRED.
+   * `null` / yo'q — to'siq yo'q.
+   */
+  deferredChainBlocker?: string | null;
+  /**
    * `false` — hisob-kitob hali o'qilmagan (yuklovchining 1-bosqichi): 5-qadam
    * (hisob-kitob bosqichi) baholanmaydi, faqat oldingi qadamlar rad etadi.
    */
@@ -189,17 +196,6 @@ export function isRemittedSale(
 }
 
 /**
- * S6 — kuryer qo'shimcha xarajat krediti (manfiy qator) bilan bekor qilgan
- * va uni topshiriqda ishlatgan buyurtma: avtomatik qaytarish kuryer
- * qoldig'ini manfiy qilardi. Xabar foydalanuvchiga YO'L ko'rsatadi (T6 —
- * to'lovni qaytarish / tahrirlash, keyin qator yana ochiq bo'ladi).
- */
-export const REMITTED_CREDIT_ROW_MESSAGE =
-  "Bu buyurtmada qo'shimcha xarajat krediti (manfiy (kredit) summa) bor va kuryer pulni filialga " +
-  "topshirib bo'lgan — avtomatik qaytarib bo'lmaydi. Superadmin: Moliya → kuryer to'lovlari " +
-  "tarixida shu topshiriqni qaytaring yoki tahrirlang (T6); shundan keyin buyurtmani qaytarish mumkin bo'ladi";
-
-/**
  * M6 — kuryer topshirgan summani uning qoldig'iga kredit qilish xavfsizmi.
  * `null` — xavfsiz; aks holda aniq sabab. `prepareRemittedCourierCredit`
  * bilan AYNAN bir xil shartlar.
@@ -219,9 +215,10 @@ export function remittedCreditBlocker(
   if (!sale || !norm(sale.courier_id)) {
     return 'Kuryer hisob-kitob qatori topilmadi — rollback bajarilmadi';
   }
-  if (toTiyin(sale.courier_amount) <= 0) {
-    return REMITTED_CREDIT_ROW_MESSAGE;
-  }
+  // Ega 2026-12-23: manfiy (kredit) qator — kuryer qo'shimcha xarajat
+  // kreditini topshiriqda ishlatgan — endi to'siq emas: teskari yozuv
+  // qoldiqqa QARZ bo'lib tushadi (FIFO manfiy qoldiqni keyingi topshirishda
+  // avval yopadi), kechiktirilgan E zanjiridagi kabi.
   const branchId = norm(sale.branch_id);
   if (!branchId) {
     return "Kuryer to'lovi filialsiz qatorda — rollback mumkin emas (naqd bosh ofisda)";
@@ -279,9 +276,10 @@ export function hqCourierCreditBlocker(
   if (!sale || !norm(sale.courier_id)) {
     return 'Kuryer hisob-kitob qatori topilmadi — rollback bajarilmadi';
   }
-  if (toTiyin(sale.courier_amount) <= 0) {
-    return REMITTED_CREDIT_ROW_MESSAGE;
-  }
+  // Ega 2026-12-23: manfiy (kredit) qator — kuryer qo'shimcha xarajat
+  // kreditini topshiriqda ishlatgan — endi to'siq emas: teskari yozuv
+  // qoldiqqa QARZ bo'lib tushadi (FIFO manfiy qoldiqni keyingi topshirishda
+  // avval yopadi), kechiktirilgan E zanjiridagi kabi.
   if (!ctx.carryTablePresent) {
     return (
       "Hisob-kitob qoldig'i jadvali topilmadi — kuryer kreditini yozib bo'lmaydi, " +
@@ -312,6 +310,14 @@ export function hqCourierCreditBlocker(
 /** Kuryer va menejerga: market to'lovi tilga olinmaydi (ega, 2026-11-27). */
 const SUPERADMIN_ONLY_NEUTRAL_MESSAGE =
   'Bu buyurtmani faqat superadmin qaytara oladi — superadminga murojaat qiling';
+
+/**
+ * Kuryer va menejerga, superadmin ham qaytara olmaydigan holatda (ishlatilgan
+ * E zanjiri qarzini yozib bo'lmaydi): «superadminga murojaat» emas — tuzatish
+ * kerak. Sabab tafsiloti (qarz, market to'lovi) aytilmaydi.
+ */
+export const CORRECTION_REQUIRED_NEUTRAL_MESSAGE =
+  "Bu buyurtmani avtomatik qaytarib bo'lmaydi — buxgalteriya tuzatishi kerak";
 
 /**
  * D4 — bekor posilka hali o'z filialida yoki o'z filiali kuryerida turibdimi.
@@ -473,6 +479,18 @@ export function evaluateRollbackEligibility(
         ? SUPERADMIN_ONLY_NEUTRAL_MESSAGE
         : "Bu buyurtmaning filial → market to'lovi migratsiya 246 orqaga qaytarilganda " +
             "konvertatsiya qilingan — avtomatik qaytarib bo'lmaydi, buxgalteriya tuzatishi kerak",
+    );
+  }
+  // (ega 2026-12-23) Zanjir qarzini yozib bo'lmaydi — sotuv qaysi bosqichda
+  // bo'lishidan qat'i nazar hech kim qaytara olmaydi: superadminga
+  // yo'naltirmaymiz (u ham CORRECTION_REQUIRED oladi). Endpoint
+  // (`prepareDeferredChainDebits`) bilan AYNI kod va matn.
+  if (ctx.deferredChainBlocker) {
+    return deny(
+      RB.CORRECTION_REQUIRED,
+      isSuperAdmin
+        ? ctx.deferredChainBlocker
+        : CORRECTION_REQUIRED_NEUTRAL_MESSAGE,
     );
   }
   if (!sale || sale.status === SettlementStatus.PENDING) {
