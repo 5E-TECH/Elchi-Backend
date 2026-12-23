@@ -2,8 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import {
   OutboxService,
+  TEZKOR_CITY_ADMIN_CMD,
   TEZKOR_SETTINGS_CMD,
   type TezkorApprovalKind,
+  type TezkorCityTariffDecisionInput,
   type TezkorSettingsApplyInput,
 } from '@app/common';
 import { ApprovalRequest } from '../entities/approval-request.entity';
@@ -20,6 +22,12 @@ import { ApprovalRequest } from '../entities/approval-request.entity';
  */
 export interface TezkorApprovalExecutor {
   execute(approval: ApprovalRequest, manager: EntityManager): Promise<void>;
+  /**
+   * Ixtiyoriy: so'rov RAD ETILGANDA / BEKOR QILINGANDA (o'sha tranzaksiyada)
+   * — boshqa servisdagi qoralamani yopish uchun (`tariff_change`: logistics
+   * `city_tariff_version(pending)` → `rejected` / `cancelled`).
+   */
+  release?(approval: ApprovalRequest, manager: EntityManager): Promise<void>;
 }
 
 /**
@@ -44,6 +52,21 @@ export class TezkorApprovalExecutors {
       settings_change: {
         execute: (approval, manager) =>
           this.enqueueSettingsApply(approval, manager),
+      },
+      // BE-02 PR-C: tarif versiyasi (logistics `city_tariff_version`).
+      tariff_change: {
+        execute: (approval, manager) =>
+          this.enqueueTariffDecision(
+            approval,
+            manager,
+            TEZKOR_CITY_ADMIN_CMD.tariffApply,
+          ),
+        release: (approval, manager) =>
+          this.enqueueTariffDecision(
+            approval,
+            manager,
+            TEZKOR_CITY_ADMIN_CMD.tariffRelease,
+          ),
       },
     };
   }
@@ -70,6 +93,51 @@ export class TezkorApprovalExecutors {
       );
     }
     await executor.execute(approval, manager);
+  }
+
+  /**
+   * Rad etish / bekor qilish tranzaksiyasi ichida: bajaruvchida `release`
+   * bo'lsa chaqiriladi (yo'q bo'lsa — hech narsa).
+   */
+  async release(
+    approval: ApprovalRequest,
+    manager: EntityManager,
+  ): Promise<void> {
+    await this.registry[approval.kind]?.release?.(approval, manager);
+  }
+
+  /**
+   * `tariff_change` → logistics-service (outbox): tasdiq — `apply`
+   * (versiya faol bo'ladi), rad / bekor — `release` (qoralama yopiladi).
+   * Logistics `approval_id` bo'yicha idempotent.
+   */
+  private async enqueueTariffDecision(
+    approval: ApprovalRequest,
+    manager: EntityManager,
+    pattern: string,
+  ): Promise<void> {
+    const payload = approval.payload ?? {};
+    const body: TezkorCityTariffDecisionInput = {
+      approval_id: String(approval.id),
+      tariff_version_id:
+        typeof payload.tariff_version_id === 'string' ||
+        typeof payload.tariff_version_id === 'number'
+          ? String(payload.tariff_version_id)
+          : approval.entity_id,
+      status: approval.status,
+      effective_from:
+        typeof payload.effective_from === 'string'
+          ? payload.effective_from
+          : null,
+      requested_by: String(approval.requested_by),
+      approved_by:
+        approval.approved_by === null ? null : String(approval.approved_by),
+      approved_at:
+        approval.approved_at instanceof Date
+          ? approval.approved_at.toISOString()
+          : null,
+    };
+    await this.outbox.enqueue('LOGISTICS', pattern, body, { manager });
   }
 
   /** `settings_change` → order-service (outbox, tasdiq bilan bitta tranzaksiyada). */

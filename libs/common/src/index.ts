@@ -85,6 +85,7 @@ export * from './integration/carrier-request-log';
 export * from './integration/carrier-dispatch-events';
 export * from './catalog/product-measure';
 export * from './catalog/product-code';
+export * from './catalog/product-fiscal';
 export * from './catalog/warehouse';
 export * from './contacts/contacts';
 export * from './order/cancel-return-stage';

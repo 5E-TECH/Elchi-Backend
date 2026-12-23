@@ -307,3 +307,218 @@ export function checkCityOrderWindow(input: {
   }
   return { ok: true };
 }
+
+/* ─── qat'iy sxema: `calendar` va `cutoff` guruhlari (BE-02 PR-C) ─────── */
+
+/**
+ * Admin taklifi (`/tezkor/admin/calendar`, `/tezkor/admin/settings/:group`)
+ * va qo'llashda qat'iy tekshiruv. Yuqoridagi `parseCity*Settings` YUMSHOQ
+ * qoladi (bazadagi eski qiymat buyurtma oqimini yiqitmasin), bu esa yangi
+ * qiymat bazaga noto'g'ri kirmasligi uchun.
+ */
+export type CitySettingsPayloadCheck =
+  | { ok: true; value: Record<string, unknown> }
+  | { ok: false; field: string; message: string };
+
+export const CITY_CALENDAR_HOLIDAYS_MAX = 366;
+
+const CALENDAR_KEYS = [
+  'work_start',
+  'work_end',
+  'working_weekdays',
+  'holidays',
+] as const;
+const CUTOFF_KEYS = [
+  'standard_until',
+  'express_until',
+  'standard_min_point_open_minutes',
+  'express_min_point_open_minutes',
+] as const;
+
+const unknownKey = (
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+  group: string,
+): CitySettingsPayloadCheck | null => {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      return {
+        ok: false,
+        field: key,
+        message: `«${group}» guruhida «${key}» sozlamasi yo'q`,
+      };
+    }
+  }
+  return null;
+};
+
+/** Haqiqiy kalendar sanasi (`2026-02-30` — yo'q). */
+function isRealDate(value: string): boolean {
+  if (!DATE_RE.test(value)) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return (
+    !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value
+  );
+}
+
+/**
+ * `calendar`: `{ work_start, work_end: "HH:MM" (start < end),
+ * working_weekdays: [1..7] (takrorsiz, bo'sh emas), holidays: ["YYYY-MM-DD"] }`
+ * — HAMMASI majburiy (guruh qiymati to'liq). Bayramlar saralanadi.
+ */
+export function checkCityCalendarPayload(
+  value: Record<string, unknown>,
+): CitySettingsPayloadCheck {
+  const extra = unknownKey(value, CALENDAR_KEYS, 'calendar');
+  if (extra) return extra;
+  const start = parseHhMm(value.work_start);
+  if (start === null || value.work_start !== formatHhMm(start)) {
+    return {
+      ok: false,
+      field: 'work_start',
+      message: '«work_start» majburiy, "HH:MM" (masalan "09:00")',
+    };
+  }
+  const end = parseHhMm(value.work_end);
+  if (end === null || value.work_end !== formatHhMm(end)) {
+    return {
+      ok: false,
+      field: 'work_end',
+      message: '«work_end» majburiy, "HH:MM" (masalan "21:00")',
+    };
+  }
+  if (start >= end) {
+    return {
+      ok: false,
+      field: 'work_end',
+      message: 'Ish vaqti tugashi boshlanishidan keyin bo‘lishi kerak',
+    };
+  }
+  const weekdays = value.working_weekdays;
+  if (
+    !Array.isArray(weekdays) ||
+    !weekdays.length ||
+    weekdays.length > 7 ||
+    !weekdays.every(
+      (day) =>
+        Number.isInteger(day) && (day as number) >= 1 && (day as number) <= 7,
+    ) ||
+    new Set(weekdays).size !== weekdays.length
+  ) {
+    return {
+      ok: false,
+      field: 'working_weekdays',
+      message:
+        '«working_weekdays» — 1 (dushanba) … 7 (yakshanba) raqamlari, takrorsiz, kamida bitta',
+    };
+  }
+  const holidays = value.holidays;
+  if (
+    !Array.isArray(holidays) ||
+    holidays.length > CITY_CALENDAR_HOLIDAYS_MAX
+  ) {
+    return {
+      ok: false,
+      field: 'holidays',
+      message: `«holidays» — "YYYY-MM-DD" sanalar ro'yxati (ko'pi bilan ${CITY_CALENDAR_HOLIDAYS_MAX}; bo'sh ro'yxat ham mumkin)`,
+    };
+  }
+  for (let i = 0; i < holidays.length; i++) {
+    const day: unknown = holidays[i];
+    if (typeof day !== 'string' || !isRealDate(day)) {
+      return {
+        ok: false,
+        field: `holidays[${i}]`,
+        message:
+          'Bayram sanasi "YYYY-MM-DD" ko‘rinishidagi haqiqiy sana bo‘lsin',
+      };
+    }
+  }
+  if (new Set(holidays).size !== holidays.length) {
+    return {
+      ok: false,
+      field: 'holidays',
+      message: 'Bayram sanalari takrorlangan',
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      work_start: formatHhMm(start),
+      work_end: formatHhMm(end),
+      working_weekdays: [...(weekdays as number[])].sort((a, b) => a - b),
+      holidays: [...(holidays as string[])].sort(),
+    },
+  };
+}
+
+const MINUTES_IN_DAY = 24 * 60;
+
+/**
+ * `cutoff`: `{ standard_until: "HH:MM" | null, express_until: "HH:MM" | null,
+ * standard_min_point_open_minutes: 0…1440 (majburiy),
+ * express_min_point_open_minutes: 0…1440 | null }`. Ko'rsatilmagan
+ * ixtiyoriy kalit — `null` deb saqlanadi.
+ */
+export function checkCityCutoffPayload(
+  value: Record<string, unknown>,
+): CitySettingsPayloadCheck {
+  const extra = unknownKey(value, CUTOFF_KEYS, 'cutoff');
+  if (extra) return extra;
+  const until = (key: 'standard_until' | 'express_until') => {
+    const raw = value[key];
+    if (raw === undefined || raw === null)
+      return { ok: true as const, v: null };
+    const minutes = parseHhMm(raw);
+    return minutes === null || raw !== formatHhMm(minutes)
+      ? { ok: false as const }
+      : { ok: true as const, v: formatHhMm(minutes) };
+  };
+  const standardUntil = until('standard_until');
+  if (!standardUntil.ok) {
+    return {
+      ok: false,
+      field: 'standard_until',
+      message: '«standard_until» — "HH:MM" yoki null',
+    };
+  }
+  const expressUntil = until('express_until');
+  if (!expressUntil.ok) {
+    return {
+      ok: false,
+      field: 'express_until',
+      message: '«express_until» — "HH:MM" yoki null',
+    };
+  }
+  const minutes = (raw: unknown) =>
+    typeof raw === 'number' &&
+    Number.isInteger(raw) &&
+    raw >= 0 &&
+    raw <= MINUTES_IN_DAY;
+  const standardMin = value.standard_min_point_open_minutes;
+  if (!minutes(standardMin)) {
+    return {
+      ok: false,
+      field: 'standard_min_point_open_minutes',
+      message: `«standard_min_point_open_minutes» majburiy, 0…${MINUTES_IN_DAY} butun daqiqa`,
+    };
+  }
+  const expressMin = value.express_min_point_open_minutes;
+  if (expressMin !== undefined && expressMin !== null && !minutes(expressMin)) {
+    return {
+      ok: false,
+      field: 'express_min_point_open_minutes',
+      message: `«express_min_point_open_minutes» — 0…${MINUTES_IN_DAY} butun daqiqa yoki null`,
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      standard_until: standardUntil.v,
+      express_until: expressUntil.v,
+      standard_min_point_open_minutes: standardMin,
+      express_min_point_open_minutes:
+        expressMin === undefined ? null : expressMin,
+    },
+  };
+}

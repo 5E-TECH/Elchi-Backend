@@ -337,6 +337,7 @@ export class TezkorApprovalService {
       row.decided_by = actor.id;
       row.decided_at = new Date();
       const saved = await repo.save(row);
+      await this.executors.release(saved, manager);
       await this.audit(
         manager,
         saved,
@@ -372,6 +373,7 @@ export class TezkorApprovalService {
       row.decided_by = actor.id;
       row.decided_at = new Date();
       const saved = await repo.save(row);
+      await this.executors.release(saved, manager);
       await this.audit(
         manager,
         saved,

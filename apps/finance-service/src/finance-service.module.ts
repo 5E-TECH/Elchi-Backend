@@ -111,6 +111,9 @@ import { TezkorApprovalExecutors } from './tezkor-approval/tezkor-approval.execu
     // (mUhkJHmi) GET /finance/history/:id → correctable.transfer: qabul
     // qilgan filial nomi (branch-service find_by_id; faqat o'qish, fail-open).
     RmqModule.register({ name: 'BRANCH' }),
+    // Elchi Tezkor (BE-02 PR-C): `tariff_change` tasdig'i / rad etilishi →
+    // logistics (`logistics.city.tariff.apply` / `.release`) — FAQAT outbox.
+    RmqModule.register({ name: 'LOGISTICS' }),
     DatabaseModule,
     // Transactional outbox: finance publishes `order.settlement.advance` to
     // order-service inside the cashbox-move transaction (Faza 2a). Reliable,
@@ -118,7 +121,7 @@ import { TezkorApprovalExecutors } from './tezkor-approval/tezkor-approval.execu
     OutboxModule.forService({
       // INTEGRATION — hamkorga hisob-kitob to'lovi xabari (pul-4), to'lov
       // tranzaksiyasida yoziladi.
-      targets: ['ORDER', 'NOTIFICATION', 'GATEWAY', 'INTEGRATION'],
+      targets: ['ORDER', 'NOTIFICATION', 'GATEWAY', 'INTEGRATION', 'LOGISTICS'],
       // (ePpLHPX2) Bildirishnoma javobi KUTILMAYDI: publisher ketma-ket
       // ishlaydi, notification-service yiqilsa har hodisa timeout'gacha
       // osilib, ortidagi PUL hodisalari (settlement advance) kechikardi.

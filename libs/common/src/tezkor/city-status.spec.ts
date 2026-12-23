@@ -393,8 +393,9 @@ describe('city order kontrakti', () => {
     expect(
       PUBLIC_ERROR_CODES[TEZKOR_CITY_ORDER_ERROR_CODES.VERSION_CONFLICT],
     ).toEqual(['current_version', 'city_status']);
+    // BE-02 PR-C: ommaviy yorliqda qaysi id topilmagani (`order_ids`).
     expect(PUBLIC_ERROR_CODES[TEZKOR_CITY_ORDER_ERROR_CODES.NOT_FOUND]).toEqual(
-      [],
+      ['order_ids'],
     );
     expect(
       PUBLIC_ERROR_CODES[TEZKOR_CITY_ORDER_ERROR_CODES.INPUT_REQUIRED],

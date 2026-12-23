@@ -11,6 +11,8 @@ import {
   ActivityLogQuery,
   formatProductSkuCode,
   normalizeProductBarcode,
+  checkProductFiscalFields,
+  type ProductFiscalPatch,
   parseProductSkuCode,
   productBarcodeEquivalents,
   productBarcodeLookupVariants,
@@ -95,6 +97,12 @@ export type ProductWriteDto = {
   volumetric_enabled?: boolean | string | null;
   // hY7uacJu: zavod shtrix kodi (satr; `null`/'' — tozalash).
   barcode?: string | null;
+  // Elchi Tezkor (BE-02 PR-C, M-18): fiskal maydonlar — ixtiyoriy;
+  // `null`/'' — tozalash (`has_marking` — faqat boolean).
+  mxik_code?: string | null;
+  unit_code?: string | null;
+  vat_rate?: number | string | null;
+  has_marking?: boolean | string;
 };
 
 /**
@@ -158,6 +166,10 @@ type ProductAuditSnapshot = {
   volumetric_enabled: boolean;
   barcode: string | null;
   sku_code: string | null;
+  mxik_code: string | null;
+  unit_code: string | null;
+  vat_rate: number | null;
+  has_marking: boolean;
 };
 
 @Injectable()
@@ -329,6 +341,15 @@ export class CatalogServiceService {
     this.badRequest("volumetric_enabled — true yoki false bo'lishi kerak");
   }
 
+  /** Tezkor M-18: MXIK / birlik / QQS / markirovka — `@app/common` qoidasi. */
+  private normalizeFiscal(
+    dto: ProductWriteDto | undefined,
+  ): ProductFiscalPatch {
+    const result = checkProductFiscalFields(dto);
+    if (!result.ok) this.badRequest(result.message);
+    return result.value;
+  }
+
   /** hY7uacJu: shtrix kod — `@app/common` qoidasi (EAN nazorat raqami va h.k.). */
   private normalizeBarcode(raw: unknown): string | null | undefined {
     const result = normalizeProductBarcode(raw);
@@ -460,6 +481,7 @@ export class CatalogServiceService {
       'update',
     );
     const barcode = this.normalizeBarcode(dto?.barcode);
+    const fiscal = this.normalizeFiscal(dto);
     this.assertDimensionsComplete({
       length_cm: dimensions.length_cm ?? product.length_cm,
       width_cm: dimensions.width_cm ?? product.width_cm,
@@ -486,6 +508,7 @@ export class CatalogServiceService {
     }
     if (volumetric !== undefined) product.volumetric_enabled = volumetric;
     if (barcode !== undefined) product.barcode = barcode;
+    Object.assign(product, fiscal);
   }
 
   /**
@@ -504,6 +527,10 @@ export class CatalogServiceService {
       volumetric_enabled: product.volumetric_enabled ?? true,
       barcode: product.barcode ?? null,
       sku_code: product.sku_code ?? null,
+      mxik_code: product.mxik_code ?? null,
+      unit_code: product.unit_code ?? null,
+      vat_rate: product.vat_rate ?? null,
+      has_marking: product.has_marking ?? false,
     };
   }
 
@@ -745,6 +772,7 @@ export class CatalogServiceService {
       'create',
     );
     const barcode = this.normalizeBarcode(dto?.barcode);
+    const fiscal = this.normalizeFiscal(dto);
 
     await this.ensureMarketExists(dto.user_id);
     await this.ensureNameAvailable(String(dto.user_id), name);
@@ -763,6 +791,7 @@ export class CatalogServiceService {
       height_cm: heightCm ?? null,
       volumetric_enabled: volumetric ?? true,
       barcode: barcode ?? null,
+      ...fiscal,
     });
     let saved: Product;
     try {

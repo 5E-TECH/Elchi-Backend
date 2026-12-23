@@ -517,6 +517,14 @@ export const orderValidationSchema = Joi.object({
   // Elchi Tezkor (BE-02 PR-B) — outbox maqsadi DISPATCH (`dispatch.city_order.*`).
   // Kalitsiz ham ko'tariladi (gateway / dispatch-service bilan bir xil sukut).
   RABBITMQ_DISPATCH_QUEUE: Joi.string().empty('').default('dispatch_queue'),
+  // Elchi Tezkor (BE-02 PR-C) — buyurtma sirlari kaliti (kuzatish tokeni,
+  // topshirish kodi xeshi, PIN shifri). Bo'sh — ACCESS_TOKEN_KEY. Faol
+  // buyurtma yo'q paytda almashtiring (ochiq buyurtmalar kodlari o'zgaradi).
+  TEZKOR_SECRETS_KEY: Joi.string()
+    .min(32)
+    .custom(rejectWeakSecret, 'weak-secret check')
+    .allow('')
+    .optional(),
   ...salePricingKeys,
 });
 
@@ -564,6 +572,9 @@ export const logisticsValidationSchema = Joi.object({
   // bo'sh — narx zaxira yo'ldan (tuman jadvali / to'g'ri chiziq × 1,4),
   // `price_needs_review = true`.
   YANDEX_ROUTER_API_KEY: Joi.string().allow('').optional(),
+  // Elchi Tezkor (BE-02 PR-C) — tarif taklifi finance `approval_request`
+  // (`tariff_change`) yaratadi. Kalitsiz ham ko'tariladi.
+  RABBITMQ_FINANCE_QUEUE: Joi.string().empty('').default('finance_queue'),
 });
 
 export const financeValidationSchema = Joi.object({
@@ -594,6 +605,9 @@ export const financeValidationSchema = Joi.object({
   // (y8Tqm9Ap) `off` — smena jadvali cron'i umuman ishga tushmaydi
   // (favqulodda o'chirish; odatiy boshqaruv — superadmin sozlamasi).
   FINANCE_SHIFT_SCHEDULER: Joi.string().allow('').optional(),
+  // Elchi Tezkor (BE-02 PR-C) — `tariff_change` tasdig'i outbox orqali
+  // logistics'ga (`logistics.city.tariff.apply` / `.release`).
+  RABBITMQ_LOGISTICS_QUEUE: Joi.string().empty('').default('logistics_queue'),
 });
 
 export const notificationValidationSchema = Joi.object({

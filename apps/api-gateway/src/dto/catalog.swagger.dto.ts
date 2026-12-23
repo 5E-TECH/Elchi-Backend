@@ -9,6 +9,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -16,6 +17,8 @@ import {
   ValidateIf,
 } from 'class-validator';
 import {
+  PRODUCT_MXIK_CODE_RE,
+  PRODUCT_UNIT_CODE_RE,
   PRODUCT_BARCODE_MAX_LENGTH,
   PRODUCT_DIMENSION_CM_MAX,
   PRODUCT_DIMENSION_CM_MIN,
@@ -235,6 +238,81 @@ const BarcodeField = () =>
     }),
   );
 
+/**
+ * Elchi Tezkor (BE-02 PR-C, M-18 «Mening tovarlarim») — fiskal maydonlar.
+ * Hammasi IXTIYORIY; eski mijozlar yubormaydi — o'zgarmaydi. `null` / `''`
+ * — tozalash. Qayta tekshiruv — catalog-service (`checkProductFiscalFields`).
+ */
+const MxikCodeField = () =>
+  applyDecorators(
+    ApiPropertyOptional({
+      type: String,
+      nullable: true,
+      example: '06402001001000000',
+      description:
+        "MXIK (IKPU) kodi — 17 ta raqam (soliq.uz klassifikatori). Ixtiyoriy; `null` / '' — tozalash. Naqd Tezkor buyurtmasida chek uchun kerak.",
+    }),
+    Transform(({ value }: { value: unknown }) =>
+      typeof value === 'string' ? value.trim() || null : value,
+    ),
+    IsOptional(),
+    IsString({ message: "mxik_code satr bo'lishi kerak" }),
+    Matches(PRODUCT_MXIK_CODE_RE, { message: 'mxik_code — 17 ta raqam' }),
+  );
+
+const UnitCodeField = () =>
+  applyDecorators(
+    ApiPropertyOptional({
+      type: String,
+      nullable: true,
+      example: '796',
+      maxLength: 16,
+      description:
+        "O'lchov birligi kodi (soliq klassifikatori, masalan `796` — dona). Ixtiyoriy; `null` / '' — tozalash.",
+    }),
+    Transform(({ value }: { value: unknown }) =>
+      typeof value === 'string' ? value.trim() || null : value,
+    ),
+    IsOptional(),
+    IsString({ message: "unit_code satr bo'lishi kerak" }),
+    Matches(PRODUCT_UNIT_CODE_RE, {
+      message: 'unit_code — 1…16 belgi (raqam, lotin harf, . _ -)',
+    }),
+  );
+
+const VatRateField = () =>
+  applyDecorators(
+    ApiPropertyOptional({
+      example: 12,
+      nullable: true,
+      minimum: 0,
+      maximum: 100,
+      description:
+        "QQS stavkasi, % (0…100, ko'pi bilan 2 kasr). Ixtiyoriy; `null` / '' — tozalash.",
+    }),
+    IsOptional(),
+    Transform(toPriceValue),
+    IsNumber(
+      { allowNaN: false, allowInfinity: false },
+      { message: 'vat_rate — 0…100 oralig‘idagi son' },
+    ),
+    MaxDecimals(2, "vat_rate — ko'pi bilan 2 kasrli son"),
+    Min(0, { message: 'vat_rate — 0…100' }),
+    Max(100, { message: 'vat_rate — 0…100' }),
+  );
+
+const HasMarkingField = () =>
+  applyDecorators(
+    ApiPropertyOptional({
+      type: Boolean,
+      description:
+        'Markirovkali tovar (topshirishda markirovka kodi kerak). Ixtiyoriy; yaratishda berilmasa — false.',
+    }),
+    ValidateIf((_object: object, value: unknown) => value !== undefined),
+    Transform(toOptionalBoolean),
+    IsBoolean({ message: 'has_marking — true yoki false' }),
+  );
+
 export class CreateProductRequestDto {
   @ApiPropertyOptional({
     type: 'string',
@@ -295,6 +373,18 @@ export class CreateProductRequestDto {
 
   @BarcodeField()
   barcode?: string | null;
+
+  @MxikCodeField()
+  mxik_code?: string | null;
+
+  @UnitCodeField()
+  unit_code?: string | null;
+
+  @VatRateField()
+  vat_rate?: number | null;
+
+  @HasMarkingField()
+  has_marking?: boolean;
 }
 
 export class UpdateProductRequestDto {
@@ -355,6 +445,18 @@ export class UpdateProductRequestDto {
 
   @BarcodeField()
   barcode?: string | null;
+
+  @MxikCodeField()
+  mxik_code?: string | null;
+
+  @UnitCodeField()
+  unit_code?: string | null;
+
+  @VatRateField()
+  vat_rate?: number | null;
+
+  @HasMarkingField()
+  has_marking?: boolean;
 }
 
 /** hY7uacJu: `GET /product/by-code/:code` qatori (faqat Swagger uchun). */

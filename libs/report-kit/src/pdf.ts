@@ -12,7 +12,8 @@ import { NBSP, pdfRuns, pdfText } from './pdf-text';
 // Faqat tip: `xlsx.ts` (exceljs) PDF quradigan servisga yuklanmasin.
 import type { ReportTone } from './xlsx';
 
-export { NBSP, pdfSigned, pdfSom, pdfText } from './pdf-text';
+export { NBSP, pdfRuns, pdfSigned, pdfSom, pdfText } from './pdf-text';
+export type { PdfTextRun } from './pdf-text';
 
 /**
  * ELCHI PDF HISOBOTLARI — Excel to'plami (`xlsx.ts`) bilan bir xil ko'rinish
@@ -90,6 +91,22 @@ function fontBuffer(face: PdfFace): Buffer {
   }
   return buffer;
 }
+
+/**
+ * Hisobot shriftlarini (Manrope + o'zbek kirill Noto) BOSHQA pdfkit
+ * hujjatiga ro'yxatdan o'tkazadi — `PdfReport` dan tashqari maketlar
+ * (masalan Tezkor yorlig'i). Matnni `pdfText` + `pdfRuns` bilan chizing,
+ * shrift nomi — `pdfFontFace`.
+ */
+export function registerReportFonts(doc: PDFKit.PDFDocument): void {
+  for (const face of Object.keys(FACES) as PdfFace[]) {
+    doc.registerFont(face, fontBuffer(face));
+  }
+}
+
+/** `registerReportFonts` dan keyin: og'irlik va bo'lak turi → shrift nomi. */
+export const pdfFontFace = (weight: PdfWeight, noto: boolean): string =>
+  faceOf(weight, noto);
 
 /** Bosh harf balandligining yarmi (em) — vertikal markaz (Manrope 1440/2000). */
 const HALF_CAP = 0.36;
@@ -244,9 +261,7 @@ export class PdfReport {
         Creator: 'Elchi Pochta',
       },
     });
-    for (const face of Object.keys(FACES) as PdfFace[]) {
-      this.doc.registerFont(face, fontBuffer(face));
-    }
+    registerReportFonts(this.doc);
     const chunks: Buffer[] = [];
     this.output = new Promise<Buffer>((resolve, reject) => {
       this.doc.on('data', (chunk: Buffer) => chunks.push(chunk));

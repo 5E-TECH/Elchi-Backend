@@ -5,6 +5,7 @@ import {
   ActivityAction,
   TEZKOR_APPROVAL_CMD,
   TEZKOR_APPROVAL_ERROR_CODES,
+  TEZKOR_CITY_ADMIN_CMD,
   TEZKOR_SETTINGS_CMD,
 } from '@app/common';
 import { ApprovalRequest } from '../entities/approval-request.entity';
@@ -209,7 +210,10 @@ describe('Tezkor BE-01 — 2 bosqichli tasdiq: yaratish', () => {
       statusCode: 400,
       code: TEZKOR_APPROVAL_ERROR_CODES.KIND_NOT_SUPPORTED,
     });
-    expect(w.executors.supportedKinds()).toEqual(['settings_change']);
+    expect(w.executors.supportedKinds()).toEqual([
+      'settings_change',
+      'tariff_change',
+    ]);
   });
 
   it('so‘rovchisiz — 403', async () => {
@@ -474,6 +478,137 @@ describe('Tezkor BE-01 — 2 bosqichli tasdiq: qaror', () => {
     expect(await rpcError(w.service.list({ status: 'done' }))).toMatchObject({
       statusCode: 400,
     });
+  });
+});
+
+describe('Tezkor BE-02 PR-C — tariff_change bajaruvchisi', () => {
+  const tariffRequest = (requester = ADMIN_A) => ({
+    kind: 'tariff_change',
+    entity_type: 'city_tariff',
+    entity_id: 'city_km',
+    payload: {
+      tariff_version_id: '4',
+      version: 3,
+      params: { base_price: 15_000 },
+      effective_from: '2027-01-01T00:00:00.000Z',
+      base_tariff_version_id: '2',
+    },
+    reason: 'Yanvardan yangi tarif',
+    requester,
+    single_pending: true,
+  });
+  const seeded = async () => {
+    const w = createWorld();
+    const res: any = await w.service.create(tariffRequest(ADMIN_A));
+    expect(res.statusCode).toBe(201);
+    w.activityLog.logWithin.mockClear();
+    return w;
+  };
+
+  it('⭐ yaratiladi (bajaruvchi ulangan) — 201', async () => {
+    const w = await seeded();
+    expect(w.rows()[0]).toMatchObject({
+      kind: 'tariff_change',
+      status: 'pending',
+      entity_id: 'city_km',
+    });
+    expect(w.outbox.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('⭐ so‘rovchi o‘zi tasdiqlay olmaydi — 403 APPROVAL_SAME_USER, logistics’ga hech narsa', async () => {
+    const w = await seeded();
+    const err = await rpcError(
+      w.service.approve({ id: '1', requester: ADMIN_A }),
+    );
+    expect(err).toMatchObject({
+      statusCode: 403,
+      code: TEZKOR_APPROVAL_ERROR_CODES.SAME_USER,
+    });
+    expect(w.outbox.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('moliya tarifni tasdiqlay olmaydi — 403 APPROVAL_ROLE_FORBIDDEN', async () => {
+    const w = await seeded();
+    const err = await rpcError(
+      w.service.approve({ id: '1', requester: FINANCE }),
+    );
+    expect(err).toMatchObject({
+      statusCode: 403,
+      code: TEZKOR_APPROVAL_ERROR_CODES.ROLE_FORBIDDEN,
+    });
+  });
+
+  it('⭐ boshqa admin tasdiqlaydi → outbox LOGISTICS `logistics.city.tariff.apply` (bitta tranzaksiyada)', async () => {
+    const w = await seeded();
+    await w.service.approve({ id: '1', requester: SUPERADMIN });
+    expect(w.outbox.enqueue).toHaveBeenCalledTimes(1);
+    expect(w.outbox.enqueue).toHaveBeenCalledWith(
+      'LOGISTICS',
+      TEZKOR_CITY_ADMIN_CMD.tariffApply,
+      expect.objectContaining({
+        approval_id: '1',
+        tariff_version_id: '4',
+        status: 'approved',
+        effective_from: '2027-01-01T00:00:00.000Z',
+        requested_by: '7',
+        approved_by: '1',
+        approved_at: expect.any(String),
+      }),
+      expect.objectContaining({ manager: expect.anything() }),
+    );
+    // Takroriy tasdiq — idempotent, outbox qayta yozilmaydi.
+    await w.service.approve({ id: '1', requester: SUPERADMIN });
+    expect(w.outbox.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('⭐ rad etilsa → outbox `logistics.city.tariff.release` (status rejected)', async () => {
+    const w = await seeded();
+    await w.service.reject({
+      id: '1',
+      reason: 'Raqamlar kelishilmagan',
+      requester: ADMIN_B,
+    });
+    expect(w.outbox.enqueue).toHaveBeenCalledWith(
+      'LOGISTICS',
+      TEZKOR_CITY_ADMIN_CMD.tariffRelease,
+      expect.objectContaining({
+        approval_id: '1',
+        tariff_version_id: '4',
+        status: 'rejected',
+      }),
+      expect.objectContaining({ manager: expect.anything() }),
+    );
+  });
+
+  it('⭐ so‘rovchi bekor qilsa → release (status cancelled)', async () => {
+    const w = await seeded();
+    await w.service.cancel({ id: '1', requester: ADMIN_A });
+    expect(w.outbox.enqueue).toHaveBeenCalledWith(
+      'LOGISTICS',
+      TEZKOR_CITY_ADMIN_CMD.tariffRelease,
+      expect.objectContaining({ status: 'cancelled', tariff_version_id: '4' }),
+      expect.anything(),
+    );
+  });
+
+  it('release yozilmasa — rad etish ham yozilmaydi (pending qoladi)', async () => {
+    const w = await seeded();
+    w.outbox.enqueue.mockRejectedValueOnce(new Error('outbox down'));
+    await expect(
+      w.service.reject({ id: '1', reason: 'Kerak emas', requester: ADMIN_B }),
+    ).rejects.toThrow('outbox down');
+    expect(w.rows()[0].status).toBe('pending');
+  });
+
+  it('settings_change rad etilsa — release yo‘q (outbox bo‘sh)', async () => {
+    const w = createWorld();
+    await w.service.create(settingsRequest(ADMIN_A));
+    await w.service.reject({
+      id: '1',
+      reason: 'Kerak emas',
+      requester: ADMIN_B,
+    });
+    expect(w.outbox.enqueue).not.toHaveBeenCalled();
   });
 });
 

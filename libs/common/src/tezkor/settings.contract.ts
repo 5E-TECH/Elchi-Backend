@@ -1,4 +1,9 @@
 import { Roles } from '../../enums';
+import {
+  checkCityCalendarPayload,
+  checkCityCutoffPayload,
+  type CitySettingsPayloadCheck,
+} from './city-calendar';
 
 /**
  * ELCHI TEZKOR — DEPLOY'SIZ SOZLAMALAR (BE-01, TZ v0.2 AD-02…AD-05).
@@ -144,6 +149,25 @@ const TEZKOR_SETTINGS_SCHEMAS: Partial<
   pilot: Object.freeze({ hq_couriers_only: 'boolean' as const }),
 });
 
+/**
+ * Murakkab tuzilmali guruhlar uchun qat'iy validator (BE-02 PR-C):
+ * `calendar`, `cutoff` — `city-calendar.ts` dagi sxema. Validator qaytargan
+ * `value` (normallashgan) saqlanadi.
+ */
+const TEZKOR_SETTINGS_VALIDATORS: Partial<
+  Record<
+    TezkorSettingsGroup,
+    (value: Record<string, unknown>) => CitySettingsPayloadCheck
+  >
+> = Object.freeze({
+  calendar: checkCityCalendarPayload,
+  cutoff: checkCityCutoffPayload,
+});
+
+/** Guruhning qat'iy sxemasi bormi (`calendar`, `cutoff`, `pilot`). */
+export const hasTezkorSettingsSchema = (group: TezkorSettingsGroup): boolean =>
+  Boolean(TEZKOR_SETTINGS_VALIDATORS[group] ?? TEZKOR_SETTINGS_SCHEMAS[group]);
+
 const SETTINGS_KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
 export type TezkorSettingsPayloadCheck =
@@ -153,7 +177,8 @@ export type TezkorSettingsPayloadCheck =
 /**
  * Taklif va qo'llashda (`propose` / `apply`) bir xil tekshiruv: obyekt,
  * hajm ≤ `TEZKOR_SETTINGS_PAYLOAD_MAX_BYTES`, yuqori daraja kalitlari
- * `snake_case`, sxemasi bor guruhda — aniq kalitlar va turlar.
+ * `snake_case`, sxemasi bor guruhda — aniq kalitlar va turlar; `calendar`
+ * va `cutoff` — qat'iy validator (normallashgan qiymat qaytadi).
  */
 export function checkTezkorSettingsPayload(
   group: TezkorSettingsGroup,
@@ -200,6 +225,8 @@ export function checkTezkorSettingsPayload(
       };
     }
   }
+  const validator = TEZKOR_SETTINGS_VALIDATORS[group];
+  if (validator) return validator(value);
   const schema = TEZKOR_SETTINGS_SCHEMAS[group];
   if (schema) {
     for (const key of Object.keys(value)) {

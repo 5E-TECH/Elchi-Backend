@@ -29,7 +29,11 @@ import {
   resolveOperatorMarketScope,
   type OperatorMarketScope,
 } from './auth/market-operator-market';
-import { PRODUCT_BARCODE_MAX_LENGTH, Roles as RoleEnum } from '@app/common';
+import {
+  PRODUCT_BARCODE_MAX_LENGTH,
+  PRODUCT_FISCAL_FIELDS,
+  Roles as RoleEnum,
+} from '@app/common';
 import {
   ApiBody,
   ApiBearerAuth,
@@ -124,6 +128,20 @@ const toPositiveInt = (value?: string): number | undefined => {
   const parsed = Number(text);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
 };
+
+/** Tezkor M-18: DTO'dan faqat BERILGAN fiskal maydonlar (eski mijozlar — bo'sh). */
+export function pickProductFiscal(dto: {
+  mxik_code?: string | null;
+  unit_code?: string | null;
+  vat_rate?: number | null;
+  has_marking?: boolean;
+}): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of PRODUCT_FISCAL_FIELDS) {
+    if (dto[key] !== undefined) out[key] = dto[key];
+  }
+  return out;
+}
 
 /**
  * 3qDsJpfW: `catalog.product.find_all` so'rovi — GET /product, GET
@@ -510,6 +528,8 @@ export class CatalogGatewayController {
                 ? { volumetric_enabled: dto.volumetric_enabled }
                 : {}),
               ...(dto.barcode !== undefined ? { barcode: dto.barcode } : {}),
+              // Tezkor M-18: fiskal maydonlar — faqat berilganlari.
+              ...pickProductFiscal(dto),
             },
             // 6tGZzupr: `remove` naqshi — jurnalda aktyor, market rollari 403.
             requester: { id: req.user.sub, roles: req.user.roles ?? [] },

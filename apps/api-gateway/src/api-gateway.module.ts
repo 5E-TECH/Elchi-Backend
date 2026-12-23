@@ -109,6 +109,9 @@ import {
   TezkorDraftsGatewayController,
   TezkorPickupPointsGatewayController,
 } from './tezkor/tezkor-city-gateway.controller';
+import { TezkorAdminGatewayController } from './tezkor/tezkor-admin-gateway.controller';
+import { TezkorCityLabelsGatewayController } from './tezkor/tezkor-city-labels-gateway.controller';
+import { TezkorProductsGatewayController } from './tezkor/tezkor-products-gateway.controller';
 import type { StringValue } from 'ms';
 import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
 
@@ -264,6 +267,12 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     // (`/tezkor/*`; `TEZKOR_ENABLED=false` — 404).
     TezkorApprovalsGatewayController,
     TezkorSettingsGatewayController,
+    // BE-02 PR-C: admin — tarif (2 bosqichli), xizmat hududi, zaxira
+    // masofa, kalendar/cut-off; do'kon — yorliq, oluvchi qidiruvi, tovarlar.
+    TezkorAdminGatewayController,
+    // `GET /tezkor/orders/labels` — `orders/:id` DAN OLDIN ro'yxatda bo'lsin.
+    TezkorCityLabelsGatewayController,
+    TezkorProductsGatewayController,
     // BE-02 PR-B: do'kon kabineti — narx, buyurtmalar, olish nuqtalari, qoralamalar.
     TezkorCityOrdersGatewayController,
     TezkorPickupPointsGatewayController,

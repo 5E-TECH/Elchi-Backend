@@ -4,3 +4,6 @@ export * from './city-status';
 export * from './city-order.contract';
 export * from './city-pricing';
 export * from './city-calendar';
+export * from './city-secrets';
+export * from './city-admin.contract';
+export * from './city-label.contract';

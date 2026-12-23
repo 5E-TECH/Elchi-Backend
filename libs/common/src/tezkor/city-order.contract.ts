@@ -328,6 +328,11 @@ export const TEZKOR_CITY_ORDER_CMD = {
   draftDelete: 'order.city.draft_delete',
   /** Qoralamani yuborish — `create` bilan bir xil yo'l. */
   draftSubmit: 'order.city.draft_submit',
+  /* ─── PR-C ─── */
+  /** M-15: yorliq ma'lumoti (bitta yoki ro'yxat, do'kon doirasida). */
+  labelData: 'order.city.label_data',
+  /** M-03: do'konning oldingi oluvchisi (telefon bo'yicha). */
+  recipientsLookup: 'order.city.recipients_lookup',
 } as const;
 
 /** logistics-service (`logistics.city.*`). */

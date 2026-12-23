@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { TimeoutError } from 'rxjs';
 import { DataSource, In, type EntityManager } from 'typeorm';
 import {
@@ -39,6 +39,10 @@ import { successRes } from '../../../../libs/common/helpers/response';
 import { quoteTablePath } from '../cancel-return/cancel-return-waiting';
 import { CityOrder } from '../entities/city-order.entity';
 import { CityOrderChange } from '../entities/city-order-change.entity';
+import {
+  CityOrderSecrets,
+  CityOrderSecretsNotConfiguredError,
+} from './city-order-secrets';
 import { CityOrderStatusLog } from '../entities/city-order-status-log.entity';
 import { Order, OrderHolderType } from '../entities/order.entity';
 import { OrderItem } from '../entities/order-item.entity';
@@ -393,7 +397,9 @@ export class CityOrderService {
       const orderId = String(order.id);
       await this.insertItems(manager, orderId, data.items);
 
-      const tokenHash = sha256Hex(randomBytes(32).toString('base64url'));
+      // Sirlar (BE-02 PR-C): kuzatish tokeni xeshi, topshirish kodi xeshi,
+      // PIN shifrmatnlari, yorliq QR tokeni — `city-order-secrets.ts`.
+      const secretColumns = this.secrets().forNewOrder(orderId);
       await manager.getRepository(CityOrder).insert({
         order_id: orderId,
         market_id: marketId,
@@ -435,9 +441,7 @@ export class CityOrderService {
         price_source: price.price_source,
         price_needs_review: price.price_needs_review,
         on_fail: data.on_fail,
-        // Kuzatish tokeni o'zi (SMS havolasi) — PR-C; hozircha tasodifiy xesh
-        // (UNIQUE NOT NULL), token hech kimga berilmaydi.
-        tracking_token_hash: tokenHash,
+        ...secretColumns,
       } as QueryDeepPartialEntity<CityOrder>);
 
       await this.transitions.logCreated(
@@ -1582,6 +1586,22 @@ export class CityOrderService {
   }
 
   /* ─── ichki: narx, sozlamalar, rekvizit ───────────────────────────── */
+
+  private secretsCache: CityOrderSecrets | null = null;
+
+  /** Buyurtma sirlari (kalit konfiguratsiyadan; yo'q — 503). */
+  private secrets(): CityOrderSecrets {
+    if (this.secretsCache) return this.secretsCache;
+    try {
+      this.secretsCache = CityOrderSecrets.fromConfig(this.config);
+    } catch (error) {
+      if (error instanceof CityOrderSecretsNotConfiguredError) {
+        cityFail(503, 'Tezkor sir kaliti sozlanmagan');
+      }
+      throw error;
+    }
+    return this.secretsCache;
+  }
 
   private quoteKey(): Buffer {
     const secret =

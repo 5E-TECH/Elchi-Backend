@@ -80,6 +80,7 @@ import { CityOrderController } from './city/city-order.controller';
 import { CityOrderService } from './city/city-order.service';
 import { CityPickupPointService } from './city/city-pickup-point.service';
 import { CityOrderDraftService } from './city/city-order-draft.service';
+import { CityOrderLabelService } from './city/city-order-label.service';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -236,6 +237,7 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     CityOrderService,
     CityPickupPointService,
     CityOrderDraftService,
+    CityOrderLabelService,
   ],
 })
 export class OrderServiceModule {}

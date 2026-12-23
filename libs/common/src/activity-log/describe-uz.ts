@@ -476,4 +476,24 @@ export const ActivityDescribeUz = {
   ): string {
     return `Tezkor sozlamasi «${String(group)}» — ${Math.max(0, Math.trunc(Number(version) || 0))}-versiya kuchga kirdi (tasdiq #${String(approvalId)})`;
   },
+
+  /**
+   * (Tezkor BE-02 PR-C) "Tezkor tarifi 3-versiya — tasdiqlandi (tasdiq #12)".
+   * `status`: approved | rejected | cancelled.
+   */
+  tezkorTariffDecided(version: number, status: string, approvalId: Id): string {
+    const statusLabel =
+      TEZKOR_APPROVAL_STATUS_UZ[status] ?? String(status ?? '-');
+    return `Tezkor tarifi ${Math.max(0, Math.trunc(Number(version) || 0))}-versiya — ${statusLabel} (tasdiq #${String(approvalId)})`;
+  },
+
+  /** (Tezkor BE-02 PR-C) "Tezkor xizmat hududi «Toshkent» — 2-versiya faol". */
+  tezkorServiceAreaChanged(name: string, version: number): string {
+    return `Tezkor xizmat hududi «${String(name).slice(0, 40)}» — ${Math.max(0, Math.trunc(Number(version) || 0))}-versiya faol`;
+  },
+
+  /** (Tezkor BE-02 PR-C) "Tezkor zaxira masofa jadvali yangilandi: 12 juftlik". */
+  tezkorFallbackDistancesChanged(count: number): string {
+    return `Tezkor zaxira masofa jadvali yangilandi: ${Math.max(0, Math.trunc(Number(count) || 0))} juftlik`;
+  },
 } as const;

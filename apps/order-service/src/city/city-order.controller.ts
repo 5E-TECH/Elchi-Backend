@@ -15,6 +15,11 @@ import {
 } from '@app/common';
 import { CityOrderService } from './city-order.service';
 import {
+  CityOrderLabelService,
+  type CityLabelPayload,
+  type CityRecipientLookupPayload,
+} from './city-order-label.service';
+import {
   CityPickupPointService,
   type PickupPointPayload,
 } from './city-pickup-point.service';
@@ -84,6 +89,7 @@ export class CityOrderController {
     private readonly orders: CityOrderService,
     private readonly pickupPoints: CityPickupPointService,
     private readonly drafts: CityOrderDraftService,
+    private readonly labels: CityOrderLabelService,
   ) {}
 
   private run<T>(context: RmqContext, handler: () => Promise<T> | T) {
@@ -122,6 +128,21 @@ export class CityOrderController {
   }
 
   /* ─── buyurtmalar ─── */
+
+  /** M-15: yorliq ma'lumoti (PDF — gateway). */
+  @MessagePattern({ cmd: CMD.labelData })
+  labelData(@Payload() payload: CityLabelPayload, @Ctx() context: RmqContext) {
+    return this.run(context, () => this.labels.labelData(payload));
+  }
+
+  /** M-03: do'konning oldingi oluvchisi (telefon bo'yicha). */
+  @MessagePattern({ cmd: CMD.recipientsLookup })
+  recipientsLookup(
+    @Payload() payload: CityRecipientLookupPayload,
+    @Ctx() context: RmqContext,
+  ) {
+    return this.run(context, () => this.labels.recipientsLookup(payload));
+  }
 
   @MessagePattern({ cmd: CMD.quote })
   quote(@Payload() payload: CityQuotePayload, @Ctx() context: RmqContext) {

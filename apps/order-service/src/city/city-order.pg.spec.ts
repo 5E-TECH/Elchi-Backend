@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { RpcException } from '@nestjs/microservices';
@@ -9,6 +9,7 @@ import {
   OutboxEvent,
   OutboxService,
   TEZKOR_CITY_ORDER_EVENTS,
+  hashCityTrackingToken,
 } from '@app/common';
 import { TezkorCityOrderModel1716000000306 } from '../../../../migrations/1716000000306-TezkorCityOrderModel';
 import { Branch } from '../entities/branch.entity';
@@ -27,6 +28,8 @@ import { PickupPoint } from '../entities/pickup-point.entity';
 import { TezkorSettings } from '../entities/tezkor-settings.entity';
 import { validCityOrderInput } from './city-order-test-helpers';
 import { CityOrderDraftService } from './city-order-draft.service';
+import { CityOrderLabelService } from './city-order-label.service';
+import { CityOrderSecrets } from './city-order-secrets';
 import { CityOrderTransitionService } from './city-order-transition.service';
 import { CityOrderService } from './city-order.service';
 
@@ -96,7 +99,10 @@ const BREAKDOWN = {
     let db: DataSource;
     let service: CityOrderService;
     let drafts: CityOrderDraftService;
+    let labels: CityOrderLabelService;
     let pointId = '';
+    const SECRET = 'spec-access-key-0123456789abcdef-0123';
+    const secrets = new CityOrderSecrets(SECRET);
     const logistics = {
       send: jest.fn(() =>
         of({
@@ -222,13 +228,14 @@ const BREAKDOWN = {
         new OutboxService(db.getRepository(OutboxEvent)),
         {
           get: (key: string) =>
-            key === 'ACCESS_TOKEN_KEY' ? 'spec-access-key' : undefined,
+            key === 'ACCESS_TOKEN_KEY' ? SECRET : undefined,
         } as unknown as ConfigService,
         logistics as never,
         identity as never,
       );
       service.now = () => NOW;
       drafts = new CityOrderDraftService(db, service);
+      labels = new CityOrderLabelService(db, service);
     }, 90_000);
 
     afterAll(async () => {
@@ -483,6 +490,212 @@ const BREAKDOWN = {
           }),
         ),
       ).toMatchObject({ code: 'CITY_DRAFT_ALREADY_SUBMITTED' });
+    });
+
+    /* ─── BE-02 PR-C: sirlar, yorliq, oluvchi qidiruvi ─── */
+
+    /** Market 11 buyurtmasi; `market` — kerak bo'lsa boshqa do'konga ko'chiriladi. */
+    const createFor = async (key: string, market = '11', phone?: string) => {
+      const created: any = await service.create({
+        ...payload(`idem:11:${key}`),
+        order: validCityOrderInput({
+          pickup_point_id: pointId,
+          market_order_ref: `REF-${key}`,
+          ...(phone ? { recipient: { name: `Oluvchi ${key}`, phone } } : {}),
+        }),
+      });
+      expect(created.statusCode).toBe(201);
+      const orderId = String(created.data.order_id);
+      if (market !== '11') {
+        await q(`UPDATE "${ORDER}"."orders" SET market_id = $2 WHERE id = $1`, [
+          orderId,
+          market,
+        ]);
+        await q(
+          `UPDATE "${ORDER}"."city_order" SET market_id = $2 WHERE order_id = $1`,
+          [orderId, market],
+        );
+      }
+      return orderId;
+    };
+
+    it('⭐ sirlar: token xeshi (qayta hosil qilinadi), kod xeshi, PIN shifri, QR token — ochiq ma’lumotda yo‘q', async () => {
+      const orderId = await createFor('secret-1');
+      const [row] = await q(
+        `SELECT tracking_token_hash, handover_code_hash, pickup_pin_enc,
+                return_pin_enc, label_qr_token
+           FROM "${ORDER}"."city_order" WHERE order_id = $1`,
+        [orderId],
+      );
+      expect(row.tracking_token_hash).toBe(
+        hashCityTrackingToken(secrets.trackingToken(orderId)),
+      );
+      expect(
+        secrets.verifyHandoverCode(
+          orderId,
+          secrets.handoverCode(orderId),
+          row.handover_code_hash,
+        ),
+      ).toBe(true);
+      const pickupPin = secrets.decryptPin(
+        orderId,
+        'pickup',
+        row.pickup_pin_enc,
+      );
+      const returnPin = secrets.decryptPin(
+        orderId,
+        'return',
+        row.return_pin_enc,
+      );
+      expect(pickupPin).toMatch(/^\d{6}$/);
+      expect(returnPin).toMatch(/^\d{6}$/);
+      expect(row.pickup_pin_enc).not.toContain(pickupPin);
+      expect(row.label_qr_token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+
+      const detail: any = await service.get({ id: orderId, market_id: '11' });
+      const text = JSON.stringify(detail.data);
+      for (const secret of [
+        row.tracking_token_hash,
+        row.handover_code_hash,
+        row.pickup_pin_enc,
+        secrets.handoverCode(orderId),
+      ]) {
+        expect(text).not.toContain(secret);
+      }
+    });
+
+    it('⭐ topshirish kodi: 5 xato → blok (DB hisoblagichi), keyin to‘g‘ri kod ham o‘tmaydi', async () => {
+      const orderId = await createFor('code-1');
+      const code = secrets.handoverCode(orderId);
+      const wrong = String((Number(code) + 1) % 10_000).padStart(4, '0');
+      const attempt = (input: string) =>
+        db.transaction((manager) =>
+          secrets.attemptHandoverCode(manager, orderId, input, NOW),
+        );
+      // Parallel 4 ta xato — qator qulfi bilan hammasi sanaladi.
+      const parallel = await Promise.all(
+        Array.from({ length: 4 }, () => attempt(wrong)),
+      );
+      expect(parallel.map((r) => r?.ok)).toEqual([false, false, false, false]);
+      const [mid] = await q(
+        `SELECT handover_attempts, code_blocked_at FROM "${ORDER}"."city_order" WHERE order_id = $1`,
+        [orderId],
+      );
+      expect(mid).toEqual({ handover_attempts: 4, code_blocked_at: null });
+      expect(await attempt(wrong)).toMatchObject({
+        ok: false,
+        reason: 'invalid',
+        blocked_now: true,
+        attempts_left: 0,
+      });
+      expect(await attempt(code)).toMatchObject({
+        ok: false,
+        reason: 'blocked',
+      });
+      const [after] = await q(
+        `SELECT handover_attempts, code_blocked_at FROM "${ORDER}"."city_order" WHERE order_id = $1`,
+        [orderId],
+      );
+      expect(after.handover_attempts).toBe(5);
+      expect(after.code_blocked_at).toEqual(NOW);
+      // Yangi buyurtma — to'g'ri kod birinchi urinishda.
+      const fresh = await createFor('code-2');
+      expect(
+        await db.transaction((manager) =>
+          secrets.attemptHandoverCode(
+            manager,
+            fresh,
+            secrets.handoverCode(fresh),
+            NOW,
+          ),
+        ),
+      ).toEqual({ ok: true, attempts: 0 });
+    });
+
+    it('⭐ yorliq ma’lumoti: o‘z buyurtmalari (tartib saqlanadi), begona / yo‘q id — 404 order_ids', async () => {
+      const own1 = await createFor('label-1');
+      const own2 = await createFor('label-2');
+      const foreign = await createFor('label-3', '12');
+      const res: any = await labels.labelData({
+        market_id: '11',
+        ids: [own2, own1, own2],
+      });
+      expect(res.data.map((row: any) => row.order_id)).toEqual([own2, own1]);
+      const [label] = res.data;
+      expect(label).toMatchObject({
+        order_number: `ET-${own2}`,
+        market_id: '11',
+        market_order_ref: 'REF-label-2',
+        recipient_name: 'Aziza',
+        pickup_name: 'Do‘kon'.replace('‘', "'"),
+        pickup_address: 'Chilonzor 1',
+        size_class: 'S',
+        cod_amount: 300_000,
+      });
+      expect(label.qr_payload).toMatch(/^ETL1:[A-Za-z0-9_-]{22}$/);
+      expect(JSON.stringify(res.data)).not.toContain('+998');
+
+      expect(
+        await errorOf(
+          labels.labelData({ market_id: '11', ids: [own1, foreign] }),
+        ),
+      ).toMatchObject({
+        statusCode: 404,
+        code: 'CITY_ORDER_NOT_FOUND',
+        order_ids: [foreign],
+      });
+      expect(
+        await errorOf(labels.labelData({ market_id: '12', ids: [own1] })),
+      ).toMatchObject({ statusCode: 404, order_ids: [own1] });
+      // 2+ marketli operator doirasi — ikkalasi ham.
+      const both: any = await labels.labelData({
+        market_ids: ['11', '12'],
+        ids: [own1, foreign],
+      });
+      expect(both.data).toHaveLength(2);
+      expect(
+        await errorOf(labels.labelData({ market_id: '11', ids: [] })),
+      ).toMatchObject({ statusCode: 400, field: 'ids' });
+    });
+
+    it('⭐ oluvchi qidiruvi: faqat o‘z do‘koni, oxirgi manzil birinchi, takrorsiz', async () => {
+      const phone = '+998 93 555 44 33';
+      await createFor('lookup-1', '11', phone);
+      await createFor('lookup-2', '11', phone);
+      await createFor('lookup-3', '12', phone);
+
+      const own: any = await labels.recipientsLookup({
+        market_id: '11',
+        phone,
+      });
+      expect(own.data.found).toBe(true);
+      expect(own.data.items.map((item: any) => item.recipient_name)).toEqual([
+        'Oluvchi lookup-2',
+        'Oluvchi lookup-1',
+      ]);
+      expect(own.data.items[0]).toMatchObject({
+        dropoff_address: 'Chilonzor 9, 12-uy',
+        recipient_lang: 'uz',
+      });
+      expect(JSON.stringify(own.data)).not.toContain('555');
+
+      const other: any = await labels.recipientsLookup({
+        market_id: '12',
+        phone: '+998935554433',
+      });
+      expect(other.data.items.map((item: any) => item.recipient_name)).toEqual([
+        'Oluvchi lookup-3',
+      ]);
+      const none: any = await labels.recipientsLookup({
+        market_id: '13',
+        phone,
+      });
+      expect(none.data).toEqual({ found: false, items: [] });
+      expect(
+        await errorOf(
+          labels.recipientsLookup({ market_id: '11', phone: '123' }),
+        ),
+      ).toMatchObject({ statusCode: 400 });
     });
   },
 );

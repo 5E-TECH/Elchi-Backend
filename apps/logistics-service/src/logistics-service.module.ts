@@ -25,6 +25,8 @@ import { CityFallbackDistance } from './entities/city-fallback-distance.entity';
 import { ServiceArea } from './entities/service-area.entity';
 import { DeliveryPricingController } from './delivery-pricing/delivery-pricing.controller';
 import { DeliveryPricingService } from './delivery-pricing/delivery-pricing.service';
+import { CityAdminController } from './city-admin/city-admin.controller';
+import { CityAdminService } from './city-admin/city-admin.service';
 import { CityPricingController } from './city-pricing/city-pricing.controller';
 import { CityPricingService } from './city-pricing/city-pricing.service';
 import { YandexRouterClient } from './city-pricing/yandex-router.client';
@@ -51,6 +53,9 @@ import { YandexRouterClient } from './city-pricing/yandex-router.client';
     // sifatida (LogisticsNotificationService) — to'g'ridan-to'g'ri rmqSend
     // TAQIQ (pochta yozuvi rollback bo'lsa ham xabar ketardi).
     RmqModule.register({ name: 'NOTIFICATION' }),
+    // Elchi Tezkor (BE-02 PR-C): tarif taklifi → finance `approval.create`
+    // (`tariff_change`, sinxron RPC; qo'llash — finance outbox orqali).
+    RmqModule.register({ name: 'FINANCE' }),
     DatabaseModule,
     // (ePpLHPX2) Transactional outbox — `logistics_schema.outbox_events`
     // (migrations/1716000000064). Bildirishnoma javobi KUTILMAYDI
@@ -79,6 +84,7 @@ import { YandexRouterClient } from './city-pricing/yandex-router.client';
     LogisticsServiceController,
     DeliveryPricingController,
     CityPricingController,
+    CityAdminController,
   ],
   providers: [
     LogisticsServiceService,
@@ -86,6 +92,7 @@ import { YandexRouterClient } from './city-pricing/yandex-router.client';
     LogisticsNotificationService,
     DeliveryPricingService,
     CityPricingService,
+    CityAdminService,
     YandexRouterClient,
   ],
 })

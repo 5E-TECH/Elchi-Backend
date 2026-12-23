@@ -21,6 +21,7 @@ import { TEZKOR_APPROVAL_ERROR_CODES as TZA } from '../tezkor/approval.contract'
 import { TEZKOR_SETTINGS_ERROR_CODES as TZS } from '../tezkor/settings.contract';
 import { CITY_STATUS_ERROR_CODES as TZCS } from '../tezkor/city-status';
 import { TEZKOR_CITY_ORDER_ERROR_CODES as TZCO } from '../tezkor/city-order.contract';
+import { TEZKOR_CITY_ADMIN_ERROR_CODES as TZCA } from '../tezkor/city-admin.contract';
 import { AI_ADVISOR_PUBLIC_ERROR_FIELDS } from '../ai/advisor.contract';
 import { AI_CONFIG_PUBLIC_ERROR_FIELDS } from '../ai/ai-config.contract';
 import {
@@ -258,7 +259,8 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   // `city_status`, 404 NOT_FOUND, 400 INPUT_REQUIRED `field`.
   [TZCS.TRANSITION_NOT_ALLOWED]: ['from_status', 'to_status'],
   [TZCO.VERSION_CONFLICT]: ['current_version', 'city_status'],
-  [TZCO.NOT_FOUND]: [],
+  // BE-02 PR-C: ommaviy yorliqda topilmagan id'lar — `order_ids` (ro'yxat).
+  [TZCO.NOT_FOUND]: ['order_ids'],
   [TZCO.INPUT_REQUIRED]: ['field'],
   // BE-02 PR-B: hub amali Tezkor buyurtmasiga — 409, `order_id`.
   [TZCO.HUB_FLOW_FORBIDDEN]: ['order_id'],
@@ -283,6 +285,13 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   [TZCO.PICKUP_POINT_INACTIVE]: [],
   [TZCO.DRAFT_NOT_FOUND]: [],
   [TZCO.DRAFT_SUBMITTED]: ['order_id'],
+  // BE-02 PR-C: admin — tarif (2 bosqichli), xizmat hududi, zaxira masofa.
+  [TZCA.TARIFF_PARAMS_INVALID]: ['field'],
+  [TZCA.TARIFF_NOT_FOUND]: [],
+  [TZCA.TARIFF_PENDING_EXISTS]: ['tariff_version_id', 'approval_id'],
+  [TZCA.SERVICE_AREA_INVALID]: ['field'],
+  [TZCA.FALLBACK_DISTANCE_INVALID]: ['field', 'index'],
+  [TZCA.DISTRICT_NOT_FOUND]: ['district_ids'],
 };
 
 /**
@@ -298,6 +307,8 @@ export const PUBLIC_ERROR_LIST_FIELDS: Readonly<
   [AI_DRAFT_REQUIRED]: ['indexes'],
   [AI_DRAFT_NOT_FOUND]: ['indexes'],
   [AI_DRAFT_ITEM_NOT_FOUND]: ['indexes'],
+  [TZCO.NOT_FOUND]: ['order_ids'],
+  [TZCA.DISTRICT_NOT_FOUND]: ['district_ids'],
 };
 
 export type PublicErrorValue = string | number | boolean | null;

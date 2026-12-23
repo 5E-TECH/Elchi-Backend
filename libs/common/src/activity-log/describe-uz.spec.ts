@@ -317,6 +317,17 @@ describe('ActivityDescribeUz — gaplar (2WRzdWpZ)', () => {
         2,
         '12',
       ),
+      tezkorTariffDecided: ActivityDescribeUz.tezkorTariffDecided(
+        3,
+        'approved',
+        '12',
+      ),
+      tezkorServiceAreaChanged: ActivityDescribeUz.tezkorServiceAreaChanged(
+        'Toshkent',
+        2,
+      ),
+      tezkorFallbackDistancesChanged:
+        ActivityDescribeUz.tezkorFallbackDistancesChanged(12),
     };
     // Har bir quruvchi qamralgan — yangisi qo'shilsa test uni ham talab qiladi.
     expect(Object.keys(outputs).sort()).toEqual(

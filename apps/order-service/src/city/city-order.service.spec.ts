@@ -23,7 +23,7 @@ import { deriveCityQuoteKey, signCityQuote } from './city-quote-token';
  * OLDIN, bekor qilish shartlari, ro'yxat doirasi. Yaratish/bekor qilishning
  * o'zi (bitta tranzaksiya, takroriy so'rov) — `city-order.pg.spec.ts`.
  */
-const SECRET = 'spec-access-key';
+const SECRET = 'spec-access-key-0123456789abcdef-0123';
 // 2026-12-23 (chorshanba) 12:00 Toshkent.
 const NOW = new Date('2026-12-23T07:00:00Z');
 
