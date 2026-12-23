@@ -6,3 +6,4 @@ export * from './city-pricing';
 export * from './city-calendar';
 export * from './courier-work-state';
 export * from './dispatch.contract';
+export * from './dispatch-offer.contract';

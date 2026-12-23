@@ -1020,6 +1020,13 @@ export const dispatchValidationSchema = Joi.object({
   // `off` — GPS bo'limlari cron'i (J-29) ishga tushmaydi (favqulodda);
   // bo'lim yo'q bo'lsa qabul qilish baribir o'zi yaratadi.
   DISPATCH_PARTITION_SCHEDULER: Joi.string().allow('').optional(),
+  // BE-03 PR-B: `off` — J-01 (tanlash / takliflar / eskalatsiya / sverka)
+  // shu replikada ishlamaydi (bir nechta replika xavfsiz — `SKIP LOCKED`).
+  DISPATCH_TICK: Joi.string().allow('').optional(),
+  // Realtime (`realtime.notify` → gateway): yo'q — push yozilmaydi.
+  RABBITMQ_GATEWAY_QUEUE: Joi.string().allow('').optional(),
+  // Yandex Matrix (top-N nomzod ETA); yo'q — to'g'ri chiziq ETA.
+  YANDEX_ROUTER_API_KEY: Joi.string().allow('').optional(),
 });
 
 /** D8: env kaliti ham UI bilan bir xil format qoidasida. Qiymat xabarga tushmaydi. */

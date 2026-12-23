@@ -310,8 +310,23 @@ export const TEZKOR_CITY_ORDER_CMD = {
   cancel: 'order.city.cancel',
   /** Status o'tishi (versiya bilan, `CityOrderTransitionService`). */
   transition: 'order.city.transition',
-  /** T-04: dispatch-service yoki dispetcher biriktiradi. */
+  /**
+   * T-04: dispatch-service biriktirdi (taklif qabul qilindi / shtat kuryeri /
+   * dispetcher). dispatch outbox'idan (`ORDER`, doimiy) — idempotent.
+   */
   assign: 'order.city.assign',
+  /** T-05: kuryer «Bajara olmayman» — qidiruvga qaytadi (dispatch outbox'i). */
+  unassign: 'order.city.unassign',
+  /** T-03: kuryer topilmadi — eskalatsiya (dispatch J-01 outbox'i). */
+  escalate: 'order.city.escalate',
+  /** Shtat kuryeri «Ko'rdim, boshladim» (`assignment_ack_at`). */
+  assignmentAck: 'order.city.assignment_ack',
+  /**
+   * dispatch uchun buyurtma surati: `order_ids` bo'yicha (holatidan qat'i
+   * nazar) yoki `searching`/`escalated` ro'yxati (`after_order_id` kursori).
+   * J-01 sverkasi — ishsiz qolgan / bekor qilingan buyurtmalar.
+   */
+  dispatchSnapshots: 'order.city.dispatch_snapshots',
   /** Bitta buyurtmaning status jurnali. */
   statusLog: 'order.city.status_log',
   /* M-02 olish nuqtalari */
@@ -344,9 +359,10 @@ export const TEZKOR_IDENTITY_CMD = {
 } as const;
 
 /**
- * Outbox hodisalari order → dispatch (`DISPATCH` navbati). dispatch-service
- * hozircha faqat qabul qilib qo'yadi (jim handler) — `dispatch_job`
- * dispatch epikida.
+ * Outbox hodisalari order → dispatch (`DISPATCH` navbati). `created` —
+ * `dispatch_job` ochiladi (`CityDispatchSnapshot` maydonlari bilan; eski
+ * hodisada maydon yetishmasa dispatch `dispatchSnapshots` dan o'qiydi),
+ * `cancelled` — ish va takliflar bekor, kuryer bo'shatiladi.
  */
 export const TEZKOR_CITY_ORDER_EVENTS = {
   /** T-02: qidiruv boshlanadi. */
@@ -354,6 +370,36 @@ export const TEZKOR_CITY_ORDER_EVENTS = {
   /** T-10: ish va taklif bekor. */
   cancelled: 'dispatch.city_order.cancelled',
 } as const;
+
+/**
+ * dispatch uchun buyurtma surati (BE-03 PR-B): `dispatch.city_order.created`
+ * payload'i va `order.city.dispatch_snapshots` elementi. Pul — so'm.
+ */
+export interface CityDispatchSnapshot {
+  order_id: string;
+  market_id: string;
+  city_status: string;
+  service_level: CityServiceLevel;
+  size_class: CitySizeClass;
+  pickup_point_id: string | null;
+  pickup_lat: number;
+  pickup_lng: number;
+  pickup_district_id: string | null;
+  dropoff_lat: number | null;
+  dropoff_lng: number | null;
+  dropoff_district_id: string | null;
+  payment_method: CityPaymentMethod;
+  fee_payer: CityFeePayer;
+  /** Kuryer oluvchidan oladigan naqd (tovar + oluvchi to'laydigan haq). */
+  cod_amount: number;
+  declared_value: number;
+  is_food: boolean;
+  /** Yo'l masofasi (pickup → dropoff), m. */
+  distance_m: number | null;
+  /** Yetkazish haqi (tovarsiz), so'm. */
+  delivery_fee: number | null;
+  created_at: string;
+}
 
 /** Javobdagi `code` (`PUBLIC_ERROR_CODES` ga ham kiritilgan). */
 export const TEZKOR_CITY_ORDER_ERROR_CODES = {

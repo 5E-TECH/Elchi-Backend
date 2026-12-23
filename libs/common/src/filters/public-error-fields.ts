@@ -25,6 +25,7 @@ import { AI_ADVISOR_PUBLIC_ERROR_FIELDS } from '../ai/advisor.contract';
 import { AI_CONFIG_PUBLIC_ERROR_FIELDS } from '../ai/ai-config.contract';
 import { TEZKOR_DISPATCH_ERROR_CODES as TZD } from '../tezkor/dispatch.contract';
 import { COURIER_WORK_STATE_ERROR_CODES as TZW } from '../tezkor/courier-work-state';
+import { TEZKOR_DISPATCH_OFFER_ERROR_CODES as TZO } from '../tezkor/dispatch-offer.contract';
 import {
   AI_CHECKS_NOT_ACKNOWLEDGED,
   AI_CHECKS_UNAVAILABLE,
@@ -299,6 +300,24 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   [TZCO.PICKUP_POINT_INACTIVE]: [],
   [TZCO.DRAFT_NOT_FOUND]: [],
   [TZCO.DRAFT_SUBMITTED]: ['order_id'],
+  // BE-03 PR-B: takliflar, biriktirish, qo'lda biriktirish (`reasons` —
+  // `DISPATCH_CANDIDATE_REJECT_REASONS` kodlari ro'yxati).
+  [TZO.OFFER_NOT_FOUND]: [],
+  [TZO.OFFER_EXPIRED]: [],
+  [TZO.OFFER_ALREADY_TAKEN]: [],
+  [TZO.JOB_NOT_SEARCHING]: ['status'],
+  [TZO.JOB_NOT_FOUND]: [],
+  [TZO.COURIER_NOT_ELIGIBLE]: ['reasons'],
+  [TZO.COD_BLOCKED]: ['reasons'],
+  [TZO.CASH_LIMIT_EXCEEDED]: [
+    'cash_on_hand',
+    'max_cash_exposure',
+    'cash_limit',
+    'max_override_pct',
+  ],
+  [TZO.CASH_OVERRIDE_FORBIDDEN]: [],
+  [TZO.TRANSPORT_SIZE_MISMATCH]: ['transport', 'size_class', 'reasons'],
+  [TZO.ORDER_NOT_ASSIGNED]: [],
 };
 
 /**
@@ -312,6 +331,10 @@ export const PUBLIC_ERROR_LIST_FIELDS: Readonly<
 > = {
   // BE-03 PR-A: yiqilgan preflight tekshiruvlari kodlari.
   [TZD.SHIFT_PREFLIGHT_FAILED]: ['failed'],
+  // BE-03 PR-B: nomzod mos kelmaslik sabablari.
+  [TZO.COURIER_NOT_ELIGIBLE]: ['reasons'],
+  [TZO.COD_BLOCKED]: ['reasons'],
+  [TZO.TRANSPORT_SIZE_MISMATCH]: ['reasons'],
   [AI_CHECKS_NOT_ACKNOWLEDGED]: ['missing', 'orders'],
   [AI_DRAFT_REQUIRED]: ['indexes'],
   [AI_DRAFT_NOT_FOUND]: ['indexes'],

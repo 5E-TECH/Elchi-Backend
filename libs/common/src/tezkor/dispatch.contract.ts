@@ -114,9 +114,10 @@ export const TEZKOR_SWITCH_WRITE_ROLES: readonly Roles[] = Object.freeze([
 /* ─── dispatch_settings (versiyali; qatori yo'q — sukut) ───────────────── */
 
 /**
- * `dispatch_schema.dispatch_settings.payload` — PR-A ishlatadigan kalitlar.
- * Noto'g'ri / yo'q kalit — sukut (yumshoq o'qish). Tanlash, radius,
- * og'irliklar (PR-B) shu obyektga keyin qo'shiladi.
+ * `dispatch_schema.dispatch_settings.payload` — PR-A (smena, GPS) va PR-B
+ * (tanlash, taklif, radius, eskalatsiya, og'irliklar) kalitlari.
+ * Noto'g'ri / yo'q kalit — sukut (yumshoq o'qish). Dizayndagi `[N]`
+ * qiymatlar — taklif (TZ v1.0 da aniqlanadi), sozlamadan o'zgaradi.
  */
 export interface DispatchSettings {
   /** Preflight smena ochish uchun shuncha daqiqa amal qiladi. */
@@ -139,6 +140,43 @@ export interface DispatchSettings {
   gps_max_speed_kmh: number;
   /** Sakrash deb hisoblash uchun minimal masofa, m (GPS shovqini). */
   gps_jump_min_distance_m: number;
+  /* ─── PR-B: tanlash va takliflar (J-01) ─── */
+  /** Avtomatik taklif muddati, s (dizayn: 30 s). */
+  offer_ttl_seconds: number;
+  /** Dispetcher taklifi muddati, s (dizayn: `[N]`). */
+  dispatcher_offer_ttl_seconds: number;
+  /** Qidiruv radiusi bosqichlari, m (o'suvchi; dizayn: 3 → 5 → 8 km). */
+  radius_steps_m: readonly number[];
+  /** Bir radius bosqichida shuncha taklifdan keyin keyingi bosqich (dizayn: 3). */
+  attempts_per_radius: number;
+  /** Kuryer topilmasa — standart buyurtma eskalatsiyasi (T-03), daqiqa. */
+  escalate_standard_minutes: number;
+  /** Tezkor (express) buyurtma eskalatsiyasi, daqiqa (dizayn: `[N]`). */
+  escalate_express_minutes: number;
+  /** Shtat kuryeri «Ko'rdim, boshladim» muddati, s (dizayn: `[N]`). */
+  staff_ack_seconds: number;
+  /** Tanlash: oxirgi signal shu soniyadan yangi bo'lsin (dizayn: 60 s). */
+  gps_fresh_seconds: number;
+  /** Kuryerdagi faol buyurtmalar chegarasi (Tezkor + hub + qaytarish; MVP 1). */
+  max_active_city_orders: number;
+  /** Piyoda kuryer: yo'l masofasi chegarasi, km (dizayn: `[N]`). */
+  foot_max_route_km: number;
+  /** Katta dispetcher naqd limitidan oshirishi mumkin, % (dizayn: `[N]`). */
+  cash_override_max_pct: number;
+  /** Qabul foizi oxirgi shuncha taklifdan (dizayn: `[N]`). */
+  acceptance_window_offers: number;
+  /** To'g'ri chiziq bo'yicha eng yaqin shuncha nomzod Yandex matritsasiga. */
+  matrix_top_n: number;
+  /** Ball: `w_eta` × ETA (daqiqa). */
+  score_w_eta: number;
+  /** Ball: `w_rating` × (5 − reyting); MVP 0. */
+  score_w_rating: number;
+  /** Ball: `w_today` × bugungi buyurtmalar. */
+  score_w_today: number;
+  /** Ball: − `w_acceptance` × qabul foizi (0…1). */
+  score_w_acceptance: number;
+  /** Nomzod topilmaganda keyingi urinish, s (eng katta radiusda). */
+  idle_retry_seconds: number;
 }
 
 export const DISPATCH_SETTINGS_DEFAULTS: Readonly<DispatchSettings> =
@@ -153,13 +191,33 @@ export const DISPATCH_SETTINGS_DEFAULTS: Readonly<DispatchSettings> =
     gps_max_accuracy_m: 100,
     gps_max_speed_kmh: 120,
     gps_jump_min_distance_m: 1000,
+    offer_ttl_seconds: 30,
+    dispatcher_offer_ttl_seconds: 60,
+    radius_steps_m: Object.freeze([3000, 5000, 8000]),
+    attempts_per_radius: 3,
+    escalate_standard_minutes: 10,
+    escalate_express_minutes: 5,
+    staff_ack_seconds: 60,
+    gps_fresh_seconds: 60,
+    max_active_city_orders: 1,
+    foot_max_route_km: 3,
+    cash_override_max_pct: 20,
+    acceptance_window_offers: 20,
+    matrix_top_n: 5,
+    score_w_eta: 1,
+    score_w_rating: 0,
+    score_w_today: 1,
+    score_w_acceptance: 5,
+    idle_retry_seconds: 5,
   });
 
+type DispatchIntSettingKey = Exclude<
+  keyof DispatchSettings,
+  'min_app_version' | 'radius_steps_m'
+>;
+
 const SETTINGS_INT_BOUNDS: Readonly<
-  Record<
-    Exclude<keyof DispatchSettings, 'min_app_version'>,
-    readonly [number, number]
-  >
+  Record<DispatchIntSettingKey, readonly [number, number]>
 > = Object.freeze({
   preflight_valid_minutes: [1, 120],
   preflight_min_battery_pct: [0, 100],
@@ -170,7 +228,45 @@ const SETTINGS_INT_BOUNDS: Readonly<
   gps_max_accuracy_m: [5, 1000],
   gps_max_speed_kmh: [20, 500],
   gps_jump_min_distance_m: [50, 100_000],
+  offer_ttl_seconds: [10, 120],
+  dispatcher_offer_ttl_seconds: [10, 600],
+  attempts_per_radius: [1, 20],
+  escalate_standard_minutes: [1, 240],
+  escalate_express_minutes: [1, 240],
+  staff_ack_seconds: [10, 600],
+  gps_fresh_seconds: [10, 600],
+  max_active_city_orders: [1, 5],
+  foot_max_route_km: [1, 30],
+  cash_override_max_pct: [0, 100],
+  acceptance_window_offers: [1, 200],
+  matrix_top_n: [1, 25],
+  score_w_eta: [0, 100],
+  score_w_rating: [0, 100],
+  score_w_today: [0, 100],
+  score_w_acceptance: [0, 100],
+  idle_retry_seconds: [1, 300],
 });
+
+/** Radius bosqichlari: 1…5 ta o'suvchi butun son, har biri 500…30 000 m. */
+function parseRadiusSteps(value: unknown): readonly number[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 5) {
+    return null;
+  }
+  let previous = 0;
+  for (const item of value) {
+    if (
+      typeof item !== 'number' ||
+      !Number.isInteger(item) ||
+      item < 500 ||
+      item > 30_000 ||
+      item <= previous
+    ) {
+      return null;
+    }
+    previous = item;
+  }
+  return Object.freeze([...(value as number[])]);
+}
 
 const SEMVER_RE = /^(\d{1,4})\.(\d{1,4})\.(\d{1,6})$/;
 
@@ -204,10 +300,7 @@ export function parseDispatchSettings(payload: unknown): DispatchSettings {
   const raw = objectOf(payload);
   const out: DispatchSettings = { ...DISPATCH_SETTINGS_DEFAULTS };
   for (const [key, [min, max]] of Object.entries(SETTINGS_INT_BOUNDS) as Array<
-    [
-      Exclude<keyof DispatchSettings, 'min_app_version'>,
-      readonly [number, number],
-    ]
+    [DispatchIntSettingKey, readonly [number, number]]
   >) {
     const value = raw[key];
     if (
@@ -222,6 +315,8 @@ export function parseDispatchSettings(payload: unknown): DispatchSettings {
   if (parseAppVersion(raw.min_app_version)) {
     out.min_app_version = String(raw.min_app_version).trim();
   }
+  const steps = parseRadiusSteps(raw.radius_steps_m);
+  if (steps) out.radius_steps_m = steps;
   return out;
 }
 
@@ -250,6 +345,7 @@ export const COURIER_LOCATION_PARTITION_DAYS_AHEAD = 3;
 
 export const COURIER_EMPLOYMENT_TYPES = ['staff', 'self_employed'] as const;
 export const COURIER_TRANSPORTS = ['foot', 'bike', 'moto', 'car'] as const;
+export type TezkorCourierTransport = (typeof COURIER_TRANSPORTS)[number];
 export const COURIER_APPLICATION_STATUSES = [
   'draft',
   'submitted',
