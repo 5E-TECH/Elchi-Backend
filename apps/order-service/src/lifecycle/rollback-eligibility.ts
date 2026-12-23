@@ -87,6 +87,13 @@ export interface RollbackEligibilityContext {
    */
   ledgerMismatch: string | null;
   /**
+   * (ega 2026-12-23) Ishlatilgan kechiktirilgan E zanjiri uchun kuryer
+   * qarzini yozib bo'lmaydi (`deferredChainDebitBlocker`): hech kim, superadmin
+   * ham, avtomatik qaytara olmaydi — hamma rolga CORRECTION_REQUIRED.
+   * `null` / yo'q — to'siq yo'q.
+   */
+  deferredChainBlocker?: string | null;
+  /**
    * `false` — hisob-kitob hali o'qilmagan (yuklovchining 1-bosqichi): 5-qadam
    * (hisob-kitob bosqichi) baholanmaydi, faqat oldingi qadamlar rad etadi.
    */
@@ -314,6 +321,14 @@ const SUPERADMIN_ONLY_NEUTRAL_MESSAGE =
   'Bu buyurtmani faqat superadmin qaytara oladi — superadminga murojaat qiling';
 
 /**
+ * Kuryer va menejerga, superadmin ham qaytara olmaydigan holatda (ishlatilgan
+ * E zanjiri qarzini yozib bo'lmaydi): «superadminga murojaat» emas — tuzatish
+ * kerak. Sabab tafsiloti (qarz, market to'lovi) aytilmaydi.
+ */
+export const CORRECTION_REQUIRED_NEUTRAL_MESSAGE =
+  "Bu buyurtmani avtomatik qaytarib bo'lmaydi — buxgalteriya tuzatishi kerak";
+
+/**
  * D4 — bekor posilka hali o'z filialida yoki o'z filiali kuryerida turibdimi.
  * Jo'natilgan (`cancelled_sent` — bekorlar paketi / pochta) bu yerga
  * yetmaydi (status bosqichida rad etiladi).
@@ -473,6 +488,18 @@ export function evaluateRollbackEligibility(
         ? SUPERADMIN_ONLY_NEUTRAL_MESSAGE
         : "Bu buyurtmaning filial → market to'lovi migratsiya 246 orqaga qaytarilganda " +
             "konvertatsiya qilingan — avtomatik qaytarib bo'lmaydi, buxgalteriya tuzatishi kerak",
+    );
+  }
+  // (ega 2026-12-23) Zanjir qarzini yozib bo'lmaydi — sotuv qaysi bosqichda
+  // bo'lishidan qat'i nazar hech kim qaytara olmaydi: superadminga
+  // yo'naltirmaymiz (u ham CORRECTION_REQUIRED oladi). Endpoint
+  // (`prepareDeferredChainDebits`) bilan AYNI kod va matn.
+  if (ctx.deferredChainBlocker) {
+    return deny(
+      RB.CORRECTION_REQUIRED,
+      isSuperAdmin
+        ? ctx.deferredChainBlocker
+        : CORRECTION_REQUIRED_NEUTRAL_MESSAGE,
     );
   }
   if (!sale || sale.status === SettlementStatus.PENDING) {
