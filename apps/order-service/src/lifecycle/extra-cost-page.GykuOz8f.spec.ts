@@ -350,7 +350,12 @@ describe('GykuOz8f — pageExtraCosts', () => {
     for (const calls of built) {
       // O'chirilgan so'rov va o'chirilgan buyurtmaniki ko'rinmaydi.
       expect(of_(calls, 'innerJoin')).toEqual([
-        [Order, 'o', 'o.id = a.order_id AND o.is_deleted = false'],
+        [
+          Order,
+          'o',
+          // Elchi Tezkor (BE-02 PR-B): hub sahifasi — shahar buyurtmasi yo'q.
+          "o.id = a.order_id AND o.is_deleted = false AND o.delivery_mode = 'hub'",
+        ],
       ]);
       expect(of_(calls, 'where')).toEqual([['a.is_deleted = false']]);
       expect(of_(calls, 'andWhere')[0]).toEqual([

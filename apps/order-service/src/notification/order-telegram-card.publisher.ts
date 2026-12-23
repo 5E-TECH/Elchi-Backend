@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { Order_status, OutboxService } from '@app/common';
+import { isHubOrder, Order_status, OutboxService } from '@app/common';
 import { Order } from '../entities/order.entity';
 import {
   NOTIFICATION_OUTBOX_TARGET,
@@ -47,7 +47,7 @@ export class OrderTelegramCardPublisher {
         const repo = manager ? manager.getRepository(Order) : this.orderRepo;
         const order = await repo.findOne({
           where: { id: String(transition.order_id) },
-          select: ['id', 'market_id', 'intake_hidden'],
+          select: ['id', 'market_id', 'intake_hidden', 'delivery_mode'],
         });
         /**
          * Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi —
@@ -56,6 +56,9 @@ export class OrderTelegramCardPublisher {
          * hech narsani tahrirlamaydi.
          */
         if (order?.intake_hidden === true) return;
+        // Elchi Tezkor (BE-02 PR-B): shahar buyurtmasiga hub guruh kartasi
+        // ochilmaydi (keyingi o'tishlar kartasiz — hech narsa tahrirlanmaydi).
+        if (order && !isHubOrder(order)) return;
         marketId = order?.market_id ? String(order.market_id) : null;
       }
       await this.outbox.enqueue(

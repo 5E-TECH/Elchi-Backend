@@ -254,6 +254,44 @@ SELECT pg_temp.setcol('order_schema', 'branch_transfer_batches', 'driver_phone',
 SELECT pg_temp.setcol('order_schema', 'branch_transfer_batches', 'vehicle_plate', '''STG'' || id');
 SELECT pg_temp.scrubcol('order_schema', 'branch_transfer_batch_history', 'notes');
 
+-- Elchi Tezkor (BE-02 PR-B, migratsiya 306) — oluvchi va olish nuqtasi PII.
+-- city_order: PK `order_id` (id yo'q) — maska order_id bo'yicha; koordinata
+-- ~1 km gacha yaxlitlanadi (uy aniqligi yo'qoladi, hudud/narx sinovlari qoladi).
+SELECT pg_temp.setcol('order_schema', 'city_order', 'recipient_name', '''Oluvchi #'' || order_id');
+SELECT pg_temp.setcol('order_schema', 'city_order', 'recipient_phone', 'pg_temp.mask_phone(order_id)');
+SELECT pg_temp.setcol('order_schema', 'city_order', 'recipient_phone2', 'pg_temp.mask_phone(order_id + 5000000)');
+SELECT pg_temp.setcol('order_schema', 'city_order', 'dropoff_address', '''Staging manzil, buyurtma #'' || order_id');
+SELECT pg_temp.setcol('order_schema', 'city_order', 'dropoff_lat', 'round(dropoff_lat::numeric, 2)');
+SELECT pg_temp.setcol('order_schema', 'city_order', 'dropoff_lng', 'round(dropoff_lng::numeric, 2)');
+SELECT pg_temp.clear('order_schema', 'city_order', 'dropoff_landmark');
+SELECT pg_temp.clear('order_schema', 'city_order', 'entrance');
+SELECT pg_temp.clear('order_schema', 'city_order', 'floor');
+SELECT pg_temp.clear('order_schema', 'city_order', 'apartment');
+SELECT pg_temp.clear('order_schema', 'city_order', 'intercom');
+SELECT pg_temp.setcol('order_schema', 'city_order', 'courier_note', '''[staging] izoh #'' || order_id');
+SELECT pg_temp.setcol('order_schema', 'city_order', 'receiver_name', '''Qabul qiluvchi #'' || order_id');
+SELECT pg_temp.scrubcol('order_schema', 'city_order', 'fail_comment');
+SELECT pg_temp.scrubcol('order_schema', 'city_order', 'cancelled_reason');
+SELECT pg_temp.setcol('order_schema', 'pickup_point', 'contact_name', '''Xodim #'' || id');
+SELECT pg_temp.setcol('order_schema', 'pickup_point', 'contact_phone', 'pg_temp.mask_phone(id)');
+SELECT pg_temp.clear('order_schema', 'pickup_point', 'contact_tg_chat_id');
+SELECT pg_temp.clear('order_schema', 'pickup_point', 'tg_linked_at');
+-- Qoralama — butun forma (ism, telefon, manzil) jsonb'da; tahrir tarixi — eski/yangi qiymat.
+SELECT pg_temp.setcol('order_schema', 'city_order_draft', 'payload', '''{}''::jsonb');
+SELECT pg_temp.clear('order_schema', 'city_order_change', 'old');
+SELECT pg_temp.clear('order_schema', 'city_order_change', 'new');
+SELECT pg_temp.scrubcol('order_schema', 'city_order_change', 'reason');
+-- Status jurnali faqat qo'shiladi (trigger) — izoh/meta tozalash uchun shu
+-- tranzaksiya ichida vaqtincha o'chiriladi va darhol qayta yoqiladi.
+DO $$
+BEGIN
+  IF NOT pg_temp.tbl('order_schema', 'city_order_status_log') THEN RETURN; END IF;
+  EXECUTE 'ALTER TABLE order_schema.city_order_status_log DISABLE TRIGGER "TRG_city_order_status_log_append_only"';
+  PERFORM pg_temp.scrubcol('order_schema', 'city_order_status_log', 'comment');
+  PERFORM pg_temp.scrubcol('order_schema', 'city_order_status_log', 'meta');
+  EXECUTE 'ALTER TABLE order_schema.city_order_status_log ENABLE TRIGGER "TRG_city_order_status_log_append_only"';
+END $$;
+
 -- ---------------------------------------------------------------------------
 -- 4. c2c / investor / finance / branch / logistics — PII ustunlari
 -- ---------------------------------------------------------------------------

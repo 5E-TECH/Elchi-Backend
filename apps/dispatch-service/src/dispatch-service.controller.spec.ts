@@ -41,6 +41,23 @@ describe('DispatchServiceController', () => {
     expect(ack).toHaveBeenCalledWith(context);
     expect(nackForError).not.toHaveBeenCalled();
   });
+
+  it('BE-02 PR-B: dispatch.city_order.created/cancelled qabul qilinadi va ACK (outbox poison bo`lmaydi)', async () => {
+    const { controller, ack, nackForError, context } = makeController();
+
+    await expect(
+      controller.cityOrderCreated({ order_id: '42' }, context),
+    ).resolves.toEqual({ accepted: true, order_id: '42' });
+    await expect(
+      controller.cityOrderCancelled({ order_id: 7 }, context),
+    ).resolves.toEqual({ accepted: true, order_id: '7' });
+    await expect(controller.cityOrderCreated(null, context)).resolves.toEqual({
+      accepted: true,
+      order_id: null,
+    });
+    expect(ack).toHaveBeenCalledTimes(3);
+    expect(nackForError).not.toHaveBeenCalled();
+  });
 });
 
 describe('dispatchValidationSchema', () => {

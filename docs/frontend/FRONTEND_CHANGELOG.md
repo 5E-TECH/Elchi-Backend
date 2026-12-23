@@ -23,6 +23,19 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-23 — Elchi Tezkor BE-02 PR-B: do'kon buyurtmasi API (narx, yaratish, bekor qilish), olish nuqtalari, qoralamalar
+
+Deploy: **api-gateway**, **order-service**, **logistics-service**, **identity-service**, **dispatch-service**, **finance-service**, **branch-service** (`libs/common`). Migratsiya yo'q (jadvallar 306 da). Yangi env: `YANDEX_ROUTER_API_KEY` (logistics, ixtiyoriy — bo'sh bo'lsa masofa tuman jadvali / to'g'ri chiziq × 1,4 bilan, `price_needs_review: true`).
+Hammasi `TEZKOR_ENABLED=true` bo'lgandagina ishlaydi (aks holda 404). Rollar: `market`, `market_operator`. `market_id` TOKENDAN olinadi — tanada yubormang (400); bir nechta do'konli operator `?market_id=` bilan tanlaydi (begona — 403, tanlovsiz yozish — 400).
+
+- 🆕 [gateway → logistics] `POST /tezkor/quote` `{pickup_point_id, dropoff:{lat,lng}, size_class, service_level?, payment_method?, goods_total?}` → `{quote_id, expires_at (15 daqiqa), fee, delivery_fee, cod_commission, distance_m, price_source, price_needs_review, breakdown}`. `quote_id` ni yaratishda yuboring — narx qotiriladi.
+- 🆕 [gateway → order] `POST /tezkor/orders` (**`Idempotency-Key` majburiy**) — buyurtma darhol `searching` ga o'tadi. Qayta yuborish (o'sha kalit) — 200 `idempotent_replay: true`, o'sha buyurtma. `GET /tezkor/orders` (`status` vergulli, `from`/`to` `YYYY-MM-DD`, `search`, `page`, `limit ≤ 100`), `GET /tezkor/orders/:id` (tovarlar, `status_log`, `changes`).
+- 🆕 `PATCH /tezkor/orders/:id` (kalit majburiy) — olib ketilgunga qadar oluvchi, izoh, tovarlar, manzil; olingandan keyin faqat izoh va COD KAMAYISHI. Narxni o'zgartiradigan manzil — `pending_change` qaytadi → `POST /tezkor/orders/:id/changes/:changeId/confirm|reject` (15 daqiqa).
+- 🆕 `GET /tezkor/orders/:id/cancel/preview` → `{cancellable, cancel_fee, rule, grace_until}`; `POST /tezkor/orders/:id/cancel` `{reason_code, comment?, expected_version?}` (kalit majburiy).
+- 🆕 `GET|POST /tezkor/pickup-points`, `GET|PATCH|DELETE /tezkor/pickup-points/:id` (`work_hours`: `{mon..sun: {open:"HH:MM", close:"HH:MM"} | null}`). `GET|POST /tezkor/drafts`, `GET|PATCH|DELETE /tezkor/drafts/:id`, `POST /tezkor/drafts/:id/submit` (kalit majburiy, `quote_id?`).
+- Xato kodlari (`code` + qo'shimcha maydonlar): 409 `TEZKOR_CUTOFF_PASSED` / `PICKUP_POINT_CLOSED` (`reason`, `draft_allowed: true` — «Qoralama sifatida saqlash» taklif qiling), `SERVICE_PAUSED` (`scope`), `MARKET_REQUISITES_PENDING` (`field`), `OUTSIDE_SERVICE_AREA` (`field`), `DISTANCE_TOO_LONG` (`distance_m`, `max_distance_km`), `COD_LIMIT_EXCEEDED` / `DECLARED_VALUE_LIMIT_EXCEEDED` (`max`), `CITY_TARIFF_NOT_CONFIGURED`, `CITY_SERVICE_AREA_NOT_CONFIGURED`, `CITY_QUOTE_EXPIRED` (`reason` — narxni qayta so'rang), `CITY_ORDER_NOT_EDITABLE`, `CITY_ORDER_CHANGE_NOT_PENDING`, `ACTIVE_ORDERS_EXIST` (`count`), `PICKUP_POINT_INACTIVE`, `CITY_DRAFT_ALREADY_SUBMITTED` (`order_id`), `CITY_ORDER_VERSION_CONFLICT` (`current_version`); 404 `CITY_ORDER_NOT_FOUND`, `PICKUP_POINT_NOT_FOUND`, `CITY_DRAFT_NOT_FOUND`; 400 `CITY_COD_INCREASE_NOT_ALLOWED`.
+- Hub sahifalari o'zgarmaydi: Tezkor buyurtmalari hub ro'yxatlari, hisoblagichlari, qabul/skan va kuryer pochtalariga tushmaydi (hub amali urinilsa — 409 `CITY_ORDER_HUB_FLOW_FORBIDDEN`).
+
 ### 2026-12-23 — «Limitdan oshganlar»: `GET /orders?overdue=24|48|72&holder=`
 
 Deploy: **api-gateway**, **order-service** (`libs/common`), migratsiya `1716000000307` (faqat indeks

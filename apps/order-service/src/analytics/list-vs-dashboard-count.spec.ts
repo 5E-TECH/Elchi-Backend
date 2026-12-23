@@ -30,6 +30,7 @@ type OrderRow = {
   parent_order_id: string | null;
   isDeleted: boolean;
   intake_hidden?: boolean;
+  delivery_mode?: 'hub' | 'city';
   createdAt: Date;
   status: Order_status;
   sold_at: string | null;
@@ -160,6 +161,10 @@ function compileOrderPredicate(sql: string, p: Params): Predicate<OrderRow> {
     // Rizo qopi: skanergacha yashirin hamkor posilkasi ikkalasida ham yo'q.
     case 'intake_hidden = false':
       return (r) => r.intake_hidden !== true;
+    // Elchi Tezkor (BE-02 PR-B): hub ro'yxati va hub dashboardi — ikkalasi
+    // ham faqat hub (shahar buyurtmasi ikkalasida ham yo'q).
+    case "delivery_mode = 'hub'":
+      return (r) => (r.delivery_mode ?? 'hub') === 'hub';
     case 'createdAt >= :startDate':
       return (r) => r.createdAt.getTime() >= p.startDate.getTime();
     case 'createdAt <= :endDate':
@@ -206,6 +211,8 @@ function compileTrackingPredicate(
       return ({ o }) => o.isDeleted === p.isDeleted;
     case 'o.intake_hidden = false':
       return ({ o }) => o.intake_hidden !== true;
+    case "o.delivery_mode = 'hub'":
+      return ({ o }) => (o.delivery_mode ?? 'hub') === 'hub';
     case 't.to_status IN (:...statuses)':
       return ({ t }) => (p.statuses as Order_status[]).includes(t.to_status);
     case '(t.action IS NULL OR t.action NOT IN (:...postSettled))':
@@ -384,6 +391,12 @@ function fixture() {
     order('33', '2026-10-08T13:00', {
       status: Order_status.NEW,
       intake_hidden: true,
+    }),
+    // Elchi Tezkor (BE-02 PR-B): shahar buyurtmasi — ikkalasida ham yo'q.
+    order('34', '2026-10-08T14:00', {
+      status: Order_status.SOLD,
+      sold_at: ms(tsh('2026-10-08T15:00')),
+      delivery_mode: 'city',
     }),
     // Kunlararo: #32 08.10 da yaratilgan, 09.10 da qisman sotilgan (#40).
     order('32', '2026-10-08T20:00', {
