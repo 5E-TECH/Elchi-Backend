@@ -388,9 +388,10 @@ Content-Type: application/json
 | `region_id` | — | §4 dan. Berilmasa tumandan aniqlanadi |
 | `where_deliver` | — | `center` \| `address` (**standart: `center`** — punktdan olib ketish) |
 | `address` | — | Uyga yetkazish manzili. ⚠️ `where_deliver: "address"` da bo'sh manzil ham **qabul qilinadi** (rad etilmaydi) — lekin kuryer manzilni mijozdan so'rab aniqlaydi, shuning uchun **yuboring** |
-| `items[]` | — | `{ name, quantity?, external_product_id?, weight_kg?, length_cm?, width_cm?, height_cm? }` — o'lchov ixtiyoriy (pastga qara) |
+| `items[]` | — | `{ name, quantity?, external_product_id?, weight_kg?, length_cm?, width_cm?, height_cm?, price?, fiscal? }` — o'lchov va chek maydonlari ixtiyoriy (pastga qara) |
 | `cod_amount` | ✅ | Kuryer mijozdan **yig'adigan** summa. `0` = oldindan to'langan |
 | `subtotal` | ✅ | Buyurtma summasi — **`cod_amount` bilan teng yuboring** (pastga qara). Berilmasa `cod_amount` olinadi |
+| `delivery_price` | — | Mijoz to'laydigan yetkazish, butun so'm — fiskal chek uchun (pastga qara). `cod_amount` **ichida**, pul hisobini o'zgartirmaydi |
 | `label_token` | — | Sizning **yorlig'ingizdagi QR** qiymati: 8–128 belgi, faqat `A-Z a-z 0-9 _ -`. Berilsa Elchi uni posilkaga yozadi va yorliq **QR sifatida chop etiladi / skanerlanadi**. Boshqa posilkada band bo'lsa — **409**. Berilmasa Elchi o'z tokenini yaratadi (javobdagi `qr_code_token`) |
 | `batch_ref` | — | Qop / pochta id'ingiz (≤128) — kiruvchi ekranda posilkalarni guruhlash uchun |
 | `batch_label_token` | — | **Qop ustidagi QR** (format `label_token` bilan bir xil). Operator bitta skan bilan qopdagi barcha posilkani qabul qiladi |
@@ -446,6 +447,55 @@ kiradi, shuning uchun imkon bo'lsa yuboring.
   Elchi'da «o'lchov kutilmoqda» deb belgilanadi va xodim o'lchaguncha narx baza
   tarifga tushadi.
 
+#### Fiskal chek maydonlari — `price`, `fiscal`, `delivery_price`
+
+Ixtiyoriy: eski so'rovlar o'zgarishsiz ishlaydi. Elchi bu ma'lumotni qabul
+qilib **saqlaydi**; chekni kuryer chiqarishi keyingi bosqichda qo'shiladi —
+hozircha bu maydonlar chek chiqarmaydi va pul hisobiga (`cod_amount`, tarif,
+hisob-kitob) ta'sir qilmaydi.
+
+```json
+{
+  "items": [
+    {
+      "name": "Simsiz quloqchin", "quantity": 1, "external_product_id": "SKU-8891",
+      "price": 425000,
+      "fiscal": {
+        "name": "Simsiz quloqchin",
+        "mxik_code": "06402001001000000",
+        "package_code": "1505012",
+        "commitent_tin": "301234567",
+        "commission": true
+      }
+    }
+  ],
+  "delivery_price": 25000,
+  "cod_amount": 450000
+}
+```
+
+- `items[].price` — **bir dona** sotuv narxi, butun so'm (0 yoki katta).
+- `items[].fiscal.name` — chekdagi tovar nomi (≤255).
+- `items[].fiscal.mxik_code` — MXIK (IKPU), 17 raqam, **satr**.
+- `items[].fiscal.package_code` — qadoq kodi, 1–20 raqam, **satr**.
+- `items[].fiscal.commitent_tin` — komitent (optovik) STIRi, 9 raqam, **satr**.
+- `items[].fiscal.commission` — komissioner belgisi, hozircha faqat `true`.
+- `delivery_price` — mijoz to'laydigan yetkazish, butun so'm; bepul bo'lsa `0`.
+
+Maydonlar **to'plam**: birortasi yuborilsa — har qatorda `price` va `fiscal`,
+buyurtmada `delivery_price` bo'lishi, `Σ(price × quantity) + delivery_price`
+esa `cod_amount` ga **teng** bo'lishi shart. Aks holda **400** va `message` da
+aniq sabab (posilka yaratilmaydi, `external_order_id` band bo'lmaydi):
+
+```json
+{
+  "statusCode": 400,
+  "message": "Fiskal chek ma'lumoti noto'g'ri: chek jami (225000) cod_amount (220000) ga teng emas. …"
+}
+```
+
+Saqlanganini `GET /partner/shipments/:id` dagi `receipt` dan tekshiring (§5.3).
+
 #### Idempotentlik
 
 Bir xil `external_order_id` bilan takror yuborsangiz **yangi posilka
@@ -475,6 +525,8 @@ YARATILMAYDI**:
 > Elchi'da **haqiqatan turgan** `cod_amount`/`total_price` va siz yuborgandan
 > farq qilgan maydonlar (`mismatched_fields`) qaytadi — bo'sh bo'lmasa,
 > o'zgarishni `PATCH /partner/shipments/:id` bilan yuboring (§5.5).
+> `mismatched_fields` da `receipt` — chek maydonlari (`price`, `fiscal`,
+> `delivery_price`) saqlanganidan farq qiladi; ularsiz takror farq emas.
 
 > **Istisno — qop.** Posilkani **boshqa qopga** solib qayta `POST` qilsangiz
 > (`batch_ref` yoki `batch_label_token` berilgan va Elchi'dagidan farq
@@ -566,6 +618,31 @@ qismini sotgan bo'lsa, javobga qisman sotuv maydonlari ham qo'shiladi.
 `remainders` maydoni umuman kelmasa — Elchi qolgan qism ma'lumotini
 vaqtincha o'qiy olmagan (posilkaning o'z holati baribir to'g'ri).
 
+`receipt` — posilka fiskal chek maydonlari bilan yuborilgan bo'lsa (§5.2),
+Elchi'da **saqlangan** chek ma'lumoti (chek chiqarilganini bildirmaydi):
+
+```json
+"receipt": {
+  "complete": true,
+  "problem": null,
+  "total": 450000,
+  "delivery_price": 25000,
+  "items": [
+    {
+      "name": "Simsiz quloqchin", "quantity": 1, "external_product_id": "SKU-8891",
+      "price": 425000,
+      "fiscal": { "name": "Simsiz quloqchin", "mxik_code": "06402001001000000", "package_code": "1505012", "commitent_tin": "301234567", "commission": true }
+    }
+  ]
+}
+```
+
+- `complete: false` — ma'lumot joyida, lekin **hozirgi** posilkaga mos emas:
+  narx, mahsulotlar yoki COD keyin o'zgargan (`PATCH`, qisman sotuv, narx
+  tushirish). Sababi `problem` da.
+- Chek maydonlarisiz yuborilgan posilkada `receipt` **kelmaydi**; `null` —
+  Elchi uni vaqtincha o'qiy olmagan.
+
 #### ⚠️ Pul maydonlarini aralashtirmang
 
 | Maydon | Ma'nosi |
@@ -623,17 +700,25 @@ Content-Type: application/json
 ```
 
 Faqat yuborilgan maydonlar o'zgaradi: `cod_amount`, `subtotal`, `items`,
-`address`, `district_id`, `region_id`, `where_deliver`, `comment`. Javob —
-§5.3 dagi shakl va `updated_fields`.
+`delivery_price`, `address`, `district_id`, `region_id`, `where_deliver`,
+`comment`. Javob — §5.3 dagi shakl va `updated_fields`.
 
 | Nima | Qachongacha mumkin | Keyin |
 |---|---|---|
-| Narx (`cod_amount`, `subtotal`), `items` | Elchi posilkani **qabul qilmaguncha** (`created`, `new`) | **409** — posilkani bekor qilib, qayta yuboring |
+| Narx (`cod_amount`, `subtotal`), `items`, chek maydonlari | Elchi posilkani **qabul qilmaguncha** (`created`, `new`) | **409** — posilkani bekor qilib, qayta yuboring |
 | Manzil, tuman, `where_deliver` | Posilka filialga **jo'natilmaguncha** | **400** |
 | Hammasi | Yakuniy holatgacha | Sotilgan / bekor / qaytarilgan → **409** |
 
 Qoidalar Elchi'ning ichki tahrir qoidalari bilan bir xil: qabul qilingan
 posilkaning summasi pochta va kassa bilan bog'langan bo'ladi.
+
+**Chek maydonlari (§5.2).** Ularni yangilash uchun to'plamni butunligicha
+yuboring: `items` (har qatorda `price` + `fiscal`) va `delivery_price`; jami
+yangilangandan keyingi `cod_amount` ga teng bo'lmasa — **400**. `items` chek
+maydonlarisiz yuborilsa, avval ham bor bo'lgan mahsulotning saqlangan cheki
+o'zida qoladi, yangi mahsulot cheksiz bo'ladi. Narx yoki mahsulotni cheksiz
+o'zgartirsangiz javobdagi `receipt.complete` ga qarang — `false` bo'lsa chekni
+ham yangilang.
 
 ### 5.6 Ko'p posilka holati — bitta so'rovda
 

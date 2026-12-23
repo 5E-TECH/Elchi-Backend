@@ -390,6 +390,7 @@ jobs:
           apps/order-service/src/cancel-return/cancel-daily-digest.pg.spec.ts
           apps/order-service/src/order-service.external-batches.Sm3LZ6EN.pg.spec.ts
           apps/order-service/src/lifecycle/order-partner-lookup.pg.spec.ts
+          apps/order-service/src/lifecycle/partner-receipt.BE-135.pg.spec.ts
           apps/order-service/src/lifecycle/order-special-categories.T8.pg.spec.ts
           apps/order-service/src/lifecycle/order-batch-write.pg.spec.ts
           apps/finance-service/src/cashbox-receipt/cashbox-receipt.T3.pg.spec.ts

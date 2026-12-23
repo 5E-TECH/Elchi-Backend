@@ -161,7 +161,8 @@ export function toPartnerItems(
  * Narx tushirib sotuvda (mahsulot soni o'zgarmagan) `remaining_items` bo'sh,
  * `remaining_total_price` 0, `remaining_shipment_id` `null`.
  *
- * ⚠️ Mahsulot BOSHIGA narx yo'q: Hamkor API `items[]` narx qabul qilmaydi,
+ * ⚠️ Mahsulot BOSHIGA narx yo'q: Hamkor API `items[].price` ixtiyoriy
+ * (faqat fiskal chek uchun, BE-135),
  * kuryer esa sotilgan qismning UMUMIY summasini kiritadi. Summa guruh
  * bo'yicha (`total_price` / `remaining_total_price`).
  */

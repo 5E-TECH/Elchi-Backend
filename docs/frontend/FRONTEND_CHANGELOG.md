@@ -23,6 +23,13 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-23 — Hamkor posilkasida fiskal chek maydonlari (BE-135, 1-qism)
+
+Deploy: **order-service**, **integration-service**, **api-gateway** birga (`libs/common`), migratsiya `1716000000311` (nullable ustunlar, backfill yo'q). Env yo'q.
+
+- ✏️ [hamkor API] `POST` / `PATCH /partner/shipments` — ixtiyoriy `items[].price`, `items[].fiscal`, `delivery_price`; `GET /partner/shipments/:id` da `receipt` (faqat chek bilan yuborilgan posilkada). Hujjat: `docs/public/MARKETPLACE_API.md` §5.2, §5.3, §5.5.
+- 🟢 Panel uchun o'zgarish shart emas. Shunday posilka qatorida (`items[]`) avval doim `null` bo'lgan `unit_price` va `mxik_code` to'lib keladi; optovik STIRi, qadoq kodi va chekdagi nom rol javoblarida **yo'q**.
+
 ### 2026-12-23 — Elchi Tezkor BE-02 PR-B: do'kon buyurtmasi API (narx, yaratish, bekor qilish), olish nuqtalari, qoralamalar
 
 Deploy: **api-gateway**, **order-service**, **logistics-service**, **identity-service**, **dispatch-service**, **finance-service**, **branch-service** (`libs/common`). Migratsiya yo'q (jadvallar 306 da). Yangi env: `YANDEX_ROUTER_API_KEY` (logistics, ixtiyoriy — bo'sh bo'lsa masofa tuman jadvali / to'g'ri chiziq × 1,4 bilan, `price_needs_review: true`).
