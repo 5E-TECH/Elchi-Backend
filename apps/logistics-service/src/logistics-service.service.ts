@@ -2161,6 +2161,11 @@ export class LogisticsServiceService implements OnModuleInit {
         );
       } catch (error) {
         if (this.isMissingHandler(error)) {
+          // Jimgina qaytmasin: logda ko'rinsin (staging 2026-12-22 — qaysi yo'l
+          // ishlaganini logdan bilib bo'lmasdi).
+          this.logger.warn(
+            `order.update_many topilmadi (order-service eski?) — ${chunk.length} ta buyurtma har biri alohida yoziladi`,
+          );
           results.push(
             ...(await this.runInPool(
               chunk,

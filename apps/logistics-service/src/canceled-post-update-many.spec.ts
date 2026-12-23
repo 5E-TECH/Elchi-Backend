@@ -103,6 +103,9 @@ describe('updateOrdersInBatches (order.update_many)', () => {
   });
 
   it('order-service hali eski (handler yo‘q) — o‘sha to‘plam eski yo‘l bilan', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
     const send = jest.fn((pattern: { cmd: string }) =>
       pattern.cmd === 'order.update_many'
         ? throwError(() => ({
@@ -121,6 +124,10 @@ describe('updateOrdersInBatches (order.update_many)', () => {
       'order.update',
     ]);
     expect(results.every((row) => row.status === 'fulfilled')).toBe(true);
+    // Jimgina emas: logda qaysi yo'l ishlagani ko'rinadi.
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('order.update_many topilmadi'),
+    );
   });
 
   it('javob kechiksa — to‘plamdagi hammasi 502 (keyin qayta o‘qiladi), keyingi to‘plam davom etadi', async () => {

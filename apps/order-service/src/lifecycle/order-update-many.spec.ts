@@ -118,6 +118,19 @@ describe('OrderLifecycleService.updateFullMany', () => {
     });
   });
 
+  it('to‘plam vaqti logda: soni, yo‘lak, o‘rtacha va eng sekin buyurtma', async () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+
+    await service.updateFullMany(['1', '4'], {}, undefined);
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(
+      /^order\.update_many: 2 ta, jami \d+ ms \(2 yo'lak, o'rtacha \d+ ms\/ta\), eng sekini №EL-10000[14] — \d+ ms$/,
+    );
+  });
+
   it('nomlar to‘plamda bir marta so‘raladi (4 buyurtma — 3 so‘rov, 12 emas)', async () => {
     await service.updateFullMany(['1', '4', '5', '6'], {});
 
