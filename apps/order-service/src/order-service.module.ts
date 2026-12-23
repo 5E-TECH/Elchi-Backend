@@ -67,6 +67,15 @@ import { IntegrationOrderViewsService } from './integration-views/integration-or
 import { TezkorSettings } from './entities/tezkor-settings.entity';
 import { TezkorSettingsService } from './tezkor-settings/tezkor-settings.service';
 import { TezkorSettingsController } from './tezkor-settings/tezkor-settings.controller';
+import { CityOrder } from './entities/city-order.entity';
+import { CityOrderStatusLog } from './entities/city-order-status-log.entity';
+import { CityOrderPhoto } from './entities/city-order-photo.entity';
+import { CityOrderCallLog } from './entities/city-order-call-log.entity';
+import { CityOrderChange } from './entities/city-order-change.entity';
+import { CityOrderRequest } from './entities/city-order-request.entity';
+import { CityOrderDraft } from './entities/city-order-draft.entity';
+import { PickupPoint } from './entities/pickup-point.entity';
+import { CityOrderTransitionService } from './city/city-order-transition.service';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -147,6 +156,15 @@ import { TezkorSettingsController } from './tezkor-settings/tezkor-settings.cont
       OrderSetting,
       // Elchi Tezkor BE-01 — deploy'siz sozlamalar (migratsiya 305).
       TezkorSettings,
+      // Elchi Tezkor BE-02 — shahar buyurtmasi modeli (migratsiya 306).
+      CityOrder,
+      CityOrderStatusLog,
+      CityOrderPhoto,
+      CityOrderCallLog,
+      CityOrderChange,
+      CityOrderRequest,
+      CityOrderDraft,
+      PickupPoint,
     ]),
   ],
   controllers: [
@@ -195,6 +213,8 @@ import { TezkorSettingsController } from './tezkor-settings/tezkor-settings.cont
     PartnerIntakeExemptionService,
     IntegrationOrderViewsService,
     TezkorSettingsService,
+    // Elchi Tezkor BE-02 — `city_status` o'tishini atomik qo'llash (RMQ'siz).
+    CityOrderTransitionService,
   ],
 })
 export class OrderServiceModule {}

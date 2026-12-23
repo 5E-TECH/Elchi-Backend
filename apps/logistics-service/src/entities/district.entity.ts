@@ -78,6 +78,18 @@ export class District extends BaseEntity {
   @Column({ type: 'timestamptz', nullable: true })
   assignment_confirmed_at!: Date | null;
 
+  /**
+   * Elchi Tezkor (BE-02, Q-12) — tuman chegarasi, GeoJSON obyekt (Polygon /
+   * MultiPolygon). Tuman pauzasi (DP-07) va hisobotlar uchun; NULL —
+   * chizilmagan. Migratsiya 1716000000306 (`CHK_districts_polygon`).
+   *
+   * `select: false` — poligon katta bo'lishi mumkin, `District` esa ko'p
+   * joyda yuklanadi (narx, tuman ro'yxatlari): faqat kerak joyda
+   * `addSelect('district.polygon')` bilan o'qiladi.
+   */
+  @Column({ type: 'jsonb', nullable: true, select: false })
+  polygon?: Record<string, unknown> | null;
+
   @ManyToOne(() => Region, (region) => region.districts, {
     onDelete: 'CASCADE',
   })
