@@ -68,7 +68,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **file-service** | `file_schema` (bookkeeping only; objects in MinIO) | `file_objects`, `file_uploads`, `video_transcodes` | Upload/download (signed URLs), chunked upload of large proofs, background video compression (ffmpeg), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
 | **c2c-service** | `c2c_schema` | `listing`, `c2c_order`, `review`, `dispute` | Consumer-to-consumer marketplace (listings/orders/reviews/disputes). **Not yet exposed via gateway** — no c2c gateway controller |
 | **search-service** | `search_schema` | `search_document` | Global search index (upsert/remove/query); other services push index updates |
-| **dispatch-service** | `dispatch_schema` | `courier_state`, `courier_shift`, `courier_shift_break`, `courier_location` (daily range partitions), `dispatch_settings`, `dispatch_job`, `dispatch_offer`, `service_switch`, `fraud_signal`, `idempotency_keys` | **Elchi Tezkor** same-city dispatching. BE-03 PR-A: courier work state, shift preflight/start/end, breaks, GPS ingest, pause switches (offers/assignment = PR-B). Port 3025, queue `dispatch_queue` |
+| **dispatch-service** | `dispatch_schema` | `courier_state`, `courier_shift`, `courier_shift_break`, `courier_location` (daily range partitions), `dispatch_settings`, `dispatch_job`, `dispatch_offer`, `service_switch`, `fraud_signal`, `idempotency_keys` | **Elchi Tezkor** same-city dispatching. BE-03 PR-A: courier work state, shift preflight/start/end, breaks, GPS ingest, pause switches. BE-03 PR-B: dispatch jobs, courier selection (J-01 tick), offers, assignment (T-04/T-05), escalation (T-03), dispatcher manual assign; `outbox_events` → ORDER / GATEWAY. Port 3025, queue `dispatch_queue` |
 
 > Message-pattern naming convention: `{service}.{resource}.{action}` (e.g.
 > `order.sell`, `finance.cashbox.payment_courier`, `branch.transfer_batches.create`).
@@ -1964,6 +1964,95 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   `courier_profile` PII and `courier_device.fcm_token`; `verify.sql` checks
   them.
 
+### Elchi Tezkor — selection, offers, assignment (BE-03 PR-B)
+
+- **Migration `1716000000310-TezkorDispatchOffers`** (dispatch_schema,
+  `IF NOT EXISTS`, `lock_timeout` 5 s): `outbox_events` (same DDL as
+  1713800000000 — dispatch now uses `OutboxModule.forService`);
+  `dispatch_job` columns `pickup_point_id`, `payment_method`, `distance_m`,
+  `delivery_fee`, `excluded_courier_ids bigint[]`, `radius_attempts`
+  (CHECK ≥ 0), `assignment_ack_at`, `cash_override jsonb`, `cancelled_at`;
+  partial index `IDX_dispatch_offer_pending_expires` (pending offers by
+  `expires_at`). No new PII (coordinates of pickup/dropoff are copies of
+  order data; staging anonymize unchanged).
+- **Contracts** (`libs/common/src/tezkor/dispatch-offer.contract.ts`, pure):
+  `evaluateDispatchCandidate` — design 3.2 step-1 filter, collects every
+  reason (`not_on_shift`, `not_available`, `gps_stale`,
+  `device_not_approved`, `profile_not_approved`, `pilot_hq_only`,
+  `transport_size`, `foot_too_far`, `thermo_required`, `cod_blocked`,
+  `cash_limit`, `busy`, `express_busy`, `pending_offer`, `excluded`,
+  `outside_radius`, `after_cutoff`; `mock_suspected` is **not** a reason —
+  owner 2026-12-22). `classifyManualAssign` (hard: COD block → 409
+  `TEZKOR_COD_BLOCKED`, transport → 409 `TEZKOR_TRANSPORT_SIZE_MISMATCH`,
+  shift/state/profile/device/busy → 409 `TEZKOR_COURIER_NOT_ELIGIBLE`;
+  soft (overridable): `gps_stale`, `outside_radius`, `excluded`,
+  `after_cutoff`; cash limit: reason + senior_dispatcher/admin/superadmin,
+  ≤ `cash_override_max_pct` over the limit). `dispatchScore` = w_eta·ETA_min
+  + w_rating·(5 − rating) + w_today·orders_today − w_acceptance·acceptance
+  (weights in `dispatch_settings`), `rankDispatchCandidates`,
+  `planDispatchRadius` (3 → 5 → 8 km; `attempts_per_radius` auto offers per
+  step; no candidates → next step at once), `dispatchEscalateAt`
+  (standard 10 / express 5 min), `buildDispatchEarningSnapshot`
+  (`tariff_pending` — courier tariff components do not exist yet).
+  `DispatchSettings` gained PR-B keys (TTLs, radius steps, escalation,
+  staff ack, GPS freshness, max active, foot max km, override %, weights).
+- **dispatch-service** (`src/offers/`):
+  - `DispatchJobService` — `dispatch.city_order.created` → `dispatch_job`
+    (`INSERT … ON CONFLICT (order_id) DO NOTHING`; payload is the full
+    `CityDispatchSnapshot`, older events fall back to
+    `order.city.dispatch_snapshots` RPC); `.cancelled` → pending offer
+    withdrawn / assigned courier released, job `cancelled`; `reconcile()`
+    (bounded pages of 100).
+  - `DispatchTickService` (J-01, 1 s, `DISPATCH_TICK=off` disables, off in
+    `NODE_ENV=test`): due job `FOR UPDATE SKIP LOCKED` (priority, then
+    `next_action_at`), one SAVEPOINT per job (error → retry in 10 s); expired
+    offer → `expired` + next candidate; T-03 once at `escalate_at` (radius →
+    max, search continues, outbox `order.city.escalate`, push to
+    dispatchers); staff courier → forced assignment (`assignment_ack_due_at`
+    = now + `staff_ack_seconds`), self-employed → `dispatch_offer`
+    (`offer_ttl_seconds`, `earning_snapshot`, `score` breakdown).
+  - `DispatchCandidateService` — bounding-box SQL on `courier_state`
+    (on shift, fresh GPS, no pending offer, not excluded, never offered on
+    this job), identity profile (30 s cache), filter, top
+    `matrix_top_n` → `YandexMatrixClient` (`YANDEX_ROUTER_API_KEY`,
+    1.5 s timeout, 60 s cache, never logs the key) else straight line ×1.4
+    by transport speed.
+  - `DispatchOfferService` (RPC `dispatch.offer.current | accept | reject`,
+    `dispatch.order.ack | decline`, `dispatch.job.list | get |
+    assign_manual`, event `dispatch.courier.cod_block_changed`). Accept /
+    reject / ack / decline / manual assign are idempotent
+    (`runDispatchIdempotent`).
+  - **Race safety:** lock order `dispatch_job` → `courier_state` →
+    `dispatch_offer`; conditional `UPDATE`s on `courier_state`
+    (`pending_offer_id IS NULL`, active < max) + partial unique indexes
+    (one pending offer per order / per courier); TypeORM returns
+    `[rows, count]` for `UPDATE … RETURNING` — read via `returnedRows`.
+  - Outbox targets: ORDER (`order.city.*` — persistent, infinite retries;
+    order handlers are state-idempotent and ACK permanent mismatches) and
+    GATEWAY (`realtime.notify`, fire-and-forget; disabled when
+    `RABBITMQ_GATEWAY_QUEUE` is empty). Realtime events:
+    `tezkor.offer.new`, `tezkor.offer.withdrawn`, `tezkor.order.assigned`,
+    `tezkor.order.cancelled` (courier `user:<id>`),
+    `tezkor.dispatch.escalated` (dispatcher roles).
+- **order-service** (`src/city/city-dispatch-sync.*`):
+  `order.city.assign` (T-04, actor courier/system/dispatcher/
+  senior_dispatcher; sets `assigned_courier_id`, `assigned_at`,
+  `courier_earning_snapshot`; already assigned → `applied:false`; order
+  cancelled meanwhile → re-enqueues `dispatch.city_order.cancelled`
+  `resync:true`), `order.city.unassign` (T-05, reason required),
+  `order.city.escalate` (T-03), `order.city.assignment_ack`,
+  `order.city.dispatch_snapshots` (by ids ≤ 100 or searching/escalated
+  cursor page ≤ 100). `dispatch.city_order.created` now carries the full
+  snapshot (pickup/dropoff coordinates, COD, declared value, food flag,
+  distance, delivery fee).
+- **Gateway** (`tezkor-dispatch-offers.controller.ts`): `/tezkor/courier/
+  offers/current`, `offers/:id/accept|reject`, `orders/:id/ack|decline`
+  (COURIER, `Idempotency-Key` optional) and `/tezkor/dispatch/jobs`,
+  `/:orderId`, `/:orderId/assign` (superadmin/admin/dispatcher/
+  senior_dispatcher; key required for assign).
+- **Not yet (PR-C):** J-02/J-07/J-08/J-35 background jobs (staff ack
+  timeout J-06, auto-break after unanswered offers, manual mode switch).
+
 ### Elchi Tezkor — foundation (BE-01, `TEZKOR_ENABLED`)
 
 Same-city COD delivery («Elchi Tezkor», TZ v0.2). BE-01 adds only the
@@ -2140,8 +2229,9 @@ operator's active markets — foreign → 403, ambiguous write → 400; a body
   is a later epic). These are in order-service `fireAndForgetPatterns`
   (`dispatch.city_order.*`): a slow/down dispatch-service must not stall the
   sequential outbox (FINANCE money events behind it). The message still sits
-  in the durable `dispatch_queue`; BE-03 adds a dispatch-side sweeper that
-  reconciles `searching` orders without a dispatch job.
+  in the durable `dispatch_queue`; BE-03 PR-B's dispatch-side sweeper
+  (`DispatchJobService.reconcile`, every ~15 s) opens jobs for `searching`
+  orders without one and closes jobs whose order was cancelled.
 - **Planner statistics:** migration `1716000000308-AnalyzeOrdersDeliveryMode`
   runs `ANALYZE order_schema.orders (delivery_mode)` — 306 added the column
   metadata-only (no `pg_statistic` row), and the PR-B hub filters

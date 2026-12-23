@@ -34519,7 +34519,7 @@
     },
     "/tezkor/courier/state": {
       "get": {
-        "description": "`eligibility` — Tezkor’da ishlash huquqi (`reason`: no_profile / application_not_approved / pilot_hq_only / user_inactive). `no_offer_reasons` — not_on_shift, on_break, on_order, gps_stale, mock_suspected, outside_hours, …",
+        "description": "`eligibility` — Tezkor’da ishlash huquqi (`reason`: no_profile / application_not_approved / pilot_hq_only / user_inactive). `no_offer_reasons` — not_on_shift, on_break, on_order, emergency, blocked, gps_stale, outside_hours (`mock_suspected` — faqat ma’lumot, taklifni to‘xtatmaydi)",
         "operationId": "TezkorCourierGatewayController_state",
         "parameters": [],
         "responses": {
@@ -35051,6 +35051,460 @@
         "x-roles": [
           "superadmin",
           "admin",
+          "senior_dispatcher"
+        ]
+      }
+    },
+    "/tezkor/courier/offers/current": {
+      "get": {
+        "description": "`offer` — ochiq taklif (yo‘q — null): `expires_at`, `seconds_left`, o‘lcham, tezkor/standart, olish nuqtasi (koordinata), topshirish — faqat tuman va yo‘l masofasi (aniq manzil qabul qilingandan keyin), `cash_to_collect` (qo‘lga oladigan naqd), `earning` (taklifdagi daromad surati; tarif komponentlari hali yo‘q — `amount: null`, `status: tariff_pending`). `assignments[]` — biriktirilgan buyurtmalar (`ack_due_at` — shtat kuryeri «Ko‘rdim, boshladim» muddati).",
+        "operationId": "TezkorCourierOffersGatewayController_current",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "`{ offer, assignments }`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Joriy taklif va biriktirilgan buyurtmalar",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/offers/{id}/accept": {
+      "post": {
+        "description": "Bir vaqtda bir nechta kuryer — faqat bittasi oladi. 409: `TEZKOR_OFFER_EXPIRED` (muddat o‘tgan / olib qo‘yilgan), `TEZKOR_OFFER_ALREADY_TAKEN`, `TEZKOR_JOB_NOT_SEARCHING` (buyurtma bekor), `TEZKOR_COURIER_NOT_ELIGIBLE` (`reasons`), `TEZKOR_COD_BLOCKED`. Takror qabul — o‘sha javob.",
+        "operationId": "TezkorCourierOffersGatewayController_accept",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Taklif ID",
+            "schema": {
+              "example": "81",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Ixtiyoriy — ilova qayta yuborsa (tarmoq uzilishi) o‘sha javob keladi.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ offer_id, order_id, status, assigned_at, earning }`"
+          },
+          "404": {
+            "description": "`TEZKOR_OFFER_NOT_FOUND`"
+          },
+          "409": {
+            "description": "Yuqoridagi kodlar"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Taklifni qabul qilish (T-04)",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/offers/{id}/reject": {
+      "post": {
+        "description": "`reason` ixtiyoriy: far / too_big / too_much_cash / other. Rad etilgan kuryerga shu buyurtma qayta taklif qilinmaydi.",
+        "operationId": "TezkorCourierOffersGatewayController_reject",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Taklif ID",
+            "schema": {
+              "example": "81",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Ixtiyoriy — ilova qayta yuborsa (tarmoq uzilishi) o‘sha javob keladi.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorOfferRejectDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`{ offer_id, status, reject_reason }`"
+          },
+          "404": {
+            "description": "`TEZKOR_OFFER_NOT_FOUND`"
+          },
+          "409": {
+            "description": "`TEZKOR_OFFER_EXPIRED`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Taklifni rad etish",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/orders/{id}/ack": {
+      "post": {
+        "description": "Taklifsiz biriktirilgan buyurtmani tasdiqlash (`ack_due_at` gacha). Takror — o‘sha `acked_at`. Biriktirilmagan — 409 `TEZKOR_ORDER_NOT_ASSIGNED`.",
+        "operationId": "TezkorCourierOffersGatewayController_ack",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Buyurtma ID",
+            "schema": {
+              "example": "1201",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Ixtiyoriy — ilova qayta yuborsa (tarmoq uzilishi) o‘sha javob keladi.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ order_id, acked_at }`"
+          },
+          "409": {
+            "description": "`TEZKOR_ORDER_NOT_ASSIGNED`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Shtat kuryeri: «Ko‘rdim, boshladim»",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/orders/{id}/decline": {
+      "post": {
+        "description": "Buyurtma qidiruvga qaytadi, shu kuryerga qayta taklif qilinmaydi. `reason` majburiy. Biriktirilmagan — 409 `TEZKOR_ORDER_NOT_ASSIGNED`.",
+        "operationId": "TezkorCourierOffersGatewayController_decline",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Buyurtma ID",
+            "schema": {
+              "example": "1201",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Ixtiyoriy — ilova qayta yuborsa (tarmoq uzilishi) o‘sha javob keladi.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorOrderDeclineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`{ order_id, status: searching }`"
+          },
+          "409": {
+            "description": "`TEZKOR_ORDER_NOT_ASSIGNED`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "«Bajara olmayman» (T-05)",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/dispatch/jobs": {
+      "get": {
+        "description": "`status` (yo‘q — faollari), `escalated=true` — T-03 bo‘lganlar. Tartib: eskalatsiya, tezkor, eskisi oldin. `meta: { page, limit, total }`.",
+        "operationId": "TezkorDispatchJobsGatewayController_list",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "description": "Yo‘q — faollari (searching, offered, assigned)",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "searching",
+                "offered",
+                "assigned",
+                "cancelled",
+                "done"
+              ]
+            }
+          },
+          {
+            "name": "escalated",
+            "required": false,
+            "in": "query",
+            "description": "`true` — faqat eskalatsiya bo‘lganlar (T-03)",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ items, meta }`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Qidiruv ishlari",
+        "tags": [
+          "Tezkor — dispetcher"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "dispatcher",
+          "senior_dispatcher"
+        ]
+      }
+    },
+    "/tezkor/dispatch/jobs/{orderId}": {
+      "get": {
+        "description": "Radius, urinishlar, eskalatsiya, biriktirish, `cash_override` (limitdan oshirish auditi), `offers[]` (kuryer, holat, ball tafsiloti, rad etish sababi).",
+        "operationId": "TezkorDispatchJobsGatewayController_get",
+        "parameters": [
+          {
+            "name": "orderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "1201",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ish"
+          },
+          "404": {
+            "description": "`TEZKOR_JOB_NOT_FOUND`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ish va takliflar tarixi",
+        "tags": [
+          "Tezkor — dispetcher"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "dispatcher",
+          "senior_dispatcher"
+        ]
+      }
+    },
+    "/tezkor/dispatch/jobs/{orderId}/assign": {
+      "post": {
+        "description": "Shtat kuryeri — darhol (`outcome: assigned`, «Ko‘rdim» taymeri); o‘zini o‘zi band — dispetcher taklifi (`outcome: offered`). Hech kim chetlab o‘tmaydi: 409 `TEZKOR_COD_BLOCKED`, 409 `TEZKOR_TRANSPORT_SIZE_MISMATCH`, 409 `TEZKOR_COURIER_NOT_ELIGIBLE` (`reasons`: smena, holat, profil, qurilma, band). Chetlab o‘tiladi: radius, eski GPS, oldin rad etgan, ish kuni oxiri. Naqd limiti: sababsiz — 409 `TEZKOR_CASH_LIMIT_EXCEEDED`; dispetcher sabab bersa — 403 `TEZKOR_CASH_OVERRIDE_FORBIDDEN`; katta dispetcher — ≤ `cash_override_max_pct` %.",
+        "operationId": "TezkorDispatchJobsGatewayController_assign",
+        "parameters": [
+          {
+            "name": "orderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "1201",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Majburiy (1-255 belgi). Takror — keshdagi javob (`idempotent_replay: true`); ishlayotgan takror — 409; ayni kalit boshqa tana bilan — 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorDispatchAssignDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ish (`outcome`)"
+          },
+          "403": {
+            "description": "`TEZKOR_CASH_OVERRIDE_FORBIDDEN`"
+          },
+          "409": {
+            "description": "Yuqoridagi kodlar"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Qo‘lda biriktirish (T-04)",
+        "tags": [
+          "Tezkor — dispetcher"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "dispatcher",
           "senior_dispatcher"
         ]
       }
@@ -54647,6 +55101,66 @@
             "example": "Kuryerlar yetarli"
           }
         }
+      },
+      "TezkorOfferRejectDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "far",
+              "too_big",
+              "too_much_cash",
+              "other"
+            ],
+            "example": "far",
+            "description": "Ixtiyoriy; yo‘q — `other`"
+          }
+        }
+      },
+      "TezkorOrderDeclineDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "transport_broken",
+              "too_far",
+              "personal",
+              "health",
+              "other"
+            ],
+            "example": "transport_broken"
+          },
+          "comment": {
+            "type": "string",
+            "example": "Shina teshildi",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "TezkorDispatchAssignDto": {
+        "type": "object",
+        "properties": {
+          "courier_id": {
+            "type": "string",
+            "example": "305",
+            "description": "Kuryer (`admins.id`)"
+          },
+          "cash_override_reason": {
+            "type": "string",
+            "example": "Kuryer kassaga yo‘lda, mijoz kutmoqda",
+            "minLength": 5,
+            "maxLength": 500,
+            "description": "Naqd limitidan oshirish sababi — faqat katta dispetcher / admin; limitning ≤ `cash_override_max_pct` % igacha (`dispatch_settings`). Yo‘q bo‘lsa limit oshganda 409 `TEZKOR_CASH_LIMIT_EXCEEDED`."
+          }
+        },
+        "required": [
+          "courier_id"
+        ]
       },
       "NotificationBotDiagnosticsDto": {
         "type": "object",

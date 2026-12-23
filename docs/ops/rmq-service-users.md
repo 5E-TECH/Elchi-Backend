@@ -118,7 +118,7 @@ Nega bunday:
 | `svc_file` | `file_queue` | faqat RPC javobi |
 | `svc_c2c` | `c2c_queue` | faqat RPC javobi |
 | `svc_search` | `search_queue` | faqat RPC javobi |
-| `svc_dispatch` | `dispatch_queue` | branch, identity, order (Elchi Tezkor BE-03: kuryer profili, HQ filial, `tezkor_settings`) |
+| `svc_dispatch` | `dispatch_queue` | branch, gateway, identity, order (Elchi Tezkor BE-03: kuryer profili, HQ filial, `tezkor_settings`; PR-B: `order.city.*` buyruqlari, `realtime.notify`) |
 
 `svc_gateway` da `notification_bot_queue`: gateway `ensureQueue('NOTIFICATION_BOT')`
 bilan navbatni publisher tomonida ham e'lon qiladi.
