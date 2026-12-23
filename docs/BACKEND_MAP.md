@@ -1,7 +1,7 @@
 # Elchi Backend — Project Map (single source of truth)
 
 > **Purpose.** This document lets an AI agent (or a new engineer) understand the
-> **entire backend** without scanning all 14 services. When asked to "analyze the
+> **entire backend** without scanning all 16 apps. When asked to "analyze the
 > whole project", **read this file first** and only open specific source files
 > when this map points you there or is insufficient for the task.
 >
@@ -20,7 +20,7 @@ Last structural sync: **2026-10-01** (fix3 launch-day audit remediation — the
 
 ## 1. System architecture in one screen
 
-- **NestJS monorepo** (`nest-cli.json`): **14 microservices + 1 API Gateway + 1
+- **NestJS monorepo** (`nest-cli.json`): **15 microservices + 1 API Gateway + 1
   shared library** (`libs/common`). Each service is a separate Nest app under
   `apps/<svc>/`; build/run scripts per service in `package.json`.
 - **Transport:** RabbitMQ via `@nestjs/microservices`. Communication is
@@ -42,7 +42,8 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
    ▲  socket.io /realtime    │                       logistics, finance, branch,
    └────────────────────────┘                       investor, integration,
                                                      notification, analytics,
-                                                     file, c2c, search]
+                                                     file, c2c, search, ai,
+                                                     dispatch]
                                                           │
                                             Postgres (schema/service) · MinIO · Telegram · providers
 ```
@@ -67,6 +68,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **file-service** | `file_schema` (bookkeeping only; objects in MinIO) | `file_objects`, `file_uploads`, `video_transcodes` | Upload/download (signed URLs), chunked upload of large proofs, background video compression (ffmpeg), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
 | **c2c-service** | `c2c_schema` | `listing`, `c2c_order`, `review`, `dispute` | Consumer-to-consumer marketplace (listings/orders/reviews/disputes). **Not yet exposed via gateway** — no c2c gateway controller |
 | **search-service** | `search_schema` | `search_document` | Global search index (upsert/remove/query); other services push index updates |
+| **dispatch-service** | `dispatch_schema` | — (no tables yet; they come in later Tezkor epics) | **Elchi Tezkor** same-city dispatching: offers, assignment, routes, problems, pause switches. BE-01 PR-2 = skeleton only (`dispatch.health`), port 3025, queue `dispatch_queue` |
 
 > Message-pattern naming convention: `{service}.{resource}.{action}` (e.g.
 > `order.sell`, `finance.cashbox.payment_courier`, `branch.transfer_batches.create`).
@@ -1851,6 +1853,30 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   gateway controller yet** → not reachable from the frontend. (Registered in
   gateway RmqModule as `C2C` client for future wiring.)
 
+### dispatch-service (`dispatch_schema`) — Elchi Tezkor dispatching (skeleton)
+
+- **What it will own:** Tezkor (same-city COD) dispatching — courier offers,
+  assignment, routes, problems, pause switches. Tables/entities, business logic
+  and gateway routes come in later Tezkor epics; BE-01 PR-2 adds only the
+  service skeleton.
+- **Runtime:** `apps/dispatch-service/`, port **3025** (`GET /health` liveness
+  via `registerLiveness`), RMQ queue **`dispatch_queue`** (env
+  `RABBITMQ_DISPATCH_QUEUE`, Joi default `dispatch_queue`; DLQ topology
+  `setupDlqTopology('DISPATCH')`), schema **`dispatch_schema`** (`DB_SCHEMA`
+  default; schema created by migration `1716000000305-TezkorFoundation`).
+  `DatabaseModule` with no entities (`autoLoadEntities`, nothing registered —
+  boots without queries). Env: `dispatchValidationSchema` — every key has a
+  default, so the shared `.env.production` needs no new key.
+- **Patterns:** `dispatch.health` → `{service:'dispatch-service', status:'ok',
+  timestamp}`. Gateway: RMQ client `DISPATCH` (`api-gateway.module.ts`), used
+  only by `HealthController` readiness (`SERVICE_HEALTH_PROBES` token
+  `DISPATCH`) — no HTTP routes yet. The deploy readiness gate therefore waits
+  for it too.
+- **Deploy:** container `dispatch-service` in `docker-compose.prod.yml`
+  (`x-svc-limits`: mem_limit 1g / reservation 256m, `DB_POOL_MAX=5`,
+  healthcheck `:3025/health`), staging override (`x-stg-svc-limits` 512m),
+  `deploy.yml` `APP_SERVICES`.
+
 ### Elchi Tezkor — foundation (BE-01, `TEZKOR_ENABLED`)
 
 Same-city COD delivery («Elchi Tezkor», TZ v0.2). BE-01 adds only the
@@ -2695,7 +2721,7 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 ## 7. Infra, config & ops
 
 - **docker-compose.prod.yml** services: `rabbitmq`, `postgres`, `minio`,
-  `migration-runner`, `api-gateway`, `cloudflared`, + all 13 other services.
+  `migration-runner`, `api-gateway`, `cloudflared`, + all 15 other services.
   Volumes: `rabbitmq_data`, `postgres_data`, `minio_data`.
 - **Konteyner qotirish (qUEE0Bgd):** servis image'lari `USER node` (fayllar
   root'niki, `/app` ga yozilmaydi — ilova diskka yozmasligi kerak, kerak bo'lsa
@@ -2733,7 +2759,30 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   tegmaslik uchun qo'lda `up -d` faqat `--no-deps` + servis ro'yxati bilan.
 - **Schemas:** `scripts/init-schemas.sql` auto-creates every `*_schema` on
   Postgres start. Per-service `DB_SCHEMA` env (defaults in `libs/common/src/config`).
-  `dispatch_schema` (Elchi Tezkor, BE-01) exists but has no tables/service yet.
+  `dispatch_schema` (Elchi Tezkor, BE-01) is owned by `dispatch-service`
+  (skeleton since BE-01 PR-2) and has no tables yet.
+- **Adding a new service — registration checklist** (dispatch-service, BE-01
+  PR-2, touched all of these): `apps/<svc>/` (`main.ts` with pino, Sentry,
+  `RmqTraceInterceptor`, `setupDlqTopology`, `connectMicroservice(...,
+  {inheritAppConfig: true})`, `registerLiveness`, a unique port;
+  `Dockerfile`; `tsconfig.app.json`); `nest-cli.json`; `package.json`
+  (`build:all`, `start:<x>`, `start:all`, `start:prod:<x>`); Joi schema in
+  `libs/common/src/config/index.ts` (+ the gateway key if the gateway calls
+  it); `.env.example` **and** `.env.staging.example` (CI parity check);
+  `docker-compose.yml`, `docker-compose.prod.yml` (limits, healthcheck port),
+  `docker-compose.staging.yml` (`env_file: !override` — CI renders it);
+  `deploy.yml` `APP_SERVICES` then `node
+  scripts/staging/sync-deploy-workflow.mjs`; gateway `RmqModule.register` +
+  `HealthController` probe + `apps/api-gateway/test/gateway-test-env.ts` /
+  `health.e2e-spec.ts`; `scripts/di-boot-smoke.sh` queue list (the service
+  itself is picked up from `ls apps`); schema in migration +
+  `scripts/init-schemas.sql` + `scripts/db-prepare.ts` + staging anonymize
+  lists; service lists in `scripts/rotate-secrets.sh`,
+  `scripts/rotate-datastore-secrets.sh`, `docs/ops/db-backups.md`,
+  `docs/audit/SECRET_ROTATION_RUNBOOK.md`; `docs/ops/rmq-service-users.md`;
+  app counts in `container-hardening.qUEE0Bgd.spec.ts` /
+  `ops-ci-images.ZfI9nERJ.spec.ts`; this map. CI images
+  (`scripts/ci-build-images.sh`) pick `apps/*/Dockerfile` up by themselves.
 - **Migrations:** TypeORM (`typeorm.config.ts`, `migrations/`,
   `npm run migration:*`). `npm run db:prepare`.
 - **Env:** `.env.example` is the template; `.env.production` is server-managed.
@@ -2783,6 +2832,7 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 | Provider sync / webhooks | `apps/integration-service/src/` |
 | Frontend contract | `docs/frontend/openapi.json` + guides |
 | Elchi Tezkor (2-step approval, settings, flag) | `libs/common/src/tezkor/` / `apps/finance-service/src/tezkor-approval/` / `apps/order-service/src/tezkor-settings/` / `apps/api-gateway/src/tezkor/` |
+| Elchi Tezkor dispatching (offers, assignment, routes — skeleton) | `apps/dispatch-service/` (`dispatch_schema`, `dispatch_queue`, port 3025) |
 | Existing planning docs | `docs/BRANCH_*.md` |
 
 ---
@@ -2790,6 +2840,8 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 ## 9. Open / notable state (as of last sync)
 
 - **c2c-service** is fully built internally but **not exposed via the gateway**.
+- **dispatch-service** (Elchi Tezkor) is a **skeleton**: only `dispatch.health`
+  (gateway readiness), no tables, no gateway routes yet.
 - **analytics-service** has **no database** (aggregator). **file-service** keeps
   objects in MinIO; `file_schema` holds only its bookkeeping tables.
 - Frontend has significant **coverage gaps** vs backend — see

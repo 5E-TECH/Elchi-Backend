@@ -33,11 +33,15 @@ describe('HealthController', () => {
     return { send, proxy: { send } as unknown as ClientProxy };
   };
 
-  /** Mavjud 13 ta pozitsion mijoz + ixtiyoriy AI mijozi va poller. */
+  /**
+   * Mavjud 13 ta pozitsion mijoz + ixtiyoriy AI mijozi, poller va (oxirida)
+   * DISPATCH mijozi (NOTIFICATION_BOT — berilmaydi).
+   */
   const construct = (
     p: ClientProxy[],
     aiClient?: ClientProxy,
     poller?: AiStatusPoller,
+    dispatchClient?: ClientProxy,
   ) =>
     new HealthController(
       p[0],
@@ -55,22 +59,27 @@ describe('HealthController', () => {
       p[12],
       aiClient,
       poller,
+      undefined,
+      dispatchClient,
     );
 
   const makeController = (
     opts: {
       ai?: ReturnType<typeof client> | null;
       poller?: Pick<AiStatusPoller, 'getState'> | null;
+      dispatch?: ReturnType<typeof client> | null;
     } = {},
   ) => {
     const clients = TOKENS.map(() => client());
     const ai = opts.ai === undefined ? client() : opts.ai;
+    const dispatch = opts.dispatch === undefined ? client() : opts.dispatch;
     const controller = construct(
       clients.map((c) => c.proxy),
       ai?.proxy,
       (opts.poller ?? undefined) as AiStatusPoller | undefined,
+      dispatch?.proxy,
     );
-    return { controller, clients, ai };
+    return { controller, clients, ai, dispatch };
   };
 
   const fakeRes = () => {
@@ -78,6 +87,10 @@ describe('HealthController', () => {
     res.status.mockReturnValue(res);
     return res as unknown as Response & { status: jest.Mock };
   };
+
+  /** `res.status(...)` ga berilgan kodlar (metodni ajratib olmasdan). */
+  const statusCalls = (res: { status: jest.Mock }): unknown[] =>
+    res.status.mock.calls.map((call: unknown[]) => call[0]);
 
   describe('GET /health (liveness)', () => {
     it.each(['enabled', 'disabled', 'cap_exceeded', 'unknown'] as const)(
@@ -98,13 +111,14 @@ describe('HealthController', () => {
 
     it('SINXRON — Promise qaytarmaydi va hech qanday RMQ so‘rovi yubormaydi', () => {
       const poller = { getState: jest.fn(() => 'enabled' as const) };
-      const { controller, clients, ai } = makeController({ poller });
+      const { controller, clients, ai, dispatch } = makeController({ poller });
 
       const result: unknown = controller.check();
 
       expect(result).not.toBeInstanceOf(Promise);
       expect(typeof (result as { then?: unknown }).then).toBe('undefined');
       expect(ai?.send).not.toHaveBeenCalled();
+      expect(dispatch?.send).not.toHaveBeenCalled();
       for (const c of clients) expect(c.send).not.toHaveBeenCalled();
     });
 
@@ -142,12 +156,16 @@ describe('HealthController', () => {
       const body = await controller.readiness(res);
 
       expect(ai?.send).toHaveBeenCalledWith({ cmd: 'ai.health' }, {});
-      expect(body.services.map((s) => s.service)).toEqual([...TOKENS, 'AI']);
+      expect(body.services.map((s) => s.service)).toEqual([
+        ...TOKENS,
+        'AI',
+        'DISPATCH',
+      ]);
       expect(body.services.find((s) => s.service === 'AI')).toMatchObject({
         status: 'ok',
       });
       expect(body.status).toBe('ok');
-      expect(res.status).toHaveBeenCalledWith(HttpStatus.OK);
+      expect(statusCalls(res)).toEqual([HttpStatus.OK]);
     });
 
     it('ai-service javob bermasa AI down va readiness 503 (liveness emas)', async () => {
@@ -164,7 +182,7 @@ describe('HealthController', () => {
           status: 'down',
         });
         expect(body.status).toBe('degraded');
-        expect(res.status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+        expect(statusCalls(res)).toEqual([HttpStatus.SERVICE_UNAVAILABLE]);
       } finally {
         jest.useRealTimers();
       }
@@ -231,6 +249,48 @@ describe('HealthController', () => {
         for (const s of body.services.filter((x) => x.status === 'ok')) {
           expect(s).not.toHaveProperty('error_kind');
         }
+      });
+    });
+
+    describe('Elchi Tezkor — DISPATCH (dispatch-service)', () => {
+      it("dispatch.health so'raladi, javob ok — readiness 200", async () => {
+        const { controller, dispatch } = makeController();
+        const res = fakeRes();
+
+        const body = await controller.readiness(res);
+
+        expect(dispatch?.send).toHaveBeenCalledWith(
+          { cmd: 'dispatch.health' },
+          {},
+        );
+        expect(
+          body.services.find((s) => s.service === 'DISPATCH'),
+        ).toMatchObject({ status: 'ok' });
+        expect(body.status).toBe('ok');
+        expect(statusCalls(res)).toEqual([HttpStatus.OK]);
+      });
+
+      it('dispatch-service javob bermasa DISPATCH down va readiness 503', async () => {
+        const { controller } = makeController({
+          dispatch: client(() => throwError(() => new Error('no route'))),
+        });
+        const res = fakeRes();
+
+        const body = await controller.readiness(res);
+
+        expect(
+          body.services.find((s) => s.service === 'DISPATCH'),
+        ).toMatchObject({ status: 'down', error_kind: 'down' });
+        expect(body.status).toBe('degraded');
+        expect(statusCalls(res)).toEqual([HttpStatus.SERVICE_UNAVAILABLE]);
+      });
+
+      it('mijoz yo‘q (eski pozitsion chaqiruv) → DISPATCH not_registered', async () => {
+        const { controller } = makeController({ dispatch: null });
+        const body = await controller.readiness(fakeRes());
+        expect(
+          body.services.find((s) => s.service === 'DISPATCH'),
+        ).toMatchObject({ status: 'unknown', error_kind: 'not_registered' });
       });
     });
 

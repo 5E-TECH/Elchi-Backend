@@ -32,7 +32,7 @@ export NODE_ENV=production
 export POSTGRES_URI=postgres://smoke:smoke@127.0.0.1:1/smoke
 export RABBITMQ_URI=amqp://smoke:smoke@127.0.0.1:1
 for q in ANALYTICS BRANCH C2C CATALOG FILE FINANCE IDENTITY INTEGRATION INVESTOR \
-  LOGISTICS NOTIFICATION ORDER SEARCH AI GATEWAY; do
+  LOGISTICS NOTIFICATION ORDER SEARCH AI GATEWAY DISPATCH; do
   export "RABBITMQ_${q}_QUEUE=smoke_${q,,}_queue"
 done
 # Sekret o'xshash qiymatlar HAR ISHGA TUSHISHDA tasodifiy generatsiya qilinadi:

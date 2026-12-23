@@ -2,12 +2,12 @@
 # ELCHI LOKAL SINOV STEKI — hamkor (Partner API) va AI buyurtma oqimlarini
 # sinash uchun.
 #
-# ⚠️ FAQAT 8 SERVIS ishga tushadi, 15 emas. Hamkor yo'li birinchi 7 tasiga
+# ⚠️ FAQAT 8 SERVIS ishga tushadi, 16 emas. Hamkor yo'li birinchi 7 tasiga
 # tegadi; ai-service AI buyurtma oqimi uchun (POST /orders/ai-parse gateway'dan
 # unga RPC yuboradi — u bo'lmasa so'rov 60s kutib 'network' qaytaradi).
 # .env da ANTHROPIC_API_KEY bo'sh bo'lsa ai-service AI o'chiq holda ko'tariladi.
-# Qolganlari (analytics, investor, c2c, search, file, branch, notification) bu
-# oqimlarda qatnashmaydi va ularsiz stek yengilroq ishlaydi.
+# Qolganlari (analytics, investor, c2c, search, file, branch, notification,
+# dispatch) bu oqimlarda qatnashmaydi va ularsiz stek yengilroq ishlaydi.
 #
 # Ishlatilishi:
 #   bash scripts/local/start-test-stack.sh          # ishga tushirish
