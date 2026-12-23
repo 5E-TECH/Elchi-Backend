@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Order_status } from '@app/common';
+import { Order_status, hubDeliveryModeSql } from '@app/common';
 import { intakeVisibleSql } from '../intake/intake-hidden';
 import { successRes } from '../../../../libs/common/helpers/response';
 import { Order } from '../entities/order.entity';
@@ -84,6 +84,8 @@ export class CustomerSegmentService {
       // Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi
       // mijoz segmentiga (reklama) kirmaydi.
       .andWhere(intakeVisibleSql('o'))
+      // Elchi Tezkor (PR-B): hub segmenti — shahar buyurtmasi sanalmaydi.
+      .andWhere(hubDeliveryModeSql('o'))
       .groupBy('o.customer_id');
 
     for (const key of ['market_id', 'region_id', 'district_id'] as const) {
@@ -185,6 +187,8 @@ export class CustomerSegmentService {
       .andWhere('o.isDeleted = :isDeleted', { isDeleted: false })
       // Rizo qopi: yashirin posilka «yangi buyurtmasi bor» taklifida ko'rinmaydi.
       .andWhere(intakeVisibleSql('o'))
+      // Elchi Tezkor (PR-B): `find` bilan AYNI — faqat hub.
+      .andWhere(hubDeliveryModeSql('o'))
       .setParameter('newStatuses', NEW_ORDER_STATUSES)
       .groupBy('o.customer_id')
       .getRawMany();

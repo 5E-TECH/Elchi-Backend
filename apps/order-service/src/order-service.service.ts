@@ -69,6 +69,9 @@ import {
   startOfBusinessDay,
   parseUzPhoneSearchPartial,
   uzPhoneDigitsLikeSql,
+  hubDeliveryModeSql,
+  normalizeOrderListDeliveryMode,
+  orderListDeliveryModeSql,
 } from '@app/common';
 import {
   findViewerDeparture,
@@ -594,6 +597,16 @@ export type OrderListQuery = {
    * join'larisiz. Filtrlar, tartib va sahifalash o'zgarmaydi.
    */
   light?: boolean | string;
+  /**
+   * Elchi Tezkor (BE-02 PR-B, hub himoyasi): `hub` (SUKUT) | `city` | `all`.
+   * Hub ekranlari (gateway `GET /orders` va boshqalar) yubormaydi — faqat
+   * `delivery_mode = 'hub'` qatorlar. `all` — FAQAT pul/settlement va pochta
+   * a'zolari kabi ichki o'qishlar (finance market to'lovi, logistics
+   * `findOrders`): Tezkor buyurtmasi u yerda ham hisoblanadi. Noma'lum qiymat —
+   * `hub` (`normalizeOrderListDeliveryMode`). Qiymatlar —
+   * `ORDER_LIST_DELIVERY_MODES` (RMQ payload'i — erkin matn).
+   */
+  delivery_mode?: string;
 };
 
 /**
@@ -630,6 +643,9 @@ export const LIGHT_ORDER_LIST_COLUMNS = [
   'order.branch_id',
   'order.holder_type',
   'order.holder_branch_id',
+  // Elchi Tezkor (BE-02 PR-B): logistics `isHubOrder` — shahar buyurtmasi hub
+  // skan/pochta amalida rad etiladi (`light: 'post'` ham shu ro'yxatni oladi).
+  'order.delivery_mode',
 ] as const;
 
 /** `postOrderTotals`: bitta so'rovdagi pochtalar. */
@@ -1672,6 +1688,15 @@ export class OrderServiceService {
       // market sahifalari, GET /orders/external — hammasi shu qurilmadan).
       .andWhere(intakeVisibleSql('order'));
 
+    // Elchi Tezkor (BE-02 PR-B): sukut — faqat hub. Tezkor (shahar)
+    // buyurtmasi hub ro'yxati / tab soni / eksportiga sizib kirmaydi; `all`
+    // — faqat pul va pochta a'zolari o'qishlari (`OrderListQuery.delivery_mode`).
+    const deliveryModeSql = orderListDeliveryModeSql(
+      'order',
+      normalizeOrderListDeliveryMode(query.delivery_mode),
+    );
+    if (deliveryModeSql) qb.andWhere(deliveryModeSql);
+
     if (market_id) {
       qb.andWhere('order.market_id = :market_id', { market_id });
     } else if (Array.isArray(market_ids)) {
@@ -2194,6 +2219,8 @@ export class OrderServiceService {
       .andWhere('order.current_batch_id IS NULL')
       // Rizo qopi: skanergacha yashirin hamkor posilkasi sanalmaydi.
       .andWhere(intakeVisibleSql('order'))
+      // Elchi Tezkor (PR-B): shahar buyurtmasi hub qabuliga kirmaydi.
+      .andWhere(hubDeliveryModeSql('order'))
       .groupBy('order.market_id')
       .orderBy('orders_count', 'DESC');
 
@@ -2285,6 +2312,8 @@ export class OrderServiceService {
         .andWhere('order.current_batch_id IS NULL')
         // Rizo qopi: `findNewMarkets` bilan AYNI — yashirin posilka kutmaydi.
         .andWhere(intakeVisibleSql('order'))
+        // Elchi Tezkor (PR-B): shahar buyurtmasi hub qabulini kutmaydi.
+        .andWhere(hubDeliveryModeSql('order'))
         .groupBy('order.market_id'),
     );
 
@@ -2315,6 +2344,9 @@ export class OrderServiceService {
         .andWhere('order.status != :pendingStatus', {
           pendingStatus: Order_status.NEW,
         })
+        // Elchi Tezkor (PR-B): T-11 olishi (`new → … → waiting`) hub qabuli
+        // hisoblanmaydi.
+        .andWhere(hubDeliveryModeSql('order'))
         .groupBy('order.market_id'),
     );
 
@@ -2378,6 +2410,8 @@ export class OrderServiceService {
       // Rizo qopi: qabul qilinmagan hamkor posilkasini hamkor bekor qilsa ham
       // u yashirin qoladi — topshirishga tayyor bekorlarda sanalmaydi.
       .andWhere(intakeVisibleSql('order'))
+      // Elchi Tezkor (PR-B): shahar bekori hub topshirish oqimida emas.
+      .andWhere(hubDeliveryModeSql('order'))
       .groupBy('order.market_id')
       .orderBy('orders_count', 'DESC');
 
@@ -2721,7 +2755,9 @@ export class OrderServiceService {
             .andWhere('order.status = :status', { status: Order_status.NEW })
             .andWhere('order.current_batch_id IS NULL')
             // Rizo qopi: `findNewMarkets` bilan AYNI.
-            .andWhere(intakeVisibleSql('order'));
+            .andWhere(intakeVisibleSql('order'))
+            // Elchi Tezkor (PR-B): `findNewMarkets` bilan AYNI.
+            .andWhere(hubDeliveryModeSql('order'));
           if (scope.branch_id) {
             qb.andWhere('order.branch_id = :branch_id', {
               branch_id: scope.branch_id,
@@ -4774,6 +4810,7 @@ export class OrderServiceService {
       // Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi
       // manba sonida ham ko'rinmaydi (`findNewMarkets` bilan AYNI).
       .andWhere(intakeVisibleSql('order'))
+      .andWhere(hubDeliveryModeSql('order'))
       .groupBy('order.market_id')
       .orderBy('orders_count', 'DESC');
 
@@ -5221,9 +5258,11 @@ export class OrderServiceService {
    * `market_handover_at` bo'sh — kirmaydi.
    */
   private handoverBatchBaseQuery(hqBranchId: string) {
+    // Elchi Tezkor (PR-B): HQ ommaviy topshirish partiyalari — faqat hub.
     return this.orderRepo
       .createQueryBuilder('o')
       .where('o.isDeleted = :hbDeleted', { hbDeleted: false })
+      .andWhere(hubDeliveryModeSql('o'))
       .andWhere('o.market_handover_at IS NOT NULL')
       .andWhere('o.holder_type = :hbHolder', {
         hbHolder: OrderHolderType.MARKET,
