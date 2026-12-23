@@ -385,6 +385,7 @@ jobs:
           apps/order-service/src/order-service.list-search.pg.spec.ts
           apps/order-service/src/order-service.cancelled-handover-batches.pg.spec.ts
           apps/order-service/src/cancel-return/market-handover-admin-override.migration.pg.spec.ts
+          apps/order-service/src/city/city-order-model.migration.pg.spec.ts
           apps/order-service/src/cancel-return/cancel-daily-digest.pg.spec.ts
           apps/order-service/src/order-service.external-batches.Sm3LZ6EN.pg.spec.ts
           apps/order-service/src/lifecycle/order-partner-lookup.pg.spec.ts

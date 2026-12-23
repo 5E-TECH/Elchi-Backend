@@ -13,6 +13,7 @@ import {
   Order_status,
   resolveOrderDisplayStatus,
   Where_deliver,
+  type OrderDeliveryMode,
 } from '@app/common';
 import { OrderItem } from './order-item.entity';
 import { OrderTracking } from './order-tracking.entity';
@@ -121,6 +122,21 @@ export enum OrderHolderType {
   where:
     "\"holder_type\" = 'COURIER' AND \"status\" IN ('on the road', 'waiting', 'waiting_customer') AND \"is_deleted\" = false",
 })
+/**
+ * Elchi Tezkor (BE-02) — faqat `delivery_mode = 'city'` qatorlar (kichik
+ * qisman indeks; hub filtri indeksdan foydalanmaydi). Migratsiya
+ * 1716000000306.
+ */
+@Index('IDX_orders_delivery_mode_city', ['market_id', 'createdAt'], {
+  where: `"delivery_mode" = 'city'`,
+})
+/**
+ * «Limitdan oshganlar» (ega 2026-12-23) — `GET /orders?overdue=`: ifoda
+ * indeksi `COALESCE(last_handover_at, "createdAt")`, faqat bizdagi ochiq
+ * buyurtmalar. Ifoda indeksini dekorator ifodalay olmaydi — faqat qayd
+ * (`synchronize: false`); haqiqiysi migratsiya 1716000000307 da.
+ */
+@Index('IDX_orders_overdue', { synchronize: false })
 export class Order extends BaseEntity {
   @Column({ type: 'bigint' })
   market_id!: string;
@@ -683,6 +699,20 @@ export class Order extends BaseEntity {
    */
   @Column({ type: 'varchar', length: 16, default: 'HQ' })
   fulfillment_source!: 'HQ' | 'WAREHOUSE';
+
+  /**
+   * Elchi Tezkor (BE-02) — yetkazish rejimi: `hub` (viloyat oqimi, sukut —
+   * barcha eski buyurtmalar) yoki `city` (shahar ichida COD, statuslari
+   * 1:1 `city_order` da). CHECK `CHK_orders_delivery_mode`, qisman indeks
+   * `IDX_orders_delivery_mode_city`. Migratsiya 1716000000306.
+   *
+   * ⚠️ Hub ro'yxat/son/hisobotlari Tezkor qatorini ko'rmasligi kerak —
+   * `hubDeliveryModeSql(alias)` (`@app/common`). PR-A da hali qo'shilmagan
+   * (Tezkor buyurtmasi PR-B gacha yaratilmaydi); joylar ro'yxati —
+   * docs/BACKEND_MAP.md «Elchi Tezkor — city order model».
+   */
+  @Column({ type: 'varchar', length: 8, default: 'hub' })
+  delivery_mode?: OrderDeliveryMode;
 
   /** 6kHnNH9j — catalog `warehouses.id` (faqat `WAREHOUSE` buyurtmada). */
   @Column({ type: 'bigint', nullable: true })
