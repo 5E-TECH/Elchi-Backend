@@ -68,7 +68,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **file-service** | `file_schema` (bookkeeping only; objects in MinIO) | `file_objects`, `file_uploads`, `video_transcodes` | Upload/download (signed URLs), chunked upload of large proofs, background video compression (ffmpeg), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
 | **c2c-service** | `c2c_schema` | `listing`, `c2c_order`, `review`, `dispute` | Consumer-to-consumer marketplace (listings/orders/reviews/disputes). **Not yet exposed via gateway** — no c2c gateway controller |
 | **search-service** | `search_schema` | `search_document` | Global search index (upsert/remove/query); other services push index updates |
-| **dispatch-service** | `dispatch_schema` | — (no tables yet; they come in later Tezkor epics) | **Elchi Tezkor** same-city dispatching: offers, assignment, routes, problems, pause switches. BE-01 PR-2 = skeleton only (`dispatch.health`), port 3025, queue `dispatch_queue` |
+| **dispatch-service** | `dispatch_schema` | `courier_state`, `courier_shift`, `courier_shift_break`, `courier_location` (daily range partitions), `dispatch_settings`, `dispatch_job`, `dispatch_offer`, `service_switch`, `fraud_signal`, `idempotency_keys` | **Elchi Tezkor** same-city dispatching. BE-03 PR-A: courier work state, shift preflight/start/end, breaks, GPS ingest, pause switches (offers/assignment = PR-B). Port 3025, queue `dispatch_queue` |
 
 > Message-pattern naming convention: `{service}.{resource}.{action}` (e.g.
 > `order.sell`, `finance.cashbox.payment_courier`, `branch.transfer_batches.create`).
@@ -1876,6 +1876,93 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   (`x-svc-limits`: mem_limit 1g / reservation 256m, `DB_POOL_MAX=5`,
   healthcheck `:3025/health`), staging override (`x-stg-svc-limits` 512m),
   `deploy.yml` `APP_SERVICES`.
+
+### Elchi Tezkor — dispatch core: shift, GPS, pause (BE-03 PR-A)
+
+- **Migration `1716000000309-TezkorDispatchCore`** (dispatch + identity
+  schemas, `IF NOT EXISTS`, `lock_timeout` 5 s, no cross-schema FK):
+  - `dispatch_schema.idempotency_keys` (same DDL as order's 1713700000000 —
+    `IdempotencyModule.forService()` in dispatch-service).
+  - `courier_state` (PK `courier_id`) — `work_state` (`offline | online |
+    on_order | break | emergency | blocked`, CHECK: shift states need
+    `shift_id`, offline has none), `shift_id`, `device_id`, last GPS
+    (`lat/lng/accuracy_m/battery/last_gps_at`, `last_seen_at`),
+    `mock_suspected`, `active_city_orders`, `has_returning`, `cash_on_hand`,
+    `cod_block_reasons text[]` (CHECK ⊂ 6 reasons), break counters
+    (`break_day`, `breaks_used_today`, `break_ends_at`), last preflight
+    (`last_preflight jsonb`, `_at`, `_ok`), `app_version`. Partial index on
+    (lat,lng) for online/on_order couriers (PR-B selection).
+  - `courier_shift` (`UQ_courier_shift_open` — one open shift per courier;
+    `end_reason` courier | gps_lost | dispatcher | auto_day_end | blocked;
+    `preflight` jsonb incl. server checks at start; online/break seconds,
+    `cash_at_end`), `courier_shift_break` (FK shift CASCADE,
+    `UQ_courier_shift_break_open`, kind manual | auto_unanswered |
+    dispatcher, `planned_end_at`).
+  - `courier_location` — `PARTITION BY RANGE (recorded_at)`, PK
+    (`courier_id`, `recorded_at`) (= de-dup of offline batches), daily
+    partitions `courier_location_pYYYYMMDD` on **Tashkent** day bounds, no
+    DEFAULT partition. Function `courier_location_maintain(p_days_ahead=3,
+    p_retention_days=90, p_now)` — creates yesterday … today+N, drops
+    partitions older than retention (7…3650 days), advisory-locked,
+    `RETURNS TABLE(action, partition_name, day)`. up() calls it once.
+  - `dispatch_settings` (versioned jsonb, active row with max version ≤ now),
+    `dispatch_job` (PK `order_id`), `dispatch_offer` (one pending offer per
+    order and per courier) — tables only, logic in PR-B/PR-C.
+  - `service_switch` (scope all | express | district; `reason_internal`
+    3…1000; `public_text_key`; `started_at`/`ended_at` window, `ended_by`,
+    `end_note`), `fraud_signal` (open signal unique per subject/kind/order;
+    `occurrences`, `details jsonb`, review fields).
+  - `identity_schema.courier_profile` (PK `courier_id`; employment type,
+    transport, level, `cash_limit`, `home_branch_id`, thermo bag, sanitary
+    book, liability contract, `application_status`, `status`,
+    `blocked_until`, encrypted `pinfl_enc` / `payout_card_enc`,
+    emergency contact) and `courier_device` (one `approved` device per
+    courier). **No onboarding flow yet** — rows are inserted by ops.
+- **dispatch-service:** RMQ clients `IDENTITY` / `BRANCH` / `ORDER`
+  (`identity.courier_profile.get`, `branch.find_hq`,
+  `order.tezkor.settings.list` — cached 30 s / 5 min; stale cache on error).
+  `CourierShiftService` (`dispatch.courier.state`, `dispatch.shift.preflight
+  | start | end | break_start | break_end`): eligibility = active user +
+  approved profile + pilot `tezkor_settings.pilot.hq_couriers_only` (default
+  true → `home_branch_id` must equal HQ; NULL denied) → 403
+  `TEZKOR_COURIER_NOT_APPROVED` (`reason`). Preflight =
+  `evaluateCourierPreflight` (`libs/common/src/tezkor/dispatch.contract.ts`):
+  device report + server checks (approved device, account, working hours
+  from `calendar` minus `shift_open_lead_minutes`, cash ≤ limit); stored on
+  `courier_state`, valid 10 min, must match the device at start. State
+  machine — `libs/common/src/tezkor/courier-work-state.ts`
+  (`nextCourierWorkState`; shift end with active orders → 409
+  `ACTIVE_ORDERS_EXIST`). Breaks: `break_max_per_day` (3) per Tashkent day,
+  `break_max_minutes` (30). `CourierLocationService`
+  (`dispatch.location.ingest`): ≤ 20 points, sorted/de-duplicated,
+  shift-window, accuracy, mock (→ `fraud_signal` `mock_location`, not
+  stored) and impossible-jump (`impossible_jump`) filters; one
+  `INSERT … unnest … ON CONFLICT DO NOTHING`; missing partition →
+  `courier_location_maintain` + one retry. `CourierLocationPartitionScheduler`
+  — daily 04:00 Tashkent + on boot (`DISPATCH_PARTITION_SCHEDULER=off`
+  disables), retention from `tezkor_settings.storage.gps_retention_days`
+  (default 90; settings unreadable → nothing dropped).
+  `ServiceSwitchService` (`dispatch.switch.list | set | clear | active`):
+  one active switch per scope/district (409
+  `SERVICE_SWITCH_ALREADY_ACTIVE`), optional `duration_minutes`.
+- **order-service:** `CityPauseGuard` (`src/city/city-pause.guard.ts`) reads
+  `dispatch.switch.active` (5 s cache, 1.5 s timeout, stale ≤ 10 min, then
+  **fail-open**) — `CityOrderService.create` checks all/express before
+  pricing and pickup/dropoff district after → 409 `SERVICE_PAUSED`
+  (`scope`, `public_text_key`, generic text). Legacy
+  `tezkor_settings.dispatch` pause keys are no longer read.
+- **Gateway:** `tezkor-dispatch-gateway.controller.ts` — `/tezkor/courier/*`
+  (COURIER; `courier_id` from token; `Idempotency-Key` required for start /
+  end / break; `POST /tezkor/courier/locations` has its own per-courier
+  throttler `TezkorGpsThrottlerGuard`, env `TEZKOR_GPS_THROTTLE_LIMIT` /
+  `_TTL_MS`, and a 5 s RPC timeout) and `/tezkor/dispatch/switches`
+  (read: superadmin/admin/dispatcher/senior_dispatcher; write:
+  superadmin/admin/senior_dispatcher).
+- **Staging:** `anonymize.sql` wipes `courier_location`, clears
+  `courier_state` coordinates/preflight, `courier_shift` preflight,
+  `fraud_signal.details`, `service_switch.reason_internal`/`end_note`,
+  `courier_profile` PII and `courier_device.fcm_token`; `verify.sql` checks
+  them.
 
 ### Elchi Tezkor — foundation (BE-01, `TEZKOR_ENABLED`)
 

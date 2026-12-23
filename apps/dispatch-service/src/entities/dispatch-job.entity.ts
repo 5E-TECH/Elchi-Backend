@@ -1,0 +1,107 @@
+import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
+import type { CityServiceLevel, CitySizeClass } from '@app/common';
+import { coord, money } from './columns';
+
+export type DispatchJobStatus =
+  'searching' | 'offered' | 'assigned' | 'cancelled' | 'done';
+
+/**
+ * Elchi Tezkor (BE-03) — har Tezkor buyurtmaga bitta qidiruv ishi
+ * (`dispatch_schema.dispatch_job`, migratsiya 1716000000309). Barcha
+ * taymerlar shu yerda (`next_action_at` + `SKIP LOCKED`, J-01).
+ * PR-A faqat jadvalni yaratadi; `dispatch.city_order.created` dan ochish,
+ * tanlash va biriktirish — PR-B, qo'lda rejim (`mode = manual`) — PR-C.
+ */
+@Entity({ name: 'dispatch_job' })
+@Index('IDX_dispatch_job_due', ['next_action_at'], {
+  where: `"status" IN ('searching', 'offered')`,
+})
+@Index('IDX_dispatch_job_assigned_courier', ['assigned_courier_id'], {
+  where: `"status" = 'assigned'`,
+})
+export class DispatchJob {
+  @PrimaryColumn({ type: 'bigint' })
+  order_id!: string;
+
+  @Column({ type: 'bigint' })
+  market_id!: string;
+
+  @Column({ type: 'smallint', default: 0 })
+  priority!: number;
+
+  @Column({ type: 'varchar', length: 16, default: 'searching' })
+  status!: DispatchJobStatus;
+
+  @Column({ type: 'varchar', length: 8, default: 'auto' })
+  mode!: 'auto' | 'manual';
+
+  @Column({ type: 'varchar', length: 16 })
+  service_level!: CityServiceLevel;
+
+  @Column({ type: 'varchar', length: 2 })
+  size_class!: CitySizeClass;
+
+  @Column(coord)
+  pickup_lat!: number;
+
+  @Column(coord)
+  pickup_lng!: number;
+
+  @Column({ type: 'bigint', nullable: true })
+  pickup_district_id!: string | null;
+
+  @Column({ ...coord, nullable: true })
+  dropoff_lat!: number | null;
+
+  @Column({ ...coord, nullable: true })
+  dropoff_lng!: number | null;
+
+  @Column({ type: 'bigint', nullable: true })
+  dropoff_district_id!: string | null;
+
+  @Column({ ...money, default: 0 })
+  cod_amount!: number;
+
+  /** max(COD, e'lon qilingan qiymat). */
+  @Column({ ...money, default: 0 })
+  max_cash_exposure!: number;
+
+  @Column({ type: 'boolean', default: false })
+  requires_thermo!: boolean;
+
+  @Column({ type: 'integer', default: 0 })
+  attempt!: number;
+
+  @Column({ type: 'integer', default: 3000 })
+  radius_m!: number;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  next_action_at!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  escalate_at!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  escalated_at!: Date | null;
+
+  @Column({ type: 'bigint', nullable: true })
+  assigned_courier_id!: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  assigned_by!: 'auto' | 'dispatcher' | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  assigned_at!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  assignment_ack_due_at!: Date | null;
+
+  @Column({ type: 'integer', default: 1 })
+  version!: number;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  created_at!: Date;
+
+  @Column({ type: 'timestamptz', default: () => 'now()' })
+  updated_at!: Date;
+}

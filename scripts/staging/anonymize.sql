@@ -292,6 +292,34 @@ BEGIN
   EXECUTE 'ALTER TABLE order_schema.city_order_status_log ENABLE TRIGGER "TRG_city_order_status_log_append_only"';
 END $$;
 
+-- Elchi Tezkor (BE-03 PR-A, migratsiya 309) — kuryer GPS treki, qurilmasi,
+-- preflight hisobotlari, shaxsiy profil maydonlari, dispetcher izohlari.
+-- GPS treki (bo'limli jadval — ota jadvaldan DELETE hamma bo'limni tozalaydi).
+SELECT pg_temp.wipe('dispatch_schema', 'courier_location');
+SELECT pg_temp.clear('dispatch_schema', 'courier_state', 'lat');
+SELECT pg_temp.clear('dispatch_schema', 'courier_state', 'lng');
+SELECT pg_temp.clear('dispatch_schema', 'courier_state', 'device_id');
+SELECT pg_temp.clear('dispatch_schema', 'courier_state', 'last_preflight');
+SELECT pg_temp.clear('dispatch_schema', 'courier_shift', 'preflight');
+SELECT pg_temp.setcol('dispatch_schema', 'courier_shift', 'device_id', '''stg-'' || courier_id');
+SELECT pg_temp.setcol('dispatch_schema', 'dispatch_job', 'pickup_lat', 'round(pickup_lat::numeric, 2)');
+SELECT pg_temp.setcol('dispatch_schema', 'dispatch_job', 'pickup_lng', 'round(pickup_lng::numeric, 2)');
+SELECT pg_temp.setcol('dispatch_schema', 'dispatch_job', 'dropoff_lat', 'round(dropoff_lat::numeric, 2)');
+SELECT pg_temp.setcol('dispatch_schema', 'dispatch_job', 'dropoff_lng', 'round(dropoff_lng::numeric, 2)');
+SELECT pg_temp.clear('dispatch_schema', 'fraud_signal', 'details');
+SELECT pg_temp.scrubcol('dispatch_schema', 'fraud_signal', 'review_note');
+SELECT pg_temp.setcol('dispatch_schema', 'service_switch', 'reason_internal', '''[staging] sabab #'' || id');
+SELECT pg_temp.scrubcol('dispatch_schema', 'service_switch', 'end_note');
+-- Profil: JShShIR (umumiy bosqich ham tozalaydi), karta, favqulodda kontakt
+-- (telefoni — umumiy telefon bosqichida), blok sababi.
+SELECT pg_temp.clear('identity_schema', 'courier_profile', 'pinfl_enc');
+SELECT pg_temp.clear('identity_schema', 'courier_profile', 'payout_card_enc');
+SELECT pg_temp.clear('identity_schema', 'courier_profile', 'payout_card_last4');
+SELECT pg_temp.setcol('identity_schema', 'courier_profile', 'emergency_contact_name', '''Kontakt #'' || courier_id');
+SELECT pg_temp.scrubcol('identity_schema', 'courier_profile', 'block_reason');
+SELECT pg_temp.clear('identity_schema', 'courier_device', 'fcm_token');
+SELECT pg_temp.setcol('identity_schema', 'courier_device', 'device_id', '''stg-'' || id');
+
 -- ---------------------------------------------------------------------------
 -- 4. c2c / investor / finance / branch / logistics — PII ustunlari
 -- ---------------------------------------------------------------------------

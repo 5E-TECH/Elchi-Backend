@@ -68,6 +68,7 @@ import {
   CityOrderTransitionService,
   type CityTransitionActor,
 } from './city-order-transition.service';
+import { CityPauseGuard } from './city-pause.guard';
 import {
   deriveCityQuoteKey,
   signCityQuote,
@@ -189,6 +190,8 @@ interface CityPrice {
   price_source: CityPriceSource;
   price_needs_review: boolean;
   tariff_version_id: string;
+  /** BE-03 PR-A: tuman pauzasi (DP-07) uchun; eski quote tokenida — null. */
+  pickup_district_id: string | null;
   dropoff_district_id: string | null;
   dropoff_region_id: string | null;
 }
@@ -196,7 +199,6 @@ interface CityPrice {
 interface CitySettingsSnapshot {
   calendar: Record<string, unknown>;
   cutoff: Record<string, unknown>;
-  dispatch: Record<string, unknown>;
 }
 
 /** Yaratish ichida (shu tranzaksiyada) qo'shimcha qadam — qoralamani yopish. */
@@ -227,6 +229,9 @@ export class CityOrderService {
     private readonly config: ConfigService,
     @Inject('LOGISTICS') private readonly logisticsClient: ClientProxy,
     @Inject('IDENTITY') private readonly identityClient: ClientProxy,
+    // BE-03 PR-A: pauza kalitlari (DP-07). DI'da majburiy; birlik testlari
+    // uni bermasa — pauza tekshirilmaydi.
+    private readonly pauseGuard?: CityPauseGuard,
   ) {}
 
   /* ─── narx ────────────────────────────────────────────────────────── */
@@ -280,6 +285,7 @@ export class CityOrderService {
       price_source: price.price_source,
       price_needs_review: price.price_needs_review,
       tariff_version_id: price.tariff_version_id,
+      pickup_district_id: price.pickup_district_id,
       dropoff_district_id: price.dropoff_district_id,
       dropoff_region_id: price.dropoff_region_id,
       breakdown: price.breakdown,
@@ -328,7 +334,11 @@ export class CityOrderService {
       data.pickup_point_id,
     );
     const settings = await this.loadSettings();
-    this.assertNotPaused(settings.dispatch, data.service_level);
+    // Pauza (DP-07): butun xizmat / tezkor — narxdan oldin; tuman — narxdan
+    // keyin (tuman logistics javobida). Fail-open — `CityPauseGuard`.
+    await this.pauseGuard?.assertNotPaused({
+      service_level: data.service_level,
+    });
     // HOOK (BE-03 / M-01, M-22, MO-*): oferta aksepti, `tezkor_status`
     // (`MARKET_TEZKOR_SUSPENDED`), chiqish so'rovi, manfiy balans va
     // «virtual kassa ulanmagan → faqat prepaid» — manba jadvallari hali
@@ -344,6 +354,10 @@ export class CityOrderService {
       codBase,
       now,
     );
+    await this.pauseGuard?.assertNotPaused({
+      service_level: data.service_level,
+      district_ids: [price.pickup_district_id, price.dropoff_district_id],
+    });
     const money = computeCityOrderMoney({
       items: data.items,
       paymentMethod: data.payment_method,
@@ -1619,6 +1633,7 @@ export class CityOrderService {
       price_source: result.price_source,
       price_needs_review: result.price_needs_review,
       tariff_version_id: result.tariff_version_id,
+      pickup_district_id: result.pickup_district_id ?? null,
       dropoff_district_id: result.dropoff_district_id,
       dropoff_region_id: result.dropoff_region_id,
     };
@@ -1657,6 +1672,7 @@ export class CityOrderService {
         price_source: snapshot.price_source,
         price_needs_review: snapshot.price_needs_review,
         tariff_version_id: snapshot.tariff_version_id,
+        pickup_district_id: snapshot.pickup_district_id ?? null,
         dropoff_district_id: snapshot.dropoff_district_id,
         dropoff_region_id: snapshot.dropoff_region_id,
       };
@@ -1686,37 +1702,13 @@ export class CityOrderService {
 
   async loadSettings(): Promise<CitySettingsSnapshot> {
     const rows = await this.dataSource.getRepository(TezkorSettings).find({
-      where: { is_active: true, group: In(['calendar', 'cutoff', 'dispatch']) },
+      where: { is_active: true, group: In(['calendar', 'cutoff']) },
     });
     const byGroup = new Map(rows.map((row) => [row.group, row.payload ?? {}]));
     return {
       calendar: byGroup.get('calendar') ?? {},
       cutoff: byGroup.get('cutoff') ?? {},
-      dispatch: byGroup.get('dispatch') ?? {},
     };
-  }
-
-  /**
-   * Pauza (DP-07): `tezkor_settings.dispatch` — `service_paused: true`
-   * (hammasi) yoki `express_paused: true` (faqat tezkor). Alohida pauza
-   * jadvali dispatch epikida; kalitlar shu yerda o'qiladi.
-   */
-  private assertNotPaused(
-    dispatch: Record<string, unknown>,
-    level: CityServiceLevel,
-  ): void {
-    if (dispatch.service_paused === true) {
-      cityFail(409, 'Elchi Tezkor vaqtincha pauzada', {
-        code: CODES.SERVICE_PAUSED,
-        scope: 'all',
-      });
-    }
-    if (level === 'express' && dispatch.express_paused === true) {
-      cityFail(409, 'Tezkor yetkazish vaqtincha pauzada', {
-        code: CODES.SERVICE_PAUSED,
-        scope: 'express',
-      });
-    }
   }
 
   private assertWindow(

@@ -34517,6 +34517,544 @@
         ]
       }
     },
+    "/tezkor/courier/state": {
+      "get": {
+        "description": "`eligibility` — Tezkor’da ishlash huquqi (`reason`: no_profile / application_not_approved / pilot_hq_only / user_inactive). `no_offer_reasons` — not_on_shift, on_break, on_order, gps_stale, mock_suspected, outside_hours, …",
+        "operationId": "TezkorCourierGatewayController_state",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Kuryer holati"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ish holati, smena, tanaffus, COD bloki, taklif kelmaslik sabablari",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/shift/preflight": {
+      "post": {
+        "description": "Qurilma (ruxsatlar, GPS, batareya, mock, versiya) + server (qurilma tasdig‘i, akkaunt, ish vaqti, naqd limiti, COD bloki, sanitariya) tekshiruvlari ro‘yxati: `checks[]` (`code`, `ok`, `severity` blocker/warning), `failed[]`, `warnings[]`, `valid_until`. 200 — `ok=false` ham; smena ochish uchun oxirgi preflight o‘tgan bo‘lishi kerak.",
+        "operationId": "TezkorCourierGatewayController_preflight",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Ixtiyoriy — berilsa takror so‘rov keshdagi javobni oladi.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorCourierPreflightDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tekshiruvlar natijasi"
+          },
+          "403": {
+            "description": "`TEZKOR_COURIER_NOT_APPROVED`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Smena oldi tekshiruvi (K-14)",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/shift/start": {
+      "post": {
+        "description": "Oxirgi preflight shu qurilmadan, o‘tgan va `preflight_valid_minutes` (sukut 10) ichida bo‘lishi kerak — aks holda 409 `SHIFT_PREFLIGHT_REQUIRED` (`reason`: missing/expired/device_mismatch) yoki `SHIFT_PREFLIGHT_FAILED` (`failed[]`). Server tekshiruvlari qayta: qurilma — 403 `DEVICE_NOT_APPROVED`. Smena ochiq bo‘lsa — 200 `already_open: true`.",
+        "operationId": "TezkorCourierGatewayController_start",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Majburiy (1-255 belgi). Takror — keshdagi javob (`idempotent_replay: true`); ishlayotgan takror — 409; ayni kalit boshqa tana bilan — 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorCourierShiftStartDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Smena ochildi — kuryer holati"
+          },
+          "403": {
+            "description": "`TEZKOR_COURIER_NOT_APPROVED`, `DEVICE_NOT_APPROVED`"
+          },
+          "409": {
+            "description": "`SHIFT_PREFLIGHT_REQUIRED`, `SHIFT_PREFLIGHT_FAILED`, `COURIER_WORK_STATE_TRANSITION_NOT_ALLOWED`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Smenani ochish (K-02)",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/shift/end": {
+      "post": {
+        "description": "Faol Tezkor buyurtma yoki qaytarish bor — 409 `ACTIVE_ORDERS_EXIST` (`count`); smena yo‘q — 409 `SHIFT_NOT_OPEN`. Ochiq tanaffus yopiladi; javobda onlayn/tanaffus soniyalari va `cash_reminder` (qo‘lda naqd bo‘lsa).",
+        "operationId": "TezkorCourierGatewayController_end",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Majburiy (1-255 belgi). Takror — keshdagi javob (`idempotent_replay: true`); ishlayotgan takror — 409; ayni kalit boshqa tana bilan — 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Smena yakuni"
+          },
+          "409": {
+            "description": "`ACTIVE_ORDERS_EXIST`, `SHIFT_NOT_OPEN`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Smenani yopish (K-02)",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/shift/break/start": {
+      "post": {
+        "description": "Kuniga `break_max_per_day` (sukut 3) marta, har biri ≤ `break_max_minutes` (sukut 30). Limit — 409 `BREAK_LIMIT_REACHED` (`used`, `max_per_day`). Kutilayotgan taklif bekor bo‘ladi.",
+        "operationId": "TezkorCourierGatewayController_breakStart",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Majburiy (1-255 belgi). Takror — keshdagi javob (`idempotent_replay: true`); ishlayotgan takror — 409; ayni kalit boshqa tana bilan — 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kuryer holati (`work_state = break`)"
+          },
+          "409": {
+            "description": "`BREAK_LIMIT_REACHED`, `SHIFT_NOT_OPEN`, `COURIER_WORK_STATE_TRANSITION_NOT_ALLOWED`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tanaffus boshlash",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/shift/break/end": {
+      "post": {
+        "description": "Faol buyurtma bo‘lsa `on_order`, aks holda `online`. Tanaffusda emas — 409 `BREAK_NOT_ACTIVE`.",
+        "operationId": "TezkorCourierGatewayController_breakEnd",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Majburiy (1-255 belgi). Takror — keshdagi javob (`idempotent_replay: true`); ishlayotgan takror — 409; ayni kalit boshqa tana bilan — 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kuryer holati"
+          },
+          "409": {
+            "description": "`BREAK_NOT_ACTIVE`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tanaffusni tugatish",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/courier/locations": {
+      "post": {
+        "description": "Har doim 200 (paket shakli noto‘g‘ri bo‘lsa — 400): `accepted`, `duplicates` (takror — jim), `rejected` (`{ sabab: soni }` — invalid, future, too_old, before_shift, low_accuracy, mock, impossible_jump, no_shift). Rad etilgan nuqtalarni qayta yubormang. Soxta joylashuv / imkonsiz sakrash trekka yozilmaydi — dispetcherga signal. Kuryer bo‘yicha limit (sukut 40/min) — 429.",
+        "operationId": "TezkorCourierGatewayController_locations",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorCourierLocationsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "`{ accepted, duplicates, rejected, shift_open, server_time }`"
+          },
+          "429": {
+            "description": "Kuryer bo‘yicha limit"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GPS paket (K-10): ≤ 20 nuqta, har 15 s",
+        "tags": [
+          "Tezkor — kuryer"
+        ],
+        "x-roles": [
+          "courier"
+        ]
+      }
+    },
+    "/tezkor/dispatch/switches": {
+      "get": {
+        "description": "`status=active` (sukut) — hozir amaldagilar; `all` — oxirgilari. Ichki sabab (`reason_internal`) bilan; `public_text_keys` — ruxsat etilgan umumiy matn kalitlari.",
+        "operationId": "TezkorDispatchSwitchesGatewayController_list",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "description": "`active` — hozir amaldagilar; `all` — oxirgilari",
+            "schema": {
+              "default": "active",
+              "type": "string",
+              "enum": [
+                "active",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "example": 50,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`{ items, status, public_text_keys }`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Pauza kalitlari ro‘yxati",
+        "tags": [
+          "Tezkor — dispetcher"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "dispatcher",
+          "senior_dispatcher"
+        ]
+      },
+      "post": {
+        "description": "`scope`: all | express | district (`district_id`). Ichki sabab majburiy. `duration_minutes` berilsa — o‘zi tugaydi. Shu doirada faol pauza bor — 409 `SERVICE_SWITCH_ALREADY_ACTIVE` (`switch_id`). Scope ichida yangi buyurtma — 409 `SERVICE_PAUSED` (do‘konga umumiy matn).",
+        "operationId": "TezkorDispatchSwitchesGatewayController_set",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Majburiy (1-255 belgi). Takror — keshdagi javob (`idempotent_replay: true`); ishlayotgan takror — 409; ayni kalit boshqa tana bilan — 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorSwitchCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Yaratilgan pauza"
+          },
+          "409": {
+            "description": "`SERVICE_SWITCH_ALREADY_ACTIVE`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Pauza yoqish (DP-07)",
+        "tags": [
+          "Tezkor — dispetcher"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "senior_dispatcher"
+        ]
+      }
+    },
+    "/tezkor/dispatch/switches/{id}/end": {
+      "post": {
+        "description": "Allaqachon tugagan bo‘lsa — 200 `already_ended: true`. Topilmasa — 404 `SERVICE_SWITCH_NOT_FOUND`.",
+        "operationId": "TezkorDispatchSwitchesGatewayController_end",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "5",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Majburiy (1-255 belgi). Takror — keshdagi javob (`idempotent_replay: true`); ishlayotgan takror — 409; ayni kalit boshqa tana bilan — 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TezkorSwitchEndDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tugatilgan pauza"
+          },
+          "404": {
+            "description": "`SERVICE_SWITCH_NOT_FOUND`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Pauzani o‘chirish",
+        "tags": [
+          "Tezkor — dispetcher"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "senior_dispatcher"
+        ]
+      }
+    },
+    "/tezkor/dispatch/switches/{id}": {
+      "delete": {
+        "operationId": "TezkorDispatchSwitchesGatewayController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "5",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Majburiy (1-255 belgi). Takror — keshdagi javob (`idempotent_replay: true`); ishlayotgan takror — 409; ayni kalit boshqa tana bilan — 422.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tugatilgan pauza"
+          },
+          "404": {
+            "description": "`SERVICE_SWITCH_NOT_FOUND`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Pauzani o‘chirish (dizayndagi `DELETE` — `POST :id/end` bilan bir xil)",
+        "tags": [
+          "Tezkor — dispetcher"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "senior_dispatcher"
+        ]
+      }
+    },
     "/health": {
       "get": {
         "operationId": "HealthController_check",
@@ -53895,6 +54433,218 @@
           "quote_id": {
             "type": "string",
             "description": "Yangi `quote_id` (qoralamadagini almashtiradi)"
+          }
+        }
+      },
+      "TezkorCourierPreflightDto": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "example": "a1b2c3d4e5f60718",
+            "description": "Qurilma identifikatori (ilova bergan barqaror id)"
+          },
+          "app_version": {
+            "type": "string",
+            "example": "1.4.2",
+            "description": "Ilova versiyasi `x.y.z`"
+          },
+          "location_permission": {
+            "type": "string",
+            "enum": [
+              "always",
+              "foreground",
+              "denied"
+            ],
+            "example": "always"
+          },
+          "gps_enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "gps_accuracy_m": {
+            "type": "object",
+            "example": 12.5,
+            "nullable": true,
+            "description": "Joriy GPS aniqligi, m (noma’lum — null)"
+          },
+          "notifications_enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "battery_optimization_disabled": {
+            "type": "boolean",
+            "example": true,
+            "description": "Ilova batareya optimallashtirishdan chiqarilgan"
+          },
+          "autostart_enabled": {
+            "type": "object",
+            "example": true,
+            "nullable": true,
+            "description": "Avtoishga tushirish (faqat ogohlantirish)"
+          },
+          "battery_pct": {
+            "type": "number",
+            "example": 76,
+            "minimum": 0,
+            "maximum": 100
+          },
+          "is_charging": {
+            "type": "boolean",
+            "example": false
+          },
+          "mock_location": {
+            "type": "boolean",
+            "example": false,
+            "description": "Ilova aniqlagan soxta joylashuv (mock)"
+          }
+        },
+        "required": [
+          "device_id",
+          "app_version",
+          "location_permission",
+          "gps_enabled",
+          "notifications_enabled",
+          "battery_optimization_disabled",
+          "battery_pct",
+          "mock_location"
+        ]
+      },
+      "TezkorCourierShiftStartDto": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "example": "a1b2c3d4e5f60718",
+            "description": "Preflight o‘tgan qurilma"
+          },
+          "app_version": {
+            "type": "string",
+            "example": "1.4.2"
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "TezkorCourierLocationPointDto": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "example": 41.311081
+          },
+          "lng": {
+            "type": "number",
+            "example": 69.240562
+          },
+          "accuracy_m": {
+            "type": "number",
+            "example": 8.5,
+            "description": "Aniqlik, m"
+          },
+          "speed": {
+            "type": "number",
+            "example": 4.2,
+            "description": "Tezlik, m/s"
+          },
+          "battery": {
+            "type": "number",
+            "example": 71,
+            "description": "Batareya, %"
+          },
+          "device_time": {
+            "type": "string",
+            "example": "2026-12-23T09:15:30.000Z",
+            "description": "Qurilma vaqti (ISO 8601) — nuqta yozilgan lahza"
+          },
+          "is_mock": {
+            "type": "boolean",
+            "example": false,
+            "description": "Qurilma aniqlagan soxta joylashuv"
+          },
+          "offline": {
+            "type": "boolean",
+            "example": false,
+            "description": "Oflayn navbatdan qayta yuborilgan"
+          }
+        },
+        "required": [
+          "lat",
+          "lng",
+          "device_time"
+        ]
+      },
+      "TezkorCourierLocationsDto": {
+        "type": "object",
+        "properties": {
+          "points": {
+            "maxItems": 20,
+            "description": "≤ 20 ta nuqta (har 15 s; oflayn navbat — bir necha paket)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TezkorCourierLocationPointDto"
+            }
+          }
+        },
+        "required": [
+          "points"
+        ]
+      },
+      "TezkorSwitchCreateDto": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "express",
+              "district"
+            ],
+            "example": "all"
+          },
+          "district_id": {
+            "type": "string",
+            "example": "12",
+            "description": "Faqat `scope = district` uchun majburiy"
+          },
+          "reason_internal": {
+            "type": "string",
+            "example": "Kuryerlar yetishmayapti — 30 daqiqaga",
+            "description": "Ichki sabab (faqat xodimlarga; do‘konga ko‘rinmaydi)"
+          },
+          "public_text_key": {
+            "type": "string",
+            "enum": [
+              "temporary",
+              "high_demand",
+              "weather",
+              "technical",
+              "district_unavailable"
+            ],
+            "example": "high_demand",
+            "description": "Do‘kon bannerida ko‘rinadigan umumiy matn kaliti"
+          },
+          "duration_minutes": {
+            "type": "number",
+            "example": 30,
+            "minimum": 5,
+            "maximum": 10080,
+            "description": "Berilsa — pauza shuncha daqiqadan keyin o‘zi tugaydi"
+          }
+        },
+        "required": [
+          "scope",
+          "reason_internal",
+          "public_text_key"
+        ]
+      },
+      "TezkorSwitchEndDto": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "example": "Kuryerlar yetarli"
           }
         }
       },
