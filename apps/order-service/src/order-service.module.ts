@@ -80,6 +80,8 @@ import { CityPauseGuard } from './city/city-pause.guard';
 import { CityOrderController } from './city/city-order.controller';
 import { CityDispatchSyncController } from './city/city-dispatch-sync.controller';
 import { CityDispatchSyncService } from './city/city-dispatch-sync.service';
+import { CityManualAssignController } from './city/city-manual-assign.controller';
+import { CityManualAssignService } from './city/city-manual-assign.service';
 import { CityOrderService } from './city/city-order.service';
 import { CityPickupPointService } from './city/city-pickup-point.service';
 import { CityOrderDraftService } from './city/city-order-draft.service';
@@ -197,6 +199,7 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     // Elchi Tezkor BE-02 PR-B — do'kon kabineti (`order.city.*`).
     CityOrderController,
     CityDispatchSyncController,
+    CityManualAssignController,
   ],
   providers: [
     CustomerSegmentService,
@@ -239,6 +242,7 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     // Elchi Tezkor BE-02 — `city_status` o'tishini atomik qo'llash (RMQ'siz).
     CityOrderTransitionService,
     CityDispatchSyncService,
+    CityManualAssignService,
     // BE-03 PR-A: pauza kalitlari (DP-07) — dispatch RPC, kesh, fail-open.
     CityPauseGuard,
     CityOrderService,

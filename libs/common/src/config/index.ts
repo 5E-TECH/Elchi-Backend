@@ -360,6 +360,12 @@ export const gatewayValidationSchema = Joi.object({
     .falsy('false', '0', 'no')
     .empty('')
     .default(false),
+  /**
+   * Elchi Tezkor BE-03 PR-C, J-35: `off` — dispatch sog'lig'i kuzatilmaydi
+   * (`auto_dispatch` har doim `on`, qo'lda rejim avtomatik yoqilmaydi).
+   * Faqat `TEZKOR_ENABLED=true` da ishlaydi.
+   */
+  TEZKOR_HEALTH_MONITOR: Joi.string().allow('').optional(),
   // `ai-parse` uchun FOYDALANUVCHI (JWT sub) bo'yicha limit: TTL oynasida nechta
   // so'rov. Bu global per-IP THROTTLE_* ni o'zgartirmaydi — alohida 'ai-user'
   // throttler (UserThrottlerGuard) ishlatadi.
@@ -1027,6 +1033,15 @@ export const dispatchValidationSchema = Joi.object({
   RABBITMQ_GATEWAY_QUEUE: Joi.string().allow('').optional(),
   // Yandex Matrix (top-N nomzod ETA); yo'q — to'g'ri chiziq ETA.
   YANDEX_ROUTER_API_KEY: Joi.string().allow('').optional(),
+  // BE-03 PR-C fon ishlari: `off` — shu ish shu replikada ishlamaydi
+  // (J-02 «aloqa yo'q», J-06 «Ko'rdim» muddati, J-07 avto-tanaffus,
+  // J-08 kun oxiri); `DISPATCH_JOBS=off` — hammasi. Bir nechta replika
+  // xavfsiz — har ish `pg_try_advisory_lock` bilan bitta ishchida.
+  DISPATCH_JOBS: Joi.string().allow('').optional(),
+  DISPATCH_J02: Joi.string().allow('').optional(),
+  DISPATCH_J06: Joi.string().allow('').optional(),
+  DISPATCH_J07: Joi.string().allow('').optional(),
+  DISPATCH_J08: Joi.string().allow('').optional(),
 });
 
 /** D8: env kaliti ham UI bilan bir xil format qoidasida. Qiymat xabarga tushmaydi. */

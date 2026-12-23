@@ -15,6 +15,7 @@ import {
 import {
   DISPATCH_DECLINE_REASONS,
   DISPATCH_OFFER_REJECT_REASONS,
+  DISPATCH_UNASSIGN_REASONS,
 } from '@app/common';
 
 const ID_RE = /^[1-9]\d{0,18}$/;
@@ -76,6 +77,22 @@ export class TezkorDispatchJobListQueryDto {
   @IsBoolean()
   escalated?: boolean;
 
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      '`true` — J-06: shtat kuryeri «Ko‘rdim, boshladim» ni muddatida bosmagan biriktirishlar',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' || value === true
+      ? true
+      : value === 'false' || value === false
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  ack_overdue?: boolean;
+
   @ApiPropertyOptional({ example: 1, minimum: 1 })
   @IsOptional()
   @Type(() => Number)
@@ -111,4 +128,51 @@ export class TezkorDispatchAssignDto {
   @MinLength(5)
   @MaxLength(500)
   cash_override_reason?: string;
+}
+
+/** `POST /tezkor/dispatch/jobs/:orderId/unassign` (dispetcher T-05). */
+export class TezkorDispatchUnassignDto {
+  @ApiProperty({
+    enum: DISPATCH_UNASSIGN_REASONS,
+    example: 'no_ack',
+    description:
+      '`no_ack` — «Ko‘rdim» bosilmadi (J-06), `gps_lost` — aloqa yo‘q (E-05), `courier_request` — kuryer so‘radi, `other` — izoh majburiy',
+  })
+  @IsIn(DISPATCH_UNASSIGN_REASONS)
+  reason!: (typeof DISPATCH_UNASSIGN_REASONS)[number];
+
+  @ApiPropertyOptional({ example: 'Telefonni ko‘tarmadi', maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  comment?: string;
+}
+
+/** `GET /tezkor/dispatch/gps-alerts`. */
+export class TezkorGpsAlertListQueryDto {
+  @ApiPropertyOptional({ example: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ example: 50, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+/** `GET /tezkor/dispatch/day-end`. */
+export class TezkorDayEndQueryDto {
+  @ApiPropertyOptional({
+    example: '2026-12-24',
+    description: 'Toshkent sanasi; yo‘q — bugungi (bo‘lmasa kechagi)',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date YYYY-MM-DD bo‘lsin' })
+  date?: string;
 }

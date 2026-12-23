@@ -275,8 +275,10 @@ export const CITY_TRANSITIONS: readonly CityTransitionDef[] = Object.freeze([
     'T-05',
     [S.ASSIGNED],
     S.SEARCHING,
-    ['courier', ...DISPATCH],
-    'Kuryer «Bajara olmayman»; dispetcher biriktirishni olib tashladi',
+    // `system` — J-02 (E-05): aloqa yo'q kuryerdan tovar olinmagan buyurtma
+    // avtomatik olinadi (BE-03 PR-C).
+    ['courier', 'system', ...DISPATCH],
+    'Kuryer «Bajara olmayman»; dispetcher biriktirishni olib tashladi; tizim (J-02, E-05)',
     { requires: ['reason'] },
   ),
   def(

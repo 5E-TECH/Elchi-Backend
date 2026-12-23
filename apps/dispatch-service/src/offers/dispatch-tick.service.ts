@@ -16,6 +16,7 @@ import {
   type DispatchSettings,
 } from '@app/common';
 import { DispatchSettingsService } from '../common/dispatch-settings.service';
+import { DispatchRuntimeService } from '../jobs/dispatch-runtime.service';
 import { DispatchAssignService } from './dispatch-assign.service';
 import { DispatchCandidateService } from './dispatch-candidate.service';
 import { DispatchEventsService } from './dispatch-events.service';
@@ -37,7 +38,9 @@ export const DISPATCH_TICK_MS = 1_000;
 export const DISPATCH_TICK_MAX_JOBS = 10;
 /** Sverka oralig'i. */
 export const DISPATCH_RECONCILE_EVERY_MS = 15_000;
-/** Ish kuni tugagan — keyingi tekshiruv (J-08 — PR-C). */
+/** PR-C: J-01 yurak urishi (`dispatch_runtime.heartbeat:j01`, J-35 o'qiydi). */
+export const DISPATCH_TICK_HEARTBEAT_MS = 5_000;
+/** Ish kuni tugagan — keyingi tekshiruv (kun oxiri — J-08). */
 const AFTER_CUTOFF_RETRY_MS = 60_000;
 /** Ishni qayta ishlashda kutilmagan xato — keyingi urinish. */
 const ERROR_RETRY_MS = 10_000;
@@ -80,6 +83,7 @@ export class DispatchTickService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private running = false;
   private lastReconcileAt = 0;
+  private lastHeartbeatAt = 0;
   now = () => new Date();
 
   constructor(
@@ -90,6 +94,8 @@ export class DispatchTickService implements OnModuleInit, OnModuleDestroy {
     private readonly jobs: DispatchJobService,
     private readonly events: DispatchEventsService,
     @Optional() private readonly config?: ConfigService,
+    // PR-C: yurak urishi va qo'lda rejim ijarasi tugashi (yo'q — o'tkaziladi).
+    @Optional() private readonly runtime?: DispatchRuntimeService,
   ) {}
 
   onModuleInit(): void {
@@ -122,6 +128,7 @@ export class DispatchTickService implements OnModuleInit, OnModuleDestroy {
 
   /** Bitta tick: ≤ 10 ish + (15 s da bir) sverka. Qayta ishlangan ishlar soni. */
   async tick(): Promise<number> {
+    const startedAt = this.now();
     const settings = await this.settings.current();
     let processed = 0;
     for (let i = 0; i < DISPATCH_TICK_MAX_JOBS; i += 1) {
@@ -133,12 +140,27 @@ export class DispatchTickService implements OnModuleInit, OnModuleDestroy {
     if (nowMs - this.lastReconcileAt >= DISPATCH_RECONCILE_EVERY_MS) {
       this.lastReconcileAt = nowMs;
       try {
+        // DP-09: gateway ijarani yangilamay qo'ydi — qo'lda ishlar avtomatikka.
+        await this.runtime?.resumeIfLeaseExpired();
         await this.jobs.reconcile();
       } catch (error) {
         this.logger.warn(
           `Sverka bajarilmadi (${(error as Error)?.message ?? 'xato'}) — keyingi turda`,
         );
       }
+    }
+    if (
+      this.runtime &&
+      nowMs - this.lastHeartbeatAt >= DISPATCH_TICK_HEARTBEAT_MS
+    ) {
+      this.lastHeartbeatAt = nowMs;
+      await this.runtime
+        .heartbeat('j01', { startedAt, processed })
+        .catch((error) =>
+          this.logger.warn(
+            `J-01 yurak urishi yozilmadi: ${(error as Error)?.message ?? 'xato'}`,
+          ),
+        );
     }
     return processed;
   }

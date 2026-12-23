@@ -109,7 +109,10 @@ import {
 import {
   TezkorCourierOffersGatewayController,
   TezkorDispatchJobsGatewayController,
+  TezkorDispatchMonitorGatewayController,
+  TezkorSystemGatewayController,
 } from './tezkor/tezkor-dispatch-offers.controller';
+import { TezkorSystemStatusService } from './tezkor/tezkor-system-status.service';
 import { TezkorApprovalsGatewayController } from './tezkor/tezkor-approvals-gateway.controller';
 import { TezkorSettingsGatewayController } from './tezkor/tezkor-settings-gateway.controller';
 import {
@@ -282,6 +285,8 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     TezkorDispatchSwitchesGatewayController,
     TezkorCourierOffersGatewayController,
     TezkorDispatchJobsGatewayController,
+    TezkorDispatchMonitorGatewayController,
+    TezkorSystemGatewayController,
     HealthController,
     // BOT-DIAG-BE: /health/notification-bot (+ /recheck) — faqat superadmin.
     NotificationBotHealthController,
@@ -331,6 +336,8 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
       useFactory: (config: ConfigService) => AiImageStore.fromConfig(config),
     },
     RealtimeGateway,
+    // Elchi Tezkor BE-03 PR-C — J-35 dispatch sog'lig'i / qo'lda rejim (DP-09).
+    TezkorSystemStatusService,
     // (pe71yf8L) socket online/offline → identity `user_activity.last_seen_at`.
     PresenceActivityPublisher,
     AuditEnrichmentService,

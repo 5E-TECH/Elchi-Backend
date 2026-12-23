@@ -11,6 +11,7 @@ import {
   TezkorDispatchCore1716000000309,
 } from '../../../migrations/1716000000309-TezkorDispatchCore';
 import { TezkorDispatchOffers1716000000310 } from '../../../migrations/1716000000310-TezkorDispatchOffers';
+import { TezkorDispatchJobs1716000000311 } from '../../../migrations/1716000000311-TezkorDispatchJobs';
 import { DISPATCH_ENTITIES } from './entities';
 import { CourierDevice } from '../../identity-service/src/entities/courier-device.entity';
 import { CourierProfile } from '../../identity-service/src/entities/courier-profile.entity';
@@ -105,6 +106,8 @@ describePg('migratsiya 309 — Tezkor dispatch yadrosi', () => {
   const migration = new TezkorDispatchCore1716000000309(DISPATCH, IDENTITY);
   // PR-B: 310 (outbox, dispatch_job ustunlari) — entity ↔ jadval tekshiruvi uchun.
   const migration310 = new TezkorDispatchOffers1716000000310(DISPATCH);
+  // PR-C: 311 (dispatch_runtime, J-06 / J-02 ustunlari).
+  const migration311 = new TezkorDispatchJobs1716000000311(DISPATCH);
 
   const run = async (direction: 'up' | 'down') => {
     const runner = db.createQueryRunner();
@@ -114,7 +117,9 @@ describePg('migratsiya 309 — Tezkor dispatch yadrosi', () => {
       if (direction === 'up') {
         await migration.up(runner);
         await migration310.up(runner);
+        await migration311.up(runner);
       } else {
+        await migration311.down(runner);
         await migration310.down(runner);
         await migration.down(runner);
       }

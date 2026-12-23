@@ -327,6 +327,16 @@ export const TEZKOR_CITY_ORDER_CMD = {
    * J-01 sverkasi — ishsiz qolgan / bekor qilingan buyurtmalar.
    */
   dispatchSnapshots: 'order.city.dispatch_snapshots',
+  /**
+   * BE-03 PR-C, qo'lda rejim (DP-09): dispatch-service ishlamaganda gateway
+   * dispetcher biriktirishini to'g'ridan-to'g'ri shu yerga yuboradi —
+   * order-service transport, limit va blokni identity profili bo'yicha
+   * o'zi tekshiradi, T-04 ni qo'llaydi va dispatch'ga
+   * `dispatch.city_order.assigned` (tiklanganda solishtirish) yozadi.
+   */
+  assignManual: 'order.city.assign_manual',
+  /** Qo'lda rejim navbati: `searching` + `escalated`, yaratilish vaqti bo'yicha. */
+  manualQueue: 'order.city.manual_queue',
   /** Bitta buyurtmaning status jurnali. */
   statusLog: 'order.city.status_log',
   /* M-02 olish nuqtalari */
@@ -369,6 +379,12 @@ export const TEZKOR_CITY_ORDER_EVENTS = {
   created: 'dispatch.city_order.created',
   /** T-10: ish va taklif bekor. */
   cancelled: 'dispatch.city_order.cancelled',
+  /**
+   * BE-03 PR-C: qo'lda rejimda (dispatch ishlamagan payt) dispetcher
+   * order-service orqali biriktirdi — dispatch tiklanganda ish `assigned`,
+   * `mode = manual` bo'lib solishtiriladi, kuryer band qilinadi.
+   */
+  assigned: 'dispatch.city_order.assigned',
 } as const;
 
 /**
@@ -399,6 +415,8 @@ export interface CityDispatchSnapshot {
   /** Yetkazish haqi (tovarsiz), so'm. */
   delivery_fee: number | null;
   created_at: string;
+  /** Biriktirilgan kuryer (suratlar RPC'si; hodisada yo'q). */
+  assigned_courier_id?: string | null;
 }
 
 /** Javobdagi `code` (`PUBLIC_ERROR_CODES` ga ham kiritilgan). */

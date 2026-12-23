@@ -24,6 +24,9 @@ import { accuracy, coord, money, speed } from './columns';
   where: `"work_state" IN ('online', 'on_order') AND "lat" IS NOT NULL`,
 })
 @Index('IDX_courier_state_work_state', ['work_state', 'last_seen_at'])
+@Index('IDX_courier_state_gps_alert', ['gps_alert_at'], {
+  where: `"gps_alert_stage" > 0`,
+})
 export class CourierState {
   @PrimaryColumn({ type: 'bigint' })
   courier_id!: string;
@@ -109,6 +112,25 @@ export class CourierState {
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   state_changed_at!: Date;
+
+  /* ─── 1716000000311 (PR-C): J-02 «aloqa yo'q» (E-05) ─── */
+
+  /** 0 — yo'q, 1 — E-05 ogohlantirish, 2 — katta dispetcherga / buyurtma qaytarildi. */
+  @Column({ type: 'smallint', default: 0 })
+  gps_alert_stage!: number;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  gps_alert_at!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  gps_alert_escalated_at!: Date | null;
+
+  /** Dispetcher «ko'rdim» (bosqichni to'xtatmaydi — faqat panel belgisi). */
+  @Column({ type: 'timestamptz', nullable: true })
+  gps_alert_acked_at!: Date | null;
+
+  @Column({ type: 'bigint', nullable: true })
+  gps_alert_acked_by!: string | null;
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   created_at!: Date;

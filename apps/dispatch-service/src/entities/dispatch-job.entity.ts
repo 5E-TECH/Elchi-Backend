@@ -19,6 +19,9 @@ export type DispatchJobStatus =
 @Index('IDX_dispatch_job_assigned_courier', ['assigned_courier_id'], {
   where: `"status" = 'assigned'`,
 })
+@Index('IDX_dispatch_job_ack_due', ['assignment_ack_due_at'], {
+  where: `"status" = 'assigned' AND "assignment_ack_at" IS NULL AND "ack_escalated_at" IS NULL AND "assignment_ack_due_at" IS NOT NULL`,
+})
 export class DispatchJob {
   @PrimaryColumn({ type: 'bigint' })
   order_id!: string;
@@ -131,6 +134,12 @@ export class DispatchJob {
 
   @Column({ type: 'timestamptz', nullable: true })
   cancelled_at!: Date | null;
+
+  /* ─── 1716000000311 (PR-C) ─── */
+
+  /** J-06: «Ko'rdim, boshladim» bosilmadi — dispetcherga yuborilgan payt. */
+  @Column({ type: 'timestamptz', nullable: true })
+  ack_escalated_at!: Date | null;
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   created_at!: Date;

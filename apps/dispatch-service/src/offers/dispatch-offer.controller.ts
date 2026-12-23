@@ -18,6 +18,7 @@ import {
   type CodBlockChangedPayload,
   type CourierOfferPayload,
   type JobListPayload,
+  type JobUnassignPayload,
   type ManualAssignPayload,
 } from './dispatch-offer.service';
 
@@ -108,6 +109,14 @@ export class DispatchOfferController {
   ) {
     return this.idempotent(context, CMD.jobAssignManual, payload, () =>
       this.offers.assignManual(payload),
+    );
+  }
+
+  /** PR-C: dispetcher T-05 (`Idempotency-Key` majburiy — gateway). */
+  @MessagePattern({ cmd: CMD.jobUnassign })
+  unassign(@Payload() payload: JobUnassignPayload, @Ctx() context: RmqContext) {
+    return this.idempotent(context, CMD.jobUnassign, payload, () =>
+      this.offers.unassign(payload),
     );
   }
 

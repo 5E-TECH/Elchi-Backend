@@ -1,15 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager } from 'typeorm';
 import {
   COURIER_COD_BLOCK_REASONS,
   DISPATCH_DECLINE_REASONS,
   DISPATCH_OFFER_REJECT_REASONS,
+  DISPATCH_UNASSIGN_REASONS,
   TEZKOR_CASH_OVERRIDE_ROLES,
   TEZKOR_CITY_ORDER_CMD,
   TEZKOR_DISPATCH_ERROR_CODES,
   TEZKOR_DISPATCH_OFFER_ERROR_CODES as CODES,
   TEZKOR_DISPATCH_JOB_ROLES,
+  TEZKOR_DISPATCH_REALTIME_EVENTS as RT,
   buildDispatchEarningSnapshot,
   classifyManualAssign,
   dispatchActiveOrders,
@@ -19,7 +21,12 @@ import {
   normalizeCourierCodBlockReasons,
   type CourierCodBlockReason,
 } from '@app/common';
-import { dispatchFail, requireId } from '../common/dispatch-fail';
+import {
+  dispatchFail,
+  requireId,
+  rethrowRemote,
+} from '../common/dispatch-fail';
+import { DispatchExternalsService } from '../common/dispatch-externals.service';
 import { DispatchSettingsService } from '../common/dispatch-settings.service';
 import {
   DispatchAssignService,
@@ -56,8 +63,18 @@ export interface DispatchRequester {
 export interface JobListPayload {
   status?: unknown;
   escalated?: unknown;
+  /** PR-C: `true` — J-06 «Ko'rdim» muddati o'tgan biriktirishlar. */
+  ack_overdue?: unknown;
   page?: unknown;
   limit?: unknown;
+}
+
+export interface JobUnassignPayload {
+  id?: unknown;
+  reason?: unknown;
+  comment?: unknown;
+  requester?: DispatchRequester;
+  request_id?: string;
 }
 
 export interface ManualAssignPayload {
@@ -123,6 +140,8 @@ export class DispatchOfferService {
     private readonly candidates: DispatchCandidateService,
     private readonly assign: DispatchAssignService,
     private readonly events: DispatchEventsService,
+    // PR-C: dispetcher T-05 oldidan buyurtma holati (tovar olinmaganmi).
+    @Optional() private readonly externals?: DispatchExternalsService,
   ) {}
 
   /* ─── kuryer ─────────────────────────────────────────────────────────── */
@@ -379,6 +398,8 @@ export class DispatchOfferService {
         : payload?.escalated === false || payload?.escalated === 'false'
           ? false
           : null;
+    const ackOverdue =
+      payload?.ack_overdue === true || payload?.ack_overdue === 'true';
     const page = Math.max(1, Math.floor(Number(payload?.page) || 1));
     const limit = Math.min(
       MAX_LIMIT,
@@ -389,7 +410,13 @@ export class DispatchOfferService {
     const where = `"status" = ANY($1::text[])
        AND ($2::boolean IS NULL
             OR ($2::boolean AND "escalated_at" IS NOT NULL)
-            OR (NOT $2::boolean AND "escalated_at" IS NULL))`;
+            OR (NOT $2::boolean AND "escalated_at" IS NULL))
+       ${
+         ackOverdue
+           ? `AND "status" = 'assigned' AND "assignment_ack_at" IS NULL
+              AND "ack_escalated_at" IS NOT NULL`
+           : ''
+       }`;
     const [{ total }] = await this.dataSource.query<Array<{ total: number }>>(
       `SELECT count(*)::int AS total FROM ${tables.job} WHERE ${where}`,
       [statuses, escalated],
@@ -402,8 +429,9 @@ export class DispatchOfferService {
                 WHERE o."order_id" = j."order_id") AS offers_count
          FROM ${tables.job} j
         WHERE ${where}
-        ORDER BY ("escalated_at" IS NOT NULL) DESC, "priority" DESC,
-                 "created_at" ASC, "order_id" ASC
+        ORDER BY ("escalated_at" IS NOT NULL
+                  OR ("ack_escalated_at" IS NOT NULL AND "assignment_ack_at" IS NULL)) DESC,
+                 "priority" DESC, "created_at" ASC, "order_id" ASC
         LIMIT $3 OFFSET $4`,
       [statuses, escalated, limit, (page - 1) * limit],
     );
@@ -609,6 +637,102 @@ export class DispatchOfferService {
     });
     const view = await this.get({ id: orderId });
     return { success: true, data: { ...view.data, outcome } };
+  }
+
+  /**
+   * Dispetcher T-05 (PR-C: J-06 «Ko'rdim» bosilmadi, E-05 aloqa yo'q,
+   * kuryer so'radi): faqat tovar olinguncha (`city_status = assigned`).
+   * Ish qidiruvga qaytadi (shu kuryer bu ishdan chiqariladi), kuryer
+   * bo'shaydi va `tezkor.order.unassigned` oladi, order-service'ga
+   * `order.city.unassign` (dispetcher aktori, sabab).
+   */
+  async unassign(payload: JobUnassignPayload) {
+    const orderId = requireId(payload?.id, 'id');
+    const requesterId = requireId(payload?.requester?.id, 'requester.id');
+    const role = dispatchRequesterRole(payload?.requester?.roles);
+    if (!role) dispatchFail(403, 'Bu amal faqat dispetcher uchun');
+    const reason =
+      typeof payload?.reason === 'string' ? payload.reason.trim() : '';
+    if (!(DISPATCH_UNASSIGN_REASONS as readonly string[]).includes(reason)) {
+      invalid('reason', 'Sabab tanlanishi shart');
+    }
+    const comment = this.comment(payload?.comment);
+    if (reason === 'other' && !comment) {
+      invalid('comment', '«Boshqa» sababida izoh shart');
+    }
+    const actor: DispatchAssignActor = {
+      id: requesterId,
+      role: role === 'dispatcher' ? 'dispatcher' : 'senior_dispatcher',
+    };
+    // Tovar olinganmi — order-service haqiqati (tranzaksiyadan oldin).
+    if (this.externals) {
+      let snapshot: { city_status?: string } | undefined;
+      try {
+        [snapshot] = await this.externals.orderSnapshots({
+          order_ids: [orderId],
+        });
+      } catch (error) {
+        rethrowRemote(
+          error,
+          "Buyurtma holati olinmadi — birozdan keyin qayta urinib ko'ring",
+        );
+      }
+      if (snapshot && snapshot.city_status !== 'assigned') {
+        dispatchFail(
+          409,
+          'Kuryer tovarni olgan yoki buyurtma yopilgan — biriktirishni olib bo‘lmaydi',
+          {
+            code: CODES.UNASSIGN_NOT_ALLOWED,
+            city_status: snapshot.city_status,
+          },
+        );
+      }
+    }
+    const courierId = await this.dataSource.transaction(async (manager) => {
+      const tables = dispatchTables(manager);
+      const now = this.now();
+      const job = await lockJob(manager, tables, orderId);
+      if (!job) this.jobNotFound();
+      if (job.status !== 'assigned' || !job.assigned_courier_id) {
+        dispatchFail(409, 'Buyurtma kuryerga biriktirilmagan', {
+          code: CODES.ORDER_NOT_ASSIGNED,
+        });
+      }
+      const courier = job.assigned_courier_id;
+      await lockCourierState(manager, tables, courier);
+      await manager.query(
+        `UPDATE ${tables.job} SET
+            "status" = 'searching', "assigned_courier_id" = NULL,
+            "assigned_by" = NULL, "assigned_at" = NULL,
+            "assignment_ack_due_at" = NULL, "assignment_ack_at" = NULL,
+            "ack_escalated_at" = NULL,
+            "excluded_courier_ids" = CASE
+              WHEN $2::bigint = ANY("excluded_courier_ids") THEN "excluded_courier_ids"
+              ELSE array_append("excluded_courier_ids", $2::bigint) END,
+            "next_action_at" = $3, "version" = "version" + 1, "updated_at" = $3
+          WHERE "order_id" = $1`,
+        [orderId, courier, now],
+      );
+      await releaseCourier(manager, tables, courier, now);
+      await this.events.orderCommand(manager, TEZKOR_CITY_ORDER_CMD.unassign, {
+        order_id: orderId,
+        courier_id: courier,
+        reason_code: reason,
+        comment,
+        actor,
+        request_id: `dispatch:unassign:${orderId}:${job.version + 1}`,
+      });
+      await this.events.notifyCourier(manager, courier, RT.orderUnassigned, {
+        order_id: orderId,
+        reason,
+      });
+      return courier;
+    });
+    const view = await this.get({ id: orderId });
+    return {
+      success: true,
+      data: { ...view.data, unassigned_courier_id: courierId },
+    };
   }
 
   /* ─── finance: COD bloki ─────────────────────────────────────────────── */
@@ -855,6 +979,11 @@ export class DispatchOfferService {
       assigned_at: iso(job.assigned_at),
       assignment_ack_due_at: iso(job.assignment_ack_due_at),
       assignment_ack_at: iso(job.assignment_ack_at),
+      ack_escalated_at: iso(job.ack_escalated_at),
+      ack_overdue:
+        job.status === 'assigned' &&
+        !job.assignment_ack_at &&
+        Boolean(job.ack_escalated_at),
       cash_override: job.cash_override,
       cancelled_at: iso(job.cancelled_at),
       version: job.version,

@@ -115,4 +115,42 @@ export class DispatchServiceController {
       };
     });
   }
+
+  /**
+   * BE-03 PR-C (DP-09): dispatch ishlamagan payt dispetcher order-service
+   * orqali biriktirgan — ish `assigned`, `mode = manual`, kuryer band.
+   * Takror — `already_assigned`; noto'g'ri payload — ACK.
+   */
+  @MessagePattern({ cmd: TEZKOR_CITY_ORDER_EVENTS.assigned })
+  cityOrderAssigned(
+    @Payload() payload: unknown,
+    @Ctx() context: RmqContext,
+  ): Promise<DispatchCityOrderEventAck> {
+    return executeAndAck(this.rmqService, context, async () => {
+      const orderId = orderIdOf(payload);
+      const courierId = (payload as { courier_id?: unknown } | null)
+        ?.courier_id;
+      const courier =
+        typeof courierId === 'string' || typeof courierId === 'number'
+          ? String(courierId)
+          : '';
+      if (!orderId || !ORDER_ID_RE.test(courier)) {
+        return {
+          accepted: true as const,
+          order_id: orderId,
+          applied: false,
+          reason: 'invalid_payload',
+        };
+      }
+      const result = await this.jobs.adoptAssigned(
+        payload as Parameters<DispatchJobService['adoptAssigned']>[0],
+      );
+      return {
+        accepted: true as const,
+        order_id: orderId,
+        applied: result.adopted,
+        reason: result.reason ?? null,
+      };
+    });
+  }
 }

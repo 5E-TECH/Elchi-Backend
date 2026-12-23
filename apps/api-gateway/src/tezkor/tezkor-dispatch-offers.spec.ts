@@ -20,6 +20,7 @@ import {
   TezkorCourierOffersGatewayController,
   TezkorDispatchJobsGatewayController,
 } from './tezkor-dispatch-offers.controller';
+import { TezkorSystemStatusService } from './tezkor-system-status.service';
 
 /**
  * Elchi Tezkor (BE-03 PR-B) — gateway: kuryer takliflari va dispetcher ishlari.
@@ -74,6 +75,12 @@ describe('Tezkor BE-03 PR-B — gateway takliflar va dispetcher ishlari', () => 
       ],
       providers: [
         { provide: 'DISPATCH', useValue: { send: dispatchSend } },
+        { provide: 'ORDER', useValue: { send: jest.fn() } },
+        // PR-C: J-35 — avtomatik tanlash yoqilgan (qo'lda rejim emas).
+        {
+          provide: TezkorSystemStatusService,
+          useValue: { autoDispatchOff: () => false },
+        },
         {
           provide: ConfigService,
           useValue: {

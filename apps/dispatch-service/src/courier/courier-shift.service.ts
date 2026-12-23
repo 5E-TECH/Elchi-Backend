@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { InjectDataSource } from '@nestjs/typeorm';
 import {
@@ -12,6 +12,7 @@ import {
   COURIER_WORK_STATE_ERROR_CODES,
   COURIER_WORK_STATE_LABELS_UZ,
   TEZKOR_DISPATCH_ERROR_CODES as CODES,
+  TEZKOR_DISPATCH_REALTIME_EVENTS as RT,
   courierCodAllowed,
   courierShiftWindow,
   courierWorkEventsFrom,
@@ -34,7 +35,6 @@ import { successRes } from '../../../../libs/common/helpers/response';
 import { CourierShiftBreak } from '../entities/courier-shift-break.entity';
 import { CourierShift } from '../entities/courier-shift.entity';
 import { CourierState } from '../entities/courier-state.entity';
-import { DispatchOffer } from '../entities/dispatch-offer.entity';
 import {
   dispatchFail,
   quoteTablePath,
@@ -42,6 +42,12 @@ import {
 } from '../common/dispatch-fail';
 import { DispatchExternalsService } from '../common/dispatch-externals.service';
 import { DispatchSettingsService } from '../common/dispatch-settings.service';
+import { DispatchEventsService } from '../offers/dispatch-events.service';
+import { closeCourierShift } from './courier-shift-close';
+import {
+  dispatchTables,
+  withdrawUnavailableOffer,
+} from '../offers/dispatch-rows';
 
 export interface CourierPayload {
   courier_id?: unknown;
@@ -130,6 +136,8 @@ export class CourierShiftService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly externals: DispatchExternalsService,
     private readonly settings: DispatchSettingsService,
+    // PR-C: `courier_unavailable` push (yo'q bo'lsa — faqat bekor qilinadi).
+    @Optional() private readonly events?: DispatchEventsService,
   ) {}
 
   private table(entity: EntityTarget<ObjectLiteral>): string {
@@ -317,61 +325,15 @@ export class CourierShiftService {
       });
       if (!transition.ok) failTransition(state.work_state, 'shift_end', active);
 
-      await this.closeOpenBreak(manager, state.shift_id, now, 'shift_end');
-      const [totals] = await manager.query<
-        Array<{ started_at: Date; break_seconds: number }>
-      >(
-        `SELECT s."started_at",
-                COALESCE((
-                  SELECT sum(EXTRACT(EPOCH FROM (COALESCE(b."ended_at", $2) - b."started_at")))
-                    FROM ${this.table(CourierShiftBreak)} b
-                   WHERE b."shift_id" = s."id"
-                ), 0)::int AS break_seconds
-           FROM ${this.table(CourierShift)} s
-          WHERE s."id" = $1`,
-        [state.shift_id, now],
-      );
-      const total = Math.max(
-        0,
-        Math.floor(
-          (now.getTime() - new Date(totals.started_at).getTime()) / 1000,
-        ),
-      );
-      const breakSeconds = Math.min(total, Math.max(0, totals.break_seconds));
-      const cash = Number(state.cash_on_hand ?? 0);
-      await manager.query(
-        `UPDATE ${this.table(CourierShift)} SET
-           "ended_at" = $2, "end_reason" = 'courier', "ended_by" = $3,
-           "cash_at_end" = $4, "online_seconds" = $5, "break_seconds" = $6,
-           "updated_at" = now()
-         WHERE "id" = $1 AND "ended_at" IS NULL`,
-        [
-          state.shift_id,
-          now,
-          courierId,
-          cash,
-          total - breakSeconds,
-          breakSeconds,
-        ],
-      );
-      await this.cancelPendingOffer(manager, state);
-      await manager.query(
-        `UPDATE ${this.table(CourierState)} SET
-           "work_state" = 'offline', "shift_id" = NULL, "device_id" = NULL,
-           "break_ends_at" = NULL, "pending_offer_id" = NULL,
-           "consecutive_unanswered" = 0, "last_preflight_ok" = false,
-           "state_changed_at" = $2, "updated_at" = now()
-         WHERE "courier_id" = $1`,
-        [courierId, now],
-      );
-      return {
-        shift_id: state.shift_id,
-        started_at: new Date(totals.started_at).toISOString(),
-        ended_at: now.toISOString(),
-        online_seconds: total - breakSeconds,
-        break_seconds: breakSeconds,
-        cash_on_hand: cash,
-      };
+      await this.cancelPendingOffer(manager, state, now);
+      return closeCourierShift(manager, {
+        courierId,
+        shiftId: state.shift_id,
+        cashOnHand: Number(state.cash_on_hand ?? 0),
+        now,
+        reason: 'courier',
+        endedBy: courierId,
+      });
     });
     return successRes(
       {
@@ -433,7 +395,7 @@ export class CourierShiftService {
          VALUES ($1, $2, 'manual', $3, $4)`,
         [locked.shift_id, courierId, now, endsAt],
       );
-      await this.cancelPendingOffer(manager, locked);
+      await this.cancelPendingOffer(manager, locked, now);
       await manager.query(
         `UPDATE ${this.table(CourierState)} SET
            "work_state" = 'break', "break_ends_at" = $2,
@@ -625,16 +587,26 @@ export class CourierShiftService {
     );
   }
 
-  /** Kutilayotgan taklif (PR-B) bekor — tanaffus / smena yopilganda. */
+  /**
+   * Kutilayotgan taklif bekor — tanaffus / smena yopilganda (PR-C: kuryerga
+   * `tezkor.offer.withdrawn` `courier_unavailable`; ish J-01 da keyingi
+   * nomzodga o'tadi).
+   */
   private async cancelPendingOffer(
     manager: EntityManager,
     state: StateRow,
+    now: Date,
   ): Promise<void> {
     if (!state.pending_offer_id) return;
-    await manager.query(
-      `UPDATE ${this.table(DispatchOffer)} SET "status" = 'cancelled'
-        WHERE "id" = $1 AND "status" = 'pending'`,
-      [state.pending_offer_id],
+    const events = this.events;
+    await withdrawUnavailableOffer(
+      manager,
+      dispatchTables(manager),
+      events
+        ? (m, courierId, payload) =>
+            events.notifyCourier(m, courierId, RT.offerWithdrawn, payload)
+        : null,
+      { courierId: state.courier_id, offerId: state.pending_offer_id, now },
     );
   }
 

@@ -318,6 +318,9 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   [TZO.CASH_OVERRIDE_FORBIDDEN]: [],
   [TZO.TRANSPORT_SIZE_MISMATCH]: ['transport', 'size_class', 'reasons'],
   [TZO.ORDER_NOT_ASSIGNED]: [],
+  // BE-03 PR-C: dispetcher T-05 (tovar olingan — `city_status`), E-05 paneli.
+  [TZO.UNASSIGN_NOT_ALLOWED]: ['city_status'],
+  [TZO.GPS_ALERT_NOT_FOUND]: [],
 };
 
 /**

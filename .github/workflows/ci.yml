@@ -472,7 +472,9 @@ jobs:
           apps/identity-service/src/admins-phone-split.migration.pg.spec.ts
           apps/dispatch-service/src/dispatch-core.pg.spec.ts
           apps/dispatch-service/src/dispatch-offers.pg.spec.ts
+          apps/dispatch-service/src/dispatch-jobs.pg.spec.ts
           apps/order-service/src/city/city-dispatch-sync.pg.spec.ts
+          apps/order-service/src/city/city-manual-assign.pg.spec.ts
         env:
           NODE_ENV: test
           CATALOG_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test

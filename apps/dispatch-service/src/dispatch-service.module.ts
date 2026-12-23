@@ -28,6 +28,11 @@ import { DispatchOfferController } from './offers/dispatch-offer.controller';
 import { DispatchOfferService } from './offers/dispatch-offer.service';
 import { DispatchTickService } from './offers/dispatch-tick.service';
 import { YandexMatrixClient } from './offers/yandex-matrix.client';
+import { DispatchBackgroundService } from './jobs/dispatch-background.service';
+import { DispatchJobsScheduler } from './jobs/dispatch-jobs.scheduler';
+import { DispatchRuntimeService } from './jobs/dispatch-runtime.service';
+import { DispatchSystemController } from './jobs/dispatch-system.controller';
+import { DispatchSystemService } from './jobs/dispatch-system.service';
 
 /**
  * Elchi Tezkor dispatch-service.
@@ -37,8 +42,10 @@ import { YandexMatrixClient } from './offers/yandex-matrix.client';
  * qabul qilish (`courier_location` kunlik bo'limlari, J-29 cron'i) va
  * pauza kalitlari (DP-07). PR-B — `dispatch_job` (buyurtma hodisalari +
  * sverka), tanlash / takliflar / biriktirish (J-01, `DispatchTickService`),
- * kuryer va dispetcher RPC'lari, COD bloki; qo'lda rejim, J-02/J-07/J-08 —
- * PR-C.
+ * kuryer va dispetcher RPC'lari, COD bloki. PR-C — fon ishlari (J-02 «aloqa
+ * yo'q», J-06 «Ko'rdim» muddati, J-07 avto-tanaffus, J-08 kun oxiri;
+ * `DispatchJobsScheduler`), J-35 sog'liq va qo'lda rejim (DP-09,
+ * `dispatch_runtime`), dispetcher T-05, E-05 paneli.
  *
  * RMQ mijozlari: IDENTITY (kuryer profili), BRANCH (HQ filiali), ORDER
  * (`tezkor_settings`, buyurtma suratlari, T-04/T-05/T-03 outbox), GATEWAY
@@ -77,6 +84,7 @@ import { YandexMatrixClient } from './offers/yandex-matrix.client';
     CourierController,
     ServiceSwitchController,
     DispatchOfferController,
+    DispatchSystemController,
   ],
   providers: [
     DispatchExternalsService,
@@ -92,6 +100,10 @@ import { YandexMatrixClient } from './offers/yandex-matrix.client';
     DispatchJobService,
     DispatchOfferService,
     DispatchTickService,
+    DispatchRuntimeService,
+    DispatchBackgroundService,
+    DispatchJobsScheduler,
+    DispatchSystemService,
   ],
 })
 export class DispatchServiceModule {}

@@ -114,8 +114,9 @@ export const TEZKOR_SWITCH_WRITE_ROLES: readonly Roles[] = Object.freeze([
 /* ─── dispatch_settings (versiyali; qatori yo'q — sukut) ───────────────── */
 
 /**
- * `dispatch_schema.dispatch_settings.payload` — PR-A (smena, GPS) va PR-B
- * (tanlash, taklif, radius, eskalatsiya, og'irliklar) kalitlari.
+ * `dispatch_schema.dispatch_settings.payload` — PR-A (smena, GPS), PR-B
+ * (tanlash, taklif, radius, eskalatsiya, og'irliklar) va PR-C (fon ishlari:
+ * avtomatik tanaffus, «aloqa yo'q», sog'liq) kalitlari.
  * Noto'g'ri / yo'q kalit — sukut (yumshoq o'qish). Dizayndagi `[N]`
  * qiymatlar — taklif (TZ v1.0 da aniqlanadi), sozlamadan o'zgaradi.
  */
@@ -177,6 +178,21 @@ export interface DispatchSettings {
   score_w_acceptance: number;
   /** Nomzod topilmaganda keyingi urinish, s (eng katta radiusda). */
   idle_retry_seconds: number;
+  /* ─── PR-C: fon ishlari (J-02 / J-07 / J-35) ─── */
+  /** J-07: shuncha ketma-ket javobsiz avto-taklif → avtomatik tanaffus (dizayn: `[N]`). */
+  unanswered_break_threshold: number;
+  /** J-07: avtomatik tanaffus davomiyligi, daqiqa. */
+  auto_break_minutes: number;
+  /** J-02: faol buyurtmasi va naqdi yo'q kuryer shuncha daqiqa jim → `offline` (dizayn: 5). */
+  gps_silent_offline_minutes: number;
+  /** J-02: faol buyurtma / naqd bor kuryer shuncha daqiqa jim → E-05 ogohlantirishi. */
+  gps_silent_alert_minutes: number;
+  /** J-02: E-05 dan keyin yana shuncha daqiqa → tovar olinmagan bo'lsa T-05, aks holda katta dispetcherga. */
+  gps_silent_release_minutes: number;
+  /** J-35: J-01 yurak urishi shundan eski — avtomatik tanlash nosoz, s. */
+  health_tick_stale_seconds: number;
+  /** J-35: muddati kelgan eng eski ish shuncha kechiksa — nosoz (navbat orqada), s. */
+  health_max_lag_seconds: number;
 }
 
 export const DISPATCH_SETTINGS_DEFAULTS: Readonly<DispatchSettings> =
@@ -209,6 +225,13 @@ export const DISPATCH_SETTINGS_DEFAULTS: Readonly<DispatchSettings> =
     score_w_today: 1,
     score_w_acceptance: 5,
     idle_retry_seconds: 5,
+    unanswered_break_threshold: 3,
+    auto_break_minutes: 15,
+    gps_silent_offline_minutes: 5,
+    gps_silent_alert_minutes: 5,
+    gps_silent_release_minutes: 10,
+    health_tick_stale_seconds: 30,
+    health_max_lag_seconds: 60,
   });
 
 type DispatchIntSettingKey = Exclude<
@@ -245,6 +268,13 @@ const SETTINGS_INT_BOUNDS: Readonly<
   score_w_today: [0, 100],
   score_w_acceptance: [0, 100],
   idle_retry_seconds: [1, 300],
+  unanswered_break_threshold: [1, 20],
+  auto_break_minutes: [1, 240],
+  gps_silent_offline_minutes: [1, 120],
+  gps_silent_alert_minutes: [1, 120],
+  gps_silent_release_minutes: [1, 240],
+  health_tick_stale_seconds: [5, 600],
+  health_max_lag_seconds: [5, 3600],
 });
 
 /** Radius bosqichlari: 1…5 ta o'suvchi butun son, har biri 500…30 000 m. */

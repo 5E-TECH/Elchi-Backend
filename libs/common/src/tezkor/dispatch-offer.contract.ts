@@ -50,6 +50,11 @@ export const TEZKOR_DISPATCH_OFFER_CMD = {
   jobGet: 'dispatch.job.get',
   /** `POST /tezkor/dispatch/jobs/:orderId/assign` — qo'lda biriktirish. */
   jobAssignManual: 'dispatch.job.assign_manual',
+  /**
+   * `POST /tezkor/dispatch/jobs/:orderId/unassign` — dispetcher T-05
+   * (sabab majburiy; PR-C: J-06 «Ko'rdim» bosilmadi, E-05 aloqa yo'q).
+   */
+  jobUnassign: 'dispatch.job.unassign',
 } as const;
 
 /**
@@ -73,7 +78,28 @@ export const TEZKOR_DISPATCH_REALTIME_EVENTS = {
   orderCancelled: 'tezkor.order.cancelled',
   /** Dispetcherlarga (`role:dispatcher` …): T-03 eskalatsiya `{ order_id }`. */
   jobEscalated: 'tezkor.dispatch.escalated',
+  /* ─── PR-C ─── */
+  /** Kuryerdan biriktirish olindi (dispetcher T-05 / E-05 / boshqa kuryer): `{ order_id, reason }`. */
+  orderUnassigned: 'tezkor.order.unassigned',
+  /**
+   * Kuryer holati tizim tomonidan o'zgardi (J-02 / J-07 / J-08):
+   * `{ work_state, reason, break_ends_at?, active_orders?, cash_on_hand? }`.
+   */
+  courierState: 'tezkor.courier.state',
+  /** Dispetcherlarga: J-06 shtat kuryeri «Ko'rdim, boshladim» ni bosmadi. */
+  jobAckOverdue: 'tezkor.dispatch.ack_overdue',
+  /** Dispetcherlarga: J-02 / E-05 «aloqa yo'q» (`stage`: alert | escalated | released | restored | acked). */
+  gpsAlert: 'tezkor.dispatch.gps_alert',
+  /** Dispetcherlarga: J-08 ish kuni oxiri (E-18 ro'yxati). */
+  dayEnd: 'tezkor.dispatch.day_end',
 } as const;
+
+/**
+ * gateway J-35 → panel (`role:*` xonalari): `{ auto_dispatch: 'on' | 'off',
+ * dispatch: { reachable, healthy, reasons[] }, changed_at }`. dispatch-service
+ * EMAS, gateway o'zi chiqaradi (DP-09).
+ */
+export const TEZKOR_SYSTEM_STATUS_EVENT = 'tezkor.system.status';
 
 /** `tezkor.offer.withdrawn.reason`. */
 export const DISPATCH_OFFER_WITHDRAW_REASONS = [
@@ -111,6 +137,13 @@ export const TEZKOR_DISPATCH_OFFER_ERROR_CODES = {
   TRANSPORT_SIZE_MISMATCH: 'TEZKOR_TRANSPORT_SIZE_MISMATCH',
   /** 409 — buyurtma bu kuryerga biriktirilmagan (ack / decline). */
   ORDER_NOT_ASSIGNED: 'TEZKOR_ORDER_NOT_ASSIGNED',
+  /**
+   * 409 — dispetcher T-05 faqat tovar olinguncha (`city_status = assigned`);
+   * keyingisi — boshqa amal (`city_status`).
+   */
+  UNASSIGN_NOT_ALLOWED: 'TEZKOR_UNASSIGN_NOT_ALLOWED',
+  /** 404 — kuryerda ochiq «aloqa yo'q» (E-05) ogohlantirishi yo'q. */
+  GPS_ALERT_NOT_FOUND: 'TEZKOR_GPS_ALERT_NOT_FOUND',
 } as const;
 
 /** Taklifni rad etish sabablari (`dispatch_offer.reject_reason`). */
@@ -132,6 +165,20 @@ export const DISPATCH_DECLINE_REASONS = [
   'other',
 ] as const;
 export type DispatchDeclineReason = (typeof DISPATCH_DECLINE_REASONS)[number];
+
+/**
+ * Dispetcher / tizim T-05 sabablari (`city_order_status_log.reason_code`):
+ * `no_ack` — J-06 «Ko'rdim» bosilmadi, `gps_lost` — E-05 aloqa yo'q
+ * (tizim J-02 da ham shu), `courier_request` — kuryer qo'ng'iroq qilib
+ * so'radi, `other` — izoh bilan.
+ */
+export const DISPATCH_UNASSIGN_REASONS = [
+  'no_ack',
+  'gps_lost',
+  'courier_request',
+  'other',
+] as const;
+export type DispatchUnassignReason = (typeof DISPATCH_UNASSIGN_REASONS)[number];
 
 /* ─── rollar ─────────────────────────────────────────────────────────── */
 

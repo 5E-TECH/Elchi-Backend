@@ -15,6 +15,7 @@ import {
 } from '@app/common';
 import { TezkorDispatchCore1716000000309 } from '../../../migrations/1716000000309-TezkorDispatchCore';
 import { TezkorDispatchOffers1716000000310 } from '../../../migrations/1716000000310-TezkorDispatchOffers';
+import { TezkorDispatchJobs1716000000311 } from '../../../migrations/1716000000311-TezkorDispatchJobs';
 import { DISPATCH_ENTITIES } from './entities';
 import type { DispatchExternalsService } from './common/dispatch-externals.service';
 import { DispatchSettingsService } from './common/dispatch-settings.service';
@@ -311,6 +312,7 @@ describePg('BE-03 PR-B — takliflar va biriktirish (pg)', () => {
     try {
       await new TezkorDispatchCore1716000000309(DISPATCH, IDENTITY).up(runner);
       await new TezkorDispatchOffers1716000000310(DISPATCH).up(runner);
+      await new TezkorDispatchJobs1716000000311(DISPATCH).up(runner);
       await runner.commitTransaction();
     } finally {
       await runner.release();
@@ -408,7 +410,11 @@ describePg('BE-03 PR-B — takliflar va biriktirish (pg)', () => {
           )
         : [snapshotOf('5001'), snapshotOf('5004')],
     );
-    expect(await svc.jobs.reconcile()).toEqual({ created: 1, cancelled: 1 });
+    expect(await svc.jobs.reconcile()).toEqual({
+      created: 1,
+      cancelled: 1,
+      adopted: 0,
+    });
     expect((await job('5004')).status).toBe('searching');
     expect((await job('5002')).status).toBe('cancelled');
     const [{ n }] = await q(

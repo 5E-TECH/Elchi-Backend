@@ -73,6 +73,8 @@ export interface JobRow {
   assignment_ack_at: Date | null;
   cash_override: Record<string, unknown> | null;
   cancelled_at: Date | null;
+  /** PR-C, J-06: «Ko'rdim» bosilmadi — dispetcherga yuborilgan payt. */
+  ack_escalated_at: Date | null;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -93,7 +95,8 @@ export const JOB_COLUMNS = `
   "next_action_at", "escalate_at", "escalated_at",
   "assigned_courier_id"::text AS assigned_courier_id, "assigned_by",
   "assigned_at", "assignment_ack_due_at", "assignment_ack_at",
-  "cash_override", "cancelled_at", "version", "created_at", "updated_at"`;
+  "cash_override", "cancelled_at", "ack_escalated_at", "version",
+  "created_at", "updated_at"`;
 
 export interface OfferRow {
   id: string;
@@ -241,6 +244,53 @@ export async function releaseCourier(
       WHERE "courier_id" = $1`,
     [courierId, now],
   );
+}
+
+/**
+ * PR-C: kuryer taklifni ololmaydigan bo'ldi (tanaffus, smena yopildi,
+ * «aloqa yo'q») — kutilayotgan taklifi `cancelled`, kuryerga
+ * `tezkor.offer.withdrawn` (`courier_unavailable`). Chaqiruvchi
+ * `courier_state` qatorini allaqachon qulflagan; `dispatch_job` ga
+ * TEGILMAYDI (qulf tartibi `job → state → offer`): J-01 kutilayotgan
+ * taklifsiz `offered` ishni o'zi keyingi nomzodga o'tkazadi.
+ */
+export async function withdrawUnavailableOffer(
+  manager: EntityManager,
+  tables: DispatchTables,
+  notify:
+    | ((
+        manager: EntityManager,
+        courierId: string,
+        payload: Record<string, unknown>,
+      ) => Promise<void>)
+    | null,
+  input: { courierId: string; offerId: string | null; now: Date },
+): Promise<{ offer_id: string; order_id: string } | null> {
+  if (!input.offerId) return null;
+  const [offer] = returnedRows<{ offer_id: string; order_id: string }>(
+    await manager.query(
+      `UPDATE ${tables.offer} SET "status" = 'cancelled'
+        WHERE "id" = $1 AND "courier_id" = $2 AND "status" = 'pending'
+        RETURNING "id"::text AS offer_id, "order_id"::text AS order_id`,
+      [input.offerId, input.courierId],
+    ),
+  );
+  await clearPendingOffer(
+    manager,
+    tables,
+    input.courierId,
+    input.offerId,
+    input.now,
+  );
+  if (!offer) return null;
+  if (notify) {
+    await notify(manager, input.courierId, {
+      offer_id: offer.offer_id,
+      order_id: offer.order_id,
+      reason: 'courier_unavailable',
+    });
+  }
+  return offer;
 }
 
 /** Kuryerning ochiq taklifi shu bo'lsa — bo'shatadi. */

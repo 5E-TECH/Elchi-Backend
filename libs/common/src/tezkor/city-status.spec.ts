@@ -123,6 +123,8 @@ describe('city_status — o‘tishlar jadvali', () => {
     ['T-03', S.SEARCHING, S.ESCALATED, 'system'],
     ['T-04', S.ESCALATED, S.ASSIGNED, 'courier'],
     ['T-05', S.ASSIGNED, S.SEARCHING, 'dispatcher'],
+    // BE-03 PR-C: J-02 (E-05) — tovar olinmagan buyurtma tizim tomonidan.
+    ['T-05', S.ASSIGNED, S.SEARCHING, 'system'],
     ['T-06', S.ASSIGNED, S.AT_PICKUP, 'courier'],
     ['T-07', S.AT_PICKUP, S.SEARCHING, 'courier'],
     ['T-08', S.AT_PICKUP, S.PICKUP_FAILED, 'dispatcher'],
