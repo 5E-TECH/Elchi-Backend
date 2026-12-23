@@ -360,7 +360,7 @@ describe('migratsiya 306 — mavjud entity ustunlari', () => {
 
   it('districts.polygon — jsonb NULL', () => {
     expect(columns(District).get('polygon')).toEqual(
-      expect.objectContaining({ type: 'jsonb', nullable: true }),
+      expect.objectContaining({ type: 'jsonb', nullable: true, select: false }),
     );
   });
 });

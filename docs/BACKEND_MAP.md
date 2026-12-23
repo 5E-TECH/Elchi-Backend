@@ -1966,7 +1966,8 @@ unchanged.
   varchar(17), `unit_code`, `vat_rate` numeric(5,2), `marking_code`,
   `is_discount_line`; `catalog_schema.products` + `mxik_code`, `unit_code`,
   `vat_rate`, `has_marking` (default false); `logistics_schema.districts` +
-  `polygon` jsonb (GeoJSON). New CHECKs on those tables are `NOT VALID`.
+  `polygon` jsonb (GeoJSON; entity `select: false` — read it explicitly).
+  New CHECKs on those tables are `NOT VALID`.
   down() refuses while any `delivery_mode = 'city'` row exists.
 - **New `order_schema` tables** (order-service entities, registered in
   `order-service.module.ts`): `city_order` (1:1 with `orders`, PK/FK
