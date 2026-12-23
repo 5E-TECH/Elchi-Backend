@@ -755,8 +755,9 @@ describe('modul ulanishi va TC5 analogi', () => {
       /RmqModule\.register\(\{\s*name:\s*'NOTIFICATION'\s*\}\)/,
     );
     // (rWdLuoP3) + `GATEWAY` / `realtime.notify` — smena / karta realtime hodisalari.
+    // Tezkor BE-02 PR-C: + `LOGISTICS` — `tariff_change` qarori (javob kutiladi).
     expect(src).toMatch(
-      /targets:\s*\[\s*'ORDER',\s*'NOTIFICATION',\s*'GATEWAY',\s*'INTEGRATION'\s*\]/,
+      /targets:\s*\[\s*'ORDER',\s*'NOTIFICATION',\s*'GATEWAY',\s*'INTEGRATION',\s*'LOGISTICS'\s*\]/,
     );
     expect(src).toMatch(
       /fireAndForgetPatterns:\s*\[\s*'notification\.dispatch',\s*'realtime\.notify'\s*\]/,
