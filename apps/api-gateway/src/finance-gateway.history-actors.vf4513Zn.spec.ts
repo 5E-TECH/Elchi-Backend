@@ -103,9 +103,15 @@ const historyRow = (over: Record<string, unknown>) => ({
 const setup = (financeResponse: unknown) => {
   const finance = { send: jest.fn(() => of(financeResponse)) };
   const identity = {
-    send: jest.fn((_pattern: unknown, payload: { id: string }) =>
-      of({ statusCode: 200, data: FULL_USERS[String(payload.id)] ?? null }),
-    ),
+    // (2026-12-24) `created_by` lar bitta `identity.user.find_by_ids` bilan
+    // (N+1 emas); identity to'liq yozuvni qaytarsa ham javob minimal.
+    send: jest.fn((pattern: { cmd: string }, payload: { ids: string[] }) => {
+      expect(pattern).toEqual({ cmd: 'identity.user.find_by_ids' });
+      return of({
+        success: true,
+        data: payload.ids.map((id) => FULL_USERS[String(id)]).filter(Boolean),
+      });
+    }),
   };
   const controller = new FinanceGatewayController(
     finance as never,
@@ -258,5 +264,37 @@ describe('vf4513Zn — gateway created_by_user minimal (kassa tarixi)', () => {
       res.data.cashboxHistory.map((row: { id: string }) => row.id),
     ).toEqual(['2']);
     expectMinimal(res.data, 2);
+  });
+
+  it("⭐ (2026-12-24) ko`p qator, uch xil `created_by` — identity'ga BITTA so`rov; topilmagani null", async () => {
+    const { controller, identity } = setup({
+      statusCode: 200,
+      data: {
+        items: [
+          historyRow({ id: '1', source_type: 'sell', created_by: '25' }),
+          historyRow({ id: '2', source_type: 'sell', created_by: '26' }),
+          historyRow({ id: '3', source_type: 'sell', created_by: '25' }),
+          historyRow({ id: '4', source_type: 'sell', created_by: '999' }),
+          historyRow({ id: '5', source_type: 'sell', created_by: '37' }),
+        ],
+        pagination: { total: 5, page: 1, limit: 20, totalPages: 1 },
+      },
+    });
+
+    const res = (await controller.findHistory(
+      {} as never,
+      { user: { sub: '26', roles: ['courier'] } } as never,
+    )) as unknown as Res;
+
+    expect(identity.send).toHaveBeenCalledTimes(1);
+    expect(identity.send.mock.calls[0][1]).toEqual({
+      ids: ['25', '26', '999', '37'],
+    });
+    expect(
+      res.data.items.map(
+        (row: { created_by_user: { id: string } | null }) =>
+          row.created_by_user?.id ?? null,
+      ),
+    ).toEqual(['25', '26', '25', null, '37']);
   });
 });

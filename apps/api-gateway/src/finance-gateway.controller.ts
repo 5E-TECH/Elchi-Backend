@@ -182,6 +182,8 @@ const SHIFT_PHOTO_MIME_TYPES: ReadonlySet<string> = new Set([
 const SHIFT_PHOTO_URL_TTL_SECONDS = FILE_LINK_TTL_SECONDS;
 /** Yopish AI natijasini 30 s gacha kutadi (+ zaxira). */
 const SHIFT_CLOSE_TIMEOUT_MS = 45000;
+/** `identity.user.find_by_ids` bir chaqiruvda (identity `cleanBigintIds` chegarasi). */
+const USERS_BY_IDS_CHUNK = 500;
 const SHIFT_AI_TIMEOUT_MS = 60000;
 
 interface JwtUser {
@@ -566,20 +568,35 @@ export class FinanceGatewayController {
     // phone_number}`. Ilgari market o'z kassasida kuryerning tarifi/maoshini,
     // kuryer menejer/market moliyasini ko'rardi. `getMainCashbox` filtri
     // `createdByUser.role` ni o'qiydi — u saqlanadi.
-    const users = await Promise.all(
-      createdByIds.map(async (id) => {
+    // (2026-12-24) Bitta `identity.user.find_by_ids` (500 talik bo'lak) —
+    // ilgari har `created_by` ga alohida `find_by_id` (asosiy kassa
+    // tarixi `limit=10000` da yuzlab RPC). Topilmagani / xato — `null`.
+    const usersMap = new Map<string, ReturnType<typeof toPublicUserSummary>>(
+      createdByIds.map((id) => [id, null]),
+    );
+    const chunks: string[][] = [];
+    for (let i = 0; i < createdByIds.length; i += USERS_BY_IDS_CHUNK) {
+      chunks.push(createdByIds.slice(i, i + USERS_BY_IDS_CHUNK));
+    }
+    await Promise.all(
+      chunks.map(async (chunk) => {
         try {
-          const userResponse = await this.sendIdentity<{
-            data?: Record<string, any>;
-          }>({ cmd: 'identity.user.find_by_id' }, { id });
-          return [id, toPublicUserSummary(userResponse?.data, id)] as const;
+          const response = await this.sendIdentity<{ data?: unknown }>(
+            { cmd: 'identity.user.find_by_ids' },
+            { ids: chunk },
+          );
+          const list = Array.isArray(response?.data) ? response.data : [];
+          for (const user of list) {
+            const summary = toPublicUserSummary(user);
+            if (summary && usersMap.has(summary.id)) {
+              usersMap.set(summary.id, summary);
+            }
+          }
         } catch {
-          return [id, null] as const;
+          // fail-open: shu bo'lak foydalanuvchilari `null`.
         }
       }),
     );
-
-    const usersMap = new Map(users);
     return histories.map((item: any) => ({
       ...item,
       createdByUser: usersMap.get(String(item?.created_by ?? '')) ?? null,
