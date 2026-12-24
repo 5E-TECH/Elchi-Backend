@@ -10346,15 +10346,15 @@ export class LogisticsServiceService implements OnModuleInit {
     const courierId = String(dto?.courier_id ?? '').trim();
 
     if (!orderIds.length) {
-      this.badRequest('order_ids bo‘sh bo‘lishi mumkin emas');
+      this.badRequest('Kamida bitta buyurtmani tanlang');
     }
     if (!courierId) {
-      this.badRequest('courier_id majburiy');
+      this.badRequest('Kuryerni tanlang');
     }
 
     const requesterId = String(requester?.id ?? '').trim();
     if (!requesterId) {
-      this.forbidden('Requester aniqlanmadi');
+      this.forbidden('Foydalanuvchi aniqlanmadi');
     }
 
     const resolveOrderBranchScope = (order: {
@@ -10393,12 +10393,12 @@ export class LogisticsServiceService implements OnModuleInit {
       }
       scopeBranchId = resolveOrderBranchScope(orders[0]);
       if (!scopeBranchId) {
-        this.badRequest('Order(lar) filialga biriktirilmagan');
+        this.badRequest('Buyurtma hech qaysi filialga biriktirilmagan');
       }
       const selectedBranchId = String(dto?.branch_id ?? '').trim();
       if (selectedBranchId && selectedBranchId !== scopeBranchId) {
         this.badRequest(
-          'Tanlangan filial orderlar filialiga mos emas: faqat shu filial orderlarini tanlang',
+          'Tanlangan filial buyurtmalar filialiga mos emas: faqat shu filial buyurtmalarini tanlang',
         );
       }
     } else {
@@ -10414,14 +10414,14 @@ export class LogisticsServiceService implements OnModuleInit {
         .toUpperCase();
 
       if (!requesterBranchId) {
-        this.forbidden('Manager yoki registrator filialga biriktirilmagan');
+        this.forbidden("Menejer yoki ro'yxatchi filialga biriktirilmagan");
       }
       if (
         requesterBranchRole !== 'MANAGER' &&
         requesterBranchRole !== 'REGISTRATOR'
       ) {
         this.forbidden(
-          'Faqat MANAGER yoki REGISTRATOR orderlarni courierga ommaviy biriktira oladi',
+          "Buyurtmalarni kuryerga faqat filial menejeri yoki ro'yxatchisi biriktira oladi",
         );
       }
       scopeBranchId = requesterBranchId;
@@ -10444,7 +10444,7 @@ export class LogisticsServiceService implements OnModuleInit {
 
     if (!courierInBranch) {
       this.badRequest(
-        'Courier ushbu filialga COURIER sifatida biriktirilmagan',
+        'Kuryer bu filialga kuryer sifatida biriktirilmagan — buyurtmalar filialining kuryerini tanlang',
       );
     }
 
@@ -10463,12 +10463,15 @@ export class LogisticsServiceService implements OnModuleInit {
 
     const firstBranchId = resolveOrderBranchScope(orders[0]);
     if (!firstBranchId) {
-      this.badRequest('Order(lar) filialga biriktirilmagan', otherBranch);
+      this.badRequest(
+        'Buyurtma hech qaysi filialga biriktirilmagan',
+        otherBranch,
+      );
     }
 
     if (firstBranchId !== scopeBranchId) {
       this.forbidden(
-        "Manager/registrator faqat o'z filiali orderlarini biriktira oladi",
+        "Menejer va ro'yxatchi faqat o'z filiali buyurtmalarini biriktira oladi",
         otherBranch,
       );
     }
@@ -10478,7 +10481,7 @@ export class LogisticsServiceService implements OnModuleInit {
     );
     if (hasMixedBranch) {
       this.badRequest(
-        'Orderlar aralash filialdan: faqat bitta filial orderlarini tanlang',
+        'Buyurtmalar turli filiallardan: faqat bitta filial buyurtmalarini tanlang',
         otherBranch,
       );
     }

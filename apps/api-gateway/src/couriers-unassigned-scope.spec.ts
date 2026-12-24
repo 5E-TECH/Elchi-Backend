@@ -186,6 +186,40 @@ describe('GET /couriers — biriktirilmagan so`rovchi: bo`sh sahifa (2026-11-04)
   );
 
   it.each([['superadmin'], ['admin']])(
+    '⭐ %s + branch_id: filial kuryerlari identity`dan OLDIN (user_ids) — /dispatch tanlovi (2026-12-24)',
+    async (role) => {
+      branchReplies(null, {
+        '9': [
+          { user_id: '777', role: 'COURIER' },
+          // Filialning menejeri kuryer tanlovida chiqmaydi.
+          { user_id: '263', role: 'MANAGER' },
+        ],
+      });
+
+      await listCouriers({ sub: '1', roles: [role] }, '9');
+
+      const [, identityPayload] = identityClient.send.mock.calls[0] as [
+        Pattern,
+        { query: Row },
+      ];
+      expect(identityPayload.query.user_ids).toEqual(['777']);
+    },
+  );
+
+  it.each([['superadmin'], ['admin']])(
+    '⭐ %s + branch_id: filialda kuryer yo`q — bo`sh sahifa, boshqa filial kuryerlari chiqmaydi',
+    async (role) => {
+      branchReplies(null, { '9': [{ user_id: '263', role: 'MANAGER' }] });
+
+      const res = await listCouriers({ sub: '1', roles: [role] }, '9');
+
+      expect(res.data.items).toEqual([]);
+      expect(res.data.meta.total).toBe(0);
+      expect(identityClient.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([['superadmin'], ['admin']])(
     '%s: branch_id siz — barcha kuryerlar (o`zgarmagan)',
     async (role) => {
       branchReplies(null);

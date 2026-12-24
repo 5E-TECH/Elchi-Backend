@@ -211,7 +211,11 @@ describe('1gxmqLj5 — assign-to-courier SUPERADMIN/ADMIN', () => {
     );
 
     expect(error.statusCode).toBe(400);
-    expect(error.message).toContain('COURIER sifatida biriktirilmagan');
+    expect(error.message).toBe(
+      'Kuryer bu filialga kuryer sifatida biriktirilmagan — buyurtmalar filialining kuryerini tanlang',
+    );
+    // 2026-12-24: xato matni toza o'zbekcha (inglizcha «Courier»/«COURIER» yo'q).
+    expect(error.message).not.toMatch(/courier|order/i);
     expect(ctx.updates()).toHaveLength(0);
     expect(ctx.postRepo.save).not.toHaveBeenCalled();
   });
@@ -230,7 +234,9 @@ describe('1gxmqLj5 — assign-to-courier SUPERADMIN/ADMIN', () => {
     );
 
     expect(error.statusCode).toBe(400);
-    expect(error.message).toContain('aralash filialdan');
+    expect(error.message).toBe(
+      'Buyurtmalar turli filiallardan: faqat bitta filial buyurtmalarini tanlang',
+    );
     expect(ctx.updates()).toHaveLength(0);
   });
 
@@ -275,7 +281,7 @@ describe('1gxmqLj5 — assign-to-courier SUPERADMIN/ADMIN', () => {
 
     expect(error).toMatchObject({
       statusCode: 400,
-      message: 'Order(lar) filialga biriktirilmagan',
+      message: 'Buyurtma hech qaysi filialga biriktirilmagan',
     });
   });
 

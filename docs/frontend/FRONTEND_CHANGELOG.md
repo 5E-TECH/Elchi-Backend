@@ -23,6 +23,14 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-24 — Kuryerga biriktirish: SA/admin kuryer ro'yxati filial bo'yicha, xato matnlari o'zbekcha
+
+Deploy: **api-gateway**, **logistics-service**. Migratsiya va env yo'q.
+
+- ✏️ [gateway] `GET /couriers?branch_id=` (SUPERADMIN/ADMIN): filial kuryerlari endi identity'dan OLDIN `branch_users` dan olinadi (menejer yo'li bilan bir xil) — `meta.total` shu filial kuryerlari soni, kuryeri yo'q filial — bo'sh sahifa. `branch_id` siz — avvalgidek barcha kuryerlar.
+- 🟢 [logistics] `POST /orders/assign-to-courier` xato matnlari toza o'zbekcha (shakl, status kodi va `data` o'zgarmagan): «Kuryer bu filialga kuryer sifatida biriktirilmagan — buyurtmalar filialining kuryerini tanlang» (avval «Courier ushbu filialga COURIER sifatida…»), «Buyurtmalar turli filiallardan: …», «Buyurtma hech qaysi filialga biriktirilmagan» va boshqalar. Frontend matnga tayanmaydi.
+- 🔧 `/dispatch` (SA/admin): kuryer tanlovini tanlangan buyurtmalar filiali (`holder_branch_id ?? branch_id`) bilan `branch_id` orqali so'rang — boshqa filial kuryeri biriktirishda baribir 400.
+
 ### 2026-12-24 — Elchi Tezkor Elchi'dan olib tashlandi
 
 Ega qarori: Elchi Tezkor — alohida loyiha, alohida repoda. #1070, #1072, #1074, #1077, #1088 revert qilindi. Deploy: hamma servislar (`libs/common` o'zgardi; asosan api-gateway, order, identity, finance, branch, logistics, catalog); `dispatch-service` olib tashlandi. Migratsiya `1716000000313` (staging'dagi Tezkor jadvallari va ustunlarini o'chiradi; prod'da o'chiradigan narsa yo'q). Env: `TEZKOR_ENABLED`, `RABBITMQ_DISPATCH_QUEUE`, `YANDEX_ROUTER_API_KEY` endi kerak emas (serverdagi `.env` dan olib tashlash mumkin).
