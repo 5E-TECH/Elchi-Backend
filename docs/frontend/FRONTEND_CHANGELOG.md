@@ -23,6 +23,13 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-24 — Elchi Tezkor Elchi'dan olib tashlandi
+
+Ega qarori: Elchi Tezkor — alohida loyiha, alohida repoda. #1070, #1072, #1074, #1077, #1088 revert qilindi. Deploy: hamma servislar (`libs/common` o'zgardi; asosan api-gateway, order, identity, finance, branch, logistics, catalog); `dispatch-service` olib tashlandi. Migratsiya `1716000000313` (staging'dagi Tezkor jadvallari va ustunlarini o'chiradi; prod'da o'chiradigan narsa yo'q). Env: `TEZKOR_ENABLED`, `RABBITMQ_DISPATCH_QUEUE`, `YANDEX_ROUTER_API_KEY` endi kerak emas (serverdagi `.env` dan olib tashlash mumkin).
+
+- ⚠️ [Tezkor] `/tezkor/*` (buyurtma, qoralama, tasdiqlar, sozlamalar, kuryer smenasi, dispatch) va yangi rollar (`dispatcher`, `senior_dispatcher`, `finance`, `support`, `branch_cashier`, `branch_head`, filial `CASHIER` / `HEAD`) endi yo'q. Frontend bularni ishlatmagan — o'zgarish shart emas; `openapi.json` dan chiqdi.
+- 🟢 `order_items` chek ustunlari (`unit_price`, `mxik_code` va boshqalar) qoladi — BE-135 hamkor cheki ishlatadi.
+
 ### 2026-12-23 — Hamkor posilkasida fiskal chek maydonlari (BE-135, 1-qism)
 
 Deploy: **order-service**, **integration-service**, **api-gateway** birga (`libs/common`), migratsiya `1716000000312` (nullable ustunlar, backfill yo'q). Env yo'q.
