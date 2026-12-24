@@ -746,6 +746,28 @@ export class IdentityController {
     );
   }
 
+  /** (2026-12-24) Tarif chegaralari — admin formalari uchun. */
+  @MessagePattern({ cmd: 'identity.market.tariff_limits' })
+  getTariffLimits(
+    @Payload() payload: { market_id?: string | null },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.userService.getTariffLimits(payload?.market_id),
+    );
+  }
+
+  /** (2026-12-24) Pochta vaqtincha qoplaydigan farq — faqat order-service. */
+  @MessagePattern({ cmd: 'identity.market.covered_loss' })
+  getMarketCoveredLoss(
+    @Payload() payload: { id: string },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.userService.getMarketCoveredLoss(payload?.id),
+    );
+  }
+
   @MessagePattern({ cmd: 'identity.market.find_by_id' })
   getMarketById(
     @Payload() payload: FindMarketByIdPayload,

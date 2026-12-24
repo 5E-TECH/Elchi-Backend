@@ -187,6 +187,8 @@ interface WorldOpts {
   courier?: Row;
   quote?: Row | Error;
   branchShare?: number;
+  /** Pochta vaqtincha qoplaydigan summa (Error — identity javob bermadi). */
+  coveredLoss?: { home: number; center: number } | Error;
 }
 
 /** Sotuv / qisman sotuv / bekor qilish uchun dunyo (fix3 makeSellService). */
@@ -313,6 +315,11 @@ function makeSaleWorld(opts: WorldOpts = {}) {
       ensureBranchCashbox: jest.fn().mockResolvedValue(undefined),
       resolveSettlementBranchId: jest.fn().mockResolvedValue('77'),
       resolveBranchShare: jest.fn().mockResolvedValue(opts.branchShare ?? 0),
+      getMarketCoveredLoss: jest.fn(() =>
+        opts.coveredLoss instanceof Error
+          ? Promise.reject(opts.coveredLoss)
+          : Promise.resolve(opts.coveredLoss ?? { home: 0, center: 0 }),
+      ),
       getHqBranchId: jest.fn().mockResolvedValue('1'),
     },
     findById: jest.fn(() => Promise.resolve({ ...order })),
@@ -1411,5 +1418,81 @@ describe('FpzBN1uK davomi — menejer qisman sotuvida filial qatori kuryer qator
         "30000 so'mlik mahsulot qisman sotuvi",
       ],
     ]);
+  });
+});
+
+/**
+ * 2026-12-24 (ega): qoida kiritilgunga qadar ochilgan marketda farqni Pochta
+ * vaqtincha qoplaydi — sotuv o'tadi. Misol: market 35 000, sotuvchi 40 000.
+ */
+describe('Pochta vaqtincha qoplaydigan farq (covered_loss)', () => {
+  const LOW_MARKET = { tariff_center: 35000, tariff_home: 55000 };
+  const SELLER_40K = { tariff_center: 40000, tariff_home: 60000 };
+
+  it('⭐ qoplash yetarli — sotuv o`tadi, tariflar o`zgarmaydi', async () => {
+    const w = makeSaleWorld({
+      market: LOW_MARKET,
+      courier: SELLER_40K,
+      coveredLoss: { home: 0, center: 5000 },
+    });
+    await w.s.sellOrder(COURIER, '7001', {});
+    expect(w.updates.at(-1)).toMatchObject({
+      market_tariff: 35000,
+      courier_tariff: 40000,
+      courier_share: 40000,
+      to_be_paid: 215000,
+    });
+  });
+
+  it('qisman sotuvda ham qoplanadi', async () => {
+    const w = makeSaleWorld({
+      market: LOW_MARKET,
+      courier: SELLER_40K,
+      coveredLoss: { home: 0, center: 5000 },
+    });
+    await w.s.partlySellOrder(COURIER, '7001', {
+      order_item_info: [
+        { product_id: '4', quantity: 1 },
+        { product_id: '5', quantity: 1 },
+      ],
+      totalPrice: 150000,
+    });
+    expect(w.updates.length).toBeGreaterThan(0);
+  });
+
+  it('qoplash yetmasa yoki boshqa turga berilgan bo`lsa — 400', async () => {
+    for (const coveredLoss of [
+      { home: 0, center: 4999 },
+      { home: 5000, center: 0 },
+    ]) {
+      const w = makeSaleWorld({
+        market: LOW_MARKET,
+        courier: SELLER_40K,
+        coveredLoss,
+      });
+      const err = await rpcError(w.s.sellOrder(COURIER, '7001', {}));
+      expect(err.statusCode).toBe(400);
+      expect(w.legs).toHaveLength(0);
+    }
+  });
+
+  it('identity javob bermasa — 503 (soxta «zarar» xabari emas)', async () => {
+    const w = makeSaleWorld({
+      market: LOW_MARKET,
+      courier: SELLER_40K,
+      coveredLoss: new Error('timeout'),
+    });
+    const err = await rpcError(w.s.sellOrder(COURIER, '7001', {}));
+    expect(err.statusCode).toBe(503);
+    expect(w.legs).toHaveLength(0);
+  });
+
+  it('kamomad yo`q — identity so`ralmaydi', async () => {
+    const w = makeSaleWorld();
+    await w.s.sellOrder(COURIER, '7001', {});
+    expect(
+      (w.s as unknown as { lookup: { getMarketCoveredLoss: jest.Mock } }).lookup
+        .getMarketCoveredLoss,
+    ).not.toHaveBeenCalled();
   });
 });

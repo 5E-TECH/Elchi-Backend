@@ -380,6 +380,7 @@ jobs:
         run: >-
           npx jest --runInBand --ci
           apps/catalog-service/src/warehouse/warehouse.pg.spec.ts
+          apps/identity-service/src/tariff-limits/tariff-limits.pg.spec.ts
           apps/order-service/src/warehouse/order-warehouse.pg.spec.ts
           apps/order-service/src/order-service.list-warehouse-filter.VkKDSNNn.pg.spec.ts
           apps/order-service/src/order-service.list-search.pg.spec.ts

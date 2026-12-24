@@ -168,6 +168,18 @@ export class User extends BaseEntity {
   tariff_center: number | null;
 
   /**
+   * Faqat MARKET (ega 2026-12-24, migratsiya 1716000000314): market tarifi
+   * sotuvchi ulushidan past bo'lsa, har buyurtmada Pochta vaqtincha ko'pi
+   * bilan shuncha qoplaydi (sotuv to'silmaydi). Yangi marketda 0; tarif
+   * o'zgartirilsa 0 ga tushadi. Umumiy javoblarda QAYTMAYDI (`sanitize`).
+   */
+  @Column({ type: 'int', default: 0 })
+  covered_loss_home: number;
+
+  @Column({ type: 'int', default: 0 })
+  covered_loss_center: number;
+
+  /**
    * KmWO9gTA (ega qarori 2026-10-19, migratsiya 1716000000182) — faqat
    * MARKET: «Vazn va hajm bo'yicha narx» kaliti. TRUE (sukut) — sotuvda
    * market tarifi = standart narx (`tariff_home` / `tariff_center`) +

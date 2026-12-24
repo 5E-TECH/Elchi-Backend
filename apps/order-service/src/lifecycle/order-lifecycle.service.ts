@@ -189,6 +189,7 @@ import {
 } from '../lookup/external-batch-counts';
 import {
   OrderLookupService,
+  rpcErrorMessageOf,
   rpcErrorStatusOf,
   siteRegionConflicts,
 } from '../lookup/order-lookup.service';
@@ -2559,13 +2560,15 @@ export class OrderLifecycleService {
      * standart narxdan (ulushlar tagisiz) olingan: kamomad aniq emas, 503.
      */
     engineUnavailable?: boolean;
+    /** Pochta vaqtincha qoplaydigan summa (`resolveCoveredLoss`). */
+    coveredLoss?: number;
   }): void {
     const shortfall = computeTariffShortfall(
       params.marketTariff,
       params.courierShare,
       params.branchShare,
     );
-    if (shortfall <= 0) {
+    if (shortfall <= Math.max(Number(params.coveredLoss) || 0, 0)) {
       return;
     }
     if (params.engineUnavailable) {
@@ -2587,6 +2590,41 @@ export class OrderLifecycleService {
         `olgan puldan ko'p to'lashga majbur bo'ladi. Sotuv to'xtatildi — ` +
         `market yoki kuryer tarifini to'g'rilab, so'ng qaytadan urinib ko'ring.`,
     );
+  }
+
+  /**
+   * MAVJUD MARKETLARNI VAQTINCHA QOPLASH (ega, 2026-12-24). Qoida kiritilgunga
+   * qadar ochilgan marketda tarif ulushdan past bo'lsa, farqni Pochta ko'taradi
+   * va sotuv o'tadi (`sell_profit` manfiy — ataylab). Yangi zararli tarif
+   * identity'da saqlanmaydi. Kamomad bo'lmasa RPC yuborilmaydi.
+   */
+  private async resolveCoveredLoss(params: {
+    order: Pick<Order, 'id' | 'market_id' | 'where_deliver'>;
+    marketTariff: number;
+    courierShare: number;
+    branchShare: number;
+  }): Promise<number> {
+    const shortfall = computeTariffShortfall(
+      params.marketTariff,
+      params.courierShare,
+      params.branchShare,
+    );
+    if (shortfall <= 0) return 0;
+    const covered = await this.lookup
+      .getMarketCoveredLoss(String(params.order.market_id))
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `order ${params.order.id} — market qoplash summasi o'qilmadi: ${rpcErrorMessageOf(error)}`,
+        );
+        throw new RpcException({
+          statusCode: 503,
+          message:
+            "Market tarifini tekshirib bo'lmadi, birozdan so'ng qayta urinib ko'ring",
+        });
+      });
+    return params.order.where_deliver === Where_deliver.CENTER
+      ? covered.center
+      : covered.home;
   }
 
   /**
@@ -15449,6 +15487,12 @@ export class OrderLifecycleService {
       courierShare,
       branchShare,
       engineUnavailable: marketPricing.engineUnavailable,
+      coveredLoss: await this.resolveCoveredLoss({
+        order,
+        marketTariff,
+        courierShare,
+        branchShare,
+      }),
     });
     const actorExpenseUserId = isManagerSale
       ? String(requester.branch_id ?? '')
@@ -17876,6 +17920,12 @@ export class OrderLifecycleService {
       courierShare,
       branchShare,
       engineUnavailable: marketPricing.engineUnavailable,
+      coveredLoss: await this.resolveCoveredLoss({
+        order,
+        marketTariff,
+        courierShare,
+        branchShare,
+      }),
     });
     const actorExpenseUserId = isManagerRequester
       ? String(requester.branch_id ?? '')
