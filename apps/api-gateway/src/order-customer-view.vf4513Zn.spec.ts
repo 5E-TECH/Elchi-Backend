@@ -344,15 +344,21 @@ function historyDetail(
 
 function financeGateway(response: unknown) {
   const finance = { send: jest.fn(() => of(response)) };
+  // (2026-12-24) Tarix `created_by` — bitta `identity.user.find_by_ids`
+  // (ilgari har id uchun `find_by_id`); ikkala shakl ham javob beradi.
+  const people = [MARKET, CUSTOMER, COURIER];
   const identity = {
-    send: jest.fn((_pattern: unknown, payload: { id?: string }) =>
-      of({
-        statusCode: 200,
-        data:
-          [MARKET, CUSTOMER, COURIER].find(
-            (u) => String(u.id) === String(payload?.id),
-          ) ?? null,
-      }),
+    send: jest.fn(
+      (_pattern: unknown, payload: { id?: string; ids?: string[] }) =>
+        of({
+          statusCode: 200,
+          data: Array.isArray(payload?.ids)
+            ? people.filter((u) =>
+                payload.ids!.map(String).includes(String(u.id)),
+              )
+            : (people.find((u) => String(u.id) === String(payload?.id)) ??
+              null),
+        }),
     ),
   };
   return new FinanceGatewayController(
