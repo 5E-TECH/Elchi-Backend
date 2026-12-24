@@ -55,6 +55,15 @@ import {
   isPartnerKind,
   normalizePartnerStatusMap,
   toPartnerStatus,
+  hasPartnerReceipt,
+  partnerReceiptProblem,
+  partnerReceiptTotal,
+  receiptColumnsOfItem,
+  samePartnerReceipt,
+  type PartnerItemFiscal,
+  type PartnerReceiptInput,
+  type PartnerReceiptLine,
+  type ReceiptItemColumns,
 } from '@app/common';
 import {
   type DispatchConfig,
@@ -306,6 +315,9 @@ type PartnerShipmentItemInput = PartnerItemMeasure & {
   name?: string;
   quantity?: number;
   external_product_id?: string | null;
+  /** BE-135 — fiskal chek maydonlari (ixtiyoriy, `partner-receipt.ts`). */
+  price?: number | null;
+  fiscal?: PartnerItemFiscal | null;
 };
 
 /** Yuborilgan o'lchov maydonlarigina; hech biri yo'q bo'lsa — null. */
@@ -360,6 +372,12 @@ type PartnerSentBatch = {
  * berilmagan (hajm aytilmagan; `null` yozish EMAS, pastga qara).
  */
 type PartnerSentBatchInput = PartnerSentBatch & { size_given: boolean };
+
+/** BE-135: `order.partner_receipt` javobi — buyurtmada saqlangan chek. */
+type StoredPartnerReceipt = {
+  delivery_price: number | null;
+  items: Array<PartnerReceiptLine & { product_id?: string | null }>;
+};
 
 /**
  * E2 (Rizo qop auditi, 2026-12-09) — hamkor bekor qilishining `order.cancel`
@@ -2805,6 +2823,8 @@ export class IntegrationServiceService {
     items?: PartnerShipmentItemInput[];
     cod_amount?: number;
     subtotal?: number;
+    /** BE-135: mijoz to'laydigan yetkazish — chek uchun, pulga kirmaydi. */
+    delivery_price?: number | null;
     /** Hamkor yorlig'idagi QR qiymati (K3). */
     label_token?: string | null;
     /**
@@ -2895,12 +2915,28 @@ export class IntegrationServiceService {
      * bilan AYNI (`nullableText`/`nullableMoney`).
      */
     const sentBatch = this.partnerSentBatch(dto);
+    /** BE-135: chek maydonlari yuborilganmi (yo'q — eski so'rov, `null`). */
+    const sentReceipt: PartnerReceiptInput | null = hasPartnerReceipt(dto)
+      ? { items: dto.items, delivery_price: dto.delivery_price }
+      : null;
     if (existing) {
       return this.idempotentShipmentRes(String(existing.order_id), {
         cod_amount: cod,
         subtotal: dto.subtotal,
         batch: sentBatch,
+        receipt: sentReceipt,
       });
+    }
+
+    // BE-135: chala yoki jami COD ga teng bo'lmagan chek — 400. Mijoz /
+    // mahsulot / buyurtma yaratilishidan OLDIN: `order.create` kaliti band
+    // bo'lmaydi, hamkor ayni external_order_id bilan qayta yubora oladi.
+    if (sentReceipt) {
+      this.assertPartnerReceipt(
+        sentReceipt,
+        cod,
+        `partner=${partnerId}, external_order_id=${externalOrderId}`,
+      );
     }
 
     // 0) Viloyat (fix3b, LC-13) — mijoz/mahsulot yaratilishidan OLDIN, rad
@@ -3043,6 +3079,11 @@ export class IntegrationServiceService {
           source: 'external',
           external_id: externalOrderId,
           items: orderItems,
+          // BE-135: chekdagi yetkazish. Berilmasa kalit UMUMAN yo'q — eski
+          // so'rov yuklamasi o'zgarmaydi. Summa `total_price` ichida.
+          ...(sentReceipt
+            ? { customer_delivery_price: Number(dto.delivery_price) }
+            : {}),
           // OPERATOR IZOHI (TzuuOKI3): hamkor yuborgan izoh bo'lsa uni
           // ishlatamiz (Elchi kuryeri yetkazishda ko'radi), aks holda eski
           // xatti-harakat — mahsulotlardan sintez qilingan izoh.
@@ -3104,6 +3145,7 @@ export class IntegrationServiceService {
           cod_amount: cod,
           subtotal: dto.subtotal,
           batch: sentBatch,
+          receipt: sentReceipt,
         });
       }
       throw new RpcException(
@@ -3168,6 +3210,8 @@ export class IntegrationServiceService {
       cod_amount?: number;
       subtotal?: number;
       batch?: PartnerSentBatchInput | null;
+      /** BE-135: yuborilgan chek ma'lumoti; yuborilmagan bo'lsa `null`. */
+      receipt?: PartnerReceiptInput | null;
     },
   ) {
     const order = await this.rmqRequest<Record<string, any>>(
@@ -3196,6 +3240,17 @@ export class IntegrationServiceService {
       const sentTotal = Number(sent.subtotal ?? sent.cod_amount ?? NaN);
       if (Number.isFinite(sentTotal) && differs(sentTotal, totalPrice)) {
         mismatchedFields.push('subtotal');
+      }
+      if (sent.receipt) {
+        // BE-135: takroriy POST chekni ham YANGILAMAYDI — farq jim qolmasin.
+        const stored = await this.loadStoredReceipt(String(orderId), order);
+        if (stored !== null && !samePartnerReceipt(sent.receipt, stored)) {
+          mismatchedFields.push('receipt');
+          this.logger.warn(
+            `BE-135: takroriy POST — posilka ${orderId} da saqlangan chek ` +
+              "ma'lumoti yuborilganidan farq qiladi, QO'LLANMADI (PATCH kerak)",
+          );
+        }
       }
     }
     const batch = sent?.batch
@@ -3437,6 +3492,12 @@ export class IntegrationServiceService {
       String(ref.order_id),
       order,
     );
+    // BE-135 — saqlangan chek ma'lumoti (faqat chek bilan kelgan posilkada).
+    const receiptFields = await this.loadShipmentReceiptFields(
+      partnerId,
+      String(ref.order_id),
+      order,
+    );
     return successRes(
       {
         shipment_id: String(ref.order_id),
@@ -3458,10 +3519,107 @@ export class IntegrationServiceService {
         extra_cost: Number(this.pluck(order, 'extra_cost') ?? 0),
         tracking: this.pluck(order, 'qr_code_token') ?? null,
         ...remainderFields,
+        ...receiptFields,
       },
       200,
       'shipment',
     );
+  }
+
+  /**
+   * BE-135 — chek ma'lumoti to'liq va jami COD ga teng bo'lmasa 400 [taklif].
+   * Sabab LOGGA ham yoziladi: marketplace 400 olsa posilkani chek
+   * maydonlarisiz qayta yuboradi, ya'ni ma'lumot shu yerda yo'qoladi.
+   */
+  private assertPartnerReceipt(
+    receipt: PartnerReceiptInput,
+    codAmount: number,
+    context: string,
+  ): void {
+    const problem = partnerReceiptProblem(receipt, codAmount);
+    if (!problem) return;
+    this.logger.warn(
+      `BE-135: posilka cheki rad etildi (400), ${context}: ${problem}`,
+    );
+    this.badRequest(
+      `Fiskal chek ma'lumoti noto'g'ri: ${problem}. Chek maydonlari ` +
+        '(items[].price, items[].fiscal, delivery_price) hammasi birga yuboriladi yoki hech biri',
+    );
+  }
+
+  /**
+   * Buyurtmada saqlangan chek. `{ items: [], … }` — chek ma'lumoti yo'q
+   * (qo'shimcha so'rov yuborilmaydi: chekli qatorda `mxik_code` doim bor va u
+   * `order.find_by_id` da keladi); `null` — order-service javob bermadi.
+   */
+  private async loadStoredReceipt(
+    orderId: string,
+    order: Record<string, any>,
+  ): Promise<StoredPartnerReceipt | null> {
+    const rows = this.pluck(order, 'items');
+    const hasReceipt =
+      Array.isArray(rows) &&
+      rows.some((row: { mxik_code?: unknown } | null) => row?.mxik_code);
+    if (!hasReceipt) return { delivery_price: null, items: [] };
+    const res = await this.rmqRequest<unknown>(
+      this.orderClient,
+      { cmd: 'order.partner_receipt' },
+      { order_id: orderId },
+      3000,
+    );
+    const items = this.pluck(res, 'items');
+    if (!Array.isArray(items)) {
+      this.logger?.warn(`BE-135: posilka ${orderId} cheki o'qilmadi`);
+      return null;
+    }
+    return {
+      delivery_price: nullableMoney(this.pluck(res, 'delivery_price')),
+      items: items as StoredPartnerReceipt['items'],
+    };
+  }
+
+  /**
+   * BE-135 — `GET /partner/shipments/:id` ga `receipt` [taklif]: hamkor
+   * yuborgan chek ma'lumoti Elchi'da qanday saqlangan. Chek kelmagan
+   * posilkada maydon UMUMAN yo'q (javob avvalgidek), vaqtincha o'qib
+   * bo'lmasa — `null`.
+   *
+   * `complete` / `problem` — JORIY holatdan: qatorlar, narx yoki COD keyin
+   * o'zgarsa (PATCH, xodim tahriri, qisman sotuv, narx tushirish) saqlangan
+   * chek jami COD ga teng bo'lmay qoladi — bu yerda ko'rinadi.
+   */
+  private async loadShipmentReceiptFields(
+    partnerId: string,
+    orderId: string,
+    order: Record<string, any>,
+  ): Promise<{ receipt?: Record<string, unknown> | null }> {
+    const stored = await this.loadStoredReceipt(orderId, order);
+    if (stored === null) return { receipt: null };
+    if (!stored.items.some((item) => item.fiscal)) return {};
+    const externalIds = await this.loadPartnerExternalProductIds(
+      partnerId,
+      stored.items.flatMap((item) =>
+        item.product_id ? [String(item.product_id)] : [],
+      ),
+    );
+    const codAmount =
+      Number(this.pluck(order, 'total_price') ?? 0) -
+      Number(this.pluck(order, 'paid_online_amount') ?? 0);
+    const problem = partnerReceiptProblem(stored, codAmount);
+    return {
+      receipt: {
+        complete: problem === null,
+        problem,
+        total: partnerReceiptTotal(stored),
+        delivery_price: stored.delivery_price,
+        items: stored.items.map(({ product_id, ...item }) => ({
+          ...item,
+          external_product_id: product_id
+            ? (externalIds.get(String(product_id)) ?? null)
+            : null,
+        })),
+      },
+    };
   }
 
   /**
@@ -3769,6 +3927,8 @@ export class IntegrationServiceService {
     district_id?: string | null;
     where_deliver?: string;
     items?: PartnerShipmentItemInput[];
+    /** BE-135: chekdagi yetkazish — chek maydonlari bilan birga keladi. */
+    delivery_price?: number | null;
     comment?: string | null;
   }) {
     const partnerId = String(dto?.partner_id ?? '').trim();
@@ -3809,7 +3969,8 @@ export class IntegrationServiceService {
     const patch: Record<string, unknown> = {};
     const updatedFields: string[] = [];
 
-    if (has('cod_amount') || has('subtotal') || has('items')) {
+    const sentReceipt = hasPartnerReceipt(dto);
+    if (has('cod_amount') || has('subtotal') || has('items') || sentReceipt) {
       if (status !== Order_status.CREATED && status !== Order_status.NEW) {
         this.conflict(
           "Posilka Elchi'da qabul qilingan — narx va mahsulotlarni o'zgartirib " +
@@ -3852,6 +4013,26 @@ export class IntegrationServiceService {
       if (has('subtotal') || nextTotal !== currentTotal) {
         updatedFields.push('subtotal');
       }
+    }
+
+    /**
+     * BE-135: chek yuborilsa — POST'dagi qoida, yangilangandan KEYINGI COD
+     * bilan. Yuborilmasa saqlangani qoladi (`items` almashsa ham ayni
+     * mahsulotniki ko'chadi — order-service `carryReceiptColumns`).
+     */
+    if (sentReceipt) {
+      const codAfter =
+        typeof patch.to_be_paid === 'number'
+          ? patch.to_be_paid
+          : Number(this.pluck(order, 'total_price') ?? 0) -
+            Number(this.pluck(order, 'paid_online_amount') ?? 0);
+      this.assertPartnerReceipt(
+        { items: dto.items, delivery_price: dto.delivery_price },
+        codAfter,
+        `partner=${partnerId}, shipment_id=${orderId}`,
+      );
+      patch.customer_delivery_price = Number(dto.delivery_price);
+      updatedFields.push('delivery_price');
     }
 
     if (has('items')) {
@@ -5807,17 +5988,21 @@ export class IntegrationServiceService {
     elchiMarketId: string,
     items?: PartnerShipmentItemInput[],
   ): Promise<
-    Array<{
-      product_id: string | null;
-      product_name: string;
-      quantity: number;
-    }>
+    Array<
+      {
+        product_id: string | null;
+        product_name: string;
+        quantity: number;
+      } & Partial<ReceiptItemColumns>
+    >
   > {
-    const out: Array<{
-      product_id: string | null;
-      product_name: string;
-      quantity: number;
-    }> = [];
+    const out: Array<
+      {
+        product_id: string | null;
+        product_name: string;
+        quantity: number;
+      } & Partial<ReceiptItemColumns>
+    > = [];
 
     for (const item of items ?? []) {
       const name = String(item?.name ?? '').trim();
@@ -5858,7 +6043,13 @@ export class IntegrationServiceService {
         );
       }
 
-      out.push({ product_id: productId, product_name: name, quantity });
+      out.push({
+        product_id: productId,
+        product_name: name,
+        quantity,
+        // BE-135: chek ustunlari; chek kelmagan qatorda hech narsa qo'shilmaydi.
+        ...receiptColumnsOfItem(item),
+      });
     }
 
     return out;

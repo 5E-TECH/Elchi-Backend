@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -5,10 +6,15 @@ import {
   PRODUCT_WEIGHT_KG_DECIMALS,
   PRODUCT_WEIGHT_KG_MAX,
   PRODUCT_WEIGHT_KG_MIN,
+  RECEIPT_MXIK_RE,
+  RECEIPT_NAME_MAX,
+  RECEIPT_PACKAGE_CODE_RE,
+  RECEIPT_TIN_RE,
 } from '@app/common';
 import {
   ArrayMaxSize,
   ArrayNotEmpty,
+  Equals,
   IsArray,
   IsIn,
   IsInt,
@@ -24,6 +30,29 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { DimensionField, MaxDecimals } from './delivery-pricing.swagger.dto';
+
+/** BE-135: chek maydonlari to'plam bo'lib keladi (integration-service tekshiradi). */
+const RECEIPT_SET_NOTE =
+  "Fiskal chek uchun. Chek maydonlari TO'PLAM: hamma qatorda `price` va " +
+  '`fiscal`, buyurtmada `delivery_price`; Σ(price × quantity) + ' +
+  "delivery_price = cod_amount bo'lmasa — 400.";
+
+const trimText = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' ? value.trim() : value;
+
+/** Mijoz to'laydigan yetkazish (POST va PATCH da bir xil). */
+const DeliveryPriceField = () =>
+  applyDecorators(
+    ApiPropertyOptional({
+      type: Number,
+      minimum: 0,
+      example: 25000,
+      description: `Mijoz to'laydigan yetkazish, butun so'm (0 — bepul). \`cod_amount\` ichida, pul hisobini o'zgartirmaydi. ${RECEIPT_SET_NOTE}`,
+    }),
+    IsOptional(),
+    IsInt({ message: "delivery_price butun so'm bo'lishi kerak" }),
+    Min(0, { message: "delivery_price manfiy bo'lmasligi kerak" }),
+  );
 
 const ITEM_MEASURE_NOTE =
   "Yuborilsa `external_product_id` bo'yicha yaratilgan mahsulotga yoziladi.";
@@ -57,6 +86,61 @@ export class ShipmentCustomerDto {
     message: "phone noto'g'ri — +998XXXXXXXXX formatidagi raqam kerak",
   })
   phone!: string;
+}
+
+/** Fiskal chek qatori (BE-135) — komissiya tovari, komitent — optovik. */
+export class ShipmentItemFiscalDto {
+  @ApiProperty({
+    example: 'Simsiz quloqchin',
+    maxLength: RECEIPT_NAME_MAX,
+    description: 'Chekdagi tovar nomi',
+  })
+  @Transform(trimText)
+  @IsString({ message: "name (chekdagi nom) matn bo'lishi kerak" })
+  @IsNotEmpty({ message: "name (chekdagi nom) bo'sh bo'lmasligi kerak" })
+  @MaxLength(RECEIPT_NAME_MAX, {
+    message: `name (chekdagi nom) ${RECEIPT_NAME_MAX} belgidan oshmasligi kerak`,
+  })
+  name!: string;
+
+  @ApiProperty({
+    example: '06402001001000000',
+    pattern: RECEIPT_MXIK_RE.source,
+    description: 'MXIK (IKPU) kodi — 17 raqam, SATR',
+  })
+  @Matches(RECEIPT_MXIK_RE, {
+    message: "mxik_code 17 ta raqamdan iborat satr bo'lishi kerak",
+  })
+  mxik_code!: string;
+
+  @ApiProperty({
+    example: '1505012',
+    pattern: RECEIPT_PACKAGE_CODE_RE.source,
+    description: 'Qadoq kodi (soliq klassifikatori) — 1–20 raqam, SATR',
+  })
+  @Matches(RECEIPT_PACKAGE_CODE_RE, {
+    message: "package_code 1–20 ta raqamdan iborat satr bo'lishi kerak",
+  })
+  package_code!: string;
+
+  @ApiProperty({
+    example: '301234567',
+    pattern: RECEIPT_TIN_RE.source,
+    description: 'Komitent (optovik) STIRi — 9 raqam, SATR',
+  })
+  @Matches(RECEIPT_TIN_RE, {
+    message: "commitent_tin (STIR) 9 ta raqamdan iborat satr bo'lishi kerak",
+  })
+  commitent_tin!: string;
+
+  @ApiProperty({
+    type: Boolean,
+    enum: [true],
+    example: true,
+    description: 'Komissioner belgisi — hozircha faqat `true`',
+  })
+  @Equals(true, { message: "commission true bo'lishi kerak" })
+  commission!: boolean;
 }
 
 export class ShipmentItemDto {
@@ -130,6 +214,28 @@ export class ShipmentItemDto {
 
   @DimensionField('height_cm', 'Balandlik', 15, ITEM_MEASURE_NOTE)
   height_cm?: number;
+
+  /** BE-135: IXTIYORIY — chek maydonlarisiz eski so'rov o'zgarishsiz o'tadi. */
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 0,
+    example: 425000,
+    description: `Bir dona sotuv narxi, butun so'm. ${RECEIPT_SET_NOTE}`,
+  })
+  @IsOptional()
+  @IsInt({ message: "price butun so'm bo'lishi kerak" })
+  @Min(0, { message: "price manfiy bo'lmasligi kerak" })
+  price?: number;
+
+  @ApiPropertyOptional({
+    type: ShipmentItemFiscalDto,
+    description: RECEIPT_SET_NOTE,
+  })
+  @IsOptional()
+  @IsObject({ message: "fiscal obyekt bo'lishi kerak" })
+  @ValidateNested()
+  @Type(() => ShipmentItemFiscalDto)
+  fiscal?: ShipmentItemFiscalDto;
 }
 
 /** `POST /partner/shipments` — kontrakt: docs/public/MARKETPLACE_API.md §5.2. */
@@ -190,6 +296,9 @@ export class CreatePartnerShipmentRequestDto {
   @IsNumber()
   @Min(0)
   subtotal?: number;
+
+  @DeliveryPriceField()
+  delivery_price?: number;
 
   @ApiPropertyOptional({
     example: 'a1b2c3d4e5f6a1b2c3d4e5f6',
@@ -296,6 +405,9 @@ export class UpdatePartnerShipmentRequestDto {
   @IsNumber()
   @Min(0)
   subtotal?: number;
+
+  @DeliveryPriceField()
+  delivery_price?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

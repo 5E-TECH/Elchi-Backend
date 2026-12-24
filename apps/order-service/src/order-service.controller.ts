@@ -792,6 +792,20 @@ export class OrderServiceController {
   }
 
   /**
+   * BE-135 — ICHKI (faqat integration-service, Partner API): posilkada
+   * saqlangan fiskal chek ma'lumoti (optovik STIRi shu yerdan chiqadi, xolos).
+   */
+  @MessagePattern({ cmd: 'order.partner_receipt' })
+  partnerReceipt(
+    @Payload() data: { order_id?: string },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.lifecycleService.getPartnerReceipt(data?.order_id),
+    );
+  }
+
+  /**
    * (ysBqD9Nx #3) Market Telegram guruhi kartasi ma'lumoti — ICHKI (faqat
    * notification-service karta sinxroni). Mijoz PII market bayrog'iga qarab
    * (o'chiq — ism yo'q, telefon niqoblangan); to'liq manzil yo'q.

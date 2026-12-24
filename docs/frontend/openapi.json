@@ -46249,6 +46249,50 @@
           "phone"
         ]
       },
+      "ShipmentItemFiscalDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Simsiz quloqchin",
+            "maxLength": 255,
+            "description": "Chekdagi tovar nomi"
+          },
+          "mxik_code": {
+            "type": "string",
+            "example": "06402001001000000",
+            "pattern": "^\\d{17}$",
+            "description": "MXIK (IKPU) kodi — 17 raqam, SATR"
+          },
+          "package_code": {
+            "type": "string",
+            "example": "1505012",
+            "pattern": "^\\d{1,20}$",
+            "description": "Qadoq kodi (soliq klassifikatori) — 1–20 raqam, SATR"
+          },
+          "commitent_tin": {
+            "type": "string",
+            "example": "301234567",
+            "pattern": "^\\d{9}$",
+            "description": "Komitent (optovik) STIRi — 9 raqam, SATR"
+          },
+          "commission": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "example": true,
+            "description": "Komissioner belgisi — hozircha faqat `true`"
+          }
+        },
+        "required": [
+          "name",
+          "mxik_code",
+          "package_code",
+          "commitent_tin",
+          "commission"
+        ]
+      },
       "ShipmentItemDto": {
         "type": "object",
         "properties": {
@@ -46293,6 +46337,20 @@
             "maximum": 1000,
             "example": 15,
             "description": "Balandlik, sm (butun son). Uzunlik, kenglik, balandlik — uchalasi birga yoki hech biri. Yuborilsa `external_product_id` bo'yicha yaratilgan mahsulotga yoziladi."
+          },
+          "price": {
+            "type": "number",
+            "minimum": 0,
+            "example": 425000,
+            "description": "Bir dona sotuv narxi, butun so'm. Fiskal chek uchun. Chek maydonlari TO'PLAM: hamma qatorda `price` va `fiscal`, buyurtmada `delivery_price`; Σ(price × quantity) + delivery_price = cod_amount bo'lmasa — 400."
+          },
+          "fiscal": {
+            "description": "Fiskal chek uchun. Chek maydonlari TO'PLAM: hamma qatorda `price` va `fiscal`, buyurtmada `delivery_price`; Σ(price × quantity) + delivery_price = cod_amount bo'lmasa — 400.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ShipmentItemFiscalDto"
+              }
+            ]
           }
         },
         "required": [
@@ -46345,6 +46403,12 @@
           "subtotal": {
             "type": "number",
             "description": "Buyurtma qiymati (total_price uchun)"
+          },
+          "delivery_price": {
+            "type": "number",
+            "minimum": 0,
+            "example": 25000,
+            "description": "Mijoz to'laydigan yetkazish, butun so'm (0 — bepul). `cod_amount` ichida, pul hisobini o'zgartirmaydi. Fiskal chek uchun. Chek maydonlari TO'PLAM: hamma qatorda `price` va `fiscal`, buyurtmada `delivery_price`; Σ(price × quantity) + delivery_price = cod_amount bo'lmasa — 400."
           },
           "label_token": {
             "type": "string",
@@ -46410,6 +46474,12 @@
           "subtotal": {
             "type": "number",
             "description": "Buyurtma qiymati (total_price)"
+          },
+          "delivery_price": {
+            "type": "number",
+            "minimum": 0,
+            "example": 25000,
+            "description": "Mijoz to'laydigan yetkazish, butun so'm (0 — bepul). `cod_amount` ichida, pul hisobini o'zgartirmaydi. Fiskal chek uchun. Chek maydonlari TO'PLAM: hamma qatorda `price` va `fiscal`, buyurtmada `delivery_price`; Σ(price × quantity) + delivery_price = cod_amount bo'lmasa — 400."
           },
           "address": {
             "type": "string"

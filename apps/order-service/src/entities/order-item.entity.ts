@@ -21,6 +21,9 @@ export class OrderItem extends BaseEntity {
    * Elchi Tezkor (BE-02, migratsiya 1716000000306) — chek va COD qatorlari
    * (M-03, M-14, fiskal). Hammasi NULL: hub buyurtmalari yozmaydi va
    * o'qimaydi. COD faqat tovar qatorlaridan hisoblanadi.
+   *
+   * BE-135: `unit_price` va `mxik_code` ni hamkor posilkasi (chek maydonlari
+   * bilan kelgani) ham yozadi — pastdagi ustunlar bilan birga.
    */
   @Column({
     type: 'numeric',
@@ -65,6 +68,30 @@ export class OrderItem extends BaseEntity {
   /** Chegirma qatori (COD/chekda manfiy summa). */
   @Column({ type: 'boolean', nullable: true })
   is_discount_line?: boolean | null;
+
+  /*
+   * BE-135 (migratsiya 1716000000312) — hamkor posilkasining fiskal chek
+   * ma'lumoti (`items[].fiscal`). ⚠️ `select: false`: optovik STIRi va qolgani
+   * kuryer / market / xodim javoblariga (qatorni butunligicha qaytaradigan
+   * yo'llar ko'p) chiqmaydi — faqat aniq so'ralganda o'qiladi
+   * (`lifecycle/order-item-receipt.ts`). Qatorni ko'chiradigan yangi yo'l
+   * ularni ham ko'chirsin.
+   */
+  /** Chekdagi tovar nomi. */
+  @Column({ type: 'varchar', length: 255, nullable: true, select: false })
+  fiscal_name?: string | null;
+
+  /** Qadoq kodi (soliq klassifikatori) — `unit_code` bilan bir narsa EMAS. */
+  @Column({ type: 'varchar', length: 20, nullable: true, select: false })
+  package_code?: string | null;
+
+  /** Komitent (optovik) STIRi — 9 raqam. */
+  @Column({ type: 'varchar', length: 9, nullable: true, select: false })
+  commitent_tin?: string | null;
+
+  /** Komissioner belgisi: tovar komissiya shartnomasi bilan sotiladi. */
+  @Column({ type: 'boolean', nullable: true, select: false })
+  is_commission?: boolean | null;
 
   @ManyToOne(() => Order, (order) => order.items, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'order_id' })

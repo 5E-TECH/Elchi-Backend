@@ -97,6 +97,8 @@ import {
   isSpecialCategoriesEditable,
   normalizeSpecialCategories,
   normalizeUzPhone,
+  pickReceiptColumns,
+  type ReceiptItemColumns,
   postReceiveKindOfNote,
   courierScanKindOfNote,
   SPECIAL_CATEGORIES_ERROR_CODES,
@@ -254,6 +256,13 @@ import {
   matchPartlySellItems,
   type PartlySellRequestItem,
 } from './partly-sell-items';
+import {
+  attachReceiptColumns,
+  carryReceiptColumns,
+  loadReceiptItems,
+  type PartnerReceiptView,
+  readPartnerReceiptItems,
+} from './order-item-receipt';
 import {
   remainderItemsFromRows,
   remainderItemsWithNames,
@@ -506,6 +515,8 @@ const API_UPDATE_FORBIDDEN_FIELDS = [
   // hamkor (Partner API) yangilashi yozadi (`order.update_full`), HTTP PATCH
   // hech qachon (Fnu6PRya).
   'paid_online_amount',
+  // BE-135: chekdagi yetkazish summasi — ham faqat hamkor yangilashi.
+  'customer_delivery_price',
 ] as const;
 
 /**
@@ -3102,9 +3113,14 @@ export class OrderLifecycleService {
       String(item.product_id) !== ''
         ? `p:${String(item.product_id)}`
         : `n:${String(item.product_name ?? '').trim()}`;
+    // BE-135: hamkor bir mahsulotni ikki qatorda HAR XIL narxda yuborishi
+    // mumkin — avval ayni narxli qator, topilmasa avvalgidek mahsulot.
+    const priceKey = (item: OrderItem): string =>
+      `${itemKey(item)}\u0000${item.unit_price ?? ''}`;
     const parentItemByProduct = new Map<string, OrderItem>();
     for (const item of parentItems) {
       parentItemByProduct.set(itemKey(item), item);
+      parentItemByProduct.set(priceKey(item), item);
     }
 
     let restoredPrice = 0;
@@ -3131,7 +3147,9 @@ export class OrderLifecycleService {
       }
       for (const childItem of childItems) {
         const key = itemKey(childItem);
-        const parentItem = parentItemByProduct.get(key);
+        const parentItem =
+          parentItemByProduct.get(priceKey(childItem)) ??
+          parentItemByProduct.get(key);
         if (parentItem) {
           parentItem.quantity =
             Number(parentItem.quantity ?? 0) + Number(childItem.quantity ?? 0);
@@ -3139,6 +3157,7 @@ export class OrderLifecycleService {
           continue;
         }
 
+        await attachReceiptColumns(itemRepo, [childItem]);
         const recreated = await itemRepo.save(
           itemRepo.create({
             order_id: String(parentOrder.id),
@@ -3149,9 +3168,11 @@ export class OrderLifecycleService {
                 : String(childItem.product_id),
             product_name: childItem.product_name ?? null,
             quantity: Number(childItem.quantity ?? 0),
+            ...pickReceiptColumns(childItem),
           }),
         );
         parentItemByProduct.set(key, recreated);
+        parentItemByProduct.set(priceKey(childItem), recreated);
       }
 
       child.isDeleted = true;
@@ -11472,16 +11493,20 @@ export class OrderLifecycleService {
    * Xato — 400, bazaga hech narsa tegmaydi.
    */
   private normalizeReplacementItems(
-    items: Array<{
-      product_id?: string | null;
-      product_name?: string | null;
-      quantity?: number;
-    }>,
-  ): Array<{
-    product_id: string | null;
-    product_name: string | null;
-    quantity: number;
-  }> {
+    items: Array<
+      {
+        product_id?: string | null;
+        product_name?: string | null;
+        quantity?: number;
+      } & Partial<ReceiptItemColumns>
+    >,
+  ): Array<
+    {
+      product_id: string | null;
+      product_name: string | null;
+      quantity: number;
+    } & Partial<ReceiptItemColumns>
+  > {
     if (!Array.isArray(items) || !items.length) {
       this.badRequest(
         "items bo'sh bo'lmasligi kerak — buyurtmada kamida bitta mahsulot bo'ladi",
@@ -11525,6 +11550,7 @@ export class OrderLifecycleService {
         product_id: productId || null,
         product_name: productName || null,
         quantity,
+        ...pickReceiptColumns(item),
       };
     });
   }
@@ -11534,30 +11560,45 @@ export class OrderLifecycleService {
    * O'chirish va yozish chaqiruvchining TRANZAKSIYASIDA (`manager`): yozish
    * yiqilsa eski satrlar ham qaytadi (ilgari tranzaksiyasiz edi).
    * `items` oldindan `normalizeReplacementItems` dan o'tgan bo'lishi shart.
+   *
+   * BE-135: `hadReceipt` — eski satrlarda chek ma'lumoti bor. Chek maydonisiz
+   * kelgan satrga ayni mahsulotning eski chek ustunlari ko'chadi
+   * (`carryReceiptColumns`) — tahrir ularni jimgina yo'qotmasin.
+   * `receiptLost` — chekli satr umuman qolmadi (hamma mahsulot almashdi).
    */
   private async replaceOrderItems(
     orderId: string,
-    items: Array<{
-      product_id: string | null;
-      product_name: string | null;
-      quantity: number;
-    }>,
+    items: Array<
+      {
+        product_id: string | null;
+        product_name: string | null;
+        quantity: number;
+      } & Partial<ReceiptItemColumns>
+    >,
     manager: EntityManager,
-  ): Promise<number> {
+    hadReceipt = false,
+  ): Promise<{ receiptLost: boolean }> {
     const itemRepo = manager.getRepository(OrderItem);
+    const receiptItems = hadReceipt
+      ? await loadReceiptItems(itemRepo, orderId)
+      : [];
     await itemRepo.delete({ order_id: orderId });
 
-    const rows = items.map((item) => ({
+    const rows = carryReceiptColumns(items, receiptItems).map((item) => ({
       product_id: item.product_id,
       product_name: item.product_name,
       quantity: item.quantity,
       order_id: orderId,
+      ...pickReceiptColumns(item),
     }));
 
     // Use explicit insert so order_id is always written and never treated as DEFAULT/null.
     await itemRepo.createQueryBuilder().insert().values(rows).execute();
 
-    return rows.reduce((sum, item) => sum + item.quantity, 0);
+    return {
+      receiptLost:
+        receiptItems.length > 0 && !rows.some((row) => row.commitent_tin),
+    };
   }
 
   /**
@@ -11710,11 +11751,15 @@ export class OrderLifecycleService {
       source?: Order_source;
       /** T8: maxsus belgilar — `normalizeSpecialCategories` (bot/hamkor DTO'siz keladi). */
       special_categories?: unknown;
-      items?: Array<{
-        product_id?: string | null;
-        product_name?: string | null;
-        quantity?: number;
-      }>;
+      /** BE-135: chekdagi yetkazish (hamkor `delivery_price`), pulga kirmaydi. */
+      customer_delivery_price?: number | null;
+      items?: Array<
+        {
+          product_id?: string | null;
+          product_name?: string | null;
+          quantity?: number;
+        } & Partial<ReceiptItemColumns>
+      >;
     },
     requester?: { id: string; roles?: string[] },
     // vncdmXOy: ai-confirm'dan kelgan AI belgisi (order-service controller
@@ -11921,6 +11966,9 @@ export class OrderLifecycleService {
         external_batch_ref: dto.external_batch_ref ?? null,
         external_batch_token: dto.external_batch_token ?? null,
         external_batch_size: dto.external_batch_size ?? null,
+        ...(typeof dto.customer_delivery_price === 'number'
+          ? { customer_delivery_price: dto.customer_delivery_price }
+          : {}),
         source: dto.source ?? Order_source.INTERNAL,
         created_via: opts?.createdVia ?? null,
         intake_hidden: intakeHidden,
@@ -11952,6 +12000,7 @@ export class OrderLifecycleService {
           product_name: productName,
           quantity: item.quantity ?? 1,
           order_id: saved.id,
+          ...pickReceiptColumns(item),
         };
       });
       if (normalizedItems.length) {
@@ -12825,6 +12874,31 @@ export class OrderLifecycleService {
           items: remainderItemsFromRows(String(row.id), itemRows),
         };
       }),
+    };
+  }
+
+  /**
+   * BE-135 — posilkada saqlangan fiskal chek ma'lumoti. ICHKI: faqat
+   * integration-service (Partner API) so'raydi — optovik STIRi boshqa rol
+   * javoblariga chiqmaydi. Faqat o'qish, chek hisoblanmaydi.
+   */
+  async getPartnerReceipt(
+    orderIdRaw: string | number | null | undefined,
+  ): Promise<PartnerReceiptView> {
+    const orderId = String(orderIdRaw ?? '').trim();
+    if (!/^\d+$/.test(orderId)) this.badRequest('order_id majburiy');
+    const [order, items] = await Promise.all([
+      this.orderRepo.findOne({
+        where: { id: orderId, isDeleted: false },
+        select: { id: true, customer_delivery_price: true },
+      }),
+      readPartnerReceiptItems(this.orderItemRepo, orderId),
+    ]);
+    if (!order) this.notFound(`Buyurtma ${formatOrderRef(orderId)} topilmadi`);
+    return {
+      order_id: orderId,
+      delivery_price: order.customer_delivery_price ?? null,
+      items,
     };
   }
 
@@ -17931,6 +18005,8 @@ export class OrderLifecycleService {
       where: { order_id: String(order.id) },
       order: { createdAt: 'ASC' },
     });
+    // BE-135: chek ustunlari qolgan qism (bola) qatorlariga ham ko'chadi.
+    await attachReceiptColumns(this.orderItemRepo, existingItems);
 
     const oldQty = existingItems.reduce(
       (sum, item) => sum + Number(item.quantity ?? 0),
@@ -18467,6 +18543,7 @@ export class OrderLifecycleService {
               product_id: item.product_id,
               product_name: item.product_name,
               quantity: item.quantity,
+              ...pickReceiptColumns(item),
             })),
           )
           .execute();
@@ -19331,6 +19408,9 @@ export class OrderLifecycleService {
   ): ActivityLogInput {
     const { items, proof_files, ...scalarChanges } = dto;
     const changeSet: Record<string, unknown> = { ...scalarChanges };
+    // BE-135: chekdagi yetkazish — `select: false`, ESKI qiymati noma'lum;
+    // jurnalda «null → summa» degan yolg'on qator chiqmasin (izi — `note` da).
+    delete changeSet.customer_delivery_price;
     if (items) changeSet.items_count = items.length;
     if (typeof proof_files !== 'undefined')
       changeSet.proof_files_count = proof_files?.length ?? 0;
@@ -19402,11 +19482,15 @@ export class OrderLifecycleService {
       external_id?: string | null;
       source?: Order_source;
       proof_files?: string[] | null;
-      items?: Array<{
-        product_id?: string | null;
-        product_name?: string | null;
-        quantity?: number;
-      }>;
+      /** BE-135: chekdagi yetkazish — faqat hamkor yangilashi, pulga kirmaydi. */
+      customer_delivery_price?: number | null;
+      items?: Array<
+        {
+          product_id?: string | null;
+          product_name?: string | null;
+          quantity?: number;
+        } & Partial<ReceiptItemColumns>
+      >;
     },
     requester?: {
       id?: string;
@@ -19804,7 +19888,13 @@ export class OrderLifecycleService {
         0,
       );
     }
+    // Ustun `select: false` — faqat berilganda yoziladi, aks holda tegilmaydi.
+    if (typeof dto.customer_delivery_price !== 'undefined') {
+      order.customer_delivery_price = dto.customer_delivery_price;
+    }
 
+    // BE-135: chekli qatorda `mxik_code` doim bor (`replaceOrderItems`).
+    const hadReceipt = (order.items ?? []).some((item) => item.mxik_code);
     // Prevent TypeORM cascade on stale one-to-many relation from nulling order_id.
     delete (order as Partial<Order> & { items?: OrderItem[] }).items;
     // T8: maxsus belgilarni faqat `setSpecialCategories` (FOR UPDATE) yozadi.
@@ -19960,7 +20050,21 @@ export class OrderLifecycleService {
         this.assertPostReceiveUnchanged(locked, requester?.post_receive_guard);
       }
       if (replacementItems) {
-        await this.replaceOrderItems(order.id, replacementItems, manager);
+        const { receiptLost } = await this.replaceOrderItems(
+          order.id,
+          replacementItems,
+          manager,
+          hadReceipt,
+        );
+        if (receiptLost) {
+          // BE-135: chekli mahsulot qolmadi — yetkazish summasi eski chekniki,
+          // yolg'iz o'zi «chek bor» degan yolg'on belgi bo'lib qolmasin.
+          order.customer_delivery_price = null;
+          this.logger.warn(
+            `BE-135: buyurtma ${order.id} — hamma chekli mahsulot chek ` +
+              "maydonisiz almashtirildi, saqlangan chek ma'lumoti olib tashlandi",
+          );
+        }
       }
       await orderRepo.save(order);
 
