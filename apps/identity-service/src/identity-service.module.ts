@@ -39,6 +39,7 @@ import { OtpCode } from './entities/otp-code.entity';
 import { OtpService } from './otp/otp.service';
 import { UserPasswordSms } from './entities/user-password-sms.entity';
 import { TempPasswordService } from './temp-password/temp-password.service';
+import { TariffLimitsService } from './tariff-limits/tariff-limits.service';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -101,6 +102,7 @@ import { TempPasswordService } from './temp-password/temp-password.service';
     OtpService,
     ContactsService,
     TempPasswordService,
+    TariffLimitsService,
     SalaryTermsService,
   ],
 })

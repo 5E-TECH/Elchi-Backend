@@ -2226,6 +2226,34 @@ export class ApiGatewayController {
       .pipe(timeout(8000));
   }
 
+  /**
+   * Tarif chegaralari (ega 2026-12-24): market tarifi kamida qancha, menejer /
+   * kuryer tarifi ko'pi bilan qancha bo'lishi mumkin. Sotuvchi va market
+   * nomlari bor — faqat SUPERADMIN / ADMIN.
+   */
+  @Get('markets/tariff-limits')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.SUPERADMIN, RoleEnum.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Tariff limits for market and seller forms',
+    description:
+      '`market_min` — market tarifi kamida (faol sotuvchining eng katta tarifi), `seller_max` — menejer/kuryer tarifi ' +
+      "ko'pi bilan; har biri `{ home, center }`: `{ amount, name } | null`. `covered_loss` — `market_id` berilsa " +
+      "`{ home, center }`: Pochta har buyurtmada vaqtincha qoplaydigan summa, aks holda null. Chegaradan o'tgan tarif " +
+      "saqlashda 400 `data.reason`: `tariff_below_share` | `tariff_above_market`, `data.details` — maydon bo'yicha matn.",
+  })
+  @ApiQuery({ name: 'market_id', required: false, type: String })
+  @ApiOkResponse({ description: 'Tariff limits' })
+  getTariffLimits(@Query('market_id') marketId?: string) {
+    return this.identityClient
+      .send(
+        { cmd: 'identity.market.tariff_limits' },
+        { market_id: marketId || null },
+      )
+      .pipe(timeout(8000));
+  }
+
   @Get('markets')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(
