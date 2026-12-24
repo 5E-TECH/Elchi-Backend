@@ -148,7 +148,7 @@ Rollback DB ni o'zi tiklamaydi — bu qaror odamniki.
      bash scripts/backup-db.sh
    # DB ga yozadiganlarni to'xtating (db-reconcile / activity-log-prune `$DC ps`
    # da ishlayotgan bo'lsa — ularni ham shu ro'yxatga qo'shing)
-   SERVICES="api-gateway identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service dispatch-service"
+   SERVICES="api-gateway identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service"
    $DC stop $SERVICES
    # dump --clean --if-exists bilan olingan: mavjud obyektlarni tashlab, qayta yaratadi
    gzip -dc "$F" | $DC exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'

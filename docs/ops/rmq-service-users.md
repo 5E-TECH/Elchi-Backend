@@ -103,7 +103,7 @@ Nega bunday:
 
 | Foydalanuvchi | `Q` | Yuboradigan navbatlari (ma'lumot uchun) |
 |---|---|---|
-| `svc_gateway` | `gateway_queue\|notification_bot_queue` | ai, analytics, branch, c2c, catalog, dispatch, file, finance, identity, integration, investor, logistics, notification, notification_bot, order, search |
+| `svc_gateway` | `gateway_queue\|notification_bot_queue` | ai, analytics, branch, c2c, catalog, file, finance, identity, integration, investor, logistics, notification, notification_bot, order, search |
 | `svc_identity` | `identity_queue` | branch, catalog, finance, gateway, logistics, notification, order, search |
 | `svc_order` | `order_queue` | ai, branch, catalog, file, finance, identity, integration, logistics, notification, search |
 | `svc_finance` | `finance_queue` | branch, file, gateway, identity, integration, notification, order |
@@ -118,7 +118,6 @@ Nega bunday:
 | `svc_file` | `file_queue` | faqat RPC javobi |
 | `svc_c2c` | `c2c_queue` | faqat RPC javobi |
 | `svc_search` | `search_queue` | faqat RPC javobi |
-| `svc_dispatch` | `dispatch_queue` | faqat RPC javobi (Elchi Tezkor skeleti, BE-01 PR-2) |
 
 `svc_gateway` da `notification_bot_queue`: gateway `ensureQueue('NOTIFICATION_BOT')`
 bilan navbatni publisher tomonida ham e'lon qiladi.

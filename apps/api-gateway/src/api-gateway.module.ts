@@ -164,10 +164,6 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     RmqModule.register({ name: 'FILE' }),
     RmqModule.register({ name: 'C2C' }),
     RmqModule.register({ name: 'SEARCH' }),
-    // Elchi Tezkor (BE-01 PR-2): dispatch-service. Hozircha faqat readiness
-    // (`dispatch.health`); navbat RABBITMQ_DISPATCH_QUEUE (sukut
-    // 'dispatch_queue'). Marshrutlar keyingi epiklarda.
-    RmqModule.register({ name: 'DISPATCH' }),
     // AI buyurtma (ai-service): ai-parse/ai-confirm, /ai/* admin va /health
     // holati. Navbat nomi RABBITMQ_AI_QUEUE (sukut 'ai_queue').
     RmqModule.register({ name: 'AI' }),

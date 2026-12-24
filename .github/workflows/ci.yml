@@ -126,7 +126,7 @@ jobs:
 
       # (7s1bqOT6) Gateway HTTP e2e — HAQIQIY ApiGatewayModule, faqat RMQ
       # mijozlari mock (RabbitMQ/Postgres kerak emas): `GET /health` (liveness)
-      # va `GET /health/readiness` (15 servis) marshrutlari to'qnashmasin.
+      # va `GET /health/readiness` (14 servis) marshrutlari to'qnashmasin.
       - name: Gateway e2e (must pass)
         run: npm run test:e2e -- --ci --runInBand
         env:

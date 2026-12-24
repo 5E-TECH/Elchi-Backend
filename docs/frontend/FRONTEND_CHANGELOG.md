@@ -46,13 +46,6 @@ Deploy: **api-gateway**, **order-service** (`libs/common`), migratsiya `17160000
 - 🔧 FE: Buyurtmalar sarlavhasida «Limitdan oshganlar» tugmasi — `/orders?overdue=48` rejimi (eski
   «Kuryerdagi buyurtmalar» o'rniga, `courier_hold` filtri o'zgarmagan).
 
-### 2026-12-23 — Elchi Tezkor BE-01 PR-2: dispatch-service skeleti
-
-Deploy: yangi konteyner **dispatch-service** (port 3025) + hamma servislar (`libs/common`). Migratsiya va yangi env yo'q.
-
-- 🟢 [gateway] `GET /health/readiness` — `services[]` da 15-qator: `DISPATCH` (`dispatch.health`). «Tizim holati» sahifasi (`HEALTH_SERVICE_KEYS`, `systemHealth.ts`) uni hozircha noma'lum kalit sifatida ko'rsatadi (`known: false`, nomi — `DISPATCH`); xohlansa ro'yxatga «Dispetcherlik (Tezkor)» yorlig'i bilan qo'shiladi. Asosiy xizmat EMAS (S1 ro'yxati o'zgarmaydi).
-- Yangi HTTP marshrut yo'q (`openapi.json` o'zgarmagan).
-
 ### 2026-12-22 — Elchi Tezkor BE-01: yangi rollar, 2 bosqichli tasdiq, sozlamalar
 
 Deploy: **api-gateway**, **identity-service**, **order-service**, **finance-service**, **branch-service** (enum), migratsiya `1716000000305`.
