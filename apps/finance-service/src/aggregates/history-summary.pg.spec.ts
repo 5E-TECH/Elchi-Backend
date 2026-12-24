@@ -187,7 +187,7 @@ describePg('Kassa tarixi: server jamlari = eski klient hisobi', () => {
       page,
       limit,
       collapse_pass_through: true,
-    } as never);
+    });
     return JSON.parse(JSON.stringify((response as Row).data));
   };
 
@@ -418,7 +418,7 @@ describePg('Kassa tarixi: server jamlari = eski klient hisobi', () => {
     }
     const history = db.getRepository(CashboxHistory);
     for (let i = 0; i < rows.length; i += 200) {
-      await history.insert(rows.slice(i, i + 200) as never);
+      await history.insert(rows.slice(i, i + 200));
     }
 
     // Tuzatishlar: tahrir (asl → teskari + yangi), yangisi yana tahrirlangan,
