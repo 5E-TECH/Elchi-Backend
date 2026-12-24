@@ -1122,9 +1122,13 @@ export class ApiGatewayController {
     // sahifalanadi. Ilgari identity avval sahifalardi (limit ≤ 100), filial
     // filtri esa KEYIN qo'llanardi — kuryerlar 100 tadan oshsa, filial (masalan
     // HQ) kuryerlari ro'yxatdan jimgina tushib qolardi va meta.total noto'g'ri
-    // edi. SA/ADMIN yo'li o'zgarmagan.
+    // edi. 2026-12-24: SA/ADMIN `branch_id` bersa ham shu yo'l — /dispatch
+    // kuryer tanlovi endi buyurtmalar filiali bilan so'raydi (faqat shu
+    // filialga COURIER sifatida biriktirilganlar; boshqasini logistics
+    // `assignOrdersToCourier` rad etadi), `meta.total` ham to'g'ri.
+    // `branch_id` siz SA/ADMIN yo'li o'zgarmagan (barcha kuryerlar).
     let branchCourierIds: string[] | null = null;
-    if (!isSystemPrivileged && resolvedBranchId && req?.user) {
+    if (resolvedBranchId && req?.user) {
       branchCourierIds = await this.findBranchCourierIds(resolvedBranchId, req);
       if (!branchCourierIds.length) {
         return emptyCourierPage();
