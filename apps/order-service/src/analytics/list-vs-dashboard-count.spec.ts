@@ -48,7 +48,7 @@ type TrackingRow = {
 type JoinedTracking = { t: TrackingRow; o: OrderRow };
 type Params = Record<string, any>;
 type Predicate<T> = (row: T) => boolean;
-type SelectEvaluator<T> = (expr: string, rows: T[]) => number;
+type SelectEvaluator<T> = (expr: string, rows: T[], params: Params) => number;
 
 /** Toshkent mahalliy vaqti → Date ('2026-10-08T02:30' = 08.10 02:30 TSH). */
 const tsh = (local: string) => new Date(`${local}:00+05:00`);
@@ -57,6 +57,7 @@ const ms = (date: Date) => String(date.getTime());
 class FakeQueryBuilder<T> {
   private predicates: Predicate<T>[] = [];
   private selects: Array<{ expr: string; alias?: string }> = [];
+  private params: Params = {};
 
   constructor(
     private readonly rows: T[],
@@ -83,6 +84,12 @@ class FakeQueryBuilder<T> {
 
   addSelect(expr: string, alias?: string) {
     this.selects.push({ expr, alias });
+    return this;
+  }
+
+  /** SELECT ifodalari parametri (`COUNT(*) FILTER (WHERE … IN (:...x))`). */
+  setParameter(key: string, value: unknown) {
+    this.params = { ...this.params, [key]: value };
     return this;
   }
 
@@ -117,6 +124,7 @@ class FakeQueryBuilder<T> {
     );
     copy.predicates = [...this.predicates];
     copy.selects = [...this.selects];
+    copy.params = { ...this.params };
     return copy;
   }
 
@@ -138,7 +146,7 @@ class FakeQueryBuilder<T> {
       Object.fromEntries(
         this.selects.map(({ expr, alias }) => [
           alias ?? expr,
-          String(this.evaluate(expr, rows)),
+          String(this.evaluate(expr, rows, this.params)),
         ]),
       ),
     );
@@ -180,10 +188,19 @@ function compileOrderPredicate(sql: string, p: Params): Predicate<OrderRow> {
 
 const PROFIT_SQL = (OrderAnalyticsService as any).PROFIT_SQL as string;
 
-function evaluateOrderSelect(expr: string, rows: OrderRow[]): number {
+function evaluateOrderSelect(
+  expr: string,
+  rows: OrderRow[],
+  params: Params,
+): number {
   switch (normalizeSql(expr)) {
     case 'COUNT(*)':
       return rows.length;
+    // (2026-12-24) «Jarayonda» — davrda qabul qilinib hali yakunlanmaganlar.
+    case 'COUNT(*) FILTER (WHERE o.status IN (:...dashboardActiveStatuses))':
+      return rows.filter((r) =>
+        (params.dashboardActiveStatuses as Order_status[]).includes(r.status),
+      ).length;
     // Tuzatishdan OLDINGI dashboard ifodasi — spec qizil ekanini ko'rsatish
     // uchun baholovchida qoldirilgan.
     case 'COUNT(DISTINCT COALESCE(o.parent_order_id, o.id))':
@@ -464,5 +481,8 @@ describe('SqVMuhKo — ro`yxat va dashboard bir xil sana uchun bir xil son', () 
     expect(
       overview.acceptedCount - overview.soldAndPaid - overview.cancelled,
     ).toBe(0);
+    // (2026-12-24) «Jarayonda» endi backend soni (ayirma emas): ikkalasi ham
+    // yakunlangan (sotilgan / bekor) — 0.
+    expect(overview.inProgress).toBe(0);
   });
 });

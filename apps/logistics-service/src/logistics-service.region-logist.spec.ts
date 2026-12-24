@@ -575,7 +575,9 @@ describe('(dzyVftBx) stats/all — har viloyat qatorida logist_id', () => {
       { id: '1', name: 'Andijon', sato_code: '1703', logist_id: '42' },
       { id: '2', name: 'Buxoro', sato_code: '1706', logist_id: null },
     ]);
-    jest.spyOn(ctx.service as any, 'findOrders').mockResolvedValue([] as never);
+    jest
+      .spyOn(ctx.service as any, 'loadRegionPeriodStats')
+      .mockResolvedValue([] as never);
 
     const res: any = await ctx.service.getAllRegionsStats();
 

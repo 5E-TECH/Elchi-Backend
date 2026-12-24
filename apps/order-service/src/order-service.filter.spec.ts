@@ -626,14 +626,19 @@ describe('OrderServiceService filters', () => {
       start: new Date('2026-07-22T19:00:00.000Z'),
       end: new Date('2026-07-23T18:59:59.999Z'),
     };
-    qb.getRawOne.mockResolvedValue({ count: '110' });
+    qb.getRawOne.mockResolvedValue({ count: '110', in_progress: '7' });
 
     const count = await (analytics as any).countDashboardAcceptedOrders(
       range,
       '16',
     );
 
-    expect(count).toBe(110);
+    // (2026-12-24) «Jarayonda» — AYNI to'plam ichida hali faollar.
+    expect(count).toEqual({ accepted: 110, inProgress: 7 });
+    expect(qb.addSelect).toHaveBeenCalledWith(
+      'COUNT(*) FILTER (WHERE o.status IN (:...dashboardActiveStatuses))',
+      'in_progress',
+    );
     expect(qb.andWhere).toHaveBeenCalledWith(
       'o.createdAt BETWEEN :start AND :end',
       range,
