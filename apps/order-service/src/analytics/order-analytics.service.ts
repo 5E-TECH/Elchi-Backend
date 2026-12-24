@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
-import { Repository } from 'typeorm';
+import { Repository, SelectQueryBuilder } from 'typeorm';
 import {
   BranchType,
   CancelReason,
@@ -511,14 +511,24 @@ export class OrderAnalyticsService {
   private async countDashboardAcceptedOrders(
     range: { start: Date; end: Date } | null,
     branchId?: string,
-  ) {
+  ): Promise<{ accepted: number; inProgress: number }> {
     const query = this.applyAnalyticsBranchScope(
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o')),
       branchId,
-    ).select('COUNT(*)', 'count');
+    )
+      .select('COUNT(*)', 'count')
+      // (2026-12-24, ega «Davrda nima bo'ldi») «Jarayonda» — AYNI to'plam
+      // (davrda qabul qilinganlar) ichida hali yakunlanmaganlar. Ilgari FE
+      // `jami − sotilgan − bekor` deb hisoblardi, lekin sotilgan va bekor
+      // o'z sanasi bo'yicha (eski buyurtmalar ham) sanaladi — ayirma soxta.
+      .addSelect(
+        'COUNT(*) FILTER (WHERE o.status IN (:...dashboardActiveStatuses))',
+        'in_progress',
+      )
+      .setParameter('dashboardActiveStatuses', this.inProgressStatuses());
 
     if (range) {
       query.andWhere('o.createdAt BETWEEN :start AND :end', {
@@ -527,8 +537,30 @@ export class OrderAnalyticsService {
       });
     }
 
-    const row = await query.getRawOne<{ count?: string | number }>();
-    return Number(row?.count ?? 0);
+    const row = await query.getRawOne<{
+      count?: string | number;
+      in_progress?: string | number;
+    }>();
+    return {
+      accepted: Number(row?.count ?? 0),
+      inProgress: Number(row?.in_progress ?? 0),
+    };
+  }
+
+  /**
+   * (2026-12-24) Bosh sahifa va `/regions` «Jarayonda» — hali sotilmagan va
+   * bekor yo'liga o'tmagan holatlar. `returned_to_market`, `closed`,
+   * `cancelled (sent)` — bekor yo'li, jarayonda EMAS.
+   */
+  private inProgressStatuses() {
+    return [
+      Order_status.CREATED,
+      Order_status.NEW,
+      Order_status.RECEIVED,
+      Order_status.ON_THE_ROAD,
+      Order_status.WAITING,
+      Order_status.WAITING_CUSTOMER,
+    ];
   }
 
   private applyAnalyticsBranchScope<
@@ -1616,7 +1648,7 @@ export class OrderAnalyticsService {
       });
     }
 
-    const [acceptedCount, cancelledStats, aggregate] = await Promise.all([
+    const [accepted, cancelledStats, aggregate] = await Promise.all([
       this.countDashboardAcceptedOrders(range, branchId),
       // (l9NNdsCH) soni + summasi bitta so'rovda (AYNI to'plam).
       this.historicallyCancelledCountAndAmount(range, branchId),
@@ -1627,11 +1659,14 @@ export class OrderAnalyticsService {
       }>(),
     ]);
 
+    const acceptedCount = accepted.accepted;
     return {
       acceptedCount,
       total: acceptedCount,
       totalOrders: acceptedCount,
       ordersCount: acceptedCount,
+      // (2026-12-24) davrda qabul qilinib hali yakunlanmaganlar (haqiqiy son).
+      inProgress: accepted.inProgress,
       cancelled: cancelledStats.count,
       // (l9NNdsCH) «Yo'qotilgan daromad» — davrda bekor qilingan
       // buyurtmalarning `total_price` yig'indisi (`cancelled` bilan AYNI to'plam).
@@ -2833,6 +2868,179 @@ export class OrderAnalyticsService {
       );
     const total = items.reduce((sum, row) => sum + row.total_orders, 0);
     return { items, total, applied_range: range.applied_range };
+  }
+
+  /**
+   * (2026-12-24, ega «Davrda nima bo'ldi») `/regions` va viloyat tafsiloti —
+   * bosh sahifa overview'i bilan AYNI ta'rif, viloyat (yoki viloyat ichida
+   * tuman × kuryer) kesimida:
+   *  - `accepted` — davrda yaratilgan buyurtmalar (`createdAt`);
+   *  - `in_progress` — ulardan hali yakunlanmaganlar (`inProgressStatuses`);
+   *  - `sold` / `revenue` — davrda SOTILGANLAR (`sold_at`, sotilgan holatlar);
+   *  - `cancelled` — davrda BEKOR QILINGANLAR (kuzatuv yozuvi, buyurtma
+   *    bo'yicha DISTINCT; `closed` ham bekor).
+   * Ilgari logistics `order.find_all {fetch_all}` bilan davrdagi HAMMA
+   * buyurtmani to'liq qator holida tortib, JS'da hozirgi holat bo'yicha
+   * sanardi (`closed` «jarayonda»ga tushardi). Endi uchta GROUP BY, parallel.
+   *
+   * `all: true` (sanasiz) — dashboard «Barchasi» bilan AYNI 366 kunlik oyna.
+   */
+  async getRegionPeriodStats(input: {
+    startDate?: string;
+    endDate?: string;
+    all?: boolean;
+    region_id?: string | number | null;
+    group?: 'region' | 'district_courier';
+  }) {
+    const all =
+      input.all === true ||
+      !String(input.startDate ?? '').trim() ||
+      !String(input.endDate ?? '').trim();
+    const range = this.analyticsDateRange(input.startDate, input.endDate, all);
+    const byDistrictCourier = input.group === 'district_courier';
+    const regionId =
+      input.region_id === null || input.region_id === undefined
+        ? null
+        : String(input.region_id).trim() || null;
+    if (byDistrictCourier && !regionId) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'Tuman/kuryer kesimi uchun viloyat ID majburiy',
+      });
+    }
+
+    const keyColumns = byDistrictCourier
+      ? ['o.region_id', 'o.district_id', 'o.courier_id']
+      : ['o.region_id'];
+    const keyAliases = byDistrictCourier
+      ? ['region_id', 'district_id', 'courier_id']
+      : ['region_id'];
+    const withKeys = <Q extends SelectQueryBuilder<any>>(query: Q): Q => {
+      let next = query.select(keyColumns[0], keyAliases[0]);
+      for (let index = 1; index < keyColumns.length; index += 1) {
+        next = next.addSelect(keyColumns[index], keyAliases[index]);
+      }
+      for (const column of keyColumns) next = next.addGroupBy(column);
+      if (regionId) {
+        next = next.andWhere('o.region_id = :periodRegionId', {
+          periodRegionId: regionId,
+        });
+      }
+      return next;
+    };
+
+    type KeyRow = {
+      region_id?: string | number | null;
+      district_id?: string | number | null;
+      courier_id?: string | number | null;
+    };
+
+    const [acceptedRows, soldRows, cancelledRows] = await Promise.all([
+      withKeys(
+        this.orderRepo
+          .createQueryBuilder('o')
+          .where('o.isDeleted = :isDeleted', { isDeleted: false })
+          .andWhere(intakeVisibleSql('o'))
+          .andWhere('o.createdAt BETWEEN :start AND :end', {
+            start: range.start,
+            end: range.end,
+          }),
+      )
+        .addSelect('COUNT(*)', 'accepted')
+        .addSelect(
+          'COUNT(*) FILTER (WHERE o.status IN (:...periodActiveStatuses))',
+          'in_progress',
+        )
+        .setParameter('periodActiveStatuses', this.inProgressStatuses())
+        .getRawMany<KeyRow & { accepted: string; in_progress: string }>(),
+      withKeys(
+        this.orderRepo
+          .createQueryBuilder('o')
+          .where('o.isDeleted = :isDeleted', { isDeleted: false })
+          .andWhere(intakeVisibleSql('o'))
+          .andWhere('o.status IN (:...periodSoldStatuses)', {
+            periodSoldStatuses: this.soldStatuses(),
+          })
+          .andWhere('o.sold_at BETWEEN :startMs AND :endMs', {
+            startMs: String(range.start.getTime()),
+            endMs: String(range.end.getTime()),
+          }),
+      )
+        .addSelect('COUNT(*)', 'sold')
+        .addSelect('COALESCE(SUM(o.total_price), 0)', 'revenue')
+        .getRawMany<KeyRow & { sold: string; revenue: string }>(),
+      withKeys(this.historicallyCancelledTrackingQuery(range))
+        .addSelect('COUNT(DISTINCT t.order_id)', 'cancelled')
+        .getRawMany<KeyRow & { cancelled: string }>(),
+    ]);
+
+    const idOf = (value: string | number | null | undefined) =>
+      value === null || value === undefined || String(value).trim() === ''
+        ? null
+        : String(value);
+    const keyOf = (row: KeyRow) =>
+      byDistrictCourier
+        ? `${idOf(row.region_id)}|${idOf(row.district_id)}|${idOf(row.courier_id)}`
+        : String(idOf(row.region_id));
+    const num = (value: unknown) => {
+      const parsed = Number(value ?? 0);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+
+    const items = new Map<
+      string,
+      {
+        region_id: string | null;
+        district_id?: string | null;
+        courier_id?: string | null;
+        accepted: number;
+        in_progress: number;
+        sold: number;
+        cancelled: number;
+        revenue: number;
+      }
+    >();
+    const itemOf = (row: KeyRow) => {
+      const key = keyOf(row);
+      let item = items.get(key);
+      if (!item) {
+        item = {
+          region_id: idOf(row.region_id),
+          ...(byDistrictCourier
+            ? {
+                district_id: idOf(row.district_id),
+                courier_id: idOf(row.courier_id),
+              }
+            : {}),
+          accepted: 0,
+          in_progress: 0,
+          sold: 0,
+          cancelled: 0,
+          revenue: 0,
+        };
+        items.set(key, item);
+      }
+      return item;
+    };
+    for (const row of acceptedRows) {
+      const item = itemOf(row);
+      item.accepted += num(row.accepted);
+      item.in_progress += num(row.in_progress);
+    }
+    for (const row of soldRows) {
+      const item = itemOf(row);
+      item.sold += num(row.sold);
+      item.revenue += num(row.revenue);
+    }
+    for (const row of cancelledRows) {
+      itemOf(row).cancelled += num(row.cancelled);
+    }
+
+    return {
+      group: byDistrictCourier ? 'district_courier' : 'region',
+      items: [...items.values()],
+      applied_range: range.applied_range,
+    };
   }
 
   /**
