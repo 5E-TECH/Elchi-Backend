@@ -23,6 +23,25 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-24 — Qo'shimcha xarajatni kim qoplaydi: market yoki Pochta; menejerga ham uy taqiqi va chegara
+
+Ega qarori: sukut — marketning o'zi (avvalgidek), tanlangan marketlarda — Pochta. Deploy: **identity-service**, **order-service**, **finance-service**, **logistics-service**, **api-gateway** birga, migratsiya `1716000000315` (`admins.extra_cost_paid_by_post`, `orders.post_extra_cost`) servislardan OLDIN. Env yo'q.
+
+- 🆕 [identity] Market sozlamasi `extra_cost_paid_by_post` (boolean, sukut `false`): `PATCH /admin/markets/:id` va market yaratish, faqat SUPERADMIN / ADMIN. Market javoblarida va `order.market` da qaytadi.
+- 🆕 [order] Buyurtmada `post_extra_cost` — Pochta qoplagan summa. `extra_cost` (marketdan yechilgan) bunda 0 → tafsilotda alohida qator.
+- ✏️ [order] `extra_cost_paid_by_post: true` bo'lsa market tasdig'i so'ralmaydi (`extra_cost_requires_approval` dan qat'i nazar), `extra_cost_request` / 202 qaytmaydi, market kassasi tegilmaydi. Sotish / bekor oynasida «market tasdig'i» yozuvlari chiqmasin.
+- ✏️ [order] Menejer ham uyga yetkaziladigan buyurtmani sotganda xarajat yoza olmaydi (400) va markazga chegaradan oshirolmaydi — market «Tasdiq bilan» bo'lsa ham. Menejer tarifi kiritilmagan bo'lsa chegara market tarifidan.
+- 🟢 [finance] Pochta qoplagan xarajat P&L da xarajat (`correction`, `dedup_key` = `post-extra:*`), xarajat hisobotida «Kuryer haqi».
+
+### 2026-12-24 — Zararli tarif saqlanmaydi; eski marketlarda farqni Pochta qoplaydi
+
+Ega qarori: Pochta hech bir buyurtmada zararga ishlamasin (kamida 0). Avval market tarifi menejer / kuryer ulushidan past bo'lsa, bu faqat sotuv paytida (400) bilinardi. Deploy: **identity-service**, **order-service**, **api-gateway**, **integration-service** birga (yangi RMQ xabarlari; migratsiya identity'dan OLDIN), migratsiya `1716000000314` (`admins.covered_loss_home/center`, mavjud marketlarni to'ldiradi). Env yo'q.
+
+- 🆕 [api-gateway] `GET /markets/tariff-limits?market_id=` (SUPERADMIN, ADMIN) → `data: { market_min, seller_max, covered_loss }`. `market_min` / `seller_max`: `{ home, center }`, har biri `{ amount, name } | null`; `covered_loss`: `{ home, center }` yoki `null` (`market_id` siz) → formada maydon ostida ko'rsatiladi.
+- ✏️ [identity] Market yaratish / tarifini o'zgartirish: chegaradan past bo'lsa 400, `data.reason = tariff_below_share`. Menejer / kuryer tarifini oshirish (viloyat tariflari ham): 400, `data.reason = tariff_above_market`. Ikkalasida `data.details` — `tariff_home` / `tariff_center` bo'yicha tayyor matn → maydon ostida ko'rsatish. O'zgarmagan tarif tekshirilmaydi.
+- ✏️ [identity] Tarifsiz ochilgan market (hamkor) endi `null` / 0 emas, eng kam ruxsat etilgan narxni oladi.
+- 🟢 [order] Mavjud marketda farq `covered_loss` ichida bo'lsa sotuv o'tadi; market tarifi o'zgartirilgach qoplash tugaydi.
+
 ### 2026-12-24 — Bosh sahifa va `/regions`: bitta ta'rif («Davrda nima bo'ldi»)
 
 Ega qarori (2026-12-24): bekor darajasi = bekor ÷ (sotilgan + bekor); muvaffaqiyat = sotilgan ÷ (sotilgan + bekor);

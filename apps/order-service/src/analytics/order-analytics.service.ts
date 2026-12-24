@@ -763,49 +763,60 @@ export class OrderAnalyticsService {
     return rows;
   }
 
+  /**
+   * (2026-12-24) Filial nomi/turi — BITTA yengil `branch.tree` (bitta SQL,
+   * barcha o'chirilmagan filiallar) dan. Ilgari har filial uchun alohida
+   * `branch.find_by_id` edi: har biri branch-service'da 4 SQL + 2 logistics
+   * RPC (hudud, tuman) — ~30 filialda ~90 RPC. Bosh sahifa birinchi
+   * ochilganda (bir vaqtda ~20 ta analitika bo'lagi) «Top filiallar»
+   * analytics'ning 2,5 s chegarasiga sig'masdi va «Ma'lumotni yuklab
+   * bo'lmadi» chiqardi. Daraxt olinmasa — `[]` (eski xulq: har biri `null`).
+   */
   private async getBranchesByIds(ids: string[]) {
-    const uniqueIds = Array.from(
-      new Set(ids.map((id) => String(id ?? '').trim()).filter(Boolean)),
+    const wanted = new Set(
+      ids.map((id) => String(id ?? '').trim()).filter(Boolean),
     );
-    if (!uniqueIds.length) return [];
+    if (!wanted.size) return [];
 
-    const rows = await Promise.all(
-      uniqueIds.map((id) =>
-        rmqSend<{
-          data?: {
-            id?: string;
-            name?: string | null;
-            code?: string | null;
-            type?: BranchType | string | null;
-          };
-        }>(
-          this.branchClient,
-          { cmd: 'branch.find_by_id' },
-          { id, requester: { id: 'system', roles: [Roles.SUPERADMIN] } },
-          { attachRequestId: false, retries: 1 },
-        )
-          .then((response) => response?.data ?? null)
-          .catch(() => null),
-      ),
-    );
+    type TreeNode = {
+      id?: string | number | null;
+      name?: string | null;
+      code?: string | null;
+      type?: BranchType | string | null;
+      children?: TreeNode[] | null;
+    };
+    const roots = await rmqSend<{ data?: TreeNode[] }>(
+      this.branchClient,
+      { cmd: 'branch.tree' },
+      {},
+      { attachRequestId: false, retries: 1 },
+    )
+      .then((response) => (Array.isArray(response?.data) ? response.data : []))
+      .catch(() => [] as TreeNode[]);
 
-    return rows
-      .filter(
-        (
-          row,
-        ): row is {
-          id?: string;
-          name?: string | null;
-          code?: string | null;
-          type?: BranchType | string | null;
-        } => Boolean(row?.id),
-      )
-      .map((row) => ({
-        id: String(row.id),
-        name: row.name ?? null,
-        code: row.code ?? null,
-        type: row.type ?? null,
-      }));
+    const found: Array<{
+      id: string;
+      name: string | null;
+      code: string | null;
+      type: BranchType | string | null;
+    }> = [];
+    const visit = (nodes: TreeNode[] | null | undefined) => {
+      for (const node of nodes ?? []) {
+        const id =
+          node?.id === null || node?.id === undefined ? '' : String(node.id);
+        if (id && wanted.has(id)) {
+          found.push({
+            id,
+            name: node.name ?? null,
+            code: node.code ?? null,
+            type: node.type ?? null,
+          });
+        }
+        visit(node?.children);
+      }
+    };
+    visit(roots);
+    return found;
   }
 
   private async getAllOperatorUsers() {

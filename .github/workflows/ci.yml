@@ -375,11 +375,13 @@ jobs:
         run: |
           psql -h 127.0.0.1 -U postgres -c 'CREATE DATABASE elchi_ai_margin'
           psql -h 127.0.0.1 -U postgres -c 'CREATE DATABASE elchi_h_ai'
+          psql -h 127.0.0.1 -U postgres -c 'CREATE DATABASE elchi_xc_deferred_test'
 
       - name: Warehouse Postgres specs
         run: >-
           npx jest --runInBand --ci
           apps/catalog-service/src/warehouse/warehouse.pg.spec.ts
+          apps/identity-service/src/tariff-limits/tariff-limits.pg.spec.ts
           apps/order-service/src/warehouse/order-warehouse.pg.spec.ts
           apps/order-service/src/order-service.list-warehouse-filter.VkKDSNNn.pg.spec.ts
           apps/order-service/src/order-service.list-search.pg.spec.ts
@@ -428,6 +430,7 @@ jobs:
           apps/order-service/src/settlement/settlement-retreat-branch.pg.spec.ts
           apps/order-service/src/settlement/financial-balance-provider-held.pg.spec.ts
           apps/order-service/src/order-service.rollback-rules.D1D4.pg.spec.ts
+          apps/order-service/src/order-service.extra-cost-deferred.pg.spec.ts
           apps/order-service/src/lifecycle/provider-return-sale-reversal.pg.spec.ts
           apps/order-service/src/intake/partner-intake-exemption.pg.spec.ts
           apps/order-service/src/settlement/handover-coverage.pg.spec.ts
@@ -490,6 +493,8 @@ jobs:
           # o'z bazasi / sxemasi, elchi_e_test faqat ulanish uchun.
           ORDER_SETTLEMENT_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
           ORDER_ROLLBACK_RULES_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_e_test
+          # Qo'shimcha xarajat pul zanjiri (kechiktirilgan va Pochta qoplagan).
+          EXTRA_COST_DEFERRED_PG_TEST_URI: postgres://postgres@127.0.0.1:5432/elchi_xc_deferred_test
           # Xarajat kategoriyalari (migratsiya 129/197/214, standart kategoriya qulfi —
           # ega 2026-11-11): o'z vaqtinchalik bazalari, elchi_e_test faqat ulanish uchun.
           # BE-A (migratsiya 215, smena yopishda MAIN karta tekshiruvi sukut yoqiq):

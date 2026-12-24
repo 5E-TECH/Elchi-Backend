@@ -84,6 +84,20 @@ export interface OwnSessionsWithLock extends OwnSessionsList {
 /** Joriy sessiya aniqlanmadi — revoke-others va (qulf yoqilganda) DELETE. */
 const CURRENT_SESSION_UNKNOWN = 'Joriy sessiya aniqlanmadi — qayta kiring';
 
+/**
+ * (2026-12-24) Filialga biriktiriladigan rollar — branch-service
+ * `resolveBranchRoleFromUserRole` bilan bir xil (MANAGER / REGISTRATOR /
+ * COURIER). Boshqa rollarning tokenida `branch_id` doim null.
+ */
+export const BRANCH_ASSIGNABLE_ROLES: ReadonlySet<string> = new Set<string>([
+  Roles.MANAGER,
+  Roles.REGISTRATOR,
+  Roles.COURIER,
+]);
+
+/** `branch.user.find_by_user` kutish chegarasi (login / refresh yo'lida). */
+export const BRANCH_LOOKUP_TIMEOUT_MS = 1500;
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -118,17 +132,35 @@ export class AuthService {
    * Returns null when the user has no branch (e.g. SUPERADMIN, MARKET, CUSTOMER).
    * Failure is non-fatal: tokens still issue with branch_id=null and downstream
    * services fall back to BranchUser lookup.
+   *
+   * (2026-12-24) Staging'da superadmin login'i 6,8 s edi: branch-service
+   * navbati band bo'lganda shu RPC 3 s timeout + 1 qayta urinish (≈6,2 s)
+   * kutardi. Endi:
+   *  - filialga biriktirilmaydigan rollarga RPC umuman yuborilmaydi (filial
+   *    faqat menejer / registrator / kuryerga — branch-service
+   *    `resolveBranchRoleFromUserRole`);
+   *  - qolganlarga 1,5 s, qayta urinishsiz (xato — avvalgidek jim null).
    */
-  private async resolveBranchId(userId: string): Promise<string | null> {
+  private async resolveBranchId(
+    user: Pick<User, 'id' | 'role'>,
+  ): Promise<string | null> {
+    if (!BRANCH_ASSIGNABLE_ROLES.has(String(user.role ?? '').toLowerCase())) {
+      return null;
+    }
+    const userId = String(user.id);
     try {
       const response = await rmqSend<{ data?: { branch_id?: string | null } }>(
         this.branchClient,
         { cmd: 'branch.user.find_by_user' },
         {
-          user_id: String(userId),
-          requester: { id: String(userId), roles: ['SUPERADMIN'] },
+          user_id: userId,
+          requester: { id: userId, roles: ['SUPERADMIN'] },
         },
-        { attachRequestId: false, retries: 1, timeoutMs: 3000 },
+        {
+          attachRequestId: false,
+          retries: 0,
+          timeoutMs: BRANCH_LOOKUP_TIMEOUT_MS,
+        },
       );
       const branchId = response?.data?.branch_id;
       return branchId ? String(branchId) : null;
@@ -1268,7 +1300,7 @@ export class AuthService {
   }
 
   private async createTokenPayload(user: User) {
-    const branchId = await this.resolveBranchId(user.id);
+    const branchId = await this.resolveBranchId(user);
 
     return {
       sub: user.id,

@@ -1921,7 +1921,9 @@ export class IntegrationServiceService {
         const nextCenter = sentCenter ? Number(dto.tariff_center) : curCenter;
 
         if (curHome !== nextHome || curCenter !== nextCenter) {
-          await this.rmqRequest(
+          // Rad etilsa (masalan tarif Pochtaga zarar — identity 400) market
+          // eski tarifda qoladi va javob `tariff_updated: false` bo'ladi.
+          const updated = await this.rmqRequest(
             this.identityClient,
             { cmd: 'identity.market.update' },
             {
@@ -1934,16 +1936,18 @@ export class IntegrationServiceService {
             },
             8000,
           );
-          tariffUpdated = true;
+          tariffUpdated = Boolean(updated);
 
-          await this.activityLog.log({
-            entity_type: 'PartnerMarketRef',
-            entity_id: String(existing.elchi_market_id),
-            action: ActivityAction.UPDATED,
-            old_value: { tariff_home: curHome, tariff_center: curCenter },
-            new_value: { tariff_home: nextHome, tariff_center: nextCenter },
-            ...this.auditActor(dto?.requester),
-          });
+          if (tariffUpdated) {
+            await this.activityLog.log({
+              entity_type: 'PartnerMarketRef',
+              entity_id: String(existing.elchi_market_id),
+              action: ActivityAction.UPDATED,
+              old_value: { tariff_home: curHome, tariff_center: curCenter },
+              new_value: { tariff_home: nextHome, tariff_center: nextCenter },
+              ...this.auditActor(dto?.requester),
+            });
+          }
         }
       }
 
@@ -1984,8 +1988,12 @@ export class IntegrationServiceService {
           // Parolni BIZ beramiz (SMS ketmasin): `generate_sms` sukutiga tushmaydi.
           password_mode: 'manual',
           password: partnerMarketTechnicalPassword(),
-          tariff_home: Number(dto.tariff_home ?? 0),
-          tariff_center: Number(dto.tariff_center ?? 0),
+          // Berilmasa — identity eng kam ruxsat etilgan narxni qo'yadi (0
+          // yozilsa marketning birorta buyurtmasini sotib bo'lmasdi).
+          tariff_home:
+            dto.tariff_home == null ? undefined : Number(dto.tariff_home),
+          tariff_center:
+            dto.tariff_center == null ? undefined : Number(dto.tariff_center),
           default_tariff: Where_deliver.CENTER,
           // API-only hamkor (BeePost) MHA-QR yarata olmaydi, shuning uchun
           // bekor qilingan mol tokensiz yopilsin — aks holda HQ omborida qoladi.

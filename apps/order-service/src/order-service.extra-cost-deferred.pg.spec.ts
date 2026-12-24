@@ -118,7 +118,11 @@ type Snapshot = {
     const overageCalls: Row[] = [];
     const overageFault = { before: 0, after: 0 };
     /** Market sozlamasi va kuryer tarifi — har ishga tushirishda. */
-    const world = { approvalRequired: true, courierCenterTariff: 0 };
+    const world = {
+      approvalRequired: true,
+      courierCenterTariff: 0,
+      paidByPost: false,
+    };
 
     /**
      * finance → order-service RPC'lari HAQIQIY order bazasida: market
@@ -256,6 +260,7 @@ type Snapshot = {
               expense_proof_conditions: [],
               extra_cost_enabled: true,
               extra_cost_requires_approval: world.approvalRequired,
+              extra_cost_paid_by_post: world.paidByPost,
             },
           ]),
         ),
@@ -362,7 +367,9 @@ type Snapshot = {
     const reset = async (opts: {
       approvalRequired: boolean;
       courierCenterTariff?: number;
+      paidByPost?: boolean;
     }) => {
+      world.paidByPost = opts.paidByPost ?? false;
       world.approvalRequired = opts.approvalRequired;
       world.courierCenterTariff = opts.courierCenterTariff ?? 0;
       financeAdvances.length = 0;
@@ -688,7 +695,11 @@ type Snapshot = {
     };
 
     const run = async (
-      opts: { approvalRequired: boolean; courierCenterTariff?: number },
+      opts: {
+        approvalRequired: boolean;
+        courierCenterTariff?: number;
+        paidByPost?: boolean;
+      },
       steps: () => Promise<void>,
     ) => {
       await reset(opts);
@@ -1675,5 +1686,121 @@ type Snapshot = {
         );
       }
     }, 240_000);
+
+    // ---- (ega 2026-12-24) Xarajatni Pochta qoplaydi ----
+    // Tasdiq sozlamasi YOQIQ qoladi — market puli ketmagani uchun so'ralmaydi.
+    const BY_POST = { approvalRequired: true, paidByPost: true };
+    const postExtraCostOf = async (id: string) => {
+      const [row] = await orderDb.query<Row[]>(
+        `SELECT post_extra_cost::float8 AS v FROM "${orderSchema}".orders WHERE id = $1`,
+        [id],
+      );
+      return Number(row.v);
+    };
+    const ledgerRows = async () =>
+      (
+        await financeDb.query<Row[]>(
+          `SELECT amount::float8 AS amount, dedup_key
+           FROM "${financeSchema}".financial_balance_history ORDER BY id`,
+        )
+      ).map((row) => ({
+        amount: Number(row.amount),
+        post: String(row.dedup_key).startsWith('post-extra:'),
+      }));
+
+    it('⭐ Pochta qoplaydi (sotuv): market E siz bilan AYNAN bir xil oladi, kuryer E ni ushlaydi, E — Pochta xarajati', async () => {
+      const chain = async (extra: number) => {
+        await sell('7001', C, extra);
+        await courierToBranch(C - extra);
+        await branchToHq(C - B - extra);
+        await hqToMarket(C - T);
+      };
+      const without = await run({ approvalRequired: true }, () => chain(0));
+      const byPost = await run(BY_POST, () => chain(E));
+
+      expect(await approvalStatus('7001')).toEqual([]);
+      expect(await postExtraCostOf('7001')).toBe(E);
+      expect(byPost.orders).toEqual(without.orders);
+      expect(byPost.settlement['7001'].market).toBe(
+        without.settlement['7001'].market,
+      );
+      expect(byPost.unsettled).toEqual([]);
+      const main = `${Cashbox_type.MAIN}:0`;
+      expect(byPost.cashboxes).toEqual({
+        ...without.cashboxes,
+        [main]: without.cashboxes[main] - E,
+      });
+      expect(await ledgerRows()).toEqual([{ amount: -E, post: true }]);
+    }, 120_000);
+
+    it('⭐ Pochta qoplaydi: rollback hammasini 0 ga qaytaradi, qayta sotuvda xarajat ikkilanmaydi', async () => {
+      const after = await run(BY_POST, async () => {
+        await sell('7001', C, E);
+        await rollback(COURIER, '7001');
+      });
+      expect(after.cashboxes).toEqual(zeroCashboxes);
+      expect(after.settlement).toEqual({});
+      expect(after.orders['7001']).toMatchObject({
+        status: Order_status.WAITING,
+        extra_cost: 0,
+      });
+      expect(await postExtraCostOf('7001')).toBe(0);
+      expect(await ledgerRows()).toEqual([
+        { amount: -E, post: true },
+        { amount: E, post: true },
+      ]);
+
+      await lifecycle.sellOrder(COURIER, '7001', {}, 'resell-7001');
+      await settle();
+      expect(await balance(COURIER_ID, Cashbox_type.FOR_COURIER)).toBe(C);
+      expect(await balance(MARKET_ID, Cashbox_type.FOR_MARKET)).toBe(C - T);
+    }, 120_000);
+
+    it('⭐ Pochta qoplaydi (bekor qilish): market kassasi tegilmaydi; rollback — 0', async () => {
+      const cancelled = await run(
+        { ...BY_POST, courierCenterTariff: E },
+        async () => {
+          await cancel('7001', C, E);
+        },
+      );
+      expect(cancelled.cashboxes).toEqual({
+        ...zeroCashboxes,
+        [`${Cashbox_type.FOR_COURIER}:${COURIER_ID}`]: -E,
+      });
+      expect(cancelled.settlement['7001']).toEqual({
+        courier: -E,
+        branch: -E,
+        market: 0,
+      });
+      expect(await postExtraCostOf('7001')).toBe(E);
+      expect(await ledgerRows()).toEqual([{ amount: -E, post: true }]);
+
+      await rollback(COURIER, '7001');
+      expect((await snapshot()).cashboxes).toEqual(zeroCashboxes);
+      expect(await postExtraCostOf('7001')).toBe(0);
+    }, 120_000);
+
+    it('⭐ Pochta qoplaydi: sozlama sotuvdan keyin o`zgarsa ham rollback o`sha buyurtmada yozilganini qaytaradi', async () => {
+      const after = await run(BY_POST, async () => {
+        await sell('7001', C, E);
+        world.paidByPost = false;
+        await rollback(COURIER, '7001');
+      });
+      expect(after.cashboxes).toEqual(zeroCashboxes);
+    }, 120_000);
+
+    it('⭐ sozlama yoqilganda turgan eski so`rovni market tasdiqlasa — market hisobidan (roziligi shunga edi)', async () => {
+      const base = await run({ approvalRequired: false }, async () => {
+        await sell('7001', C, E);
+      });
+      const approved = await run({ approvalRequired: true }, async () => {
+        expectDeferred(await sell('7001', C, E));
+        world.paidByPost = true;
+        await approve();
+      });
+      expect(approved.cashboxes).toEqual(base.cashboxes);
+      expect(await postExtraCostOf('7001')).toBe(0);
+      expect(await ledgerRows()).toEqual([]);
+    }, 120_000);
   },
 );

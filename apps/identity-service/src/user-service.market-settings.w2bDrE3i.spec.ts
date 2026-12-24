@@ -144,6 +144,27 @@ describe('w2bDrE3i / VRyloH62 — market sozlamalari (identity)', () => {
     });
   });
 
+  it('⭐ qo`shimcha xarajatni kim qoplaydi: sukut — market; admin Pochtaga o`tkazadi; market o`zi — 403', async () => {
+    const { service, saved } = makeService(existingMarket());
+    await service.updateMarket(
+      '37',
+      { extra_cost_paid_by_post: true } as never,
+      ADMIN as never,
+    );
+    expect(saved.at(-1)).toMatchObject({ extra_cost_paid_by_post: true });
+
+    const denied = makeService(existingMarket());
+    expect(
+      await rpcError(
+        denied.service.updateMarket(
+          '37',
+          { extra_cost_paid_by_post: true } as never,
+          MARKET as never,
+        ),
+      ),
+    ).toMatchObject({ statusCode: 403 });
+  });
+
   it('w2bDrE3i: market o`zi qo`shimcha xarajat sozlamasini o`zgartira olmaydi → 403, saqlanmaydi', async () => {
     const { service, users } = makeService(existingMarket());
     expect(

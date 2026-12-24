@@ -32,8 +32,12 @@ describe('vf4513Zn — my-cashbox tarixida kontragent (source_user) va kassa ega
     const identity = {
       send:
         identitySend ??
-        jest.fn((_pattern: unknown, payload: { id: string }) =>
-          of({ statusCode: 200, data: users[String(payload.id)] ?? null }),
+        // (2026-12-24) tarix foydalanuvchilari bitta `identity.user.find_by_ids` bilan.
+        jest.fn((_pattern: unknown, payload: { ids: string[] }) =>
+          of({
+            success: true,
+            data: payload.ids.map((id) => users[String(id)]).filter(Boolean),
+          }),
         ),
     };
     self.cashboxRepo = { findOne: jest.fn().mockResolvedValue(cashbox) };
@@ -66,13 +70,15 @@ describe('vf4513Zn — my-cashbox tarixida kontragent (source_user) va kassa ega
       outcome: number;
     };
   };
-  const askedIds = (identity: { send: jest.Mock }) =>
-    (identity.send.mock.calls as Array<[{ cmd: string }, { id: string }]>)
-      .map(([pattern, payload]) => {
-        expect(pattern).toEqual({ cmd: 'identity.user.find_by_id' });
-        return String(payload.id);
-      })
-      .sort();
+  const askedIds = (identity: { send: jest.Mock }) => {
+    const calls = identity.send.mock.calls as Array<
+      [{ cmd: string }, { ids: string[] }]
+    >;
+    // Bitta so'rov (N+1 emas).
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toEqual({ cmd: 'identity.user.find_by_ids' });
+    return calls[0][1].ids.map(String).sort();
+  };
 
   it('⭐ menejer filial kassasi: «Kuryerdan filialga o`tkazma» qatorida kuryer ismi (source_user); kassa egasi null (CODE-08)', async () => {
     const { service, identity } = make(
@@ -361,8 +367,11 @@ describe('vf4513Zn — tarixdagi foydalanuvchi obyektlari minimal (moliya sizmay
       query: jest.fn().mockResolvedValue([]),
     };
     self.identityClient = {
-      send: jest.fn((_pattern: unknown, payload: { id: string }) =>
-        of({ statusCode: 200, data: fullUsers[String(payload.id)] ?? null }),
+      send: jest.fn((_pattern: unknown, payload: { ids: string[] }) =>
+        of({
+          success: true,
+          data: payload.ids.map((id) => fullUsers[String(id)]).filter(Boolean),
+        }),
       ),
     };
     self.logger = { warn: jest.fn() };

@@ -610,7 +610,8 @@ describe('sotuvchilar — market_status va «Yangi market yaratish»', () => {
         dto: expect.objectContaining({
           name: 'Uy jihozlari (EM)',
           tariff_home: 25000,
-          tariff_center: 0,
+          // Berilmagan tarif identity'ga bo'sh ketadi — u eng kam narxni qo'yadi.
+          tariff_center: undefined,
         }),
       }),
     );

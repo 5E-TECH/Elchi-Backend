@@ -74,6 +74,11 @@ export class UpdateMarketDto {
   @IsBoolean()
   extra_cost_requires_approval?: boolean;
 
+  /** Qo'shimcha xarajatni Pochta qoplaydi: faqat admin/superadmin. */
+  @IsOptional()
+  @IsBoolean()
+  extra_cost_paid_by_post?: boolean;
+
   /** Market kassasi qarzga ishlaydimi: faqat admin/superadmin. */
   @IsOptional()
   @IsBoolean()

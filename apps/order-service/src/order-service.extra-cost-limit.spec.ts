@@ -90,61 +90,37 @@ describe("Elchi — qo'shimcha xarajat chegarasi (SOTUV)", () => {
     ).not.toThrow();
   });
 
-  it('TC7: MANAGER chegaradan ozod (uning nazorati — tasdiqlash oqimi)', () => {
-    // ⭐ Managerda tarif tushunchasi yo'q (`tariff_*` = 0). Chegarani unga
-    // qo'llasak maksimum 0 chiqib, manager umuman xarajat yoza olmasdi.
-    expect(() =>
-      check({
-        extraCost: 999999,
-        tariffCenter: 0,
-        tariffHome: 0,
-        isManager: true,
-      }),
-    ).not.toThrow();
+  it("TC7: menejer uchun istisno yo'q — uyga taqiq va chegara bir xil (ega 2026-12-24)", () => {
+    // Parametrlarda menejer belgisi umuman yo'q: qoida hammaga bitta.
+    expect(
+      msg(() =>
+        check({ extraCost: 1000, whereDeliver: Where_deliver.ADDRESS }),
+      ),
+    ).toMatch(/Uyga yetkaziladigan/);
+    expect(msg(() => check({ extraCost: 10001 }))).toMatch(/maksimal 10000/);
   });
 
-  it("TC7a: market tasdig'i yoqiq — MANAGER ozod qoladi", () => {
+  it("TC7a: market tasdiqlagan eski menejer so'rovi — qayta ijroda to'silmaydi", () => {
     expect(() =>
       check({
         extraCost: 999999,
         whereDeliver: Where_deliver.ADDRESS,
-        isManager: true,
-        approvalRequired: true,
+        managerRequestApproved: true,
       }),
     ).not.toThrow();
   });
 
-  it("TC7b: market tasdig'i o'chiq — MANAGER ham uyga yoza olmaydi", () => {
+  it("TC7b: menejerda tarif yo'q — chegara market tarifidan; bor bo'lsa — o'zinikidan", () => {
+    const market = { tariff_center: 15000, tariff_home: 25000 };
     expect(
-      msg(() =>
-        check({
-          extraCost: 1000,
-          whereDeliver: Where_deliver.ADDRESS,
-          isManager: true,
-          approvalRequired: false,
-        }),
+      svc().extraCostLimitTariffs({ tariff_center: 0, tariff_home: 0 }, market),
+    ).toEqual({ tariffCenter: 15000, tariffHome: 25000 });
+    expect(
+      svc().extraCostLimitTariffs(
+        { tariff_center: 5000, tariff_home: 8000 },
+        market,
       ),
-    ).toMatch(/Uyga yetkaziladigan/);
-  });
-
-  it("TC7c: market tasdig'i o'chiq — MANAGER tarif chegarasidan oshmaydi", () => {
-    const manager = { isManager: true, approvalRequired: false };
-    expect(msg(() => check({ extraCost: 10001, ...manager }))).toMatch(
-      /maksimal 10000/,
-    );
-    expect(() => check({ extraCost: 10000, ...manager })).not.toThrow();
-  });
-
-  it("TC7d: market tasdig'i o'chiq, tarifsiz MANAGER yoza olmaydi", () => {
-    expect(() =>
-      check({
-        extraCost: 1000,
-        tariffCenter: 0,
-        tariffHome: 0,
-        isManager: true,
-        approvalRequired: false,
-      }),
-    ).toThrow();
+    ).toEqual({ tariffCenter: 5000, tariffHome: 8000 });
   });
 });
 

@@ -28,7 +28,7 @@ export function rpcErrorStatusOf(error: unknown): number | null {
   return null;
 }
 
-function rpcErrorMessageOf(error: unknown): string {
+export function rpcErrorMessageOf(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }
@@ -123,6 +123,8 @@ export class OrderLookupService implements OnModuleInit {
         /** w2bDrE3i: market bo'yicha qo'shimcha xarajat darvozasi. */
         extra_cost_enabled?: boolean | null;
         extra_cost_requires_approval?: boolean | null;
+        /** (ega 2026-12-24) TRUE — xarajatni market emas, Pochta qoplaydi. */
+        extra_cost_paid_by_post?: boolean | null;
         /**
          * KmWO9gTA: «Vazn va hajm bo'yicha narx» (FALSE — faqat standart narx)
          * va jo'natuvchi hududi (dvigatelning `from` uchi).
@@ -139,6 +141,28 @@ export class OrderLookupService implements OnModuleInit {
       ? await call
       : await call.catch(() => ({ data: [] }));
     return response?.data ?? [];
+  }
+
+  /**
+   * Market tarifi sotuvchi ulushidan past bo'lganda Pochta vaqtincha
+   * qoplaydigan summa (identity `covered_loss_*`, 2026-12-24). Faqat kamomad
+   * chiqqanda so'raladi. Xato YUTILMAYDI: 0 deb olinsa kuryer noto'g'ri
+   * «zarar» xabarini ko'rardi.
+   */
+  async getMarketCoveredLoss(
+    marketId: string,
+  ): Promise<{ home: number; center: number }> {
+    const response = await rmqSend<{
+      data?: { home?: number; center?: number };
+    }>(
+      this.identityClient,
+      { cmd: 'identity.market.covered_loss' },
+      { id: String(marketId) },
+    );
+    return {
+      home: Number(response?.data?.home ?? 0),
+      center: Number(response?.data?.center ?? 0),
+    };
   }
 
   /**

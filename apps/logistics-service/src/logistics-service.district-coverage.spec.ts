@@ -549,6 +549,15 @@ describe('assignOrdersToCourier — tuman qamrovi to‘sig‘i', () => {
     );
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }, payload: Row) => {
+        // (2026-12-24) biriktirish buyurtmalarni bitta find_all (search_order_ids) bilan o'qiydi.
+        if (pattern.cmd === 'order.find_all') {
+          const ids: string[] = (payload as any)?.query?.search_order_ids ?? [];
+          return of({
+            data: {
+              data: ids.map((id) => ordersMap.get(String(id))).filter(Boolean),
+            },
+          });
+        }
         if (pattern.cmd === 'order.find_by_id') {
           return of(ordersMap.get(String(payload.id)));
         }

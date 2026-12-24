@@ -31,7 +31,6 @@ const MUST_CHANGE_PASSWORD_DESCRIPTION =
 const MANUAL_PASSWORD_DESCRIPTION =
   "(aidsxJ2H) Faqat `password_mode: 'manual'` da (yoki `password_mode` yuborilmagan eski so'rovda). Kamida 6 belgi: 1 ta katta harf, 1 ta kichik harf va 1 ta raqam; oddiy parollar taqiqlangan";
 
-
 /** (2026-12-07) Kalendar sanasi `YYYY-MM-DD` (to'liq tekshiruv — identity). */
 const SALARY_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export class CreateAdminRequestDto {
@@ -89,7 +88,9 @@ export class CreateAdminRequestDto {
   /** (2026-12-07) Ishga kirgan sana (kalendar), `YYYY-MM-DD`; bo'lmasa — bugun. */
   @ApiPropertyOptional({ example: '2026-12-07' })
   @IsOptional()
-  @Matches(SALARY_DATE_RE, { message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak" })
+  @Matches(SALARY_DATE_RE, {
+    message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak",
+  })
   hired_at?: string;
 
   /**
@@ -178,7 +179,9 @@ export class UpdateAdminRequestDto {
   /** (2026-12-07) Ishga kirgan sana (kalendar), `YYYY-MM-DD`; bo'lmasa — bugun. */
   @ApiPropertyOptional({ example: '2026-12-07' })
   @IsOptional()
-  @Matches(SALARY_DATE_RE, { message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak" })
+  @Matches(SALARY_DATE_RE, {
+    message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak",
+  })
   hired_at?: string;
 
   /**
@@ -459,6 +462,15 @@ export class CreateMarketRequestDto {
 
   @ApiPropertyOptional({
     example: false,
+    description:
+      "TRUE — qo'shimcha xarajatni Pochta qoplaydi (market kassasidan yechilmaydi, tasdiq so'ralmaydi); FALSE — marketning o'zi (faqat admin/superadmin).",
+  })
+  @IsOptional()
+  @IsBoolean()
+  extra_cost_paid_by_post?: boolean;
+
+  @ApiPropertyOptional({
+    example: false,
     default: false,
     description:
       "VRyloH62: TRUE — har buyurtmada operator raqami majburiy (doimiy raqam bo'lmasa formada).",
@@ -546,7 +558,9 @@ export class CreateCourierRequestDto {
   /** (2026-12-07) Ishga kirgan sana (kalendar), `YYYY-MM-DD`; bo'lmasa — bugun. */
   @ApiPropertyOptional({ example: '2026-12-07' })
   @IsOptional()
-  @Matches(SALARY_DATE_RE, { message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak" })
+  @Matches(SALARY_DATE_RE, {
+    message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak",
+  })
   hired_at?: string;
 
   /**
@@ -641,7 +655,9 @@ export class CreateManagerRequestDto {
   /** (2026-12-07) Ishga kirgan sana (kalendar), `YYYY-MM-DD`; bo'lmasa — bugun. */
   @ApiPropertyOptional({ example: '2026-12-07' })
   @IsOptional()
-  @Matches(SALARY_DATE_RE, { message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak" })
+  @Matches(SALARY_DATE_RE, {
+    message: "hired_at YYYY-MM-DD ko'rinishida bo'lishi kerak",
+  })
   hired_at?: string;
 
   /**
@@ -810,6 +826,15 @@ export class UpdateMarketExtraCostRequestDto {
   @IsOptional()
   @IsBoolean()
   extra_cost_requires_approval?: boolean;
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      "TRUE — qo'shimcha xarajatni Pochta qoplaydi (market kassasidan yechilmaydi, tasdiq so'ralmaydi); FALSE — marketning o'zi (faqat admin/superadmin).",
+  })
+  @IsOptional()
+  @IsBoolean()
+  extra_cost_paid_by_post?: boolean;
 
   @ApiPropertyOptional({
     example: false,

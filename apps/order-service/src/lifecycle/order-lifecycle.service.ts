@@ -78,6 +78,7 @@ import {
   Cashbox_type,
   EXTRA_COST_REJECT_REASON_LABELS,
   EXTRA_COST_ROLLBACK_COMMENT,
+  POST_EXTRA_COST_LEDGER_PREFIX,
   ExpenseProofCondition,
   ExtraCostRejectReason,
   NotificationCategory,
@@ -144,6 +145,7 @@ import {
 } from './rollback-credit-note';
 import {
   extraCostWithheldNote,
+  postExtraCostNote,
   stripExtraCostWithheldNote,
 } from './extra-cost-withheld-note';
 import {
@@ -189,6 +191,7 @@ import {
 } from '../lookup/external-batch-counts';
 import {
   OrderLookupService,
+  rpcErrorMessageOf,
   rpcErrorStatusOf,
   siteRegionConflicts,
 } from '../lookup/order-lookup.service';
@@ -883,6 +886,17 @@ export type ExtraCostApprovalClaim = {
     OrderExtraCostApproval,
     'decided_by_user_id' | 'decided_at' | 'decision_comment' | 'auto_approved'
   >;
+};
+
+/** Marketning qo'shimcha xarajat sozlamalari (identity `find_by_ids`). */
+type ExtraCostMarketPolicy = {
+  extra_cost_requires_approval?: boolean | null;
+  extra_cost_paid_by_post?: boolean | null;
+};
+
+type ExtraCostTariffs = {
+  tariff_home?: number | string | null;
+  tariff_center?: number | string | null;
 };
 
 /** Sotish / bekor qilish / qisman sotishning ichki (RMQ'dan kelmaydigan) parametrlari. */
@@ -2179,13 +2193,18 @@ export class OrderLifecycleService {
     dtoComment?: string | null,
     extraCost?: number,
     notes: string[] = [],
+    paidByPost = false,
   ) {
     const parts: string[] = [];
 
     if (orderComment?.trim()) parts.push(orderComment.trim());
     if (dtoComment?.trim()) parts.push(dtoComment.trim());
     if ((extraCost ?? 0) > 0) {
-      parts.push(extraCostWithheldNote(Number(extraCost)));
+      parts.push(
+        paidByPost
+          ? postExtraCostNote(Number(extraCost))
+          : extraCostWithheldNote(Number(extraCost)),
+      );
     }
 
     for (const note of notes) {
@@ -2559,13 +2578,15 @@ export class OrderLifecycleService {
      * standart narxdan (ulushlar tagisiz) olingan: kamomad aniq emas, 503.
      */
     engineUnavailable?: boolean;
+    /** Pochta vaqtincha qoplaydigan summa (`resolveCoveredLoss`). */
+    coveredLoss?: number;
   }): void {
     const shortfall = computeTariffShortfall(
       params.marketTariff,
       params.courierShare,
       params.branchShare,
     );
-    if (shortfall <= 0) {
+    if (shortfall <= Math.max(Number(params.coveredLoss) || 0, 0)) {
       return;
     }
     if (params.engineUnavailable) {
@@ -2587,6 +2608,41 @@ export class OrderLifecycleService {
         `olgan puldan ko'p to'lashga majbur bo'ladi. Sotuv to'xtatildi — ` +
         `market yoki kuryer tarifini to'g'rilab, so'ng qaytadan urinib ko'ring.`,
     );
+  }
+
+  /**
+   * MAVJUD MARKETLARNI VAQTINCHA QOPLASH (ega, 2026-12-24). Qoida kiritilgunga
+   * qadar ochilgan marketda tarif ulushdan past bo'lsa, farqni Pochta ko'taradi
+   * va sotuv o'tadi (`sell_profit` manfiy — ataylab). Yangi zararli tarif
+   * identity'da saqlanmaydi. Kamomad bo'lmasa RPC yuborilmaydi.
+   */
+  private async resolveCoveredLoss(params: {
+    order: Pick<Order, 'id' | 'market_id' | 'where_deliver'>;
+    marketTariff: number;
+    courierShare: number;
+    branchShare: number;
+  }): Promise<number> {
+    const shortfall = computeTariffShortfall(
+      params.marketTariff,
+      params.courierShare,
+      params.branchShare,
+    );
+    if (shortfall <= 0) return 0;
+    const covered = await this.lookup
+      .getMarketCoveredLoss(String(params.order.market_id))
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `order ${params.order.id} — market qoplash summasi o'qilmadi: ${rpcErrorMessageOf(error)}`,
+        );
+        throw new RpcException({
+          statusCode: 503,
+          message:
+            "Market tarifini tekshirib bo'lmadi, birozdan so'ng qayta urinib ko'ring",
+        });
+      });
+    return params.order.where_deliver === Where_deliver.CENTER
+      ? covered.center
+      : covered.home;
   }
 
   /**
@@ -3369,16 +3425,91 @@ export class OrderLifecycleService {
   }
 
   /**
+   * Xarajat chegarasi tariflari — sotuvchining o'zi. Menejerda tarif
+   * kiritilmagan bo'lsa (ikkalasi 0) market tarifi olinadi: aks holda
+   * chegara 0 bo'lib, u umuman xarajat yoza olmasdi.
+   */
+  private extraCostLimitTariffs(
+    actor: ExtraCostTariffs | null | undefined,
+    market: ExtraCostTariffs | null | undefined,
+  ): { tariffCenter: number; tariffHome: number } {
+    const read = (row: ExtraCostTariffs | null | undefined) => ({
+      tariffCenter: Number(row?.tariff_center ?? 0) || 0,
+      tariffHome: Number(row?.tariff_home ?? 0) || 0,
+    });
+    const own = read(actor);
+    return own.tariffCenter > 0 || own.tariffHome > 0 ? own : read(market);
+  }
+
+  /**
+   * (ega 2026-12-24) Qo'shimcha xarajatni Pochta qoplaydimi
+   * (`extra_cost_paid_by_post`). Market tasdiqlagan so'rovning qayta ijrosi —
+   * market hisobidan: u aynan o'z puliga rozilik bergan.
+   */
+  private isExtraCostPaidByPost(
+    market: { extra_cost_paid_by_post?: boolean | null } | null | undefined,
+    options?: ExtraCostExecutionOptions,
+  ): boolean {
+    return (
+      market?.extra_cost_paid_by_post === true && !options?.extraCostApproval
+    );
+  }
+
+  /**
+   * Buyurtmadagi qo'shimcha xarajat, kim qoplaganidan qat'i nazar:
+   * `extra_cost` (market) + `post_extra_cost` (Pochta).
+   */
+  private orderExtraCosts(order: {
+    extra_cost?: number | string | null;
+    post_extra_cost?: number | string | null;
+  }): { market: number; post: number; total: number } {
+    const market = Math.max(Number(order.extra_cost ?? 0) || 0, 0);
+    const post = Math.max(Number(order.post_extra_cost ?? 0) || 0, 0);
+    return { market, post, total: market + post };
+  }
+
+  /**
+   * Pochta qoplagan xarajatning P&L yozuvi (`amount` ishorali: sotuvda −E,
+   * rollbackda +E) — kassa oyoqlari bilan BITTA tranzaksiyada.
+   */
+  private async enqueuePostExtraCostLedger(
+    tx: EntityManager,
+    order: { id: string; market_id?: string | null },
+    amount: number,
+    dedupKey: string,
+  ): Promise<void> {
+    if (amount === 0) return;
+    await this.outbox.enqueue(
+      'FINANCE',
+      'finance.financial_balance.record',
+      {
+        amount,
+        source_type: 'correction',
+        order_id: String(order.id),
+        related_user_id: order.market_id ? String(order.market_id) : null,
+        comment:
+          amount < 0
+            ? "Pochta qoplagan qo'shimcha xarajat"
+            : "Pochta qoplagan qo'shimcha xarajat orqaga qaytarildi",
+        dedup_key: `${POST_EXTRA_COST_LEDGER_PREFIX}${dedupKey}`,
+      },
+      { manager: tx },
+    );
+  }
+
+  /**
    * w2bDrE3i: tasdiq talabi market sozlamasidan. `extra_cost_requires_approval
    * === false` — tasdiqsiz darhol yoziladi; boshqa har qanday qiymat
    * (`true`, eski identity javobida maydon yo'q) — avvalgidek tasdiq.
    */
   private isExtraCostApprovalRequired(params: {
     extraCost: number;
-    market?: { extra_cost_requires_approval?: boolean | null } | null;
+    market?: ExtraCostMarketPolicy | null;
   }) {
     return (
       params.extraCost > 0 &&
+      // Pochta qoplasa market puli ketmaydi — uning tasdig'i ham kerak emas.
+      params.market?.extra_cost_paid_by_post !== true &&
       params.market?.extra_cost_requires_approval !== false
     );
   }
@@ -3692,7 +3823,7 @@ export class OrderLifecycleService {
    */
   private shouldDeferExtraCost(params: {
     extraCost: number;
-    market?: { extra_cost_requires_approval?: boolean | null } | null;
+    market?: ExtraCostMarketPolicy | null;
     order: { external_id?: string | null; market_id?: string | null };
     requester: { id: string; roles?: string[] };
     options?: ExtraCostExecutionOptions;
@@ -4918,7 +5049,7 @@ export class OrderLifecycleService {
     proofFiles: string[];
     dto: Record<string, unknown>;
     /** w2bDrE3i: `extra_cost_requires_approval` sozlamasi. */
-    market?: { extra_cost_requires_approval?: boolean | null } | null;
+    market?: ExtraCostMarketPolicy | null;
     /**
      * (hwTkXsGi) Market tasdig'ini qayta ijro — so'rov ochilmaydi. Ilgari
      * bu belgi `dto.extraCostApproved` edi; endi faqat ichki parametr (RMQ
@@ -5971,22 +6102,16 @@ export class OrderLifecycleService {
      */
     engineUnavailable?: boolean;
     /**
-     * Manager kuryer emas — unda tarif tushunchasi YO'Q (`tariff_*` = 0).
-     * Tarifga asoslangan chegarani unga qo'llasak, maksimum 0 chiqib manager
-     * umuman xarajat yoza olmasdi. Manager uchun nazorat boshqa: uning
-     * xarajati TASDIQLASH oqimidan o'tadi
-     * (`requestExtraCostApprovalIfNeeded`).
+     * (ega 2026-12-24) Menejer uchun istisno yo'q: uyga — yozilmaydi,
+     * markazga — chegara bilan (avval «Tasdiq bilan» marketda tekshirilmasdi).
+     * `true` — market allaqachon tasdiqlagan eski so'rovning qayta ijrosi:
+     * so'rov oldingi qoida bilan yozilgan, qaror o'zgarmaydi.
      */
-    isManager?: boolean;
-    /**
-     * `false` — market tasdig'i o'chiq (w2bDrE3i), xarajat darhol yoziladi:
-     * managerda tasdiq nazorati qolmaydi, chegara unga ham qo'llanadi.
-     */
-    approvalRequired?: boolean;
+    managerRequestApproved?: boolean;
   }): void {
     const { extraCost, mode, whereDeliver } = params;
     if (!(extraCost > 0)) return;
-    if (params.isManager && params.approvalRequired !== false) return;
+    if (params.managerRequestApproved) return;
 
     const center = Math.max(0, Number(params.tariffCenter) || 0);
     const home = Math.max(0, Number(params.tariffHome) || 0);
@@ -6842,7 +6967,7 @@ export class OrderLifecycleService {
         Order_status.SOLD,
         Order_status.PAID,
         Order_status.PARTLY_PAID,
-      ].includes(originalStatus) && !(Number(order.extra_cost ?? 0) > 0);
+      ].includes(originalStatus) && !(this.orderExtraCosts(order).total > 0);
     const saCourierless =
       isSuperAdmin &&
       (Boolean(existingSettlement) || noMoneyLeg) &&
@@ -6991,9 +7116,12 @@ export class OrderLifecycleService {
       Order_status.CANCELLED,
       Order_status.CLOSED,
     ];
-    const extraCostAmount = extraCostRefundStatuses.includes(originalStatus)
-      ? Math.max(Number(order.extra_cost ?? 0) || 0, 0)
-      : 0;
+    // Sotuvchi kassasiga jami qaytadi; market kassasiga — faqat uning qismi,
+    // Pochta qoplagani P&L ga qaytadi.
+    const refundedExtraCosts = extraCostRefundStatuses.includes(originalStatus)
+      ? this.orderExtraCosts(order)
+      : { market: 0, post: 0, total: 0 };
+    const extraCostAmount = refundedExtraCosts.total;
     // (SPEC v2) Kechiktirilgan E — egasi snapshot'dan (HQ menejeri sotuvida
     // kassa yo'q — faqat market qaytadi, bugungidek).
     const extraCostParty =
@@ -7236,8 +7364,7 @@ export class OrderLifecycleService {
        * ishlatgan bo'lishi mumkin).
        */
       if (
-        Math.max(Number(locked.extra_cost ?? 0) || 0, 0) !==
-        Math.max(Number(order.extra_cost ?? 0) || 0, 0)
+        this.orderExtraCosts(locked).total !== this.orderExtraCosts(order).total
       ) {
         this.rollbackStateChanged(
           "Rollback holati o'zgargan (qo'shimcha xarajat shu orada tasdiqlandi) — qayta urinib ko'ring",
@@ -7318,16 +7445,24 @@ export class OrderLifecycleService {
         const extraCostComment = isCancelledOriginal
           ? EXTRA_COST_ROLLBACK_COMMENT.cancelled
           : EXTRA_COST_ROLLBACK_COMMENT.sold;
-        await pay({
-          user_id: String(order.market_id),
-          cashbox_type: Cashbox_type.FOR_MARKET,
-          amount: extraCostAmount,
-          operation_type: Operation_type.INCOME,
-          source_type: Source_type.CORRECTION,
-          source_id: String(order.id),
-          created_by: String(requester.id),
-          comment: extraCostComment,
-        });
+        if (refundedExtraCosts.market > 0) {
+          await pay({
+            user_id: String(order.market_id),
+            cashbox_type: Cashbox_type.FOR_MARKET,
+            amount: refundedExtraCosts.market,
+            operation_type: Operation_type.INCOME,
+            source_type: Source_type.CORRECTION,
+            source_id: String(order.id),
+            created_by: String(requester.id),
+            comment: extraCostComment,
+          });
+        }
+        await this.enqueuePostExtraCostLedger(
+          tx,
+          order,
+          refundedExtraCosts.post,
+          `rollback:${rollbackEpoch}`,
+        );
         if (extraCostParty && extraCostPartyCashbox) {
           await pay({
             user_id: extraCostParty.user_id,
@@ -7341,7 +7476,7 @@ export class OrderLifecycleService {
           });
         }
 
-        // Daftarga teskari yozuv YO'Q (ega 2026-12-06): qo'shimcha xarajatning
+        // Market qismiga daftarda teskari yozuv YO'Q (ega 2026-12-06): uning
         // o'zi ham daftarga yozilmaydi; eski −E yozuvlari migratsiya 274
         // bilan neytrallangan — bu yerda +E yozilsa daftar ikki marta tuzalardi.
       }
@@ -7601,7 +7736,8 @@ export class OrderLifecycleService {
       // Qo'shimcha xarajat yuqorida qaytarildi — buyurtmadagi snapshot ham
       // nolga tushadi. Qolsa, keyingi rollback (qayta sotuv/bekordan keyin)
       // o'sha eski summani yana qaytarardi (audit M5).
-      const extraCostReset = extraCostAmount > 0 ? { extra_cost: 0 } : {};
+      const extraCostReset =
+        extraCostAmount > 0 ? { extra_cost: 0, post_extra_cost: 0 } : {};
       // T0UGh8bL: X ham yuqorida qaytarildi — snapshot tozalanadi (aks holda
       // keyingi rollback uni ikkinchi marta qaytarardi).
       const saleMarketPaidReset =
@@ -8187,7 +8323,7 @@ export class OrderLifecycleService {
         branch_id: order.branch_id ?? null,
         courier_id: order.courier_id ?? null,
         canceled_post_id: order.canceled_post_id ?? null,
-        extra_cost: order.extra_cost ?? null,
+        extra_cost: this.orderExtraCosts(order).total,
       },
       postCourierId: order.post_id
         ? (postCourier.get(String(order.post_id)) ?? null)
@@ -8680,7 +8816,7 @@ export class OrderLifecycleService {
       Order_status.CANCELLED,
       Order_status.CLOSED,
     ].includes(originalStatus)
-      ? Math.max(Number(order.extra_cost ?? 0) || 0, 0)
+      ? this.orderExtraCosts(order).total
       : 0;
     const snapshot = approvals.length
       ? approvals[approvals.length - 1].deferred_snapshot
@@ -15449,6 +15585,12 @@ export class OrderLifecycleService {
       courierShare,
       branchShare,
       engineUnavailable: marketPricing.engineUnavailable,
+      coveredLoss: await this.resolveCoveredLoss({
+        order,
+        marketTariff,
+        courierShare,
+        branchShare,
+      }),
     });
     const actorExpenseUserId = isManagerSale
       ? String(requester.branch_id ?? '')
@@ -15474,19 +15616,15 @@ export class OrderLifecycleService {
         extraCost,
         mode: 'sell',
         whereDeliver: order.where_deliver,
-        tariffCenter: Number(financialActor?.tariff_center ?? 0),
-        tariffHome: Number(financialActor?.tariff_home ?? 0),
+        ...this.extraCostLimitTariffs(financialActor, market),
         // KmWO9gTA DARVOZA 2: narx dvigateldan bo'lsa chegara tarif
         // jadvali / sozlamadan (kuryer tariflari farqiga tayanmaydi).
         engineLimit: this.saleExtraCostEngineLimit(marketPricing),
         engineUnavailable: marketPricing.engineUnavailable,
-        isManager:
+        managerRequestApproved:
+          Boolean(options?.extraCostApproval) &&
           this.hasRole(requester, Roles.MANAGER) &&
           !this.hasRole(requester, Roles.COURIER),
-        approvalRequired: this.isExtraCostApprovalRequired({
-          extraCost,
-          market,
-        }),
       });
     }
     // T0UGh8bL: X chegarasi — tasdiq so'rovi (extra-cost approval) va
@@ -15528,6 +15666,10 @@ export class OrderLifecycleService {
       options,
     });
     const appliedExtraCost = deferExtraCost ? 0 : extraCost;
+    // Kim qoplaydi: Pochta bo'lsa market oyoqlari va hisobida xarajat 0.
+    const paidByPost = this.isExtraCostPaidByPost(market, options);
+    const marketExtraCost = paidByPost ? 0 : appliedExtraCost;
+    const postExtraCost = paidByPost ? appliedExtraCost : 0;
     const pendingApproval = deferExtraCost
       ? null
       : await this.requestExtraCostApprovalIfNeeded({
@@ -15547,6 +15689,8 @@ export class OrderLifecycleService {
       order.comment,
       dto?.comment,
       appliedExtraCost,
+      [],
+      paidByPost,
     );
 
     // Qo'shimcha xarajat AYNAN qaysi kassadan yechiladi — daftar oyoqlari ham
@@ -15612,7 +15756,7 @@ export class OrderLifecycleService {
       debtBeforeSale,
       // (SPEC v2) Kechiktirilganda E = 0 — rad etilsa PAID holatda qolib
       // ketmasin (crit-money k).
-      extraCost: appliedExtraCost,
+      extraCost: marketExtraCost,
     });
     // X qaysi kassadan chiqqan bo'lsa, settlement'da o'sha bo'g'in va
     // yuqoridagilar shuncha kam ko'taradi — qo'shimcha xarajat bilan AYNI
@@ -15650,10 +15794,10 @@ export class OrderLifecycleService {
         id,
         requester,
         options,
-        appliedExtraCost > 0
+        marketExtraCost > 0
           ? {
               action: 'sell',
-              amount: appliedExtraCost,
+              amount: marketExtraCost,
               marketId: order.market_id,
               proofFiles,
               payload: { ...(dto ?? {}), extraCost, proofFileKeys: proofFiles },
@@ -15809,17 +15953,25 @@ export class OrderLifecycleService {
       }
 
       if (appliedExtraCost > 0) {
-        await pay({
-          user_id: String(order.market_id),
-          cashbox_type: Cashbox_type.FOR_MARKET,
-          amount: appliedExtraCost,
-          operation_type: Operation_type.EXPENSE,
-          source_type: Source_type.EXTRA_COST,
-          source_id: String(order.id),
-          created_by: String(requester.id),
-          comment: finalComment,
-          proof_files: proofFiles.length ? proofFiles : undefined,
-        });
+        if (marketExtraCost > 0) {
+          await pay({
+            user_id: String(order.market_id),
+            cashbox_type: Cashbox_type.FOR_MARKET,
+            amount: marketExtraCost,
+            operation_type: Operation_type.EXPENSE,
+            source_type: Source_type.EXTRA_COST,
+            source_id: String(order.id),
+            created_by: String(requester.id),
+            comment: finalComment,
+            proof_files: proofFiles.length ? proofFiles : undefined,
+          });
+        }
+        await this.enqueuePostExtraCostLedger(
+          tx,
+          order,
+          -postExtraCost,
+          dedupEpoch,
+        );
         if (actorExpenseCashbox) {
           await pay({
             user_id: actorExpenseUserId,
@@ -15834,8 +15986,8 @@ export class OrderLifecycleService {
           });
         }
 
-        // Daftar (`financial_balance_history`) ga yozilmaydi (ega 2026-12-06):
-        // qo'shimcha xarajat kompaniya pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
+        // Market qoplaganda daftarga yozilmaydi (ega 2026-12-06): kompaniya
+        // pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
       }
 
       /**
@@ -15890,7 +16042,8 @@ export class OrderLifecycleService {
           // Buyurtmada SAQLANADI: ilgari faqat kassa tarixida qolardi va
           // hamkorga (BeePost) umuman yetib bormasdi.
           // (SPEC v2) Kechiktirilganda 0 — tasdiq yozadi.
-          extra_cost: appliedExtraCost,
+          extra_cost: marketExtraCost,
+          post_extra_cost: postExtraCost,
           sold_at: soldAt,
           // fix3 C13 (CODE-09): sotilgan buyurtmada eski "qaytarish so'rovi"
           // belgisi qolmaydi (qisman sotuv ham tozalaydi). Qolsa, u
@@ -15961,7 +16114,7 @@ export class OrderLifecycleService {
           marketPaidLegs.courier,
         branch_amount: branchNet - extraCostLegs.branch - marketPaidLegs.branch,
         market_amount:
-          collectible - marketTariff - appliedExtraCost - marketPaidAtSale,
+          collectible - marketTariff - marketExtraCost - marketPaidAtSale,
         hasCourier: Boolean(courierCashbox),
       });
 
@@ -16023,7 +16176,8 @@ export class OrderLifecycleService {
         status: nextStatus,
         to_be_paid: netToBePaid,
         paid_amount: paidAfter,
-        extra_cost: appliedExtraCost,
+        extra_cost: marketExtraCost,
+        ...(postExtraCost > 0 ? { post_extra_cost: postExtraCost } : {}),
         ...(deferredApproval
           ? {
               extra_cost_request: {
@@ -16252,15 +16406,11 @@ export class OrderLifecycleService {
         extraCost,
         mode: 'cancel',
         whereDeliver: order.where_deliver,
-        tariffCenter: Number(financialActor?.tariff_center ?? 0),
-        tariffHome: Number(financialActor?.tariff_home ?? 0),
-        isManager:
+        ...this.extraCostLimitTariffs(financialActor, market),
+        managerRequestApproved:
+          Boolean(options?.extraCostApproval) &&
           this.hasRole(requester, Roles.MANAGER) &&
           !this.hasRole(requester, Roles.COURIER),
-        approvalRequired: this.isExtraCostApprovalRequired({
-          extraCost,
-          market,
-        }),
       });
     }
 
@@ -16288,10 +16438,16 @@ export class OrderLifecycleService {
       options,
     });
     const appliedExtraCost = deferExtraCost ? 0 : extraCost;
+    // Kim qoplaydi: Pochta bo'lsa market oyoqlari va hisobida xarajat 0.
+    const paidByPost = this.isExtraCostPaidByPost(market, options);
+    const marketExtraCost = paidByPost ? 0 : appliedExtraCost;
+    const postExtraCost = paidByPost ? appliedExtraCost : 0;
     const finalComment = this.generateSaleComment(
       order.comment,
       dto?.comment,
       appliedExtraCost,
+      [],
+      paidByPost,
     );
     const pendingApproval = deferExtraCost
       ? null
@@ -16380,10 +16536,10 @@ export class OrderLifecycleService {
         id,
         requester,
         options,
-        appliedExtraCost > 0
+        marketExtraCost > 0
           ? {
               action: 'cancel',
-              amount: appliedExtraCost,
+              amount: marketExtraCost,
               marketId: order.market_id,
               proofFiles,
               payload: { ...(dto ?? {}), extraCost, proofFileKeys: proofFiles },
@@ -16432,17 +16588,25 @@ export class OrderLifecycleService {
         this.updateCashboxBalance({ ...data, dedup_epoch: dedupEpoch }, tx);
 
       if (appliedExtraCost > 0) {
-        await pay({
-          user_id: String(order.market_id),
-          cashbox_type: Cashbox_type.FOR_MARKET,
-          amount: appliedExtraCost,
-          operation_type: Operation_type.EXPENSE,
-          source_type: Source_type.EXTRA_COST,
-          source_id: String(order.id),
-          created_by: String(requester.id),
-          comment: finalComment,
-          proof_files: proofFiles.length ? proofFiles : undefined,
-        });
+        if (marketExtraCost > 0) {
+          await pay({
+            user_id: String(order.market_id),
+            cashbox_type: Cashbox_type.FOR_MARKET,
+            amount: marketExtraCost,
+            operation_type: Operation_type.EXPENSE,
+            source_type: Source_type.EXTRA_COST,
+            source_id: String(order.id),
+            created_by: String(requester.id),
+            comment: finalComment,
+            proof_files: proofFiles.length ? proofFiles : undefined,
+          });
+        }
+        await this.enqueuePostExtraCostLedger(
+          tx,
+          order,
+          -postExtraCost,
+          dedupEpoch,
+        );
         if (actorExpenseCashbox) {
           await pay({
             user_id: actorExpenseUserId,
@@ -16457,8 +16621,8 @@ export class OrderLifecycleService {
           });
         }
 
-        // Daftar (`financial_balance_history`) ga yozilmaydi (ega 2026-12-06):
-        // qo'shimcha xarajat kompaniya pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
+        // Market qoplaganda daftarga yozilmaydi (ega 2026-12-06): kompaniya
+        // pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
 
         /**
          * ⚠️ KREDIT QATORI — SETTLEMENT DAFTARI KASSA BILAN TENGLASHADI.
@@ -16481,7 +16645,7 @@ export class OrderLifecycleService {
           market_id: order.market_id ? String(order.market_id) : null,
           courier_amount: extraCostLegs.courier ? -extraCostLegs.courier : 0,
           branch_amount: extraCostLegs.branch ? -extraCostLegs.branch : 0,
-          market_amount: -appliedExtraCost,
+          market_amount: -marketExtraCost || 0,
           hasCourier: extraCostLegs.courier > 0,
         });
       }
@@ -16513,7 +16677,8 @@ export class OrderLifecycleService {
            * bu yerda 0 bo'lsa ham xavfsiz: 0 yozadi (default bilan bir xil).
            * (SPEC v2) Kechiktirilganda 0 — tasdiq yozadi.
            */
-          extra_cost: appliedExtraCost,
+          extra_cost: marketExtraCost,
+          post_extra_cost: postExtraCost,
           /**
            * ⚠️ BEKOR QILINGAN BUYURTMADA MARKETGA QARZ YO'Q (pLmAsEsj).
            *
@@ -16583,7 +16748,8 @@ export class OrderLifecycleService {
       old_value: { status: Order_status.WAITING },
       new_value: {
         status: Order_status.CANCELLED,
-        extra_cost: appliedExtraCost,
+        extra_cost: marketExtraCost,
+        ...(postExtraCost > 0 ? { post_extra_cost: postExtraCost } : {}),
         ...(deferredApproval
           ? {
               extra_cost_request: {
@@ -17876,6 +18042,12 @@ export class OrderLifecycleService {
       courierShare,
       branchShare,
       engineUnavailable: marketPricing.engineUnavailable,
+      coveredLoss: await this.resolveCoveredLoss({
+        order,
+        marketTariff,
+        courierShare,
+        branchShare,
+      }),
     });
     const actorExpenseUserId = isManagerRequester
       ? String(requester.branch_id ?? '')
@@ -17902,19 +18074,15 @@ export class OrderLifecycleService {
         extraCost,
         mode: 'sell',
         whereDeliver: order.where_deliver,
-        tariffCenter: Number(financialActor?.tariff_center ?? 0),
-        tariffHome: Number(financialActor?.tariff_home ?? 0),
+        ...this.extraCostLimitTariffs(financialActor, market),
         // KmWO9gTA DARVOZA 2: narx dvigateldan bo'lsa chegara tarif
         // jadvali / sozlamadan (kuryer tariflari farqiga tayanmaydi).
         engineLimit: this.saleExtraCostEngineLimit(marketPricing),
         engineUnavailable: marketPricing.engineUnavailable,
-        isManager:
+        managerRequestApproved:
+          Boolean(options?.extraCostApproval) &&
           this.hasRole(requester, Roles.MANAGER) &&
           !this.hasRole(requester, Roles.COURIER),
-        approvalRequired: this.isExtraCostApprovalRequired({
-          extraCost,
-          market,
-        }),
       });
     }
     // Partly-sell is a sell variant → evaluated against SELL_* conditions, with
@@ -17939,6 +18107,10 @@ export class OrderLifecycleService {
       options,
     });
     const appliedExtraCost = deferExtraCost ? 0 : extraCost;
+    // Kim qoplaydi: Pochta bo'lsa market oyoqlari va hisobida xarajat 0.
+    const paidByPost = this.isExtraCostPaidByPost(market, options);
+    const marketExtraCost = paidByPost ? 0 : appliedExtraCost;
+    const postExtraCost = paidByPost ? appliedExtraCost : 0;
     const pendingApproval = deferExtraCost
       ? null
       : await this.requestExtraCostApprovalIfNeeded({
@@ -18052,6 +18224,7 @@ export class OrderLifecycleService {
       })
         ? ['Buyurtma arzonroqqa sotildi!']
         : [],
+      paidByPost,
     );
     // Bola buyurtmaning filiali va egasi faqat bola ochilganda kerak — narx
     // tushirib sotuvda filiali aniqlanmagan buyurtma keraksiz 400 olmasin.
@@ -18165,10 +18338,10 @@ export class OrderLifecycleService {
         id,
         requester,
         options,
-        appliedExtraCost > 0
+        marketExtraCost > 0
           ? {
               action: 'partly_sell',
-              amount: appliedExtraCost,
+              amount: marketExtraCost,
               marketId: order.market_id,
               proofFiles,
               payload: { ...(dto ?? {}), extraCost, proofFileKeys: proofFiles },
@@ -18337,17 +18510,25 @@ export class OrderLifecycleService {
       }
 
       if (appliedExtraCost > 0) {
-        await pay({
-          user_id: String(order.market_id),
-          cashbox_type: Cashbox_type.FOR_MARKET,
-          amount: appliedExtraCost,
-          operation_type: Operation_type.EXPENSE,
-          source_type: Source_type.EXTRA_COST,
-          source_id: String(order.id),
-          created_by: String(requester.id),
-          comment: finalComment,
-          proof_files: proofFiles.length ? proofFiles : undefined,
-        });
+        if (marketExtraCost > 0) {
+          await pay({
+            user_id: String(order.market_id),
+            cashbox_type: Cashbox_type.FOR_MARKET,
+            amount: marketExtraCost,
+            operation_type: Operation_type.EXPENSE,
+            source_type: Source_type.EXTRA_COST,
+            source_id: String(order.id),
+            created_by: String(requester.id),
+            comment: finalComment,
+            proof_files: proofFiles.length ? proofFiles : undefined,
+          });
+        }
+        await this.enqueuePostExtraCostLedger(
+          tx,
+          order,
+          -postExtraCost,
+          dedupEpoch,
+        );
         if (actorExpenseCashbox) {
           await pay({
             user_id: actorExpenseUserId,
@@ -18362,8 +18543,8 @@ export class OrderLifecycleService {
           });
         }
 
-        // Daftar (`financial_balance_history`) ga yozilmaydi (ega 2026-12-06):
-        // qo'shimcha xarajat kompaniya pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
+        // Market qoplaganda daftarga yozilmaydi (ega 2026-12-06): kompaniya
+        // pulini o'zgartirmaydi — `extra-cost-ledger.ts`.
       }
 
       await this.updateFull(
@@ -18380,7 +18561,8 @@ export class OrderLifecycleService {
            * yo'l uni yozmasdi — rollback eski (yoki 0) qiymatni ko'rardi.
            * (SPEC v2) Kechiktirilganda 0 — tasdiq yozadi.
            */
-          extra_cost: appliedExtraCost,
+          extra_cost: marketExtraCost,
+          post_extra_cost: postExtraCost,
           market_tariff: marketTariff,
           courier_tariff: courierTariff,
           courier_share: courierShare,
@@ -18435,7 +18617,7 @@ export class OrderLifecycleService {
         // kassadan farq qilardi.
         courier_amount: collectible - courierShare - extraCostLegs.courier,
         branch_amount: branchNet - extraCostLegs.branch,
-        market_amount: collectible - marketTariff - appliedExtraCost,
+        market_amount: collectible - marketTariff - marketExtraCost,
         hasCourier: Boolean(courierCashbox),
       });
 
@@ -19419,6 +19601,7 @@ export class OrderLifecycleService {
       paid_amount?: number;
       /** Kuryer yozgan qo'shimcha xarajat — buyurtmada saqlanadi. */
       extra_cost?: number;
+      post_extra_cost?: number;
       /**
        * Mijoz oldindan to'lagan qism. Faqat ichki chaqiruvlar (hamkor
        * posilkasini yangilash) — HTTP PATCH'da taqiqlangan.
@@ -19693,6 +19876,10 @@ export class OrderLifecycleService {
         typeof dto.extra_cost !== 'undefined'
           ? dto.extra_cost
           : order.extra_cost,
+      post_extra_cost:
+        typeof dto.post_extra_cost !== 'undefined'
+          ? dto.post_extra_cost
+          : order.post_extra_cost,
       to_be_paid: dto.to_be_paid ?? order.to_be_paid,
       paid_online_amount:
         typeof dto.paid_online_amount !== 'undefined'

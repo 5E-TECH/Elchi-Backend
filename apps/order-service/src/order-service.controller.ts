@@ -2428,6 +2428,21 @@ export class OrderServiceController {
   }
 
   /**
+   * (2026-12-24) Bir nechta buyurtma bitta so'rovda (`order.find_by_id_enriched`
+   * bilan AYNI shakl; so'ralgan tartibda, topilmagani `null`). Transfer-batch
+   * tafsilotidagi N+1 o'rniga.
+   */
+  @MessagePattern({ cmd: 'order.find_by_ids_enriched' })
+  findByIdsEnriched(
+    @Payload() data: { ids?: unknown },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderService.findByIdsEnriched(data?.ids),
+    );
+  }
+
+  /**
    * Kiruvchi posilkalarning manbalari — "Kiruvchi posilkalar" ekrani avval
    * manba so'raydi, keyin o'sha manbaning posilkalarini skanerlaydi.
    */

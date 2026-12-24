@@ -443,6 +443,15 @@ function orderClientOf(
             },
           });
         }
+        // (2026-12-24) biriktirish buyurtmalarni bitta find_all (search_order_ids) bilan o'qiydi.
+        if (pattern.cmd === 'order.find_all') {
+          const ids: string[] = (payload as any)?.query?.search_order_ids ?? [];
+          return of({
+            data: {
+              data: ids.map((id) => orders.get(String(id))).filter(Boolean),
+            },
+          });
+        }
         if (pattern.cmd === 'order.find_by_id') {
           return of(orders.get(String(payload.id)));
         }

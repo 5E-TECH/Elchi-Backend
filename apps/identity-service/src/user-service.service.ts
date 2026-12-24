@@ -80,6 +80,7 @@ import {
   ActivityDescribeUz,
   ActivityLogService,
   Cashbox_type,
+  CourierCompensationMode,
   Commission_type,
   ExpenseProofCondition,
   generateTempPassword,
@@ -111,6 +112,7 @@ import {
   resolveAudience,
   type AudienceResolveInput,
 } from './audience/audience-resolver';
+import { TariffLimitsService } from './tariff-limits/tariff-limits.service';
 
 /**
  * HQ (bosh ofis) da MENEJER bo'lmaydi. Matn branch-service
@@ -554,6 +556,11 @@ export class UserServiceService implements OnModuleInit {
     @Optional()
     @InjectRepository(SalaryChange)
     private readonly salaryChanges?: Repository<SalaryChange>,
+    /**
+     * (2026-12-24) Tarif chegarasi: market tarifi sotuvchi ulushidan past
+     * bo'lmasin. Ixtiyoriy — spec'lar servisni usiz quradi (tekshiruvsiz).
+     */
+    @Optional() private readonly tariffLimits?: TariffLimitsService,
   ) {}
 
   /**
@@ -592,6 +599,10 @@ export class UserServiceService implements OnModuleInit {
     delete safeUser.refresh_token;
     delete safeUser.session_epoch;
     delete safeUser.market_tg_token;
+    // (2026-12-24) Pochta qoplaydigan farq — ichki pul siyosati: market,
+    // menejer va kuryerga ko'rinmaydi (`GET /markets/tariff-limits`, admin).
+    delete safeUser.covered_loss_home;
+    delete safeUser.covered_loss_center;
     // (td89SKXQ #5 / 4TfLyTrL) telegram_id — chat manzili, javobga chiqmaydi;
     // o'rniga faqat holat (profil "ulangan/ulanmagan", admin ro'yxati).
     if ('telegram_id' in safeUser) {
@@ -2232,6 +2243,8 @@ export class UserServiceService implements OnModuleInit {
       salary_payer: admin.salary_payer ?? null,
       tariff_home: admin.tariff_home,
       tariff_center: admin.tariff_center,
+      covered_loss_home: admin.covered_loss_home ?? 0,
+      covered_loss_center: admin.covered_loss_center ?? 0,
       default_tariff: admin.default_tariff,
       commission_type: admin.commission_type,
       commission_value: admin.commission_value,
@@ -2339,6 +2352,22 @@ export class UserServiceService implements OnModuleInit {
         ? dto.salary_change_reason.trim() || null
         : null,
     );
+
+    if (requesterIsPrivileged || !requesterIsSelf) {
+      if (admin.role === Roles.MARKET) {
+        await this.applyMarketTariffLimits(admin, dto, requester);
+      } else if (
+        admin.role === Roles.MANAGER ||
+        (admin.role === Roles.COURIER &&
+          admin.compensation_mode !== CourierCompensationMode.SALARY_ONLY)
+      ) {
+        await this.tariffLimits?.assertSellerRaise(
+          { home: dto.tariff_home, center: dto.tariff_center },
+          { home: admin.tariff_home, center: admin.tariff_center },
+          this.canSeeTariffNames(requester),
+        );
+      }
+    }
 
     if (
       typeof dto.tariff_home !== 'undefined' &&
@@ -2542,6 +2571,8 @@ export class UserServiceService implements OnModuleInit {
         salary_payer: saved.salary_payer ?? null,
         tariff_home: saved.tariff_home,
         tariff_center: saved.tariff_center,
+        covered_loss_home: saved.covered_loss_home ?? 0,
+        covered_loss_center: saved.covered_loss_center ?? 0,
         default_tariff: saved.default_tariff,
         commission_type: saved.commission_type,
         commission_value: saved.commission_value,
@@ -4067,6 +4098,14 @@ export class UserServiceService implements OnModuleInit {
     const hashedPassword = await this.bcryptEncryption.encrypt(
       initialPassword.password,
     );
+    // (2026-12-24) Zararli tarif saqlanmaydi (400); berilmagan tarif — eng
+    // kam ruxsat etilgan narx (tarifsiz marketda sotuv doim to'silardi).
+    const tariffs = this.tariffLimits
+      ? await this.tariffLimits.resolveNewMarketTariffs(
+          { home: dto.tariff_home, center: dto.tariff_center },
+          this.canSeeTariffNames(requester),
+        )
+      : { home: dto.tariff_home ?? null, center: dto.tariff_center ?? null };
 
     const market = this.users.create({
       name: dto.name,
@@ -4086,10 +4125,8 @@ export class UserServiceService implements OnModuleInit {
       // created_by — kim yaratgan (ma'lumot va audit). 2026-11-12: menejer
       // o'zi yaratgan marketni ro'yxatda va tafsilotda KO'RADI (tahrir yo'q).
       created_by: this.createdByOf(requester),
-      // KmWO9gTA: tariflar LEGACY va ixtiyoriy — berilmasa NULL (0 emas:
-      // 0 "bepul yetkazish" kelishuvi degani bo'lardi).
-      tariff_home: dto.tariff_home ?? null,
-      tariff_center: dto.tariff_center ?? null,
+      tariff_home: tariffs.home,
+      tariff_center: tariffs.center,
       weight_volume_pricing: dto.weight_volume_pricing ?? true,
       add_order: dto.add_order ?? false,
       cancelled_handover_qr_required:
@@ -4107,6 +4144,7 @@ export class UserServiceService implements OnModuleInit {
       // w2bDrE3i: YANGI market — sukut yopiq, tasdiq talab qilinadi.
       extra_cost_enabled: dto.extra_cost_enabled ?? false,
       extra_cost_requires_approval: dto.extra_cost_requires_approval ?? true,
+      extra_cost_paid_by_post: dto.extra_cost_paid_by_post ?? false,
       // VRyloH62: operator raqami sozlamasi (sukut — majburiy emas).
       require_operator_phone: dto.require_operator_phone ?? false,
       default_operator_phone: defaultOperatorPhone ?? null,
@@ -4175,6 +4213,11 @@ export class UserServiceService implements OnModuleInit {
         requester,
         Roles.COURIER,
       ),
+    );
+    await this.tariffLimits?.assertSellerRaise(
+      { home: dto.tariff_home, center: dto.tariff_center },
+      {},
+      this.canSeeTariffNames(requester),
     );
     const courier = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
@@ -4325,6 +4368,11 @@ export class UserServiceService implements OnModuleInit {
         requester,
         Roles.MANAGER,
       ),
+    );
+    await this.tariffLimits?.assertSellerRaise(
+      { home: dto.tariff_home, center: dto.tariff_center },
+      {},
+      this.canSeeTariffNames(requester),
     );
     const manager = this.users.create({
       // 2026-11-04: odam ismi — har so'z bosh harfi katta.
@@ -4685,12 +4733,15 @@ export class UserServiceService implements OnModuleInit {
       status: market.status,
       tariff_home: market.tariff_home,
       tariff_center: market.tariff_center,
+      covered_loss_home: market.covered_loss_home ?? 0,
+      covered_loss_center: market.covered_loss_center ?? 0,
       default_tariff: market.default_tariff,
       add_order: market.add_order,
       cancelled_handover_qr_required: market.cancelled_handover_qr_required,
       expense_proof_conditions: market.expense_proof_conditions,
       extra_cost_enabled: market.extra_cost_enabled,
       extra_cost_requires_approval: market.extra_cost_requires_approval,
+      extra_cost_paid_by_post: market.extra_cost_paid_by_post ?? false,
       cashbox_debt_enabled: market.cashbox_debt_enabled ?? false,
       sale_confirm_enabled: market.sale_confirm_enabled ?? true,
       require_operator_phone: market.require_operator_phone,
@@ -4713,6 +4764,7 @@ export class UserServiceService implements OnModuleInit {
       dto.default_operator_phone,
     );
     const problemPhone = this.resolveMarketProblemPhone(dto, market, requester);
+    await this.applyMarketTariffLimits(market, dto, requester);
     const marketEpochBefore = Number(market.session_epoch) || 0;
 
     if (dto.phone_number && dto.phone_number !== market.phone_number) {
@@ -4800,6 +4852,10 @@ export class UserServiceService implements OnModuleInit {
       market.extra_cost_requires_approval = dto.extra_cost_requires_approval;
     }
 
+    if (typeof dto.extra_cost_paid_by_post !== 'undefined') {
+      market.extra_cost_paid_by_post = dto.extra_cost_paid_by_post;
+    }
+
     if (typeof dto.cashbox_debt_enabled !== 'undefined') {
       market.cashbox_debt_enabled = dto.cashbox_debt_enabled;
     }
@@ -4862,12 +4918,15 @@ export class UserServiceService implements OnModuleInit {
         status: saved.status,
         tariff_home: saved.tariff_home,
         tariff_center: saved.tariff_center,
+        covered_loss_home: saved.covered_loss_home ?? 0,
+        covered_loss_center: saved.covered_loss_center ?? 0,
         default_tariff: saved.default_tariff,
         add_order: saved.add_order,
         cancelled_handover_qr_required: saved.cancelled_handover_qr_required,
         expense_proof_conditions: saved.expense_proof_conditions,
         extra_cost_enabled: saved.extra_cost_enabled,
         extra_cost_requires_approval: saved.extra_cost_requires_approval,
+        extra_cost_paid_by_post: saved.extra_cost_paid_by_post ?? false,
         cashbox_debt_enabled: saved.cashbox_debt_enabled ?? false,
         sale_confirm_enabled: saved.sale_confirm_enabled ?? true,
         require_operator_phone: saved.require_operator_phone,
@@ -5003,12 +5062,14 @@ export class UserServiceService implements OnModuleInit {
     dto: {
       extra_cost_enabled?: unknown;
       extra_cost_requires_approval?: unknown;
+      extra_cost_paid_by_post?: unknown;
     },
     requester?: RequesterContext,
   ): void {
     const fields = [
       'extra_cost_enabled',
       'extra_cost_requires_approval',
+      'extra_cost_paid_by_post',
     ] as const;
     const touched = fields.filter((field) => dto[field] !== undefined);
     if (touched.length === 0) {
@@ -5970,6 +6031,9 @@ export class UserServiceService implements OnModuleInit {
       };
     });
     await this.assertRegionsExist(regions.map((r) => r.region_id));
+    if (courier.compensation_mode !== CourierCompensationMode.SALARY_ONLY) {
+      await this.assertCourierRegionTariffs(courier, regions, requester);
+    }
 
     const before = await this.users.manager.getRepository(CourierRegion).find({
       where: { courier_id: String(courier.id) },
@@ -6032,6 +6096,85 @@ export class UserServiceService implements OnModuleInit {
       ),
       200,
       'Courier regions saved',
+    );
+  }
+
+  /** Viloyat tariflarining eng kattasi umumiy tarif kabi tekshiriladi. */
+  private async assertCourierRegionTariffs(
+    courier: User,
+    regions: Array<{
+      tariff_home: number | null;
+      tariff_center: number | null;
+    }>,
+    requester?: RequesterContext,
+  ): Promise<void> {
+    const maxOf = (values: Array<number | null>) =>
+      Math.max(0, ...values.map((value) => Number(value ?? 0)));
+    await this.tariffLimits?.assertSellerRaise(
+      {
+        home: maxOf(regions.map((r) => r.tariff_home)),
+        center: maxOf(regions.map((r) => r.tariff_center)),
+      },
+      { home: courier.tariff_home, center: courier.tariff_center },
+      this.canSeeTariffNames(requester),
+    );
+  }
+
+  /**
+   * Xato matnida boshqa sotuvchi / market nomi va summasi — faqat haqiqiy
+   * SUPERADMIN / ADMIN ga. Menejer market tarifini ko'rmaydi (D5NxxpJW),
+   * hamkor so'rovi esa `partner:<id>` nomidan SUPERADMIN roli bilan keladi.
+   */
+  private canSeeTariffNames(requester?: RequesterContext): boolean {
+    return (
+      this.createdByOf(requester) !== null &&
+      (this.hasRole(requester, Roles.SUPERADMIN) ||
+        this.hasRole(requester, Roles.ADMIN))
+    );
+  }
+
+  /** Market tarifi o'zgarsa: chegara tekshiriladi, vaqtincha qoplash tugaydi. */
+  private async applyMarketTariffLimits(
+    market: User,
+    dto: { tariff_home?: number | null; tariff_center?: number | null },
+    requester?: RequesterContext,
+  ): Promise<void> {
+    const changed = await this.tariffLimits?.assertMarketChange(
+      { home: dto.tariff_home, center: dto.tariff_center },
+      { home: market.tariff_home, center: market.tariff_center },
+      this.canSeeTariffNames(requester),
+    );
+    if (changed?.includes('home')) market.covered_loss_home = 0;
+    if (changed?.includes('center')) market.covered_loss_center = 0;
+  }
+
+  /** `identity.market.tariff_limits` — tarif formalari uchun (admin). */
+  async getTariffLimits(marketId?: string | null) {
+    const id = String(marketId ?? '').trim();
+    if (id && !/^\d+$/.test(id)) this.badRequest("market_id noto'g'ri");
+    if (!this.tariffLimits) {
+      throw new RpcException(errorRes('Tarif chegarasi ulanmagan', 503));
+    }
+    const [marketMin, sellerMax, coveredLoss] = await Promise.all([
+      this.tariffLimits.marketMin(),
+      this.tariffLimits.sellerMax(),
+      id ? this.tariffLimits.coveredLoss(id) : null,
+    ]);
+    return successRes({
+      market_min: marketMin,
+      seller_max: sellerMax,
+      covered_loss: coveredLoss,
+    });
+  }
+
+  /** `identity.market.covered_loss` — sotuv himoyasi (order-service). */
+  async getMarketCoveredLoss(marketId: string) {
+    if (!/^\d+$/.test(String(marketId ?? ''))) this.badRequest("id noto'g'ri");
+    return successRes(
+      (await this.tariffLimits?.coveredLoss(String(marketId))) ?? {
+        home: 0,
+        center: 0,
+      },
     );
   }
 

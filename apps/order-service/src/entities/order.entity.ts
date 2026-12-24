@@ -310,6 +310,15 @@ export class Order extends BaseEntity {
   extra_cost!: number;
 
   /**
+   * Pochta qoplagan qo'shimcha xarajat (market sozlamasi
+   * `extra_cost_paid_by_post`, sotuv / bekor paytidagi holat). `extra_cost`
+   * dan ALOHIDA: u hamma joyda marketdan ayriladi, bu esa — Pochtaning o'z
+   * xarajati. Bitta amalda ikkalasidan faqat bittasi to'ladi.
+   */
+  @Column({ type: 'int', default: 0 })
+  post_extra_cost!: number;
+
+  /**
    * MIJOZ ONLAYN TO'LAGAN SUMMA (Uzum, Alif, Payme, Click, bank).
    *
    * ⚠️ `paid_amount` BILAN ARALASHTIRMANG — ular butunlay boshqa narsa:

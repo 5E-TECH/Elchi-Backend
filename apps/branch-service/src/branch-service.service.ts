@@ -173,6 +173,13 @@ const DISPATCHABLE_ORDER_STATUSES: ReadonlySet<string> = new Set<string>([
 
 /** Xabarda ko'rsatiladigan buyurtma id'lari soni (qolgani "+N ta"). */
 const DISPATCH_MESSAGE_ORDER_ID_LIMIT = 20;
+/**
+ * (2026-12-24) Transfer-batch tafsilotida bitta `order.find_by_ids_enriched`
+ * dagi buyurtmalar soni (order-service `ORDER_ENRICHED_MAX_IDS` bilan bir).
+ */
+const TRANSFER_BATCH_ENRICH_CHUNK = 200;
+/** `finance.cashbox.find_by_users` bir so'rovidagi id soni (finance chegarasi `LOOKUP_LIST_MAX_LIMIT`). */
+const COURIER_CASHBOX_LOOKUP_CHUNK = 500;
 
 /**
  * LC-02 — jo'natishdan keyin manba pochtani o'chirishdan OLDIN unga hali
@@ -3205,6 +3212,57 @@ export class BranchServiceService implements OnModuleInit {
     return sendResult;
   }
 
+  /**
+   * (2026-12-24) Paket qatorlariga buyurtma (`order`) — bitta (yoki 200 talik
+   * bo'laklarda bir nechta) `order.find_by_ids_enriched` bilan. Ilgari har
+   * qatorga alohida `order.find_by_id_enriched` (order-service ichida yana
+   * 5 RPC) — 100 buyurtmali partiya ≈ 600 RPC, staging'da
+   * `/transfer-batches/1` 4,8 s, `/remaining` 4,0 s.
+   *
+   * Avvalgidek: buyurtma topilmasa yoki order-service javob bermasa —
+   * `order: null` (sahifa yiqilmaydi).
+   */
+  private async withEnrichedOrders(
+    rawItems: Array<Record<string, unknown>>,
+  ): Promise<Array<Record<string, unknown>>> {
+    const orderIdOf = (item: Record<string, unknown>) =>
+      this.idText(item?.order_id);
+    const ids = [...new Set(rawItems.map(orderIdOf).filter(Boolean))];
+    const orders = new Map<string, Record<string, unknown>>();
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += TRANSFER_BATCH_ENRICH_CHUNK) {
+      chunks.push(ids.slice(i, i + TRANSFER_BATCH_ENRICH_CHUNK));
+    }
+    await Promise.all(
+      chunks.map(async (chunk) => {
+        try {
+          const res = await this.sendOrderCommand<{ data?: unknown }>(
+            'order.find_by_ids_enriched',
+            { ids: chunk },
+          );
+          const list = Array.isArray(res?.data) ? res.data : [];
+          for (const order of list) {
+            if (order && typeof order === 'object') {
+              const record = order as Record<string, unknown>;
+              const id = this.idText(record.id);
+              if (id) orders.set(id, record);
+            }
+          }
+        } catch (error) {
+          this.logger.warn(
+            `Paket buyurtmalari olinmadi (${chunk.length} ta): ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }),
+    );
+    return rawItems.map((item) => ({
+      ...item,
+      order: orders.get(orderIdOf(item)) ?? null,
+    }));
+  }
+
   async findRemainingTransferBatchById(
     id: string,
     requester?: RequesterContext,
@@ -3254,32 +3312,7 @@ export class BranchServiceService implements OnModuleInit {
       ? (batchRecord.items as Array<Record<string, unknown>>)
       : [];
 
-    const enrichedItems = await Promise.all(
-      rawItems.map(async (item) => {
-        const orderId = String((item?.order_id ?? '') as string).trim();
-        if (!orderId) {
-          return { ...item, order: null };
-        }
-
-        try {
-          const orderRes = await this.sendOrderCommand<{
-            data?: Record<string, unknown>;
-          }>('order.find_by_id_enriched', { id: orderId });
-          return {
-            ...item,
-            order:
-              (orderRes as { data?: Record<string, unknown> })?.data ??
-              orderRes ??
-              null,
-          };
-        } catch {
-          return {
-            ...item,
-            order: null,
-          };
-        }
-      }),
-    );
+    const enrichedItems = await this.withEnrichedOrders(rawItems);
 
     return {
       ...batchRecord,
@@ -3747,32 +3780,7 @@ export class BranchServiceService implements OnModuleInit {
       ? (batchRecord.items as Array<Record<string, unknown>>)
       : [];
 
-    const enrichedItems = await Promise.all(
-      rawItems.map(async (item) => {
-        const orderId = String((item?.order_id ?? '') as string).trim();
-        if (!orderId) {
-          return { ...item, order: null };
-        }
-
-        try {
-          const orderRes = await this.sendOrderCommand<{
-            data?: Record<string, unknown>;
-          }>('order.find_by_id_enriched', { id: orderId });
-          return {
-            ...item,
-            order:
-              (orderRes as { data?: Record<string, unknown> })?.data ??
-              orderRes ??
-              null,
-          };
-        } catch {
-          return {
-            ...item,
-            order: null,
-          };
-        }
-      }),
-    );
+    const enrichedItems = await this.withEnrichedOrders(rawItems);
 
     const branchRefs = await this.transferBatchBranchRefs([
       sourceBranchId,
@@ -5898,25 +5906,44 @@ export class BranchServiceService implements OnModuleInit {
       ),
     );
 
-    await Promise.all(
-      allCourierIds.map(async (courierId) => {
-        try {
-          const cashboxRes = await this.sendFinanceCommand<{
-            data?: { balance?: number | string };
-          }>('finance.cashbox.find_by_user', {
-            user_id: courierId,
-            cashbox_type: Cashbox_type.FOR_COURIER,
-          });
-          const rawBalance = Number(cashboxRes?.data?.balance ?? 0);
+    // (2026-12-24) Kuryer kassalari BITTA `finance.cashbox.find_by_users`
+    // (bo'laklarda) bilan. Ilgari har kuryerga alohida `find_by_user` edi —
+    // yuzlab RPC finance-service navbatini to'ldirib, bir vaqtda kelgan
+    // «Kassa balansi» so'rovini (analytics 2,5 s) kechiktirardi;
+    // GET /branches?limit=1000 ham shundan sekin edi. Kassasi yo'q yoki
+    // finance javob bermasa — 0 (avvalgidek).
+    for (const courierId of allCourierIds)
+      courierBalanceByUserId.set(courierId, 0);
+    for (
+      let at = 0;
+      at < allCourierIds.length;
+      at += COURIER_CASHBOX_LOOKUP_CHUNK
+    ) {
+      const chunk = allCourierIds.slice(at, at + COURIER_CASHBOX_LOOKUP_CHUNK);
+      try {
+        const res = await this.sendFinanceCommand<{
+          data?: {
+            items?: Array<{ user_id?: unknown; balance?: number | string }>;
+          };
+        }>('finance.cashbox.find_by_users', {
+          user_ids: chunk,
+          cashbox_type: Cashbox_type.FOR_COURIER,
+        });
+        for (const cashbox of res?.data?.items ?? []) {
+          const userId = this.idText(cashbox?.user_id);
+          if (!userId || !courierBalanceByUserId.has(userId)) continue;
+          const rawBalance = Number(cashbox?.balance ?? 0);
           courierBalanceByUserId.set(
-            courierId,
+            userId,
             Number.isFinite(rawBalance) ? rawBalance : 0,
           );
-        } catch {
-          courierBalanceByUserId.set(courierId, 0);
         }
-      }),
-    );
+      } catch (error) {
+        this.logger.warn(
+          `Kuryer kassalari olinmadi (${chunk.length} ta): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
 
     /**
      * ⚠️ FILIAL QARZI ENDI LEDGERDAN, BAZADA HISOBLANADI (Scale 1 — 3-joy).

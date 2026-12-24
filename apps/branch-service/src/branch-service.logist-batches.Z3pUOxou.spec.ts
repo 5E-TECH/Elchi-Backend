@@ -32,27 +32,38 @@ const batch = (id: string, target_region_id: string | null) => ({
 function make(listItems = [batch('601', '5'), batch('602', '7')]) {
   const svc = Object.create(BranchServiceService.prototype) as Stubbed &
     Pick<BranchServiceService, 'findTransferBatches' | 'findTransferBatchById'>;
-  svc.sendOrderCommand = jest.fn((cmd: string, payload: { id?: string }) => {
-    if (cmd === 'order.transfer_batch.find_all') {
-      return Promise.resolve({
-        statusCode: 200,
-        data: {
-          items: listItems,
-          meta: { page: 1, limit: 20, total: listItems.length, totalPages: 1 },
-        },
-      });
-    }
-    if (cmd === 'order.transfer_batch.find_by_id') {
-      return Promise.resolve({
-        statusCode: 200,
-        data: batch(String(payload?.id), payload?.id === '601' ? '5' : '7'),
-      });
-    }
-    if (cmd === 'order.find_by_id_enriched') {
-      return Promise.resolve({ id: '100', total_price: 250000 });
-    }
-    return Promise.resolve({});
-  });
+  svc.sendOrderCommand = jest.fn(
+    (cmd: string, payload: { id?: string; ids?: string[] }) => {
+      if (cmd === 'order.transfer_batch.find_all') {
+        return Promise.resolve({
+          statusCode: 200,
+          data: {
+            items: listItems,
+            meta: {
+              page: 1,
+              limit: 20,
+              total: listItems.length,
+              totalPages: 1,
+            },
+          },
+        });
+      }
+      if (cmd === 'order.transfer_batch.find_by_id') {
+        return Promise.resolve({
+          statusCode: 200,
+          data: batch(String(payload?.id), payload?.id === '601' ? '5' : '7'),
+        });
+      }
+      // (2026-12-24) paket buyurtmalari bitta so'rovda (N+1 emas).
+      if (cmd === 'order.find_by_ids_enriched') {
+        return Promise.resolve({
+          statusCode: 200,
+          data: (payload?.ids ?? []).map((id) => ({ id, total_price: 250000 })),
+        });
+      }
+      return Promise.resolve({});
+    },
+  );
   svc.resolveAccessScope = jest.fn(() =>
     Promise.resolve({
       readableBranchIds: new Set<string>(),
@@ -201,7 +212,7 @@ describe('umumiy filial paketi (barcha viloyatlar) — logist va viloyat maydonl
   function makeMixed(detail: ReturnType<typeof mixed>) {
     const svc = make([mixed('701', ['5', '7']), mixed('702', ['7', '8'])]);
     svc.sendOrderCommand.mockImplementation(
-      (cmd: string, payload: { id?: string }) => {
+      (cmd: string, payload: { id?: string; ids?: string[] }) => {
         if (cmd === 'order.transfer_batch.find_all') {
           return Promise.resolve({
             statusCode: 200,
@@ -214,12 +225,12 @@ describe('umumiy filial paketi (barcha viloyatlar) — logist va viloyat maydonl
         if (cmd === 'order.transfer_batch.find_by_id') {
           return Promise.resolve({ statusCode: 200, data: detail });
         }
-        if (cmd === 'order.find_by_id_enriched') {
+        if (cmd === 'order.find_by_ids_enriched') {
           return Promise.resolve({
-            data: {
-              id: payload?.id,
-              region_id: payload?.id === '100' ? '5' : '7',
-            },
+            data: (payload?.ids ?? []).map((id) => ({
+              id,
+              region_id: id === '100' ? '5' : '7',
+            })),
           });
         }
         return Promise.resolve({});

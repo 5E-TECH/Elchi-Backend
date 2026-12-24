@@ -91,6 +91,17 @@ describePg('T6 payment correction — haqiqiy Postgres', () => {
             },
           });
         }
+        // (2026-12-24) Tarix foydalanuvchilari — bitta `find_by_ids`.
+        if (pattern.cmd === 'identity.user.find_by_ids') {
+          return of({
+            success: true,
+            data: (payload.ids as string[]).map((id) => ({
+              id,
+              name: 'Bosh admin',
+              role: 'superadmin',
+            })),
+          });
+        }
         return of({ data: { id: payload?.id, name: 'Bosh admin' } });
       }),
     };
