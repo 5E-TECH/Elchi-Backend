@@ -1,13 +1,10 @@
 import { AnalyticsServiceService } from './analytics-service.service';
 
 const rmqSendMock = jest.fn();
-jest.mock(
-  '@app/common',
-  (): Record<string, unknown> => ({
-    ...jest.requireActual<Record<string, unknown>>('@app/common'),
-    rmqSend: (...args: unknown[]): unknown => rmqSendMock(...args),
-  }),
-);
+jest.mock('@app/common', (): Record<string, unknown> => ({
+  ...jest.requireActual<Record<string, unknown>>('@app/common'),
+  rmqSend: (...args: unknown[]): unknown => rmqSendMock(...args),
+}));
 
 /**
  * (DwrMygfo) dashboard va KPI javobida `previous` (oldingi teng davr) va
@@ -213,7 +210,8 @@ describe('DwrMygfo — KPI previous va series', () => {
       averageFulfillmentHours: 1,
       onTimeRate: 75,
       deliveryCount: 4,
-      cancellationRate: 25,
+      // (2026-12-24, ega) bekor ÷ (sotilgan + bekor) = 2 ÷ (4 + 2).
+      cancellationRate: 33.33,
     });
     expect(res.data.series?.[0]).toEqual({
       date: '2026-10-23',
@@ -229,7 +227,8 @@ describe('DwrMygfo — KPI previous va series', () => {
       averageFulfillmentHours: 2,
       onTimeRate: 50,
       deliveryCount: 2,
-      cancellationRate: 20,
+      // 1 ÷ (2 + 1).
+      cancellationRate: 33.33,
     });
     // Joriy qiymatlar o'zgarmagan.
     expect(res.data).toMatchObject({ onTimeRate: 100, deliveryCount: 6 });

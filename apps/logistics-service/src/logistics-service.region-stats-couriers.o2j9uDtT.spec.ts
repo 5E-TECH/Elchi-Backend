@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
 import { of, throwError } from 'rxjs';
 import { Order_status } from '@app/common';
+import { periodRowsFromOrders } from './testing/region-period-rows.mock';
 import { LogisticsServiceService } from './logistics-service.service';
 
 /**
@@ -57,14 +58,20 @@ function setup(identityReply: (payload: any) => unknown) {
     { send: jest.fn(() => of({})) } as any,
     { log: jest.fn(), logChange: jest.fn() } as any,
   );
-  jest.spyOn(service as any, 'findOrders').mockResolvedValue([
-    {
-      id: 'o1',
-      region_id: '6',
-      status: Order_status.SOLD,
-      total_price: 30_000,
-    },
-  ] as never);
+  // (2026-12-24) `/regions` — order-service agregati.
+  jest
+    .spyOn(service as any, 'loadRegionPeriodStats')
+    .mockImplementation((async (payload: any) =>
+      periodRowsFromOrders(
+        [
+          {
+            region_id: '6',
+            status: Order_status.SOLD,
+            total_price: 30_000,
+          },
+        ],
+        payload,
+      )) as never);
   return { service, identityClient };
 }
 
