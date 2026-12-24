@@ -54,6 +54,17 @@ export class FinanceAggregatesController {
     );
   }
 
+  /** «Asosiy kassa» kartalari: davr jamlari va oy manbalari (SQL). */
+  @MessagePattern({ cmd: 'finance.history.summary' })
+  historySummary(
+    @Payload() data: HistoryDailyInput,
+    @Ctx() context: RmqContext,
+  ) {
+    return executeAndAck(this.rmqService, context, () =>
+      rpcSafe(() => this.daily.historySummary(data ?? {})),
+    );
+  }
+
   @MessagePattern({ cmd: 'finance.financial_balance.daily' })
   financialBalanceDaily(
     @Payload() data: { from_date?: string; to_date?: string },

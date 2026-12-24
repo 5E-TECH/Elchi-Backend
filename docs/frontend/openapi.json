@@ -11835,6 +11835,263 @@
         ]
       }
     },
+    "/finance/history/summary": {
+      "get": {
+        "description": "`periods.today|week|month`: `{ from, to, income, expense }` — Toshkent kalendar kuni, hafta dushanbadan, oy 1-kunidan, bugungacha. Sana — `payment_date`, bo'lmasa `createdAt`; tahrirdan keyingi yangi to'lov — `createdAt`. `month_sources.income|expense`: `[{ source_type, amount }]` — shu oy, kamayish tartibida. O'tkazma izi (`pass_through`) hech biriga kirmaydi. Rol doirasi va filtrlar — `GET /finance/history/daily` bilan AYNI; `from_date` / `to_date` berilmasa — butun tarix (sukut oraliq yo'q).",
+        "operationId": "FinanceGatewayController_historySummary",
+        "parameters": [
+          {
+            "name": "payment_method",
+            "required": false,
+            "in": "query",
+            "description": "(KRN902pg) To'lov usuli — vergul bilan bir nechta: `cash` (Naqd), `click` (O'tkazma / karta), `click_to_market` (Marketga o'tkazma), `none` (usuli bo'sh qator). Qiymatlar o'zaro YOKI, boshqa filtrlar bilan VA; `counts` / `pagination.total` filtrdan keyin. Noma'lum qiymat — 400. Faqat SA/admin/menejer/registrator (kuryer, market — 403: filial oyog'i qatorida usul kuryerdan yashirilgan, 63HO6cBU).",
+            "schema": {
+              "example": "cash,click",
+              "type": "string"
+            }
+          },
+          {
+            "name": "card_id",
+            "required": false,
+            "in": "query",
+            "description": "(KRN902pg) Karta — vergul bilan karta ID'lari (`GET /finance/cashbox/cards`) va/yoki `none` (kartasiz). Qator kartasi tarix tafsilotidagi `card` bilan bir xil: asosiy kassa qatorining `card_id` si; `card_id` siz `click` qatori — Asosiy karta (Asosiy karta ID si tanlansa ular ham chiqadi); kuryer / market kassasi qatori — o'sha o'tkazmaning (`transfer_id`) asosiy kassa qatoridagi karta. Naqd, «Marketga o'tkazma» va filial kassasi — `none`. Raqam yoki `none` bo'lmagan qiymat — 400. Rol cheklovi — `payment_method` dagidek.",
+            "schema": {
+              "example": "3,none",
+              "type": "string"
+            }
+          },
+          {
+            "name": "from_date",
+            "required": false,
+            "in": "query",
+            "description": "Toshkent kuni (YYYY-MM-DD). Berilmasa — to_date dan 13 kun oldin (oxirgi 14 kun). Oraliq ≤ 366 kun.",
+            "schema": {
+              "example": "2026-10-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to_date",
+            "required": false,
+            "in": "query",
+            "description": "Toshkent kuni (YYYY-MM-DD). Berilmasa — bugun.",
+            "schema": {
+              "example": "2026-10-08",
+              "type": "string"
+            }
+          },
+          {
+            "name": "fromDate",
+            "required": false,
+            "in": "query",
+            "description": "from_date aliasi",
+            "schema": {
+              "example": "2026-10-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "toDate",
+            "required": false,
+            "in": "query",
+            "description": "to_date aliasi",
+            "schema": {
+              "example": "2026-10-08",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashbox_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "1001",
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "12345",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashbox_type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "main",
+                "couriers",
+                "markets",
+                "branch"
+              ]
+            }
+          },
+          {
+            "name": "cashboxType",
+            "required": false,
+            "in": "query",
+            "description": "cashbox_type aliasi",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "main",
+                "couriers",
+                "markets",
+                "branch"
+              ]
+            }
+          },
+          {
+            "name": "operation_type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "income",
+                "expense"
+              ]
+            }
+          },
+          {
+            "name": "source_type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "courier_payment",
+                "branch_to_main",
+                "market_payment",
+                "manual_expense",
+                "manual_income",
+                "correction",
+                "salary",
+                "sell",
+                "cancel",
+                "extra_cost",
+                "bills",
+                "payment_reversal",
+                "pickup_fee",
+                "ai_fee",
+                "ai_balance_transfer"
+              ]
+            }
+          },
+          {
+            "name": "source_types",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "courier_payment,market_payment",
+              "type": "string"
+            }
+          },
+          {
+            "name": "sourceTypes",
+            "required": false,
+            "in": "query",
+            "description": "source_types aliasi",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source_user_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "555",
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_by",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "999",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "statusCode": 200,
+                    "message": "Kassa davr jamlari",
+                    "data": {
+                      "timezone": "Asia/Tashkent",
+                      "periods": {
+                        "today": {
+                          "from": "2026-12-24",
+                          "to": "2026-12-24",
+                          "income": 6970000,
+                          "expense": 2400000
+                        },
+                        "week": {
+                          "from": "2026-12-21",
+                          "to": "2026-12-24",
+                          "income": 21400000,
+                          "expense": 9800000
+                        },
+                        "month": {
+                          "from": "2026-12-01",
+                          "to": "2026-12-24",
+                          "income": 41260000,
+                          "expense": 23940000
+                        }
+                      },
+                      "month_sources": {
+                        "income": [
+                          {
+                            "source_type": "courier_payment",
+                            "amount": 41260000
+                          }
+                        ],
+                        "expense": [
+                          {
+                            "source_type": "market_payment",
+                            "amount": 23940000
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Kassa: bugun / hafta / oy kirim-chiqimi va oy manbalari",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "registrator",
+          "manager",
+          "courier",
+          "market"
+        ]
+      }
+    },
     "/finance/history/{id}": {
       "get": {
         "description": "T6 (iPlY5yop): `correction` — `null` yoki `{ id, action, payment_kind, role, reason, created_by_name, created_at, original_amount, new_amount, related_history_id, related }`; `related` — o'sha kassadagi juft oyoq `{ id, source_type, role, operation_type, amount, created_at }` (asl → yangi/teskari; teskari/yangi → asl). Superadminga `correctable: { allowed, code?, reason?, deadline, window_days, edit_allowed, root_history_id, transfer }`, qamrovdan tashqari turda `correctable: null`; boshqa rollarda kalit yo'q. (2026-11-26) `edit_allowed: false` — filial ishtirokidagi to'lov (`transfer.variant`: `courier_click_branch`, `market_branch`, `branch_click_market`) faqat QAYTARILADI; tahrir so'ralsa 409 `NOT_CORRECTABLE` / `reason: 'reverse_only'`. (2026-12-19) Oddiy filial → bosh ofis (`branch_to_main`, naqd / click; `variant: 'branch'`) qaytariladi ham, tahrirlanadi ham; bog'lanmagan eski yozuvda `allowed: false`, `code: 'LEGACY_UNLINKED'`. mUhkJHmi (N2 «Qayerdan → Qayerga»): `transfer` — `null` (to'lov shakli aniqlanmadi: LEGACY_UNLINKED, unsupported_type, reversal_row) yoki `{ kind: 'courier_payment'|'market_payment'|'branch_payment', variant: 'courier'|'courier_click'|'courier_click_branch'|'market'|'market_branch'|'branch_click_market'|'branch', payment_method: 'cash'|'click'|'click_to_market', amount, receiver: { cashbox_type: 'main'|'branch', branch_id, name }, courier: { id, name } | null, market: { id, name } | null }`; `receiver` — pul qaytadigan kassa: kuryer to'lovida pulni olgan kassa, marketga to'lovda to'lagan kassa (MAIN yoki filial), `branch_click_market` va `branch` da filial (MAIN da `branch_id` va `name` — `null`); `courier` — faqat kuryer to'lovida; `market` — marketga to'lov va click_to_market. Shakl bo'lsa har hukmda bor (ALREADY_CORRECTED, WINDOW_EXPIRED, COURIER_MOVED ham). Nomlar fail-open — topilmasa `null`. (2026-11-14) Barcha rollarga: `source_branch` — `branch_to_main` qatorida (2026-12-19: uning teskari qatorida ham) pulni topshirgan filial `{ id, name }`, boshqa turda `null`; `transfer_source_user` — o'tkazma manbasi `{ id, name, role, phone_number }` yoki `null`; `card` — `click` to'lovida MAIN / BRANCH kassaning qaysi kartasiga tushgan / qaysi kartasidan chiqqan `{ id, name, is_default, kind, bank_name, card_network, last4, holder_name }` (`card_id` siz — Asosiy karta; yozuvi yo'q bo'lsa `id: null`), naqd, «Marketga o'tkazma» va kuryer/market kassasida `null`. Fail-open — `null`. (2026-12-21) Faqat superadmin / admin: kuryer / market kassasi qatorida (`click`, `transfer_id` bor) `card` — o'sha o'tkazmaning asosiy kassa qatoridagi HQ kartasi (KRN902pg «Karta» filtri bilan bir qoida; qaytarish qatori ham), va `card_leg` — kartani bergan MAIN qator `{ id, operation_type: 'income'|'expense' }` (`expense` — «Qaysi kartadan», `income` — «Qaysi kartaga»); boshqa qatorda `card_leg: null`. Boshqa rollarda kuryer / market qatorida `card: null`, `card_leg` kaliti yo'q. 63HO6cBU: FILIAL kassasi qatorida `card` doim `null` (filialda karta yo'q). `branch_leg: true` qatorda (filial oyog'i, kuryer → filial to'lovi) KURYER uchun `payment_method`, `card_id`, `card`, `transfer_source_user_id`, `transfer_source_user` — `null`; SA/admin, menejer, registrator — saqlanadi (ega qarori Q2). (2026-12-17) `market_transfer` — faqat superadmin, admin, menejer, registrator (kuryer va marketda kalit yo'q): «Marketga o'tkazma» (`click_to_market`) yozuvining qarshi tomoni yoki `null` (boshqa usul, eski `transfer_id` siz yozuv, shakl topilmadi). `{ variant: 'courier_click'|'courier_click_branch'|'branch_click_market', leg: 'payer'|'market'|'trace', amount, market: { id, name, phone_number }, from: { kind: 'branch'|'courier', id, name, phone_number, manager: { id, name, phone_number } | null, via_branch: { id, name } | null } }`. `leg` — ochilgan yozuv: `payer` — pulni o'tkazgan filial / kuryer kassasi (oynada «Qaysi marketga» = `market`), `market` — market kassasi («Kimdan tushdi» = `from`), `trace` — oraliq iz (MAIN yoki A da filialning +X/−X). `from.manager` — filialning hozirgi faol menejeri (`branch.contact`), faqat `kind: 'branch'`; `from.via_branch` — A (`courier_click_branch`) da pul o'tgan filial. `amount` — o'tkazmaning hamma oyog'idagi bir xil summa. Nom va telefonlar fail-open (`null`).",

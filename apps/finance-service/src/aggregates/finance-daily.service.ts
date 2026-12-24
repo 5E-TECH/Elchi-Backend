@@ -4,7 +4,13 @@ import {
   Cashbox_type,
   Operation_type,
   Source_type,
+  businessDayKey,
   businessDayKeySql,
+  businessDayRange,
+  endOfTashkentDay,
+  startOfTashkentDay,
+  startOfTashkentMonth,
+  startOfTashkentWeek,
 } from '@app/common';
 import { Cashbox } from '../entities/cashbox.entity';
 import { CashboxHistory } from '../entities/cashbox-history.entity';
@@ -13,6 +19,8 @@ import { FinancialBalanceHistory } from '../entities/financial-balance-history.e
 import { FinanceCashboxDaily } from '../entities/finance-cashbox-daily.entity';
 import { FinanceDailySnapshot } from '../entities/finance-daily-snapshot.entity';
 import { CashboxCard } from '../entities/cashbox-card.entity';
+import { PaymentCorrection } from '../entities/payment-correction.entity';
+import { replacementRowSql } from '../payment-correction/replacement-row';
 import {
   historyMethodCardSql,
   positionalSqlBinder,
@@ -87,6 +95,21 @@ export interface DailyFlowRow {
   expense_count: number;
   opening_balance: number | null;
   closing_balance: number | null;
+}
+
+export type HistoryPeriodKey = 'today' | 'week' | 'month';
+
+export interface HistoryPeriodRow {
+  /** Davr boshi va oxiri (bugun), `YYYY-MM-DD`. */
+  from: string;
+  to: string;
+  income: number;
+  expense: number;
+}
+
+export interface HistorySourceRow {
+  source_type: string;
+  amount: number;
 }
 
 type Scope =
@@ -266,6 +289,66 @@ export class FinanceDailyService {
     return rows;
   }
 
+  /**
+   * `history/daily` va `history/summary` uchun AYNI qator filtrlari (kassa
+   * doirasi va sanadan tashqari) — `finance.history.find_all` ma'nosi bilan.
+   * `append` shartlarni `h` qatoriga qo'shadi (`$n` parametrlar).
+   */
+  private async rowFilters(input: HistoryDailyInput): Promise<{
+    any: boolean;
+    append: (where: string[], params: unknown[]) => void;
+  }> {
+    const operationType = this.optionalEnum(
+      input.operation_type,
+      OPERATION_TYPES,
+      'operation_type',
+    );
+    const sourceTypes = this.sourceTypesFilter(input);
+    const sourceUserId = this.optionalId(
+      input.source_user_id,
+      'source_user_id',
+    );
+    const createdBy = this.optionalId(input.created_by, 'created_by');
+    // KRN902pg — «To'lov usuli» / «Karta» (noma'lum qiymat — 400).
+    const methodCard = await resolveHistoryMethodCardFilter(input, (ids) =>
+      this.defaultCardsAmong(ids),
+    );
+    return {
+      any: Boolean(
+        operationType || sourceTypes || sourceUserId || createdBy || methodCard,
+      ),
+      append: (where, params) => {
+        if (operationType) {
+          params.push(operationType);
+          where.push(`h."operation_type"::text = $${params.length}`);
+        }
+        if (sourceTypes) {
+          params.push(sourceTypes);
+          where.push(`h."source_type"::text = ANY($${params.length}::text[])`);
+        }
+        if (sourceUserId) {
+          params.push(sourceUserId);
+          where.push(`h."source_user_id" = $${params.length}`);
+        }
+        if (createdBy) {
+          params.push(createdBy);
+          where.push(`h."created_by" = $${params.length}`);
+        }
+        if (methodCard) {
+          const t = this.tables();
+          where.push(
+            historyMethodCardSql(
+              'h',
+              methodCard,
+              { history: t.history, cashboxes: t.cashboxes },
+              positionalSqlBinder(params),
+            ),
+          );
+        }
+      },
+    };
+  }
+
   async lastSnapshotDate(): Promise<string | null> {
     const { snapshots } = this.tables();
     const rows: Array<{ day: string | null }> = await this.dataSource.query(
@@ -377,31 +460,147 @@ export class FinanceDailyService {
   }
 
   /**
+   * GET /finance/history/summary — «Asosiy kassa» kartalari: «Bugun / Bu hafta
+   * / Bu oy» kirim-chiqimi va «Pul qayerdan keldi, qayerga ketdi» (oy, manba
+   * bo'yicha). Ilgari frontend buning uchun butun tarixni (`limit=10000`)
+   * tortib, o'zi hisoblardi; raqamlar AYNAN o'sha qoida bilan:
+   *
+   *  • qatorlar — `finance.history.find_all` bilan bir xil doira va filtrlar
+   *    (sana filtri `createdAt`, ish kuni);
+   *  • davr sanasi — operatsiya sanasi: `payment_date`, bo'lmasa `createdAt`;
+   *    tahrirdan keyingi yangi to'lov («Tuzatilgan») — `createdAt`;
+   *  • davr — Toshkent KALENDAR kuni (ish kuni emas), hafta dushanbadan;
+   *    ertangi va keyingi sanalar kirmaydi;
+   *  • summa `|amount|`, o'tkazma izi (`pass_through`) kirmaydi.
+   */
+  async historySummary(input: HistoryDailyInput, now: Date = new Date()) {
+    for (const field of ['from_date', 'to_date'] as const) {
+      if (input?.[field] && !parseDayKey(input[field])) {
+        throw new BadRequestException(`${field} noto'g'ri: ${input[field]}`);
+      }
+    }
+    const filters = await this.rowFilters(input ?? {});
+    const scope = await this.resolveScope(input ?? {});
+    const t = this.tables();
+
+    const starts: Record<HistoryPeriodKey, Date> = {
+      today: startOfTashkentDay(now),
+      week: startOfTashkentWeek(now),
+      month: startOfTashkentMonth(now),
+    };
+    const earliest = starts.week < starts.month ? starts.week : starts.month;
+    const tomorrow = new Date(endOfTashkentDay(now).getTime() + 1);
+
+    const params: unknown[] = [
+      starts.today,
+      starts.week,
+      starts.month,
+      earliest,
+      tomorrow,
+    ];
+    const where = [
+      'h."is_deleted" = false',
+      // Arzon dastlabki saralash: ikkala sanasi ham eski qator hisobga kirmaydi.
+      '(h."createdAt" >= $4 OR h."payment_date" >= $4)',
+      this.scopeSql(scope, 'h."cashbox_id"', params),
+    ];
+    const range = businessDayRange(input?.from_date, input?.to_date);
+    if (range.start) {
+      params.push(range.start);
+      where.push(`h."createdAt" >= $${params.length}`);
+    }
+    if (range.end) {
+      params.push(range.end);
+      where.push(`h."createdAt" <= $${params.length}`);
+    }
+    filters.append(where, params);
+    where.push(`NOT ${passThroughSql('h', t.history)}`);
+
+    const corrections = quote(
+      this.dataSource.getMetadata(PaymentCorrection).tablePath,
+    );
+    const rows: Array<
+      { operation: string; source_type: string } & Record<
+        HistoryPeriodKey,
+        string | null
+      >
+    > = await this.dataSource.query(
+      `SELECT x.operation, x.source_type,
+              SUM(x.amount) FILTER (WHERE x.at >= $1) AS today,
+              SUM(x.amount) FILTER (WHERE x.at >= $2) AS week,
+              SUM(x.amount) FILTER (WHERE x.at >= $3) AS month
+         FROM (
+           SELECT h."operation_type"::text AS operation,
+                  LOWER(h."source_type"::text) AS source_type,
+                  ABS(h."amount") AS amount,
+                  h."createdAt" AS created_at,
+                  CASE WHEN ${replacementRowSql('h', corrections)}
+                       THEN h."createdAt"
+                       ELSE COALESCE(h."payment_date", h."createdAt")
+                  END AS at
+             FROM ${t.history} h
+            WHERE ${where.join(' AND ')}
+         ) x
+        WHERE x.at >= $4 AND x.at < $5
+        GROUP BY x.operation, x.source_type
+        ORDER BY month DESC NULLS LAST,
+                 MAX(x.created_at) FILTER (WHERE x.at >= $3) DESC NULLS LAST,
+                 x.source_type`,
+      params,
+    );
+
+    const to = businessDayKey(now, []);
+    const period = (key: HistoryPeriodKey): HistoryPeriodRow => {
+      const sum = (operation: Operation_type) =>
+        money(
+          rows
+            .filter((row) => row.operation === String(operation))
+            .reduce((total, row) => total + money(row[key]), 0),
+        );
+      return {
+        from: businessDayKey(starts[key], []),
+        to,
+        income: sum(Operation_type.INCOME),
+        expense: sum(Operation_type.EXPENSE),
+      };
+    };
+    const sources = (operation: Operation_type): HistorySourceRow[] =>
+      rows
+        .filter((row) => row.operation === String(operation))
+        .map((row) => ({
+          source_type: row.source_type,
+          amount: money(row.month),
+        }))
+        .filter((row) => row.amount > 0);
+
+    return {
+      statusCode: 200,
+      message: 'Kassa davr jamlari',
+      data: {
+        timezone: 'Asia/Tashkent',
+        periods: {
+          today: period('today'),
+          week: period('week'),
+          month: period('month'),
+        },
+        month_sources: {
+          income: sources(Operation_type.INCOME),
+          expense: sources(Operation_type.EXPENSE),
+        },
+      },
+    };
+  }
+
+  /**
    * GET /finance/history/daily — kunlik kirim/chiqim (+soni) va kun boshi /
    * oxiri qoldig'i. Qoldiqlar faqat KASSA doirasiga bog'liq (manba / tur /
    * yaratgan filtri ularga ta'sir qilmaydi — kassada pul bitta).
    */
   async historyDaily(input: HistoryDailyInput, now: Date = new Date()) {
     const { from, to, today } = this.resolveRange(input ?? {}, now);
-    const operationType = this.optionalEnum(
-      input?.operation_type,
-      OPERATION_TYPES,
-      'operation_type',
-    );
-    const sourceTypes = this.sourceTypesFilter(input ?? {});
-    const sourceUserId = this.optionalId(
-      input?.source_user_id,
-      'source_user_id',
-    );
-    const createdBy = this.optionalId(input?.created_by, 'created_by');
-    // KRN902pg — «To'lov usuli» / «Karta» (noma'lum qiymat — 400).
-    const methodCard = await resolveHistoryMethodCardFilter(input, (ids) =>
-      this.defaultCardsAmong(ids),
-    );
+    const filters = await this.rowFilters(input ?? {});
     const scope = await this.resolveScope(input ?? {});
-    const filtered = Boolean(
-      operationType || sourceTypes || sourceUserId || createdBy || methodCard,
-    );
+    const filtered = filters.any;
 
     const t = this.tables();
     // Yarim ochiq oraliq [from boshi, to'dan keyingi kun boshi).
@@ -412,32 +611,7 @@ export class FinanceDailyService {
       'h."createdAt" < $2',
       this.scopeSql(scope, 'h."cashbox_id"', params),
     ];
-    if (operationType) {
-      params.push(operationType);
-      where.push(`h."operation_type"::text = $${params.length}`);
-    }
-    if (sourceTypes) {
-      params.push(sourceTypes);
-      where.push(`h."source_type"::text = ANY($${params.length}::text[])`);
-    }
-    if (sourceUserId) {
-      params.push(sourceUserId);
-      where.push(`h."source_user_id" = $${params.length}`);
-    }
-    if (createdBy) {
-      params.push(createdBy);
-      where.push(`h."created_by" = $${params.length}`);
-    }
-    if (methodCard) {
-      where.push(
-        historyMethodCardSql(
-          'h',
-          methodCard,
-          { history: t.history, cashboxes: t.cashboxes },
-          positionalSqlBinder(params),
-        ),
-      );
-    }
+    filters.append(where, params);
     const flowRows: Array<{
       day: string;
       income: string | null;
