@@ -1,11 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import {
-  hubDeliveryModeSql,
-  OutboxService,
-  startOfTashkentDay,
-} from '@app/common';
+import { OutboxService, startOfTashkentDay } from '@app/common';
 import { Order } from '../entities/order.entity';
 import {
   NOTIFICATION_DISPATCH_PATTERN,
@@ -158,8 +154,6 @@ export class CourierHoldService {
       `o.is_deleted = false`,
       `o.deleted_at IS NULL`,
       `(o.status IN ('on the road', 'waiting', 'waiting_customer', 'cancelled'))`,
-      // Elchi Tezkor (PR-B): 48 soat qoidasi — hub kuryeri; shahar yo'q.
-      hubDeliveryModeSql('o'),
     ];
     const add = (sql: (n: number) => string, value: unknown) => {
       params.push(value);
@@ -370,7 +364,6 @@ export class CourierHoldService {
               o.last_handover_at AS since
          FROM ${this.table} o
         WHERE ${courierHoldSql('o')}
-          AND ${hubDeliveryModeSql('o')}
           AND o.market_id = ANY($1::bigint[])
           AND o.courier_hold_warned_at >= $2
           AND o.courier_hold_warned_at >= o.last_handover_at`,
@@ -401,7 +394,6 @@ export class CourierHoldService {
          SELECT o.id
            FROM ${table} o
           WHERE ${courierHoldSql('o')}
-            AND ${hubDeliveryModeSql('o')}
             AND o.holder_courier_id IS NOT NULL
             AND o.return_requested = false
             AND o.last_handover_at <= $1

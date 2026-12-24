@@ -26,8 +26,6 @@ export const GATEWAY_CLIENT_TOKENS = [
   'C2C',
   'SEARCH',
   'AI',
-  // Elchi Tezkor dispatch-service (BE-01 PR-2) — hozircha faqat readiness.
-  'DISPATCH',
 ] as const;
 
 const defaults: Record<string, string> = {

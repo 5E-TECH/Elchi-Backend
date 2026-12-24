@@ -23,7 +23,6 @@ import {
   renderNotificationGroupKey,
   rmqSend,
   formatOrderNumber,
-  isHubOrder,
 } from '@app/common';
 import type { MyContacts } from '@app/common';
 import { Order } from '../entities/order.entity';
@@ -898,9 +897,6 @@ export class OrderNotificationService implements OnApplicationBootstrap {
        * qilindi» bildirishnomasi odatdagidek ketadi.
        */
       if (order.intake_hidden === true) return;
-      // Elchi Tezkor (BE-02 PR-B): shahar buyurtmasi hub bildirishnomalarini
-      // (market/xodim/Telegram) olmaydi — o'z oqimi `city_order` da.
-      if (!isHubOrder(order)) return;
       // (ega 2026-11-07) Narx tushirib sotilgan — «arzonroq sotildi»
       // (Telegram bilan). Oddiy sotuv mahsulotlarsiz o'qiladi; bu kam uchraydi,
       // shuning uchun mahsulotlar faqat shu holda ikkinchi so'rov bilan.

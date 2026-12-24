@@ -307,16 +307,6 @@ describe('ActivityDescribeUz — gaplar (2WRzdWpZ)', () => {
         ActivityDescribeUz.marketOperatorWarehouseAccessChanged('50', true),
       marketOperatorStatusChanged:
         ActivityDescribeUz.marketOperatorStatusChanged('50', false),
-      tezkorApprovalChanged: ActivityDescribeUz.tezkorApprovalChanged(
-        '12',
-        'settings_change',
-        'approved',
-      ),
-      tezkorSettingsActivated: ActivityDescribeUz.tezkorSettingsActivated(
-        'pilot',
-        2,
-        '12',
-      ),
     };
     // Har bir quruvchi qamralgan — yangisi qo'shilsa test uni ham talab qiladi.
     expect(Object.keys(outputs).sort()).toEqual(
@@ -392,27 +382,6 @@ describe('ActivityDescribeUz — qaytarish va qisman sotuv (ega 2026-12-07, #717
     );
     expect(ActivityDescribeUz.orderPartlySold('7175', 420000, 420000)).toBe(
       "Buyurtma #7175 qisman sotildi — 420 000 so'm",
-    );
-  });
-});
-
-describe('ActivityDescribeUz — Elchi Tezkor (BE-01)', () => {
-  it('tasdiq so‘rovi: tur va holat o‘zbekcha, sabab matni kirmaydi', () => {
-    expect(
-      ActivityDescribeUz.tezkorApprovalChanged(
-        '12',
-        'settings_change',
-        'approved',
-      ),
-    ).toBe("Tasdiq so'rovi #12 (Sozlama o‘zgarishi) — tasdiqlandi");
-    expect(
-      ActivityDescribeUz.tezkorApprovalChanged('13', 'mystery', 'pending'),
-    ).toBe("Tasdiq so'rovi #13 (mystery) — yaratildi");
-  });
-
-  it('sozlama versiyasi kuchga kirdi', () => {
-    expect(ActivityDescribeUz.tezkorSettingsActivated('pilot', 2, '12')).toBe(
-      'Tezkor sozlamasi «pilot» — 2-versiya kuchga kirdi (tasdiq #12)',
     );
   });
 });

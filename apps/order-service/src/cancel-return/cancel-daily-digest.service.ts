@@ -1,7 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { OutboxService, hubDeliveryModeSql } from '@app/common';
+import { OutboxService } from '@app/common';
 import { Order } from '../entities/order.entity';
 import { OrderTracking } from '../entities/order-tracking.entity';
 import { intakeVisibleSql } from '../intake/intake-hidden';
@@ -221,7 +221,6 @@ export class CancelDailyDigestService {
           AND o.status::text IN (${CANCELLED_FAMILY_SQL})
           AND o.is_deleted = false AND o.deleted_at IS NULL
           AND ${intakeVisibleSql('o')}
-          AND ${hubDeliveryModeSql('o')}
         GROUP BY o.market_id`,
       [slot.from, slot.to, [...CANCELLED_POST_SETTLED_TRACKING_ACTIONS]],
     );
@@ -241,7 +240,6 @@ export class CancelDailyDigestService {
            FROM ${orders} o
           WHERE ${cancelReturnAwaitingSql('o')}
             AND ${intakeVisibleSql('o')}
-            AND ${hubDeliveryModeSql('o')}
        )
        SELECT w.market_id::text AS market_id,
               w.holder_type::text AS holder_type,
@@ -275,7 +273,6 @@ export class CancelDailyDigestService {
            FROM ${orders} o
           WHERE ${cancelReturnAwaitingSql('o')}
             AND ${intakeVisibleSql('o')}
-            AND ${hubDeliveryModeSql('o')}
             AND o.market_id = ANY($1::bigint[])
             AND o.handover_notified_at IS NULL
           FOR UPDATE OF o SKIP LOCKED

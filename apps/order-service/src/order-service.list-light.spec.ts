@@ -75,7 +75,6 @@ describe('order.find_all — yengil qatorlar (light)', () => {
       'order.branch_id',
       'order.holder_type',
       'order.holder_branch_id',
-      'order.delivery_mode',
     ]);
     for (const path of LIGHT_ORDER_LIST_COLUMNS) {
       expect(columns.has(path.replace(/^order\./, ''))).toBe(true);

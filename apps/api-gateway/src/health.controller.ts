@@ -75,9 +75,6 @@ const SERVICE_HEALTH_PROBES: Array<{ token: string; cmd: string }> = [
   // AI buyurtma (ai-service, port 3024). ⚠️ Bu yerda FAQAT readiness — liveness
   // (`GET /health`) ai-service'ni kutmaydi, poller keshini o'qiydi.
   { token: 'AI', cmd: 'ai.health' },
-  // Elchi Tezkor dispatch-service (port 3025, BE-01 PR-2). Readiness'ga kiradi:
-  // deploy darvozasi (deploy.yml `readiness_gate`) uni ham kutadi.
-  { token: 'DISPATCH', cmd: 'dispatch.health' },
 ];
 
 const PROBE_TIMEOUT_MS = 1500;
@@ -109,9 +106,6 @@ export class HealthController {
     @Optional()
     @Inject('NOTIFICATION_BOT')
     notificationBotClient?: ClientProxy,
-    // Ixtiyoriy va OXIRIDA — mavjud pozitsion chaqiruvlar buzilmaydi. Modulda
-    // har doim ro'yxatdan o'tgan; yo'q bo'lsa qator `not_registered`.
-    @Optional() @Inject('DISPATCH') dispatchClient?: ClientProxy,
   ) {
     this.clients = new Map<string, ClientProxy>([
       ['IDENTITY', identityClient],
@@ -133,9 +127,6 @@ export class HealthController {
     }
     if (notificationBotClient) {
       this.clients.set('NOTIFICATION_BOT', notificationBotClient);
-    }
-    if (dispatchClient) {
-      this.clients.set('DISPATCH', dispatchClient);
     }
   }
 

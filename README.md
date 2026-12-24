@@ -8,7 +8,7 @@ cashboxes, operator/investor earnings, analytics, notifications and search.
 
 ## Architecture
 
-A **NestJS monorepo**: one HTTP **api-gateway** in front of **15 microservices**
+A **NestJS monorepo**: one HTTP **api-gateway** in front of **14 microservices**
 that communicate over **RabbitMQ** (`@nestjs/microservices`, mostly synchronous
 request/reply plus a transactional outbox for state-change events). Persistence
 is **PostgreSQL with a schema per service** (TypeORM, single DB instance).
@@ -17,8 +17,7 @@ is **PostgreSQL with a schema per service** (TypeORM, single DB instance).
 client ──HTTP──> api-gateway ──RabbitMQ──> { identity, order, catalog, logistics,
                                              finance, notification, integration,
                                              analytics, branch, investor, file,
-                                             c2c, search, ai, dispatch }
-                                                  ──> PostgreSQL (schema/service)
+                                             c2c, search } ──> PostgreSQL (schema/service)
 ```
 
 | Service | Responsibility |
@@ -37,8 +36,6 @@ client ──HTTP──> api-gateway ──RabbitMQ──> { identity, order, ca
 | **file** | MinIO/S3 uploads, signed URLs, QR/PDF generation |
 | **search** | pg_trgm full-text search |
 | **c2c** | customer-to-customer marketplace (stubbed) |
-| **ai** | AI order extraction / assistant (the only process that calls Anthropic) |
-| **dispatch** | Elchi Tezkor same-city dispatching (offers, assignment, routes, problems, pause switches) — skeleton, `dispatch.health` only (port 3025, `dispatch_schema`) |
 
 Shared code (config/Joi, RMQ helpers, outbox, idempotency, logging, Sentry,
 filters, entities base) lives in `libs/common`.

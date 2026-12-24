@@ -13,7 +13,7 @@ import {
  * (7s1bqOT6) «Tizim holati» — backend e2e.
  *
  * TC: `GET /health` va `GET /health/readiness` turli javob beradi, readiness
- * `services` ichida barcha 15 servis nomi bor (bot navbati — NOTIFICATION ichida). Ilova — HAQIQIY
+ * `services` ichida barcha 14 servis nomi bor (bot navbati — NOTIFICATION ichida). Ilova — HAQIQIY
  * ApiGatewayModule (kontrollerlar modul tartibida); faqat RMQ mijozlari mock.
  * Ilgari `LogisticsGatewayController` `@Get('health')` (prefikssiz) bilan
  * `GET /health` ni egallab olgan edi — javob `logistics-service` ni nomlardi.
@@ -42,7 +42,6 @@ const PROBE_CMD: Record<ServiceToken, string> = {
   C2C: 'c2c.health',
   SEARCH: 'search.health',
   AI: 'ai.health',
-  DISPATCH: 'dispatch.health',
 };
 
 /** logistics-service `logistics.health` javobi (prod'dagi ko'rinishi). */
@@ -114,7 +113,7 @@ describe('7s1bqOT6 — GET /health va GET /health/readiness (e2e)', () => {
     }
   });
 
-  it('GET /health/readiness — 200 ok, `services` da 15 servis; bot navbati NOTIFICATION ichida', async () => {
+  it('GET /health/readiness — 200 ok, `services` da 14 servis; bot navbati NOTIFICATION ichida', async () => {
     const res = await request(http()).get('/health/readiness').expect(200);
     const body = res.body as ReadinessBody;
 

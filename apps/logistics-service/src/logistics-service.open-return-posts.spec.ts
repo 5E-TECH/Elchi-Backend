@@ -76,8 +76,6 @@ const ordersByPost: Record<string, Row[]> = {
 const findAllQuery = (postId: string): Row => ({
   canceled_post_id: postId,
   status: Order_status.CANCELLED_SENT,
-  // Elchi Tezkor (BE-02 PR-B): pochta a'zolari — `all` (`findOrdersDeliveryMode`).
-  delivery_mode: 'all',
   fetch_all: true,
   page: 1,
   limit: 100,

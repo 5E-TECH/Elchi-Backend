@@ -202,9 +202,6 @@ export const gatewayValidationSchema = Joi.object({
   RABBITMQ_FILE_QUEUE: Joi.string().required(),
   RABBITMQ_C2C_QUEUE: Joi.string().required(),
   RABBITMQ_SEARCH_QUEUE: Joi.string().required(),
-  // Elchi Tezkor (BE-01 PR-2): dispatch-service — hozircha faqat readiness
-  // (`dispatch.health`). Sukutli: mavjud `.env.production` kalitsiz ham ishlaydi.
-  RABBITMQ_DISPATCH_QUEUE: Joi.string().empty('').default('dispatch_queue'),
   // Global throttle: how many requests per IP within the window (ms).
   // Auth endpoints (login/refresh) override these with stricter limits.
   THROTTLE_TTL_MS: Joi.number().integer().min(1000).default(60_000),
@@ -345,17 +342,6 @@ export const gatewayValidationSchema = Joi.object({
    * chiqqach koordinator yoqadi). Faqat api-gateway o'qiydi.
    */
   AI_BILLING_ENABLED: Joi.boolean()
-    .truthy('true', '1', 'yes')
-    .falsy('false', '0', 'no')
-    .empty('')
-    .default(false),
-  /**
-   * Elchi Tezkor (BE-01, TZ 4.12): `false` (sukut) — BARCHA `/tezkor/*`
-   * marshrutlari 404 (`TezkorEnabledGuard`). Orqaga qaytish — bayroqni
-   * o'chirish; faqat api-gateway o'qiydi (qayta yaratiladi). Hub (viloyat)
-   * oqimiga ta'sir qilmaydi.
-   */
-  TEZKOR_ENABLED: Joi.boolean()
     .truthy('true', '1', 'yes')
     .falsy('false', '0', 'no')
     .empty('')
@@ -514,9 +500,6 @@ export const orderValidationSchema = Joi.object({
   // orqali ai-service'ga boradi. `required()` emas — kalit yo'q bo'lsa ham
   // order-service ko'tariladi.
   RABBITMQ_AI_QUEUE: Joi.string().empty('').default('ai_queue'),
-  // Elchi Tezkor (BE-02 PR-B) — outbox maqsadi DISPATCH (`dispatch.city_order.*`).
-  // Kalitsiz ham ko'tariladi (gateway / dispatch-service bilan bir xil sukut).
-  RABBITMQ_DISPATCH_QUEUE: Joi.string().empty('').default('dispatch_queue'),
   ...salePricingKeys,
 });
 
@@ -560,10 +543,6 @@ export const logisticsValidationSchema = Joi.object({
   RABBITMQ_SEARCH_QUEUE: Joi.string().required(),
   // (DAqXPeSy) Yetkazish narxi — mahsulot o'lchovini catalog'dan o'qish.
   RABBITMQ_CATALOG_QUEUE: Joi.string().default('catalog_queue'),
-  // Elchi Tezkor (BE-02 PR-B) — Yandex Router (yo'l masofasi). Ixtiyoriy:
-  // bo'sh — narx zaxira yo'ldan (tuman jadvali / to'g'ri chiziq × 1,4),
-  // `price_needs_review = true`.
-  YANDEX_ROUTER_API_KEY: Joi.string().allow('').optional(),
 });
 
 export const financeValidationSchema = Joi.object({
@@ -996,32 +975,6 @@ export const searchValidationSchema = Joi.object({
   RABBITMQ_SEARCH_QUEUE: Joi.string().required(),
 });
 
-/**
- * Elchi Tezkor (BE-01 PR-2): dispatch-service — shahar ichidagi yetkazishni
- * taqsimlash (taklif, biriktirish, marshrut, muammolar, pauza kalitlari).
- * Hozircha skelet: jadval va biznes mantiq keyingi epiklarda.
- *
- * ⚠️ Yangi kalitlarning hammasi SUKUTLI: barcha servislar bitta
- * `.env.production` ni o'qiydi va unga hech narsa qo'shilmasdan servis
- * ko'tarilishi kerak (deploy yangi sir/kalit talab qilmaydi). `.empty('')` —
- * qiymatsiz yozilgan `RABBITMQ_DISPATCH_QUEUE=` boot'ni yiqitmasin.
- */
-export const dispatchValidationSchema = Joi.object({
-  ...observabilityKeys,
-  POSTGRES_URI: Joi.string().required(),
-  DB_SCHEMA: Joi.string().default('dispatch_schema'),
-  RABBITMQ_URI: Joi.string().required(),
-  RABBITMQ_DISPATCH_QUEUE: Joi.string().empty('').default('dispatch_queue'),
-  // Elchi Tezkor (BE-03 PR-A) — kuryer profili (identity), HQ filiali
-  // (branch), sozlamalar va faol buyurtmalar (order). Kalitsiz ham ko'tariladi.
-  RABBITMQ_IDENTITY_QUEUE: Joi.string().empty('').default('identity_queue'),
-  RABBITMQ_BRANCH_QUEUE: Joi.string().empty('').default('branch_queue'),
-  RABBITMQ_ORDER_QUEUE: Joi.string().empty('').default('order_queue'),
-  // `off` — GPS bo'limlari cron'i (J-29) ishga tushmaydi (favqulodda);
-  // bo'lim yo'q bo'lsa qabul qilish baribir o'zi yaratadi.
-  DISPATCH_PARTITION_SCHEDULER: Joi.string().allow('').optional(),
-});
-
 /** D8: env kaliti ham UI bilan bir xil format qoidasida. Qiymat xabarga tushmaydi. */
 const aiEnvKeyFormat: Joi.CustomValidator<string> = (value, helpers) => {
   if (value === '') return value;
@@ -1052,10 +1005,7 @@ function aiMasterSecretFile(): Joi.StringSchema {
       }
       if (content.length < AI_MASTER_SECRET_MIN)
         return helpers.error('aiSecret.short');
-      const weak = rejectWeakSecret(
-        content,
-        helpers as Joi.CustomHelpers<string>,
-      );
+      const weak = rejectWeakSecret(content, helpers);
       if (weak !== content) return helpers.error('aiSecret.weak');
       return path;
     }, 'ai master secret file')

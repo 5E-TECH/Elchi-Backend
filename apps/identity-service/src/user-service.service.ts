@@ -3060,10 +3060,8 @@ export class UserServiceService implements OnModuleInit {
    *   - faqat SUPERADMIN (gateway @Roles ham; bu yerda ham — ichki
    *     chaqiruvlar uchun) → aks holda 403;
    *   - manba ham, nishon ham `CHANGEABLE_ROLES` (admin, ro'yxatchi, menejer,
-   *     logist; Tezkor: dispetcher, katta dispetcher, moliya,
-   *     qo'llab-quvvatlash) — pul/hisob bog'langan rollar (kuryer, market,
-   *     operator, filial kassiri/rahbari ...) va superadmin almashtirilmaydi
-   *     → 400;
+   *     logist) — pul/hisob bog'langan rollar (kuryer, market, operator ...)
+   *     va superadmin almashtirilmaydi → 400;
    *   - FILIAL BIRIKTIRUVI: filialga biriktirilgan foydalanuvchi (branch_users
    *     roli eski rolga mos — MANAGER/REGISTRATOR) → 409: avval filialdan
    *     chiqariladi, rol o'zgargach yangi rol bilan qayta biriktiriladi

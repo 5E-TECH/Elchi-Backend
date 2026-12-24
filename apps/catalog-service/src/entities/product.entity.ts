@@ -109,31 +109,4 @@ export class Product extends BaseEntity {
     asExpression: `'ELC-P-' || lpad("id"::text, GREATEST(6, length("id"::text)), '0')`,
   })
   sku_code!: string;
-
-  /*
-   * Elchi Tezkor (BE-02, migratsiya 1716000000306) — «Mening tovarlarim»
-   * (M-18): fiskal chek qatori uchun. Hammasi ixtiyoriy; hub oqimi
-   * o'qimaydi. Tezkor buyurtmasi qatorga nusxalaydi (`order_items`).
-   */
-  /** MXIK (IKPU) kodi — 17 raqam (`CHK_products_mxik_code`). */
-  @Column({ type: 'varchar', length: 17, nullable: true })
-  mxik_code?: string | null;
-
-  /** O'lchov birligi kodi (soliq klassifikatori). */
-  @Column({ type: 'varchar', length: 16, nullable: true })
-  unit_code?: string | null;
-
-  /** QQS stavkasi, % (0…100). */
-  @Column({
-    type: 'numeric',
-    precision: 5,
-    scale: 2,
-    nullable: true,
-    transformer: numericTransformer,
-  })
-  vat_rate?: number | null;
-
-  /** Markirovkali tovar (topshirishda markirovka kodi kerak). */
-  @Column({ type: 'boolean', default: false })
-  has_marking?: boolean;
 }

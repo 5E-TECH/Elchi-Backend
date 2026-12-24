@@ -657,12 +657,6 @@ export class OrderServiceController {
         qr_code_token?: string;
         status?: Order_status | Order_status[] | string | string[];
         where_deliver?: Where_deliver;
-        /**
-         * Elchi Tezkor (BE-02 PR-B): sukut `hub` — shahar (Tezkor)
-         * buyurtmalari hub ro'yxatlariga tushmaydi; `all` — post/pul
-         * o'qishlari (filtr yo'q); `city` — faqat Tezkor.
-         */
-        delivery_mode?: string;
         return_requested?: boolean;
         start_day?: string;
         end_day?: string;

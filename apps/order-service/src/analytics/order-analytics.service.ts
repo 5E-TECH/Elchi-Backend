@@ -14,7 +14,6 @@ import {
   businessDayStart,
   isDayKey,
   rmqSend,
-  hubDeliveryModeSql,
 } from '@app/common';
 import { Order } from '../entities/order.entity';
 import { OrderTracking } from '../entities/order-tracking.entity';
@@ -24,14 +23,6 @@ import { OrderLookupService } from '../lookup/order-lookup.service';
  * Rizo qopi (ega 2026-12-09): skanergacha yashirin hamkor posilkasi hech bir
  * dashboard/hisobot so'roviga kirmaydi — har `o` (buyurtma) asosiy so'rovi
  * `o.isDeleted` bilan birga `intakeVisibleSql('o')` ni ham qo'shadi.
- *
- * Elchi Tezkor (BE-02 PR-B): hub operatsion dashboard/hisobotlari (umumiy,
- * filial, kuryer, top ro'yxatlar, daromad, trend, bajarilish, bekor sabablari,
- * buyurtma hisoboti) `hubDeliveryModeSql('o')` bilan — shahar buyurtmasi
- * kirmaydi. ATAYLAB shaharni ham sanaydiganlar (pul / market tomoni):
- * `getMarketStat`, `getMarketSaleAmounts` (market pul jami) va operator
- * hisoblari `getOperatorOrderCounts`, `getOperatorSoldOrders` (komissiya),
- * `getTopOperatorsByMarket` (market operatorlari reytingi).
  */
 import { CANCELLED_POST_SETTLED_TRACKING_ACTIONS } from '../cancel-return/cancel-unreceived';
 import { intakeVisibleSql } from '../intake/intake-hidden';
@@ -432,7 +423,6 @@ export class OrderAnalyticsService {
       .leftJoin(Order, 'parent_o', 'parent_o.id = o.parent_order_id')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
       .andWhere(intakeVisibleSql('o'))
-      .andWhere(hubDeliveryModeSql('o'))
       .andWhere('t.to_status IN (:...statuses)', { statuses })
       .andWhere('(t.action IS NULL OR t.action NOT IN (:...postSettled))', {
         postSettled: CANCELLED_POST_SETTLED_TRACKING_ACTIONS,
@@ -526,8 +516,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
-        .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o')),
+        .andWhere(intakeVisibleSql('o')),
       branchId,
     ).select('COUNT(*)', 'count');
 
@@ -1122,7 +1111,6 @@ export class OrderAnalyticsService {
       .createQueryBuilder('o')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
       .andWhere(intakeVisibleSql('o'))
-      .andWhere(hubDeliveryModeSql('o'))
       .andWhere(`${branchExpression} IN (:...branchIds)`, { branchIds })
       .select(branchExpression, 'branch_id')
       .addSelect('COUNT(*)', 'count')
@@ -1163,8 +1151,7 @@ export class OrderAnalyticsService {
     const qb = this.orderRepo
       .createQueryBuilder('o')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
-      .andWhere(intakeVisibleSql('o'))
-      .andWhere(hubDeliveryModeSql('o'));
+      .andWhere(intakeVisibleSql('o'));
 
     const conditions: string[] = [];
     if (branchIds.length) {
@@ -1299,7 +1286,6 @@ export class OrderAnalyticsService {
       .select('COUNT(DISTINCT t.order_id)', 'count')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
       .andWhere(intakeVisibleSql('o'))
-      .andWhere(hubDeliveryModeSql('o'))
       .andWhere('o.status IN (:...cancelFamily)', { cancelFamily })
       .andWhere('t.to_status = :cancelledStatus', {
         cancelledStatus: Order_status.CANCELLED,
@@ -1495,7 +1481,6 @@ export class OrderAnalyticsService {
       .createQueryBuilder('o')
       .where('o.isDeleted = :isDeleted', { isDeleted: false })
       .andWhere(intakeVisibleSql('o'))
-      .andWhere(hubDeliveryModeSql('o'))
       .andWhere('o.status IN (:...statuses)', { statuses: cancelFamily })
       .andWhere(`EXISTS (${cancelled.getQuery()})`, {
         cancelledTrackingStatus: Order_status.CANCELLED,
@@ -1617,7 +1602,6 @@ export class OrderAnalyticsService {
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.status IN (:...statuses)', { statuses: soldStatuses }),
       branchId,
     )
@@ -1679,7 +1663,6 @@ export class OrderAnalyticsService {
         .addSelect('COUNT(*)', 'total')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.createdAt BETWEEN :start AND :end', { start, end })
         .andWhere('o.market_id IS NOT NULL'),
       branchId,
@@ -1694,7 +1677,6 @@ export class OrderAnalyticsService {
         .addSelect('COUNT(*)', 'sold')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.sold_at BETWEEN :startMs AND :endMs', { startMs, endMs })
         .andWhere('o.status IN (:...statuses)', { statuses: soldStatuses })
         .andWhere('o.market_id IS NOT NULL'),
@@ -1752,7 +1734,6 @@ export class OrderAnalyticsService {
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere(
           'COALESCE(o.assigned_at, o.createdAt) BETWEEN :start AND :end',
           { start, end },
@@ -2017,7 +1998,6 @@ export class OrderAnalyticsService {
         )
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.createdAt >= :fromDate', { fromDate })
         .andWhere(toDate ? 'o.createdAt <= :toDate' : '1=1', { toDate })
         .andWhere('o.market_id IS NOT NULL'),
@@ -2133,7 +2113,6 @@ export class OrderAnalyticsService {
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.createdAt BETWEEN :start AND :end', { start, end })
         .andWhere('o.post_id IS NOT NULL'),
       branchId,
@@ -2248,7 +2227,6 @@ export class OrderAnalyticsService {
         )
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.createdAt >= :fromDate', { fromDate })
         .andWhere(toDate ? 'o.createdAt <= :toDate' : '1=1', { toDate })
         .andWhere(
@@ -2608,8 +2586,7 @@ export class OrderAnalyticsService {
       this.orderRepo
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
-        .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o')),
+        .andWhere(intakeVisibleSql('o')),
       courierId,
       postIds,
     );
@@ -2618,7 +2595,6 @@ export class OrderAnalyticsService {
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.status IN (:...statuses)', { statuses: soldStatuses }),
       courierId,
       postIds,
@@ -2709,7 +2685,6 @@ export class OrderAnalyticsService {
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.status IN (:...fulfillmentStatuses)', {
           fulfillmentStatuses: statuses,
         })
@@ -2790,7 +2765,6 @@ export class OrderAnalyticsService {
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.createdAt BETWEEN :start AND :end', {
           start: range.start,
           end: range.end,
@@ -3188,7 +3162,6 @@ export class OrderAnalyticsService {
         .createQueryBuilder('o')
         .where('o.isDeleted = :isDeleted', { isDeleted: false })
         .andWhere(intakeVisibleSql('o'))
-        .andWhere(hubDeliveryModeSql('o'))
         .andWhere('o.sold_at BETWEEN :startMs AND :endMs', {
           startMs: String(start.getTime()),
           endMs: String(end.getTime()),
@@ -3344,7 +3317,6 @@ export class OrderAnalyticsService {
           .createQueryBuilder('o')
           .where('o.isDeleted = :isDeleted', { isDeleted: false })
           .andWhere(intakeVisibleSql('o'))
-          .andWhere(hubDeliveryModeSql('o'))
           .andWhere('o.createdAt BETWEEN :start AND :end', seriesRange),
         branchId,
       )
@@ -3357,7 +3329,6 @@ export class OrderAnalyticsService {
           .createQueryBuilder('o')
           .where('o.isDeleted = :isDeleted', { isDeleted: false })
           .andWhere(intakeVisibleSql('o'))
-          .andWhere(hubDeliveryModeSql('o'))
           .andWhere('o.status IN (:...statuses)', {
             statuses: this.soldStatuses(),
           })

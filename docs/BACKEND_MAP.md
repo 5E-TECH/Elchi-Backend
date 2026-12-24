@@ -1,7 +1,7 @@
 # Elchi Backend — Project Map (single source of truth)
 
 > **Purpose.** This document lets an AI agent (or a new engineer) understand the
-> **entire backend** without scanning all 16 apps. When asked to "analyze the
+> **entire backend** without scanning all 14 services. When asked to "analyze the
 > whole project", **read this file first** and only open specific source files
 > when this map points you there or is insufficient for the task.
 >
@@ -20,7 +20,7 @@ Last structural sync: **2026-10-01** (fix3 launch-day audit remediation — the
 
 ## 1. System architecture in one screen
 
-- **NestJS monorepo** (`nest-cli.json`): **15 microservices + 1 API Gateway + 1
+- **NestJS monorepo** (`nest-cli.json`): **14 microservices + 1 API Gateway + 1
   shared library** (`libs/common`). Each service is a separate Nest app under
   `apps/<svc>/`; build/run scripts per service in `package.json`.
 - **Transport:** RabbitMQ via `@nestjs/microservices`. Communication is
@@ -42,8 +42,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
    ▲  socket.io /realtime    │                       logistics, finance, branch,
    └────────────────────────┘                       investor, integration,
                                                      notification, analytics,
-                                                     file, c2c, search, ai,
-                                                     dispatch]
+                                                     file, c2c, search]
                                                           │
                                             Postgres (schema/service) · MinIO · Telegram · providers
 ```
@@ -56,10 +55,10 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 |---|---|---|---|
 | **api-gateway** | — (no DB) | — | HTTP→RMQ proxy, auth guards, RBAC, throttling, Swagger, socket.io, webhooks, excel/printer |
 | **identity-service** | `identity_schema` | `user`, `app_settings` | Users of every role, auth (login/refresh/logout/validate), profiles, markets (+telegram token), couriers/managers/registrators/admins/customers |
-| **order-service** | `order_schema` | `order`, `order_item`, `order_tracking`, `order_settlement`, `order_custody_event`, `branch` (mirror), `branch_transfer_batch(+item,+history)`, `order_batch_inbox_message`, `order_settings` (intake cutoff / day change), `tezkor_settings` (Elchi Tezkor, BE-01), `city_order` (+`_status_log`, `_photo`, `_call_log`, `_change`, `_request`, `_draft`), `pickup_point` (Elchi Tezkor, BE-02) | The core. Order lifecycle, sell/cancel/return/rollback, per-order FIFO settlement, transfer batches, order analytics source |
-| **catalog-service** | `catalog_schema` | `product` (+ Tezkor `mxik_code`/`unit_code`/`vat_rate`/`has_marking`), `warehouses`, `warehouse_stock`, `stock_movements`, `stock_reservations` | Market product catalog + **temporary warehouse module** (hY7uacJu: regional-branch stock, stock-in/inventory, order reserve/out/release/return RPCs) |
-| **logistics-service** | `logistics_schema` | `region`, `district` (+ `polygon`), `post`, `delivery_tariff`, `delivery_pricing_settings`, `city_tariff_version`, `city_fallback_distance`, `service_area` (Elchi Tezkor, BE-02) | Geo (regions/districts, SATO codes) + **posts** (courier delivery batches): create/send/receive/reassign/cancel/return-requests + **delivery pricing engine** (DAqXPeSy: versioned tariffs, formula settings, `logistics.delivery.quote`) |
-| **finance-service** | `finance_schema` | `cashbox`, `cashbox_history`, `shift`, `user_salary`, `operator_earning`, `operator_payment`, `financial_balance_history`, `payment_corrections` (T6), `cashbox_receipts` (T3), `approval_request` (Elchi Tezkor 2-step approval, BE-01) | Cashboxes (main/courier/market/branch), payments, shifts, salaries, operator earnings, company P&L ledger |
+| **order-service** | `order_schema` | `order`, `order_item`, `order_tracking`, `order_settlement`, `order_custody_event`, `branch` (mirror), `branch_transfer_batch(+item,+history)`, `order_batch_inbox_message`, `order_settings` (intake cutoff / day change) | The core. Order lifecycle, sell/cancel/return/rollback, per-order FIFO settlement, transfer batches, order analytics source |
+| **catalog-service** | `catalog_schema` | `product`, `warehouses`, `warehouse_stock`, `stock_movements`, `stock_reservations` | Market product catalog + **temporary warehouse module** (hY7uacJu: regional-branch stock, stock-in/inventory, order reserve/out/release/return RPCs) |
+| **logistics-service** | `logistics_schema` | `region`, `district`, `post`, `delivery_tariff`, `delivery_pricing_settings` | Geo (regions/districts, SATO codes) + **posts** (courier delivery batches): create/send/receive/reassign/cancel/return-requests + **delivery pricing engine** (DAqXPeSy: versioned tariffs, formula settings, `logistics.delivery.quote`) |
+| **finance-service** | `finance_schema` | `cashbox`, `cashbox_history`, `shift`, `user_salary`, `operator_earning`, `operator_payment`, `financial_balance_history`, `payment_corrections` (T6), `cashbox_receipts` (T3) | Cashboxes (main/courier/market/branch), payments, shifts, salaries, operator earnings, company P&L ledger |
 | **branch-service** | `branch_schema` | `branch`, `branch_config`, `branch_user` | Branch tree (HQ→regional→pickup), per-branch config (ownership/compensation), branch staff, transfer-batch orchestration, branch analytics/dashboard |
 | **investor-service** | `investor_schema` | `investor`, `investment`, `profit_share` | Investor capital, investments, profit-share calculation/payout |
 | **integration-service** | `integration_schema` | `external_integration`, `provider_shipment`, `provider_receivable`, `provider_remittance`, `sync_queue`, `sync_history`, `provider_webhook_log`, `carrier_accounts`, `carrier_request_logs`, `partners` (+`partner_*_refs`, `partner_webhook_outbox`), `inbound_deal_refs`, `crm_deal_events` | External providers (cargo/marketplace): credentials (AES-encrypted), sync queue, dispatch shipments, COD receivables/remittances, inbound HMAC webhooks; Carrier API keys (external carrier = one courier); CRM connectors (amoCRM / Bitrix24) |
@@ -68,7 +67,6 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 | **file-service** | `file_schema` (bookkeeping only; objects in MinIO) | `file_objects`, `file_uploads`, `video_transcodes` | Upload/download (signed URLs), chunked upload of large proofs, background video compression (ffmpeg), PDF & QR generation in MinIO, per-object ownership registry (dgvwZasd B) |
 | **c2c-service** | `c2c_schema` | `listing`, `c2c_order`, `review`, `dispute` | Consumer-to-consumer marketplace (listings/orders/reviews/disputes). **Not yet exposed via gateway** — no c2c gateway controller |
 | **search-service** | `search_schema` | `search_document` | Global search index (upsert/remove/query); other services push index updates |
-| **dispatch-service** | `dispatch_schema` | `courier_state`, `courier_shift`, `courier_shift_break`, `courier_location` (daily range partitions), `dispatch_settings`, `dispatch_job`, `dispatch_offer`, `service_switch`, `fraud_signal`, `idempotency_keys` | **Elchi Tezkor** same-city dispatching. BE-03 PR-A: courier work state, shift preflight/start/end, breaks, GPS ingest, pause switches (offers/assignment = PR-B). Port 3025, queue `dispatch_queue` |
 
 > Message-pattern naming convention: `{service}.{resource}.{action}` (e.g.
 > `order.sell`, `finance.cashbox.payment_courier`, `branch.transfer_batches.create`).
@@ -81,17 +79,6 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 
 ### identity-service (`identity_schema`)
 - **Entity:** `user` (all roles in one table; `Roles` enum, `Status`).
-- **Elchi Tezkor roles (BE-01, migration 1716000000305):** `Roles` +
-  `dispatcher`, `senior_dispatcher`, `finance`, `support`, `branch_cashier`,
-  `branch_head` (DB `admins_role_enum` too). Role catalog
-  (`roles/role-catalog.ts`): all `staff`, no create endpoint;
-  dispatcher/senior_dispatcher/finance/support are `changeable` (admin creates a
-  staff user, superadmin switches it via `PATCH /users/:id/role`);
-  branch_cashier/branch_head are NOT (bound to a branch in a later epic). They
-  get NO existing endpoint — only `/tezkor/*` (see «Elchi Tezkor» below).
-  `admins` + `legal_form` varchar(16) NULL (CHECK `yatt`/`legal`/`individual`)
-  and `inn` varchar(9) NULL (CHECK 9 digits) — columns only, not mapped in the
-  `user` entity yet (market onboarding epic).
 - **Contacts (T7 QPq2C1co, 2026-10-30, migration 1716000000185):**
   `admins.market_responsible_id` (MARKET only; NULL = default) + table
   `app_settings` (`key` UNIQUE, `value` jsonb, `updated_by`; keys
@@ -1097,10 +1084,7 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 ### branch-service (`branch_schema`)
 - **Entities:** `branch` (`BranchType`, `BranchOwnership`), `branch_config`
   (key/value: ownership, courier compensation, per-order share), `branch_user`
-  (`BranchUserRole`). Elchi Tezkor (BE-01, migration 305) added `CASHIER` and
-  `HEAD` to `BranchUserRole` / `branch_users_role_enum`; assignment
-  (`branch.user.assign`, `POST /branches/:id/users`) still accepts only
-  MANAGER / REGISTRATOR / COURIER (400 otherwise) until the cashier epic.
+  (`BranchUserRole`).
 - **Patterns:** tree/descendants/find_hq/find_by_code, CRUD, config CRUD, user
   assign/remove/find, dashboard, market analytics, new-orders branches,
   transfer-batch orchestration (`branch.transfer_batches.*`, `post.dispatch`,
@@ -1875,389 +1859,6 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
   gateway controller yet** → not reachable from the frontend. (Registered in
   gateway RmqModule as `C2C` client for future wiring.)
 
-### dispatch-service (`dispatch_schema`) — Elchi Tezkor dispatching (skeleton)
-
-- **What it will own:** Tezkor (same-city COD) dispatching — courier offers,
-  assignment, routes, problems, pause switches. Tables/entities, business logic
-  and gateway routes come in later Tezkor epics; BE-01 PR-2 adds only the
-  service skeleton.
-- **Runtime:** `apps/dispatch-service/`, port **3025** (`GET /health` liveness
-  via `registerLiveness`), RMQ queue **`dispatch_queue`** (env
-  `RABBITMQ_DISPATCH_QUEUE`, Joi default `dispatch_queue`; DLQ topology
-  `setupDlqTopology('DISPATCH')`), schema **`dispatch_schema`** (`DB_SCHEMA`
-  default; schema created by migration `1716000000305-TezkorFoundation`).
-  `DatabaseModule` with no entities (`autoLoadEntities`, nothing registered —
-  boots without queries). Env: `dispatchValidationSchema` — every key has a
-  default, so the shared `.env.production` needs no new key.
-- **Patterns:** `dispatch.health` → `{service:'dispatch-service', status:'ok',
-  timestamp}`. Gateway: RMQ client `DISPATCH` (`api-gateway.module.ts`), used
-  only by `HealthController` readiness (`SERVICE_HEALTH_PROBES` token
-  `DISPATCH`) — no HTTP routes yet. The deploy readiness gate therefore waits
-  for it too.
-- **Deploy:** container `dispatch-service` in `docker-compose.prod.yml`
-  (`x-svc-limits`: mem_limit 1g / reservation 256m, `DB_POOL_MAX=5`,
-  healthcheck `:3025/health`), staging override (`x-stg-svc-limits` 512m),
-  `deploy.yml` `APP_SERVICES`.
-
-### Elchi Tezkor — dispatch core: shift, GPS, pause (BE-03 PR-A)
-
-- **Migration `1716000000309-TezkorDispatchCore`** (dispatch + identity
-  schemas, `IF NOT EXISTS`, `lock_timeout` 5 s, no cross-schema FK):
-  - `dispatch_schema.idempotency_keys` (same DDL as order's 1713700000000 —
-    `IdempotencyModule.forService()` in dispatch-service).
-  - `courier_state` (PK `courier_id`) — `work_state` (`offline | online |
-    on_order | break | emergency | blocked`, CHECK: shift states need
-    `shift_id`, offline has none), `shift_id`, `device_id`, last GPS
-    (`lat/lng/accuracy_m/battery/last_gps_at`, `last_seen_at`),
-    `mock_suspected`, `active_city_orders`, `has_returning`, `cash_on_hand`,
-    `cod_block_reasons text[]` (CHECK ⊂ 6 reasons), break counters
-    (`break_day`, `breaks_used_today`, `break_ends_at`), last preflight
-    (`last_preflight jsonb`, `_at`, `_ok`), `app_version`. Partial index on
-    (lat,lng) for online/on_order couriers (PR-B selection).
-  - `courier_shift` (`UQ_courier_shift_open` — one open shift per courier;
-    `end_reason` courier | gps_lost | dispatcher | auto_day_end | blocked;
-    `preflight` jsonb incl. server checks at start; online/break seconds,
-    `cash_at_end`), `courier_shift_break` (FK shift CASCADE,
-    `UQ_courier_shift_break_open`, kind manual | auto_unanswered |
-    dispatcher, `planned_end_at`).
-  - `courier_location` — `PARTITION BY RANGE (recorded_at)`, PK
-    (`courier_id`, `recorded_at`) (= de-dup of offline batches), daily
-    partitions `courier_location_pYYYYMMDD` on **Tashkent** day bounds, no
-    DEFAULT partition. Function `courier_location_maintain(p_days_ahead=3,
-    p_retention_days=90, p_now)` — creates yesterday … today+N, drops
-    partitions older than retention (7…3650 days), advisory-locked,
-    `RETURNS TABLE(action, partition_name, day)`. up() calls it once.
-  - `dispatch_settings` (versioned jsonb, active row with max version ≤ now),
-    `dispatch_job` (PK `order_id`), `dispatch_offer` (one pending offer per
-    order and per courier) — tables only, logic in PR-B/PR-C.
-  - `service_switch` (scope all | express | district; `reason_internal`
-    3…1000; `public_text_key`; `started_at`/`ended_at` window, `ended_by`,
-    `end_note`), `fraud_signal` (open signal unique per subject/kind/order;
-    `occurrences`, `details jsonb`, review fields).
-  - `identity_schema.courier_profile` (PK `courier_id`; employment type,
-    transport, level, `cash_limit`, `home_branch_id`, thermo bag, sanitary
-    book, liability contract, `application_status`, `status`,
-    `blocked_until`, encrypted `pinfl_enc` / `payout_card_enc`,
-    emergency contact) and `courier_device` (one `approved` device per
-    courier). **No onboarding flow yet** — rows are inserted by ops.
-- **dispatch-service:** RMQ clients `IDENTITY` / `BRANCH` / `ORDER`
-  (`identity.courier_profile.get`, `branch.find_hq`,
-  `order.tezkor.settings.list` — cached 30 s / 5 min; stale cache on error).
-  `CourierShiftService` (`dispatch.courier.state`, `dispatch.shift.preflight
-  | start | end | break_start | break_end`): eligibility = active user +
-  approved profile + pilot `tezkor_settings.pilot.hq_couriers_only` (default
-  true → `home_branch_id` must equal HQ; NULL denied) → 403
-  `TEZKOR_COURIER_NOT_APPROVED` (`reason`). Preflight =
-  `evaluateCourierPreflight` (`libs/common/src/tezkor/dispatch.contract.ts`):
-  device report + server checks (approved device, account, working hours
-  from `calendar` minus `shift_open_lead_minutes`, cash ≤ limit); stored on
-  `courier_state`, valid 10 min, must match the device at start. State
-  machine — `libs/common/src/tezkor/courier-work-state.ts`
-  (`nextCourierWorkState`; shift end with active orders → 409
-  `ACTIVE_ORDERS_EXIST`). Breaks: `break_max_per_day` (3) per Tashkent day,
-  `break_max_minutes` (30). `CourierLocationService`
-  (`dispatch.location.ingest`): ≤ 20 points, sorted/de-duplicated,
-  shift-window, accuracy, mock (→ `fraud_signal` `mock_location`, not
-  stored) and impossible-jump (`impossible_jump`) filters; one
-  `INSERT … unnest … ON CONFLICT DO NOTHING`; missing partition →
-  `courier_location_maintain` + one retry. `CourierLocationPartitionScheduler`
-  — daily 04:00 Tashkent + on boot (`DISPATCH_PARTITION_SCHEDULER=off`
-  disables), retention from `tezkor_settings.storage.gps_retention_days`
-  (default 90; settings unreadable → nothing dropped).
-  `ServiceSwitchService` (`dispatch.switch.list | set | clear | active`):
-  one active switch per scope/district (409
-  `SERVICE_SWITCH_ALREADY_ACTIVE`), optional `duration_minutes`.
-- **order-service:** `CityPauseGuard` (`src/city/city-pause.guard.ts`) reads
-  `dispatch.switch.active` (5 s cache, 1.5 s timeout, stale ≤ 10 min, then
-  **fail-open**) — `CityOrderService.create` checks all/express before
-  pricing and pickup/dropoff district after → 409 `SERVICE_PAUSED`
-  (`scope`, `public_text_key`, generic text). Legacy
-  `tezkor_settings.dispatch` pause keys are no longer read.
-- **Gateway:** `tezkor-dispatch-gateway.controller.ts` — `/tezkor/courier/*`
-  (COURIER; `courier_id` from token; `Idempotency-Key` required for start /
-  end / break; `POST /tezkor/courier/locations` has its own per-courier
-  throttler `TezkorGpsThrottlerGuard`, env `TEZKOR_GPS_THROTTLE_LIMIT` /
-  `_TTL_MS`, and a 5 s RPC timeout) and `/tezkor/dispatch/switches`
-  (read: superadmin/admin/dispatcher/senior_dispatcher; write:
-  superadmin/admin/senior_dispatcher).
-- **Staging:** `anonymize.sql` wipes `courier_location`, clears
-  `courier_state` coordinates/preflight, `courier_shift` preflight,
-  `fraud_signal.details`, `service_switch.reason_internal`/`end_note`,
-  `courier_profile` PII and `courier_device.fcm_token`; `verify.sql` checks
-  them.
-
-### Elchi Tezkor — foundation (BE-01, `TEZKOR_ENABLED`)
-
-Same-city COD delivery («Elchi Tezkor», TZ v0.2). BE-01 adds only the
-foundation; hub (regional) flows are unchanged. Contracts:
-`libs/common/src/tezkor/` (`approval.contract.ts`, `settings.contract.ts`).
-
-- **Feature flag:** gateway env `TEZKOR_ENABLED` (Joi boolean, default
-  `false`). `TezkorEnabledGuard` (`apps/api-gateway/src/tezkor/`) → every
-  `/tezkor/*` route answers 404 `Cannot <METHOD> <path>` while off (global
-  `JwtAuthGuard` still runs first → 401 without a token). Rollback = flag off.
-- **Migration `1716000000305-TezkorFoundation`:** 6 role enum values,
-  `BranchUserRole` CASHIER/HEAD, `admins.legal_form` / `admins.inn`,
-  `CREATE SCHEMA dispatch_schema` (empty — dispatch-service epic; also in
-  `scripts/init-schemas.sql`, `db-prepare.ts`, staging anonymize lists),
-  `order_schema.tezkor_settings`, `finance_schema.approval_request`; seeds
-  `tezkor_settings` `pilot` v1 `{"hq_couriers_only": true}` (system row,
-  `approval_id`/`created_by` NULL). down() drops tables/columns/schema; enum
-  values stay.
-- **`finance_schema.approval_request`** (finance-service, entity
-  `ApprovalRequest`): generic 2-step approval. `kind` CHECK (`t1_paid`,
-  `day_close`, `compensation`, `rollback`, `act_close`, `tariff_change`,
-  `settings_change`, `level_config`, `deposit_deduction`, `courier_payout`,
-  `click_payme`), `entity_type`/`entity_id`, `payload` jsonb, `reason` NOT
-  NULL, `status` `pending`→`approved`|`rejected`|`cancelled`, `requested_by/at`,
-  `approved_by/at`, `reject_reason`, `decided_by/at` (any terminal transition);
-  CHECK `approved_by <> requested_by`; idx (status, kind), (entity_type,
-  entity_id). Service `tezkor-approval/` — `finance.tezkor.approval.create`
-  (reason 3–1000; `single_pending` → advisory lock + 409
-  `APPROVAL_PENDING_EXISTS` `approval_id`), `.list` (status/kind/entity
-  filters, `{items, pagination}`), `.get`, `.approve`, `.reject` (reason),
-  `.cancel` (requester only, 403 `APPROVAL_NOT_REQUESTER`). Rules (row lock,
-  one transaction): requester ≠ approver → 403 `APPROVAL_SAME_USER`; approver
-  role by kind (`TEZKOR_APPROVAL_APPROVER_ROLES`: settings/tariff/levels —
-  admin+superadmin, money kinds — finance+superadmin) → 403
-  `APPROVAL_ROLE_FORBIDDEN`; only `pending` changes → 409
-  `APPROVAL_NOT_PENDING` `status`; the same user repeating the same decision →
-  200 `idempotent: true`, nothing re-written; every transition →
-  `activity_logs` via `logWithin` (entity `TezkorApproval`).
-- **Extension point — `TezkorApprovalExecutors`** (kind → executor, runs INSIDE
-  the approve transaction): only `settings_change` is wired (outbox
-  `ORDER / order.tezkor.settings.apply`). A kind without an executor cannot be
-  created (400 `APPROVAL_KIND_NOT_SUPPORTED`) — later epics register theirs
-  (finance kinds write with the same `manager`; other services via outbox +
-  idempotent handler keyed by `approval_id`).
-- **`order_schema.tezkor_settings`** (order-service, entity `TezkorSettings`):
-  versioned no-deploy settings; `group` CHECK (`calendar`, `cutoff`,
-  `cash_deadlines`, `registry`, `retry`, `geofence`, `control_thresholds`,
-  `sms`, `storage`, `pilot`, `dispatch`), `version`, `payload` jsonb (object),
-  `effective_from`, `approval_id`, `created_by`, `created_at`, `is_active`;
-  partial UNIQUE one active row per group, UNIQUE (group, version), UNIQUE
-  `approval_id`. Patterns `order.tezkor.settings.list` / `.get` (active or code
-  default `TEZKOR_SETTINGS_DEFAULTS` with `is_default: true`, + versions) /
-  `.propose` (validates group + payload — `checkTezkorSettingsPayload`, `pilot`
-  strict `{hq_couriers_only: boolean}`, others any snake_case object ≤16 KB —
-  then `finance.tezkor.approval.create` kind `settings_change`,
-  `single_pending`, no retry; finance errors forwarded as-is) / `.apply` (finance
-  outbox only: group advisory lock, idempotent by `approval_id`, old row
-  `is_active=false`, new version `max+1` active, `effective_from` = approval
-  time, audit `TezkorSettings`). Payload is the FULL group value (no partial
-  update). Scheduled (future `effective_from`) activation — not yet.
-- **Gateway routes** (`apps/api-gateway/src/tezkor/`, tag `Tezkor`):
-  `GET /tezkor/approvals` (filters, `*_by_name` enrichment), `GET
-  /tezkor/approvals/:id`, `POST /tezkor/approvals/:id/approve` | `/reject`
-  (body `{reason}`) | `/cancel` — roles superadmin, admin, finance,
-  senior_dispatcher (per-kind rules in finance). `GET /tezkor/admin/settings`,
-  `GET /tezkor/admin/settings/:group` (+ `pending` open approval, fail-open) —
-  superadmin, admin, finance; `POST /tezkor/admin/settings/:group` (body
-  `{payload, reason}`) → 201 approval — superadmin, admin. Error codes in
-  `PUBLIC_ERROR_CODES`: `APPROVAL_*`, `TEZKOR_SETTINGS_GROUP_INVALID`,
-  `TEZKOR_SETTINGS_PAYLOAD_INVALID` (`field`).
-
-### Elchi Tezkor — city order model (BE-02 PR-A)
-
-Data model + status machine only — no RMQ pattern, gateway route, quote or
-UI flow yet (PR-B / PR-C). Nothing writes these tables in production until
-PR-B; every existing order is `delivery_mode = 'hub'` and hub behaviour is
-unchanged.
-
-- **Migration `1716000000306-TezkorCityOrderModel`** (hand-written SQL,
-  `lock_timeout` 5 s, idempotent, no `CONCURRENTLY` — prod runs pending
-  migrations in one transaction). Existing big tables get catalog-only DDL:
-  `orders.delivery_mode varchar(8) NOT NULL DEFAULT 'hub'` +
-  `CHK_orders_delivery_mode` (`NOT VALID`) + partial index
-  `IDX_orders_delivery_mode_city (market_id, "createdAt") WHERE
-  delivery_mode = 'city'` (one scan of `orders`, ~1 s); `order_items` +
-  nullable `unit_price`, `line_total` (numeric 20,2), `mxik_code`
-  varchar(17), `unit_code`, `vat_rate` numeric(5,2), `marking_code`,
-  `is_discount_line`; `catalog_schema.products` + `mxik_code`, `unit_code`,
-  `vat_rate`, `has_marking` (default false); `logistics_schema.districts` +
-  `polygon` jsonb (GeoJSON; entity `select: false` — read it explicitly).
-  New CHECKs on those tables are `NOT VALID`.
-  down() refuses while any `delivery_mode = 'city'` row exists.
-- **New `order_schema` tables** (order-service entities, registered in
-  `order-service.module.ts`): `city_order` (1:1 with `orders`, PK/FK
-  `order_id` ON DELETE CASCADE; `market_id` copy; `city_status` 16 values,
-  `version` optimistic lock, `closed_at` ⇔ terminal (CHECK); service /
-  pickup / recipient / payment / frozen price / exception policy /
-  assignment / secrets (`*_hash`, `*_enc`) / handover / fail / return /
-  cancel / waiting columns), `city_order_status_log` (APPEND-ONLY trigger
-  `TRG_city_order_status_log_append_only`, `UNIQUE (order_id, version)`,
-  `transition_id`, actor, reason, GPS, device time, request id, meta),
-  `city_order_photo` (`file_key` = MinIO key, not a file id),
-  `city_order_call_log`, `city_order_change` (`old`/`new` jsonb),
-  `city_order_request` (one OPEN request per `(order_id, kind)`),
-  `city_order_draft`, `pickup_point` (soft delete `deleted_at`).
-  Value lists are varchar + CHECK; `CITY_ORDER_ENUMS_306` in the migration
-  is spec-checked against `@app/common` lists.
-- **New `logistics_schema` tables** (logistics-service entities):
-  `city_tariff_version` (versioned `city_km` tariff, `params` jsonb, `UNIQUE
-  version`, `UNIQUE approval_id`), `city_fallback_distance` (PK `(from, to)`
-  district, FK `districts` CASCADE), `service_area` (GeoJSON polygon,
-  `(name, version)` unique).
-- **Status machine** — `libs/common/src/tezkor/city-status.ts` (pure):
-  `CityStatus` (16; terminal `delivered`, `returned`, `cancelled`, `lost`,
-  `replaced`), `CITY_TRANSITIONS` T-01…T-27 (`from[]`, `to`, actor roles
-  `system`/`market`/`courier`/`dispatcher`/`senior_dispatcher`/`finance`/
-  `branch_cashier`, required inputs, `orderStatusEffect`,
-  `orderStatusGuard`). Only exit from a terminal status: T-26 (finance
-  correction `delivered → at_dropoff`). `assertCityTransition(from, to,
-  actor, transitionId?)` throws `CityStatusTransitionError` → 409
-  `CITY_STATUS_TRANSITION_NOT_ALLOWED` (`from_status`, `to_status`).
-  `CITY_STATUS_ORDER_STATUSES` maps `city_status` → allowed `orders.status`
-  (`orders.status` changes only at money points: pickup → `waiting`,
-  delivered → `sellOrder`, failed/returning → `cancelOrder`, returned →
-  `markReturnedToMarket`, T-26 → `waiting`).
-- **Applier** — `apps/order-service/src/city/city-order-transition.service.ts`
-  (`CityOrderTransitionService.apply(command, manager?)`): reads the row,
-  checks `version` (409 `CITY_ORDER_VERSION_CONFLICT` with
-  `current_version`, `city_status`), checks the table, required `reason`
-  (any actor) / GPS (courier) → 400 `CITY_TRANSITION_INPUT_REQUIRED`
-  (`field`), then `UPDATE … SET city_status, version = version + 1,
-  closed_at WHERE order_id AND version = expected` (0 rows → 409) and
-  inserts the status-log row in the SAME transaction. Returns
-  `order_status_effect` — the caller (PR-B) applies it to `orders` in that
-  transaction; the applier never touches `orders`. `logCreated` writes the
-  T-01 row. Not exposed over RMQ yet (`TEZKOR_CITY_ORDER_CMD` names are
-  reserved). Error codes are in `PUBLIC_ERROR_CODES`.
-- **Hub guard (`delivery_mode`) — DONE in PR-B** (see «BE-02 PR-B» below for
-  the per-place list).
-
-### Elchi Tezkor — market cabinet API (BE-02 PR-B)
-
-Market-facing city orders: quote, create (T-01 → T-02), list/detail, edit
-(M-14), cancel (T-10), pickup points, drafts. All gateway routes are
-`/tezkor/*` behind `TezkorEnabledGuard` (404 while `TEZKOR_ENABLED=false`),
-roles `market` + `market_operator`; `market_id` ALWAYS comes from the token
-(market = `sub`) or operator membership (`?market_id=` only picks among the
-operator's active markets — foreign → 403, ambiguous write → 400; a body
-`market_id` is rejected by the whitelist pipe). Other market's order → 404
-`CITY_ORDER_NOT_FOUND`. No migration (tables from 306).
-
-- **Gateway** (`apps/api-gateway/src/tezkor/tezkor-city-gateway.controller.ts`,
-  DTOs `tezkor-city.dto.ts`, scope helpers `tezkor-market-scope.ts`):
-  `POST /tezkor/quote`; `POST /tezkor/orders` (Idempotency-Key REQUIRED);
-  `GET /tezkor/orders` (`status` csv, `from`/`to` Tashkent dates, `search`:
-  id / phone digits ≥ 4 / `market_order_ref` / recipient name, `page`,
-  `limit ≤ 100`); `GET /tezkor/orders/:id` (+ items, status log, changes);
-  `PATCH /tezkor/orders/:id` (key); `POST /tezkor/orders/:id/changes/:changeId/confirm|reject`
-  (key); `GET /tezkor/orders/:id/cancel/preview`; `POST /tezkor/orders/:id/cancel`
-  (key, `reason_code` required); `GET|POST /tezkor/pickup-points`,
-  `GET|PATCH|DELETE /tezkor/pickup-points/:id`; `GET|POST /tezkor/drafts`,
-  `GET|PATCH|DELETE /tezkor/drafts/:id`, `POST /tezkor/drafts/:id/submit` (key).
-  Idempotency-Key → `idem:<user>:<sha256>` (`resolveOrderCreateRequestId`);
-  order-service wraps the mutating handlers in `executeIdempotent`
-  (prefix `tezkor`, binding = pattern + id + payload fingerprint).
-- **RMQ** (`TEZKOR_CITY_ORDER_CMD`, order-service `city/city-order.controller.ts`):
-  `order.city.quote|create|get|list|update|change_confirm|change_reject|cancel_preview|cancel`,
-  `order.city.pickup_point_list|get|create|update|delete`,
-  `order.city.draft_list|get|create|update|delete|submit`. order-service →
-  logistics `logistics.city.quote` (`TEZKOR_CITY_LOGISTICS_CMD.quote`), →
-  identity `identity.market.tezkor_requisites` (`legal_form`, `inn`).
-  Outbox → DISPATCH (`dispatch_queue`): `dispatch.city_order.created` /
-  `dispatch.city_order.cancelled` (dispatch-service ACKs only; dispatch logic
-  is a later epic). These are in order-service `fireAndForgetPatterns`
-  (`dispatch.city_order.*`): a slow/down dispatch-service must not stall the
-  sequential outbox (FINANCE money events behind it). The message still sits
-  in the durable `dispatch_queue`; BE-03 adds a dispatch-side sweeper that
-  reconciles `searching` orders without a dispatch job.
-- **Planner statistics:** migration `1716000000308-AnalyzeOrdersDeliveryMode`
-  runs `ANALYZE order_schema.orders (delivery_mode)` — 306 added the column
-  metadata-only (no `pg_statistic` row), and the PR-B hub filters
-  (`delivery_mode = 'hub'`) would otherwise be estimated at ~0.5% and flip
-  hub list/analytics joins to nested loops until autoanalyze.
-- **Pricing** (`libs/common/src/tezkor/city-pricing.ts` pure +
-  logistics `city-pricing/`): ACTIVE `city_tariff_version` (approved,
-  `effective_from ≤ now`, newest) — none / incomplete params → 409
-  `CITY_TARIFF_NOT_CONFIGURED` (`field`); no active `service_area` → 409
-  `CITY_SERVICE_AREA_NOT_CONFIGURED`; pickup/dropoff outside → 409
-  `OUTSIDE_SERVICE_AREA` (`field`). Distance: Yandex Router
-  (`YANDEX_ROUTER_API_KEY`, optional, 3 s timeout, key never logged) →
-  `city_fallback_distance` (district → district) → straight line ×
-  `straight_line_coefficient` (default 1.4); `price_needs_review` = not
-  Yandex. Max = min(tariff, area) `max_distance_km` → 409 `DISTANCE_TOO_LONG`.
-  Fee = max(base + started-km × per_km, min_price) + size surcharge, ×
-  express coefficient, + COD commission % of goods (cash). `quote_id` =
-  HMAC-signed snapshot (`q1.<payload>.<mac>`, key from `ACCESS_TOKEN_KEY`,
-  TTL 15 min, bound to market/point/dropoff/size/level) — create with it
-  keeps the quoted price; expired / tampered / other data → 409
-  `CITY_QUOTE_EXPIRED` (`reason`).
-- **Create guards (T-01, before the transaction):** pickup point own +
-  active (404 `PICKUP_POINT_NOT_FOUND` / 409 `PICKUP_POINT_INACTIVE`);
-  `tezkor_settings.dispatch.service_paused|express_paused` → 409
-  `SERVICE_PAUSED` (`scope`); requisites → 409 `MARKET_REQUISITES_PENDING`
-  (`field`); `tezkor_settings.calendar` / `cutoff` + point `work_hours`
-  (Tashkent) → 409 `TEZKOR_CUTOFF_PASSED` / `PICKUP_POINT_CLOSED`
-  (`reason`, `draft_allowed: true`); COD / declared value > 5 000 000 →
-  409 `COD_LIMIT_EXCEEDED` / `DECLARED_VALUE_LIMIT_EXCEEDED` (`max`). Items:
-  1–100 lines, MXIK (17 digits) required for cash non-discount lines.
-  NOT yet checked (source tables don't exist — `HOOK` comment in
-  `CityOrderService.create`): oferta acceptance, market `tezkor_status`
-  (`MARKET_TEZKOR_SUSPENDED`), exit request, negative balance, virtual cash.
-- **Create transaction** (`CityOrderService.create`): advisory lock per
-  (market, request key) → replay lookup (T-01 log `request_id`, 48 h) →
-  `pickup_point FOR SHARE` → `orders` (`delivery_mode='city'`, `new`,
-  holder MARKET, `customer_id` sentinel `0`, `total_price` = COD,
-  `market_tariff` = fee, `to_be_paid` 0) → `order_items` → `city_order`
-  (frozen `fee_breakdown` incl. cancel policy) → T-01 + T-02 log → outbox.
-  Retry with the same key → 200 `idempotent_replay: true`, same order.
-- **Edit (M-14)** `order.city.update`: pre-pickup statuses — recipient,
-  courier note / comment, items, dropoff (size / service level are not
-  editable); post-pickup (`picked_up`,
-  `at_dropoff`) — note + items with COD DECREASE only (increase → 400
-  `CITY_COD_INCREASE_NOT_ALLOWED`); others → 409 `CITY_ORDER_NOT_EDITABLE`.
-  Address change that moves the price → `city_order_change`
-  `pending_market` (15 min) → confirm/reject; others applied at once.
-- **Cancel (T-10)**: preview `{cancellable, cancel_fee, rule, grace_until}`
-  — free before assignment / within `cancel_grace_minutes`, then
-  `late_cancel_fee`; `at_pickup` → `call_fee`; `pickup_failed` → free.
-  Cancel = transition T-10 + `orders.status new → cancelled` (WHERE
-  `status='new' AND delivery_mode='city'`, else 409) + `cancel_fee`,
-  `cancelled_reason`, `cancelled_by_role` + outbox, one transaction.
-- **Pickup points** (`CityPickupPointService`, ≤ 50 per market): soft
-  delete; delete / deactivate with open orders (`closed_at IS NULL`) → 409
-  `ACTIVE_ORDERS_EXIST` (`count`). Staff Telegram link — later epic.
-- **Drafts** (`CityOrderDraftService`, ≤ 200 open, payload ≤ 32 KB):
-  submit = the SAME create path; draft row locked and closed
-  (`submitted_order_id`) inside the create transaction; again → 409
-  `CITY_DRAFT_ALREADY_SUBMITTED` (`order_id`). J-18 reminder — BE-11.
-- **Env:** `YANDEX_ROUTER_API_KEY` (logistics, optional, empty → fallback);
-  order-service `RABBITMQ_DISPATCH_QUEUE` (default `dispatch_queue`).
-- **Hub guard (`delivery_mode`)** — city orders never enter hub flows:
-  - order-service `buildOrderListQuery` (`OrderListQuery.delivery_mode`,
-    default `hub`, `all` = no filter, `city`): `findAll` / `order.find_all`,
-    `find_all_enriched` (+ Excel), `statusCounts`, `findNewOrdersByMarket`,
-    `findCancelledOrdersByMarket`, `findAllExternal`, `courierOrderCounts`.
-    Hub-only: `findNewMarkets`, `getIntakeProgress`, `findCancelledMarkets`,
-    `new_incoming`, `findExternalSources`, `handoverBatchBaseQuery`,
-    `countMarketHandoverCandidates`, `visibleExtraCostQuery`, transfer-batch
-    «batch all» / `bulkAssignBatch`, cancel daily digest, courier hold
-    (`summary`, `warnedToday`, `markDue`), integration views
-    (`courierHeldSummary`, `marketFlowCounts`), external batch counts,
-    customer segments, 20/25 analytics queries. City kept: `postOrderTotals`,
-    `findById` / `findByQr`, `getMarketStat`, `getMarketSaleAmounts`,
-    operator stats (`getOperatorOrderCounts`, `getOperatorSoldOrders`,
-    `getTopOperatorsByMarket`).
-  - 409 `CITY_ORDER_HUB_FLOW_FORBIDDEN` (`order_id`) before any write:
-    `receiveNewOrders`, `receiveExternalByScan`, QR market handover,
-    `updateFull` new → received (`HUB_ONLY_STATUS_TRANSITIONS`), explicit
-    city order in a transfer batch; logistics `scanAssignOrder`,
-    `assignOrdersToCourier`, `moveOrdersToCourierDailyPost` (+
-    `dispatchPostToCourier`). `processCanceledSend` skips city with that
-    reason. Order notifications / Telegram card / search sync skip city.
-  - `'all'` callers: finance `findMarketPayableOrders`,
-    `revertPaymentFromOrders`; branch `isPostFreeOfOrders`; logistics reads
-    by post / order id (`findOrdersDeliveryMode`).
-- **Staging:** `scripts/staging/anonymize.sql` masks `city_order` recipient
-  name/phones/address/flat/notes (coordinates rounded to 0.01°),
-  `pickup_point` contacts, `city_order_draft.payload`, `city_order_change`
-  diffs, and scrubs `city_order_status_log` comment/meta with the
-  append-only trigger disabled only inside the anonymize transaction;
-  `verify.sql` checks them.
-
 ---
 
 ## 4. Shared library `libs/common`
@@ -2328,14 +1929,6 @@ Imported as `@app/common`. Top level: `enums/`, `helpers/`, `src/`.
   `undici` stays on the major bundled with Node (22 → 6.x): global `fetch` gets
   the `Agent` as `dispatcher`.
 - **`src/webhook`** — HMAC signature helpers for inbound provider webhooks.
-- **`src/tezkor`** — Elchi Tezkor contracts (BE-01): approval kinds/statuses,
-  approver roles per kind, `TEZKOR_APPROVAL_CMD`, error codes; settings
-  groups, defaults, `TEZKOR_SETTINGS_CMD`, `checkTezkorSettingsPayload`.
-  BE-02: `city-status.ts` — the PURE `city_status` machine (16 statuses,
-  T-01…T-27, `assertCityTransition`, `CITY_STATUS_ORDER_STATUSES`);
-  `city-order.contract.ts` — `delivery_mode` (`hub`/`city`,
-  `hubDeliveryModeSql`), city value lists, limits, `TEZKOR_CITY_ORDER_CMD`
-  (reserved names), `TEZKOR_CITY_ORDER_ERROR_CODES`.
 
 ---
 
@@ -3036,7 +2629,7 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 ## 7. Infra, config & ops
 
 - **docker-compose.prod.yml** services: `rabbitmq`, `postgres`, `minio`,
-  `migration-runner`, `api-gateway`, `cloudflared`, + all 15 other services.
+  `migration-runner`, `api-gateway`, `cloudflared`, + all 13 other services.
   Volumes: `rabbitmq_data`, `postgres_data`, `minio_data`.
 - **Konteyner qotirish (qUEE0Bgd):** servis image'lari `USER node` (fayllar
   root'niki, `/app` ga yozilmaydi — ilova diskka yozmasligi kerak, kerak bo'lsa
@@ -3074,36 +2667,10 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
   tegmaslik uchun qo'lda `up -d` faqat `--no-deps` + servis ro'yxati bilan.
 - **Schemas:** `scripts/init-schemas.sql` auto-creates every `*_schema` on
   Postgres start. Per-service `DB_SCHEMA` env (defaults in `libs/common/src/config`).
-  `dispatch_schema` (Elchi Tezkor, BE-01) is owned by `dispatch-service`
-  (skeleton since BE-01 PR-2) and has no tables yet.
-- **Adding a new service — registration checklist** (dispatch-service, BE-01
-  PR-2, touched all of these): `apps/<svc>/` (`main.ts` with pino, Sentry,
-  `RmqTraceInterceptor`, `setupDlqTopology`, `connectMicroservice(...,
-  {inheritAppConfig: true})`, `registerLiveness`, a unique port;
-  `Dockerfile`; `tsconfig.app.json`); `nest-cli.json`; `package.json`
-  (`build:all`, `start:<x>`, `start:all`, `start:prod:<x>`); Joi schema in
-  `libs/common/src/config/index.ts` (+ the gateway key if the gateway calls
-  it); `.env.example` **and** `.env.staging.example` (CI parity check);
-  `docker-compose.yml`, `docker-compose.prod.yml` (limits, healthcheck port),
-  `docker-compose.staging.yml` (`env_file: !override` — CI renders it);
-  `deploy.yml` `APP_SERVICES` then `node
-  scripts/staging/sync-deploy-workflow.mjs`; gateway `RmqModule.register` +
-  `HealthController` probe + `apps/api-gateway/test/gateway-test-env.ts` /
-  `health.e2e-spec.ts`; `scripts/di-boot-smoke.sh` queue list (the service
-  itself is picked up from `ls apps`); schema in migration +
-  `scripts/init-schemas.sql` + `scripts/db-prepare.ts` + staging anonymize
-  lists; service lists in `scripts/rotate-secrets.sh`,
-  `scripts/rotate-datastore-secrets.sh`, `docs/ops/db-backups.md`,
-  `docs/audit/SECRET_ROTATION_RUNBOOK.md`; `docs/ops/rmq-service-users.md`;
-  app counts in `container-hardening.qUEE0Bgd.spec.ts` /
-  `ops-ci-images.ZfI9nERJ.spec.ts`; this map. CI images
-  (`scripts/ci-build-images.sh`) pick `apps/*/Dockerfile` up by themselves.
 - **Migrations:** TypeORM (`typeorm.config.ts`, `migrations/`,
   `npm run migration:*`). `npm run db:prepare`.
 - **Env:** `.env.example` is the template; `.env.production` is server-managed.
   Every var is validated by a Joi schema in `libs/common/src/config/index.ts`.
-  `TEZKOR_ENABLED` (gateway only, default `false`) — Elchi Tezkor `/tezkor/*`
-  routes 404 while off.
 - **fix3 env (2026-10-01):** `AUTH_THROTTLE_LIMIT` default 30 (if
   `.env.production` still pins `AUTH_THROTTLE_LIMIT=10`, login stays at 10/min —
   remove or raise it; refresh no longer uses it); new
@@ -3146,9 +2713,6 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 | Branch tree / transfers | `apps/branch-service/src/` + order-service batch entities |
 | Provider sync / webhooks | `apps/integration-service/src/` |
 | Frontend contract | `docs/frontend/openapi.json` + guides |
-| Elchi Tezkor (2-step approval, settings, flag) | `libs/common/src/tezkor/` / `apps/finance-service/src/tezkor-approval/` / `apps/order-service/src/tezkor-settings/` / `apps/api-gateway/src/tezkor/` |
-| Elchi Tezkor city order (model, `city_status` machine, transition applier) | `libs/common/src/tezkor/city-status.ts` / `apps/order-service/src/entities/city-order*.entity.ts` / `apps/order-service/src/city/` / migration `1716000000306` |
-| Elchi Tezkor dispatching (offers, assignment, routes — skeleton) | `apps/dispatch-service/` (`dispatch_schema`, `dispatch_queue`, port 3025) |
 | Existing planning docs | `docs/BRANCH_*.md` |
 
 ---
@@ -3156,8 +2720,6 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 ## 9. Open / notable state (as of last sync)
 
 - **c2c-service** is fully built internally but **not exposed via the gateway**.
-- **dispatch-service** (Elchi Tezkor) is a **skeleton**: only `dispatch.health`
-  (gateway readiness), no tables, no gateway routes yet.
 - **analytics-service** has **no database** (aggregator). **file-service** keeps
   objects in MinIO; `file_schema` holds only its bookkeeping tables.
 - Frontend has significant **coverage gaps** vs backend — see

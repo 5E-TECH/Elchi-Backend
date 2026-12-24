@@ -20,14 +20,8 @@ import { LogisticsNotificationService } from './notification/logistics-notificat
 import { DeliveryTariff } from './entities/delivery-tariff.entity';
 import { DeliveryPricingSettings } from './entities/delivery-pricing-settings.entity';
 import { DistrictCoverageExemption } from './entities/district-coverage-exemption.entity';
-import { CityTariffVersion } from './entities/city-tariff-version.entity';
-import { CityFallbackDistance } from './entities/city-fallback-distance.entity';
-import { ServiceArea } from './entities/service-area.entity';
 import { DeliveryPricingController } from './delivery-pricing/delivery-pricing.controller';
 import { DeliveryPricingService } from './delivery-pricing/delivery-pricing.service';
-import { CityPricingController } from './city-pricing/city-pricing.controller';
-import { CityPricingService } from './city-pricing/city-pricing.service';
-import { YandexRouterClient } from './city-pricing/yandex-router.client';
 
 @Module({
   imports: [
@@ -67,26 +61,15 @@ import { YandexRouterClient } from './city-pricing/yandex-router.client';
       DeliveryPricingSettings,
       // Tuman qamrovi imtiyozlari (migratsiya 1716000000203).
       DistrictCoverageExemption,
-      // Elchi Tezkor BE-02 — shahar tarifi, zaxira masofa, xizmat hududi
-      // (migratsiya 1716000000306).
-      CityTariffVersion,
-      CityFallbackDistance,
-      ServiceArea,
     ]),
     ActivityLogModule.forService('logistics-service'),
   ],
-  controllers: [
-    LogisticsServiceController,
-    DeliveryPricingController,
-    CityPricingController,
-  ],
+  controllers: [LogisticsServiceController, DeliveryPricingController],
   providers: [
     LogisticsServiceService,
     DistrictResolverService,
     LogisticsNotificationService,
     DeliveryPricingService,
-    CityPricingService,
-    YandexRouterClient,
   ],
 })
 export class LogisticsServiceModule {}
