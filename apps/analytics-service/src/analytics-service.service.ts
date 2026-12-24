@@ -709,18 +709,61 @@ export class AnalyticsServiceService {
     return Number.isFinite(n) ? n : fallback;
   }
 
-  private extractBranchReceivable(branchesResponse: unknown) {
-    const branchData = this.unwrap<any>(branchesResponse);
-    const branches = Array.isArray(branchData?.items) ? branchData.items : [];
-
-    return branches.reduce((sum: number, branch: any) => {
-      if (String(branch?.type ?? '').toUpperCase() === 'HQ') {
-        return sum;
+  /**
+   * (2026-12-24) Filiallarning HQ'ga qarzi (`branchReceivable`) — og'ir
+   * `branch.find_all` (limit 1000: xodimlar soni, hududlar, kuryer
+   * balanslari, ICHIDA yana `order.settlement.financial_balance_summary`)
+   * O'RNIGA. `find_all` ning `olinishi_kerak` i oddiy filial uchun AYNAN
+   * `max(settlement.branches[id].amount, 0)` — o'sha summalar
+   * `finance.cashbox.financial_balance` javobida (`branches.items`) allaqachon
+   * bor. Faqat «faol, HQ emas» filtri kerak — uni yengil `branch.tree`
+   * (bitta SQL) beradi. SA/ADMIN doirasi — barcha filiallar (find_all ham
+   * shunday edi). Daraxt olinmasa — 0 (eski `find_all` xatosi bilan bir xil).
+   *
+   * Staging'da birinchi ochilishda «Kassa balansi» shu to'qnashuvdan
+   * («finance» 2,5 s ga sig'masdi) «Ma'lumotni yuklab bo'lmadi» edi.
+   */
+  private branchReceivableFromTree(
+    treeResponse: unknown,
+    balanceData: unknown,
+  ): number {
+    const roots = this.unwrap<unknown>(treeResponse);
+    const activeRegional = new Set<string>();
+    const visit = (nodes: unknown) => {
+      if (!Array.isArray(nodes)) return;
+      for (const node of nodes as Array<Record<string, unknown>>) {
+        if (!node || typeof node !== 'object') continue;
+        const id = node.id;
+        const status =
+          typeof node.status === 'string' ? node.status.toLowerCase() : '';
+        const type =
+          typeof node.type === 'string' ? node.type.toUpperCase() : '';
+        if (
+          (typeof id === 'string' || typeof id === 'number') &&
+          status === 'active' &&
+          type !== 'HQ'
+        ) {
+          activeRegional.add(String(id));
+        }
+        visit(node.children);
       }
+    };
+    visit(roots);
 
-      const amount = this.parseNumber(branch?.olinishi_kerak);
-      return sum + (amount > 0 ? amount : 0);
-    }, 0);
+    const items = (
+      balanceData as { branches?: { items?: unknown } } | null | undefined
+    )?.branches?.items;
+    if (!Array.isArray(items)) return 0;
+    return (items as Array<{ branch_id?: unknown; amount?: unknown }>).reduce(
+      (sum, row) => {
+        const id = row?.branch_id;
+        if (typeof id !== 'string' && typeof id !== 'number') return sum;
+        if (!activeRegional.has(String(id))) return sum;
+        const amount = this.parseNumber(row?.amount);
+        return sum + (amount > 0 ? amount : 0);
+      },
+      0,
+    );
   }
 
   private applyBranchReceivableToFinancialBalance(
@@ -1485,7 +1528,7 @@ export class AnalyticsServiceService {
     const period = this.normalizeRevenuePeriod(filter.period);
     const failedParts: string[] = [];
 
-    const [revenue, financialBalance, branchesResponse] = await Promise.all([
+    const [revenue, financialBalance, branchTree] = await Promise.all([
       this.readPart(
         this.orderClient,
         'order.analytics.revenue',
@@ -1500,17 +1543,11 @@ export class AnalyticsServiceService {
         failedParts,
         'finance',
       ),
+      // (2026-12-24) yengil daraxt — `branchReceivableFromTree` ga qarang.
       this.readPart(
         this.branchClient,
-        'branch.find_all',
-        {
-          requester,
-          query: {
-            status: 'active',
-            page: 1,
-            limit: 1000,
-          },
-        },
+        'branch.tree',
+        {},
         failedParts,
         'branches',
       ),
@@ -1518,9 +1555,13 @@ export class AnalyticsServiceService {
     this.requirePart(revenue, 'revenue');
 
     const revenueData = this.unwrapRevenue(revenue);
-    const branchReceivable = this.extractBranchReceivable(branchesResponse);
+    const balanceData = this.unwrap(financialBalance as any);
+    const branchReceivable = this.branchReceivableFromTree(
+      branchTree,
+      balanceData,
+    );
     const financeData = this.applyBranchReceivableToFinancialBalance(
-      this.unwrap(financialBalance as any),
+      balanceData,
       branchReceivable,
     );
     const labels = revenueData.data.map((row) => row.label ?? row.period);
@@ -1899,7 +1940,7 @@ export class AnalyticsServiceService {
     this.assertFinancialAccess(requester);
     const normalized = this.normalizeDateRangeAny(filter);
     const pagination = this.normalizePagination(filter);
-    const [allInfo, balance, branchesResponse, pickup] = await Promise.all([
+    const [allInfo, balance, branchTree, pickup] = await Promise.all([
       rmqSend(
         this.financeClient,
         { cmd: 'finance.cashbox.all_info' },
@@ -1916,18 +1957,8 @@ export class AnalyticsServiceService {
         { cmd: 'finance.cashbox.financial_balance' },
         {},
       ).catch(() => null),
-      rmqSend(
-        this.branchClient,
-        { cmd: 'branch.find_all' },
-        {
-          requester,
-          query: {
-            status: 'active',
-            page: 1,
-            limit: 1000,
-          },
-        },
-      ).catch(() => null),
+      // (2026-12-24) yengil daraxt — `branchReceivableFromTree` ga qarang.
+      rmqSend(this.branchClient, { cmd: 'branch.tree' }, {}).catch(() => null),
       // B824gOu5 — pickup daromadi (yo'q bo'lsa null: hisobot to'xtamaydi).
       rmqSend(
         this.financeClient,
@@ -1937,9 +1968,13 @@ export class AnalyticsServiceService {
     ]);
 
     const allInfoData = this.unwrap<any>(allInfo as any);
-    const branchReceivable = this.extractBranchReceivable(branchesResponse);
+    const rawBalance = this.unwrap<any>(balance as any);
+    const branchReceivable = this.branchReceivableFromTree(
+      branchTree,
+      rawBalance,
+    );
     const balanceData = this.applyBranchReceivableToFinancialBalance(
-      this.unwrap<any>(balance as any),
+      rawBalance,
       branchReceivable,
     );
     const histories = Array.isArray(allInfoData?.allCashboxHistories)

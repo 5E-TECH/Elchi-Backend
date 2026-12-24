@@ -8650,36 +8650,72 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
   async financialBalance(options?: { include_party_lists?: boolean }) {
     try {
       const includePartyLists = options?.include_party_lists === true;
-      const mainCashbox = await this.ensureMainCashbox();
-      // Perf/unbounded (audit): this used to `find()` EVERY market cashbox row
-      // and return the whole array (+ a per-row `items` map) purely to derive
-      // one total — an unbounded load and payload as markets grow. The total is
-      // all this summary needs, so push it down to SQL SUM.
-      // ⚠️ G1 / financial-balance-lists: "ro'yxatni hech bir klient o'qimaydi"
-      // degan taxmin NOTO'G'RI edi — /financial-balance sahifasi uni o'qiydi.
-      // Ro'yxat endi faqat `include_party_lists` bilan, chegaralangan va
-      // nol balanslarsiz qaytadi (`listNonZeroCashboxesWithOwners`).
-      const marketCashboxTotal = await this.sumCashboxBalanceByType(
-        Cashbox_type.FOR_MARKET,
-      );
-      const settlementResponse = await rmqSend<{
-        data?: {
-          chain_receivable?: number;
-          branch_receivable?: number;
-          hq_receivable?: number;
-          market_payable?: number;
-          // Kargo qo'lidagi naqd, order daftari bo'yicha.
-          provider_held?: number;
-          branches?: Array<{ branch_id: string; amount: number }>;
-          markets?: Array<{ market_id: string; amount: number }>;
-          // znD3KaZL — taqsimlanmagan qoldiq (faqat ko'rsatkich).
-          unapplied_carry?: unknown;
-        };
-      }>(
-        this.orderClient,
-        { cmd: 'order.settlement.financial_balance_summary' },
-        {},
-      );
+      // (2026-12-24) Mustaqil o'qishlar BITTA parallel bosqichda. Ilgari
+      // 6 qadam ketma-ket edi (main → market SUM → order RPC → integration
+      // RPC → kuryer/filial SUM → ro'yxatlar): bosh sahifa birinchi
+      // ochilganda (bir vaqtda ~20 ta analitika so'rovi) yig'indi vaqt
+      // analytics'ning 2,5 s «finance» chegarasidan oshib, «Kassa balansi»
+      // «Ma'lumotni yuklab bo'lmadi» bo'lardi. Faqat
+      // `findBranchCashExceedingPayable` settlement natijasini kutadi.
+      //
+      // Perf/unbounded (audit): market kassalari SQL SUM bilan (har qator
+      // emas). ⚠️ G1 / financial-balance-lists: ro'yxat faqat
+      // `include_party_lists` bilan, chegaralangan va nol balanslarsiz
+      // (`listNonZeroCashboxesWithOwners`) — /financial-balance sahifasi uchun.
+      const [
+        mainCashbox,
+        marketCashboxTotal,
+        settlementResponse,
+        providerOutstanding,
+        courierCashboxTotal,
+        branchCashboxTotal,
+        [courierList, marketList],
+      ] = await Promise.all([
+        this.ensureMainCashbox(),
+        this.sumCashboxBalanceByType(Cashbox_type.FOR_MARKET),
+        rmqSend<{
+          data?: {
+            chain_receivable?: number;
+            branch_receivable?: number;
+            hq_receivable?: number;
+            market_payable?: number;
+            // Kargo qo'lidagi naqd, order daftari bo'yicha.
+            provider_held?: number;
+            branches?: Array<{ branch_id: string; amount: number }>;
+            markets?: Array<{ market_id: string; amount: number }>;
+            // znD3KaZL — taqsimlanmagan qoldiq (faqat ko'rsatkich).
+            unapplied_carry?: unknown;
+          };
+        }>(
+          this.orderClient,
+          { cmd: 'order.settlement.financial_balance_summary' },
+          {},
+        ),
+        /**
+         * Kargolarning qarzi (audit M5). Kargo orqali sotilgan buyurtmada
+         * marketga qarz darhol yoziladi, naqd esa kargoda qoladi — uning
+         * qarama-qarshi tomoni aynan shu qarz. Hisobga olinmasa balans o'sha
+         * summaga manfiyga og'ib turardi. Integration servisi javob bermasa 0
+         * olinadi: bu ko'rsatkich hisobotni to'xtatib qo'ymasligi kerak.
+         */
+        rmqSend<{ data?: { outstanding_amount?: number } }>(
+          this.integrationClient,
+          { cmd: 'integration.receivable.outstanding_total' },
+          {},
+        )
+          .then((res) => Number(res?.data?.outstanding_amount ?? 0) || 0)
+          .catch(() => 0),
+        this.sumCashboxBalanceByType(Cashbox_type.FOR_COURIER),
+        this.sumCashboxBalanceByType(Cashbox_type.BRANCH),
+        // G1 / financial-balance-lists — jami bilan BIR XIL filtr (faol
+        // kassa, turi bo'yicha), nol balanslar tashlanadi: Σ ro'yxat == jami.
+        includePartyLists
+          ? Promise.all([
+              this.listNonZeroCashboxesWithOwners(Cashbox_type.FOR_COURIER),
+              this.listNonZeroCashboxesWithOwners(Cashbox_type.FOR_MARKET),
+            ])
+          : Promise.resolve([null, null] as const),
+      ]);
       const settlement = settlementResponse?.data ?? {};
 
       /**
@@ -8709,23 +8745,6 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       const chainReceivable = Number(
         settlement.chain_receivable ?? settlement.branch_receivable ?? 0,
       );
-
-      /**
-       * Kargolarning qarzi (audit M5). Kargo orqali sotilgan buyurtmada
-       * marketga qarz darhol yoziladi, naqd esa kargoda qoladi — uning
-       * qarama-qarshi tomoni aynan shu qarz. Hisobga olinmasa balans o'sha
-       * summaga manfiyga og'ib turardi. Integration servisi javob bermasa 0
-       * olinadi: bu ko'rsatkich hisobotni to'xtatib qo'ymasligi kerak.
-       */
-      const providerOutstanding = await rmqSend<{
-        data?: { outstanding_amount?: number };
-      }>(
-        this.integrationClient,
-        { cmd: 'integration.receivable.outstanding_total' },
-        {},
-      )
-        .then((res) => Number(res?.data?.outstanding_amount ?? 0) || 0)
-        .catch(() => 0);
       /**
        * Kargo puli bir marta sanaladi: `chainReceivable` uni o'z ichiga
        * olmaydi, ikki manbadan kattasi olinadi. `provider_receivables`
@@ -8739,18 +8758,6 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       );
       const branchReceivable = Number(settlement.branch_receivable ?? 0);
       const hqReceivable = Number(settlement.hq_receivable ?? 0);
-      const [courierCashboxTotal, branchCashboxTotal] = await Promise.all([
-        this.sumCashboxBalanceByType(Cashbox_type.FOR_COURIER),
-        this.sumCashboxBalanceByType(Cashbox_type.BRANCH),
-      ]);
-      // G1 / financial-balance-lists — jami bilan BIR XIL filtr (faol kassa,
-      // turi bo'yicha), nol balanslar tashlanadi: Σ ro'yxat == jami.
-      const [courierList, marketList] = includePartyLists
-        ? await Promise.all([
-            this.listNonZeroCashboxesWithOwners(Cashbox_type.FOR_COURIER),
-            this.listNonZeroCashboxesWithOwners(Cashbox_type.FOR_MARKET),
-          ])
-        : [null, null];
       const marketPayable = marketCashboxTotal;
       const difference = chainReceivable + providerReceivable - marketPayable;
       const currentSituation = Number(mainCashbox.balance) + difference;
