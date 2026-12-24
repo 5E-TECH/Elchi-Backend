@@ -6,7 +6,6 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
-  IsIn,
   IsInt,
   IsNumberString,
   IsOptional,
@@ -238,28 +237,17 @@ export class UpdateBranchRequestDto {
   sale_confirm_hours?: number | null;
 }
 
-/**
- * Filialga biriktirishda qabul qilinadigan rollar. Tezkor'ning `CASHIER` /
- * `HEAD` (BE-01, enum'da bor) bu oqimda HALI YO'Q — branch-service ularni
- * baribir 400 bilan rad etadi; API shartnomasi ham ularni ko'rsatmasin.
- */
-export const ASSIGNABLE_BRANCH_USER_ROLES = [
-  BranchUserRole.MANAGER,
-  BranchUserRole.REGISTRATOR,
-  BranchUserRole.COURIER,
-] as const;
-
 export class AssignBranchUserRequestDto {
   @ApiProperty({ example: '12', description: 'User ID (bigint string)' })
   @IsNumberString()
   user_id!: string;
 
   @ApiPropertyOptional({
-    enum: ASSIGNABLE_BRANCH_USER_ROLES,
+    enum: BranchUserRole,
     example: BranchUserRole.REGISTRATOR,
   })
   @IsOptional()
-  @IsIn(ASSIGNABLE_BRANCH_USER_ROLES)
+  @IsEnum(BranchUserRole)
   role?: BranchUserRole;
 }
 

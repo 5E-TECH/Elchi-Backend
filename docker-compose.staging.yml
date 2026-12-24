@@ -221,12 +221,6 @@ services:
     env_file: !override .env.staging
     environment: *stg-env
 
-  # Elchi Tezkor (BE-01 PR-2): dispatch-service skeleti (port 3025).
-  dispatch-service:
-    <<: *stg-svc-limits
-    env_file: !override .env.staging
-    environment: *stg-env
-
   ai-service:
     <<: *stg-svc-limits
     # «AI kalit va modellar»: ANTHROPIC_API_KEY va AI_KEY_ENCRYPTION_SECRET_FILE —

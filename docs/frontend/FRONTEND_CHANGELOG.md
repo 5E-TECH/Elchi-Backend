@@ -23,39 +23,19 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-24 — Elchi Tezkor Elchi'dan olib tashlandi
+
+Ega qarori: Elchi Tezkor — alohida loyiha, alohida repoda. #1070, #1072, #1074, #1077, #1088 revert qilindi. Deploy: hamma servislar (`libs/common` o'zgardi; asosan api-gateway, order, identity, finance, branch, logistics, catalog); `dispatch-service` olib tashlandi. Migratsiya `1716000000313` (staging'dagi Tezkor jadvallari va ustunlarini o'chiradi; prod'da o'chiradigan narsa yo'q). Env: `TEZKOR_ENABLED`, `RABBITMQ_DISPATCH_QUEUE`, `YANDEX_ROUTER_API_KEY` endi kerak emas (serverdagi `.env` dan olib tashlash mumkin).
+
+- ⚠️ [Tezkor] `/tezkor/*` (buyurtma, qoralama, tasdiqlar, sozlamalar, kuryer smenasi, dispatch) va yangi rollar (`dispatcher`, `senior_dispatcher`, `finance`, `support`, `branch_cashier`, `branch_head`, filial `CASHIER` / `HEAD`) endi yo'q. Frontend bularni ishlatmagan — o'zgarish shart emas; `openapi.json` dan chiqdi.
+- 🟢 `order_items` chek ustunlari (`unit_price`, `mxik_code` va boshqalar) qoladi — BE-135 hamkor cheki ishlatadi.
+
 ### 2026-12-23 — Hamkor posilkasida fiskal chek maydonlari (BE-135, 1-qism)
 
 Deploy: **order-service**, **integration-service**, **api-gateway** birga (`libs/common`), migratsiya `1716000000312` (nullable ustunlar, backfill yo'q). Env yo'q.
 
 - ✏️ [hamkor API] `POST` / `PATCH /partner/shipments` — ixtiyoriy `items[].price`, `items[].fiscal`, `delivery_price`; `GET /partner/shipments/:id` da `receipt` (faqat chek bilan yuborilgan posilkada). Hujjat: `docs/public/MARKETPLACE_API.md` §5.2, §5.3, §5.5.
 - 🟢 Panel uchun o'zgarish shart emas. Shunday posilka qatorida (`items[]`) avval doim `null` bo'lgan `unit_price` va `mxik_code` to'lib keladi; optovik STIRi, qadoq kodi va chekdagi nom rol javoblarida **yo'q**.
-
-### 2026-12-23 — Elchi Tezkor BE-02 PR-B: do'kon buyurtmasi API (narx, yaratish, bekor qilish), olish nuqtalari, qoralamalar
-
-Deploy: **api-gateway**, **order-service**, **logistics-service**, **identity-service**, **dispatch-service**, **finance-service**, **branch-service** (`libs/common`). Migratsiya yo'q (jadvallar 306 da). Yangi env: `YANDEX_ROUTER_API_KEY` (logistics, ixtiyoriy — bo'sh bo'lsa masofa tuman jadvali / to'g'ri chiziq × 1,4 bilan, `price_needs_review: true`).
-Hammasi `TEZKOR_ENABLED=true` bo'lgandagina ishlaydi (aks holda 404). Rollar: `market`, `market_operator`. `market_id` TOKENDAN olinadi — tanada yubormang (400); bir nechta do'konli operator `?market_id=` bilan tanlaydi (begona — 403, tanlovsiz yozish — 400).
-
-- 🆕 [gateway → logistics] `POST /tezkor/quote` `{pickup_point_id, dropoff:{lat,lng}, size_class, service_level?, payment_method?, goods_total?}` → `{quote_id, expires_at (15 daqiqa), fee, delivery_fee, cod_commission, distance_m, price_source, price_needs_review, breakdown}`. `quote_id` ni yaratishda yuboring — narx qotiriladi.
-- 🆕 [gateway → order] `POST /tezkor/orders` (**`Idempotency-Key` majburiy**) — buyurtma darhol `searching` ga o'tadi. Qayta yuborish (o'sha kalit) — 200 `idempotent_replay: true`, o'sha buyurtma. `GET /tezkor/orders` (`status` vergulli, `from`/`to` `YYYY-MM-DD`, `search`, `page`, `limit ≤ 100`), `GET /tezkor/orders/:id` (tovarlar, `status_log`, `changes`).
-- 🆕 `PATCH /tezkor/orders/:id` (kalit majburiy) — olib ketilgunga qadar oluvchi, izoh, tovarlar, manzil; olingandan keyin faqat izoh va COD KAMAYISHI. Narxni o'zgartiradigan manzil — `pending_change` qaytadi → `POST /tezkor/orders/:id/changes/:changeId/confirm|reject` (15 daqiqa).
-- 🆕 `GET /tezkor/orders/:id/cancel/preview` → `{cancellable, cancel_fee, rule, grace_until}`; `POST /tezkor/orders/:id/cancel` `{reason_code, comment?, expected_version?}` (kalit majburiy).
-- 🆕 `GET|POST /tezkor/pickup-points`, `GET|PATCH|DELETE /tezkor/pickup-points/:id` (`work_hours`: `{mon..sun: {open:"HH:MM", close:"HH:MM"} | null}`). `GET|POST /tezkor/drafts`, `GET|PATCH|DELETE /tezkor/drafts/:id`, `POST /tezkor/drafts/:id/submit` (kalit majburiy, `quote_id?`).
-- Xato kodlari (`code` + qo'shimcha maydonlar): 409 `TEZKOR_CUTOFF_PASSED` / `PICKUP_POINT_CLOSED` (`reason`, `draft_allowed: true` — «Qoralama sifatida saqlash» taklif qiling), `SERVICE_PAUSED` (`scope`), `MARKET_REQUISITES_PENDING` (`field`), `OUTSIDE_SERVICE_AREA` (`field`), `DISTANCE_TOO_LONG` (`distance_m`, `max_distance_km`), `COD_LIMIT_EXCEEDED` / `DECLARED_VALUE_LIMIT_EXCEEDED` (`max`), `CITY_TARIFF_NOT_CONFIGURED`, `CITY_SERVICE_AREA_NOT_CONFIGURED`, `CITY_QUOTE_EXPIRED` (`reason` — narxni qayta so'rang), `CITY_ORDER_NOT_EDITABLE`, `CITY_ORDER_CHANGE_NOT_PENDING`, `ACTIVE_ORDERS_EXIST` (`count`), `PICKUP_POINT_INACTIVE`, `CITY_DRAFT_ALREADY_SUBMITTED` (`order_id`), `CITY_ORDER_VERSION_CONFLICT` (`current_version`); 404 `CITY_ORDER_NOT_FOUND`, `PICKUP_POINT_NOT_FOUND`, `CITY_DRAFT_NOT_FOUND`; 400 `CITY_COD_INCREASE_NOT_ALLOWED`.
-- Hub sahifalari o'zgarmaydi: Tezkor buyurtmalari hub ro'yxatlari, hisoblagichlari, qabul/skan va kuryer pochtalariga tushmaydi (hub amali urinilsa — 409 `CITY_ORDER_HUB_FLOW_FORBIDDEN`).
-
-### 2026-12-23 — Elchi Tezkor BE-03 PR-A: kuryer smenasi, preflight, tanaffus, GPS, pauza kalitlari
-
-Deploy: **api-gateway**, **dispatch-service**, **identity-service**, **order-service** (`libs/common`), migratsiya `1716000000309` (dispatch_schema: kuryer holati, smena, tanaffus, GPS — kunlik bo'limlar, pauza kalitlari, fraud signallari; identity_schema: `courier_profile`, `courier_device`). Yangi env (hammasi ixtiyoriy): `TEZKOR_GPS_THROTTLE_LIMIT` (sukut 40) / `TEZKOR_GPS_THROTTLE_TTL_MS` (60000) — api-gateway; `DISPATCH_PARTITION_SCHEDULER=off` — dispatch-service. RMQ: dispatch → identity / branch / order yuborish huquqi (`docs/ops/rmq-service-users.md`).
-Hammasi `TEZKOR_ENABLED=true` bo'lgandagina ishlaydi (aks holda 404). Kuryer yo'llari — faqat `courier` roli, `courier_id` TOKENDAN (tanada yubormang — 400). Kuryer Tezkor'ga faqat tasdiqlangan profil bilan kiradi (pilot: faqat HQ kuryerlari) — aks holda 403 `TEZKOR_COURIER_NOT_APPROVED` (`reason`: `no_profile` | `application_not_approved` | `pilot_hq_only` | `user_inactive`).
-
-- 🆕 [gateway → dispatch] `GET /tezkor/courier/state` → `{work_state (offline|online|on_order|break|emergency|blocked), work_state_label, allowed_events[], shift, break, breaks_used_today, breaks_left_today, last_gps_at, mock_suspected, cash_on_hand, cod_allowed, cod_block_reasons[], shift_window, preflight, server_checks, no_offer_reasons[], eligibility:{ok, reason}}` — bosh ekran uchun (403 EMAS: tasdiqlanmagan kuryerga `eligibility.ok=false`).
-- 🆕 `POST /tezkor/courier/shift/preflight` (200, `Idempotency-Key` ixtiyoriy) `{device_id, app_version "x.y.z", location_permission (always|foreground|denied), gps_enabled, gps_accuracy_m?, notifications_enabled, battery_optimization_disabled, autostart_enabled?, battery_pct, is_charging?, mock_location}` → `{ok, checks[{code, ok, severity (blocker|warning), message}], failed[], warnings[], valid_until (10 daqiqa), cod_allowed, cod_block_reasons[]}`. Bloklovchi tekshiruvlar: qurilma tasdiqlangan, ilova versiyasi, joylashuv «doim», GPS yoqilgan va aniqligi ≤ 100 m, soxta joylashuv yo'q, bildirishnomalar, batareya optimizatsiyasi o'chiq, batareya ≥ 20 % (quvvatlanayotgan bo'lsa — o'tadi), akkaunt faol, ish vaqti (09:00 dan 60 daqiqa oldin … 21:00, bayram/dam olish kuni yopiq), qo'ldagi naqd limitdan oshmagan. Ogohlantirish (to'smaydi): avtostart, COD bloki, sanitariya kitobchasi.
-- 🆕 `POST /tezkor/courier/shift/start` (201, **`Idempotency-Key` majburiy**) `{device_id, app_version?}` — oxirgi 10 daqiqadagi o'tgan preflight shart (o'sha qurilma); ochiq smena bo'lsa — 200 `already_open: true`. `POST /tezkor/courier/shift/end` (200, kalit majburiy) → `{online_seconds, break_seconds, cash_on_hand, cash_reminder}` — faol buyurtma bo'lsa 409 `ACTIVE_ORDERS_EXIST` (`count`).
-- 🆕 `POST /tezkor/courier/shift/break/start` / `.../break/end` (200, kalit majburiy) — kuniga 3 ta, har biri ≤ 30 daqiqa (`planned_end_at`), tanaffusda takliflar kelmaydi.
-- 🆕 `POST /tezkor/courier/locations` (200) `{points:[{lat, lng, accuracy_m?, speed?, battery?, device_time (ISO), is_mock?, offline?}]}` (≤ 20 nuqta; oflayn yig'ilganini paket bilan yuboring) → `{accepted, duplicates, rejected:{reason: n}, shift_open, server_time}`. Smena yopiq bo'lsa yozilmaydi (`shift_open:false` — yuborishni to'xtating). Takror yuborish xavfsiz (nuqta vaqti bo'yicha takror tashlanadi). Limit: kuryerga 40 so'rov/daqiqa (429), javob ≤ 5 s (aks holda 504 — nuqtalarni saqlab, keyin qayta yuboring).
-- 🆕 [gateway → dispatch] **Pauza kalitlari** (o'qish: `superadmin`, `admin`, `dispatcher`, `senior_dispatcher`; yoqish/o'chirish: `superadmin`, `admin`, `senior_dispatcher`): `GET /tezkor/dispatch/switches?status=active|all&limit=` → `{items[{id, scope (all|express|district), district_id, reason_internal, public_text_key, public_text, started_by, started_at, ended_at, active}], public_text_keys[]}`; `POST /tezkor/dispatch/switches` (201, kalit majburiy) `{scope, district_id? (faqat district), reason_internal (3…1000), public_text_key (temporary|high_demand|weather|technical|district_unavailable), duration_minutes? (5…10080)}`; `POST /tezkor/dispatch/switches/:id/end` `{note?}` (200, kalit majburiy; `DELETE /tezkor/dispatch/switches/:id` — xuddi shu).
-- ✏️ [order] `POST /tezkor/orders` — pauza endi shu kalitlardan: 409 `SERVICE_PAUSED` (`scope`, `public_text_key`) va UMUMIY matn (ichki sabab do'konga ko'rinmaydi). `district` pauzasi olish yoki topshirish tumaniga tegishli. Eski `tezkor_settings.dispatch` guruhi endi o'qilmaydi.
-- Xato kodlari: 403 `TEZKOR_COURIER_NOT_APPROVED` (`reason`), `DEVICE_NOT_APPROVED`; 409 `SHIFT_PREFLIGHT_REQUIRED` (`reason`: missing | expired | device_mismatch, `valid_minutes`), `SHIFT_PREFLIGHT_FAILED` (`failed[]`), `SHIFT_NOT_OPEN`, `BREAK_LIMIT_REACHED` (`used`, `max_per_day`), `BREAK_NOT_ACTIVE`, `COURIER_WORK_STATE_TRANSITION_NOT_ALLOWED` (`from_state`, `event`), `ACTIVE_ORDERS_EXIST` (`count`), `SERVICE_SWITCH_ALREADY_ACTIVE` (`switch_id`); 404 `SERVICE_SWITCH_NOT_FOUND`; 400 `TEZKOR_DISPATCH_INPUT_INVALID` (`field`).
 
 ### 2026-12-23 — «Limitdan oshganlar»: `GET /orders?overdue=24|48|72&holder=`
 
@@ -72,23 +52,6 @@ Deploy: **api-gateway**, **order-service** (`libs/common`), migratsiya `17160000
   boshqasi 403; noto'g'ri qiymat 400. Qatorda `holder_type` va `last_handover_at` allaqachon bor.
 - 🔧 FE: Buyurtmalar sarlavhasida «Limitdan oshganlar» tugmasi — `/orders?overdue=48` rejimi (eski
   «Kuryerdagi buyurtmalar» o'rniga, `courier_hold` filtri o'zgarmagan).
-
-### 2026-12-23 — Elchi Tezkor BE-01 PR-2: dispatch-service skeleti
-
-Deploy: yangi konteyner **dispatch-service** (port 3025) + hamma servislar (`libs/common`). Migratsiya va yangi env yo'q.
-
-- 🟢 [gateway] `GET /health/readiness` — `services[]` da 15-qator: `DISPATCH` (`dispatch.health`). «Tizim holati» sahifasi (`HEALTH_SERVICE_KEYS`, `systemHealth.ts`) uni hozircha noma'lum kalit sifatida ko'rsatadi (`known: false`, nomi — `DISPATCH`); xohlansa ro'yxatga «Dispetcherlik (Tezkor)» yorlig'i bilan qo'shiladi. Asosiy xizmat EMAS (S1 ro'yxati o'zgarmaydi).
-- Yangi HTTP marshrut yo'q (`openapi.json` o'zgarmagan).
-
-### 2026-12-22 — Elchi Tezkor BE-01: yangi rollar, 2 bosqichli tasdiq, sozlamalar
-
-Deploy: **api-gateway**, **identity-service**, **order-service**, **finance-service**, **branch-service** (enum), migratsiya `1716000000305`.
-Env: `TEZKOR_ENABLED` (sukut `false` — barcha `/tezkor/*` 404). Hub oqimi o'zgarmaydi.
-
-- 🟢 [identity] `GET /roles` katalogida 6 ta yangi xodim roli: `dispatcher`, `senior_dispatcher`, `finance`, `support` (almashtiriladi — `PATCH /users/:id/role`), `branch_cashier`, `branch_head` (almashtirilmaydi). Hech biriga yaratish marshruti yo'q. Rol tanlovchilari katalogdan quriladi — qo'shimcha ish shart emas.
-- 🆕 [gateway → finance] `GET /tezkor/approvals`, `GET /tezkor/approvals/:id`, `POST /tezkor/approvals/:id/approve` / `reject` (`{reason}`) / `cancel` — umumiy 2 bosqichli tasdiq navbati (superadmin, admin, finance, senior_dispatcher). Kodlar: 403 `APPROVAL_SAME_USER` (o'z so'rovi), 403 `APPROVAL_ROLE_FORBIDDEN`, 403 `APPROVAL_NOT_REQUESTER`, 409 `APPROVAL_NOT_PENDING` (`status`), 409 `APPROVAL_PENDING_EXISTS` (`approval_id`); takroriy bosish — 200 `idempotent: true`.
-- 🆕 [gateway → order] `GET /tezkor/admin/settings`, `GET /tezkor/admin/settings/:group` (faol qiymat + versiyalar + `pending`), `POST /tezkor/admin/settings/:group` (`{payload, reason}`) — sozlama darhol o'zgarmaydi, tasdiq so'rovi (201) qaytadi; boshqa admin tasdiqlagach yangi versiya kuchga kiradi. Kodlar: 400 `TEZKOR_SETTINGS_GROUP_INVALID`, 400 `TEZKOR_SETTINGS_PAYLOAD_INVALID` (`field`).
-- Frontend (Elchi Tezkor paneli) — keyingi epiklarda; hozir faqat xabardorlik.
 
 ### 2026-12-21 — Universal qabul: kuryer qo'lidagi bekor ham qabul qilinadi
 

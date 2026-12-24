@@ -5306,16 +5306,7 @@ export class BranchServiceService implements OnModuleInit {
         this.orderClient
           .send<Record<string, unknown> | null>(
             { cmd: 'order.find_all' },
-            // Elchi Tezkor (BE-02 PR-B): pochta a'zolari — shahar buyurtmasi
-            // ham sanaladi (order-service sukuti `hub`).
-            {
-              query: {
-                post_id: postId,
-                delivery_mode: 'all',
-                page: 1,
-                limit: 1,
-              },
-            },
+            { query: { post_id: postId, page: 1, limit: 1 } },
           )
           .pipe(timeout(DISPATCH_POST_RECHECK_TIMEOUT_MS)),
       );

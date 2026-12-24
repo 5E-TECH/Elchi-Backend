@@ -437,7 +437,7 @@ jobs:
             fi
             # --- end release preflight -------------------------------------------
 
-            APP_SERVICES="api-gateway identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service dispatch-service"
+            APP_SERVICES="api-gateway identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service"
             DEPLOY_SERVICES=""
             DEPLOY_ALL=false
             RUN_MIGRATIONS=false
@@ -1288,7 +1288,7 @@ jobs:
             fi
             # --- end release preflight -------------------------------------------
 
-            APP_SERVICES="api-gateway identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service dispatch-service"
+            APP_SERVICES="api-gateway identity-service order-service catalog-service logistics-service finance-service notification-service integration-service analytics-service branch-service investor-service file-service c2c-service search-service ai-service"
             DEPLOY_SERVICES=""
             DEPLOY_ALL=false
             RUN_MIGRATIONS=false

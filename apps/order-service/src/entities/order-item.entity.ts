@@ -18,12 +18,10 @@ export class OrderItem extends BaseEntity {
   quantity!: number;
 
   /*
-   * Elchi Tezkor (BE-02, migratsiya 1716000000306) — chek va COD qatorlari
-   * (M-03, M-14, fiskal). Hammasi NULL: hub buyurtmalari yozmaydi va
-   * o'qimaydi. COD faqat tovar qatorlaridan hisoblanadi.
-   *
-   * BE-135: `unit_price` va `mxik_code` ni hamkor posilkasi (chek maydonlari
-   * bilan kelgani) ham yozadi — pastdagi ustunlar bilan birga.
+   * Chek qatorlari (migratsiya 1716000000313; ilgari 306 da edi — Elchi
+   * Tezkor alohida loyihaga ko'chdi, ustunlar BE-135 uchun qoldi). Hammasi
+   * NULL. BE-135: `unit_price` va `mxik_code` ni hamkor posilkasi (chek
+   * maydonlari bilan kelgani) yozadi — pastdagi ustunlar bilan birga.
    */
   @Column({
     type: 'numeric',

@@ -77,10 +77,6 @@ import { AiFeeController } from './ai-fee/ai-fee.controller';
 import { AiFeeService } from './ai-fee/ai-fee.service';
 import { OperatorPaymentService } from './operator-payment/operator-payment.service';
 import { OperatorPaymentController } from './operator-payment/operator-payment.controller';
-import { ApprovalRequest } from './entities/approval-request.entity';
-import { TezkorApprovalService } from './tezkor-approval/tezkor-approval.service';
-import { TezkorApprovalController } from './tezkor-approval/tezkor-approval.controller';
-import { TezkorApprovalExecutors } from './tezkor-approval/tezkor-approval.executors';
 
 @Module({
   imports: [
@@ -164,8 +160,6 @@ import { TezkorApprovalExecutors } from './tezkor-approval/tezkor-approval.execu
       CashboxReceipt,
       // B824gOu5 — pickup tashrifi va haqi (migratsiya 198).
       PickupVisit,
-      // Elchi Tezkor BE-01 — umumiy 2 bosqichli tasdiq (migratsiya 305).
-      ApprovalRequest,
     ]),
   ],
   controllers: [
@@ -194,8 +188,6 @@ import { TezkorApprovalExecutors } from './tezkor-approval/tezkor-approval.execu
     // tuzatish (`finance.salary.*`). Ro'yxatda yo'q edi — gateway
     // `/finance/salaries*` 500 qaytarardi («no matching message handler»).
     SalaryController,
-    // Elchi Tezkor BE-01 — `finance.tezkor.approval.*` (2 bosqichli tasdiq).
-    TezkorApprovalController,
   ],
   providers: [
     FinanceServiceService,
@@ -227,8 +219,6 @@ import { TezkorApprovalExecutors } from './tezkor-approval/tezkor-approval.execu
     PickupVisitService,
     AiFeeService,
     OperatorPaymentService,
-    TezkorApprovalService,
-    TezkorApprovalExecutors,
   ],
 })
 export class FinanceServiceModule {}

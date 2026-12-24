@@ -17,14 +17,8 @@ import {
   ORDER_RECEIVE_CLOSED,
 } from '../order/order-intake';
 import { CARRIER_ERROR_CODES as CARRIER } from '../integration/carrier-error-codes';
-import { TEZKOR_APPROVAL_ERROR_CODES as TZA } from '../tezkor/approval.contract';
-import { TEZKOR_SETTINGS_ERROR_CODES as TZS } from '../tezkor/settings.contract';
-import { CITY_STATUS_ERROR_CODES as TZCS } from '../tezkor/city-status';
-import { TEZKOR_CITY_ORDER_ERROR_CODES as TZCO } from '../tezkor/city-order.contract';
 import { AI_ADVISOR_PUBLIC_ERROR_FIELDS } from '../ai/advisor.contract';
 import { AI_CONFIG_PUBLIC_ERROR_FIELDS } from '../ai/ai-config.contract';
-import { TEZKOR_DISPATCH_ERROR_CODES as TZD } from '../tezkor/dispatch.contract';
-import { COURIER_WORK_STATE_ERROR_CODES as TZW } from '../tezkor/courier-work-state';
 import {
   AI_CHECKS_NOT_ACKNOWLEDGED,
   AI_CHECKS_UNAVAILABLE,
@@ -242,63 +236,6 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   // `version`, 400 INVALID `field`, 429 `retry_after_seconds`, 400
   // MODEL_NOT_ALLOWED `slot/model/reason`. Hech biri 401 emas.
   ...AI_CONFIG_PUBLIC_ERROR_FIELDS,
-  // (Elchi Tezkor BE-01) 2 bosqichli tasdiq: 403 SAME_USER / NOT_REQUESTER /
-  // ROLE_FORBIDDEN, 404 NOT_FOUND, 409 NOT_PENDING `status`, 409
-  // PENDING_EXISTS `approval_id`, 400 KIND_NOT_SUPPORTED.
-  [TZA.SAME_USER]: [],
-  [TZA.NOT_PENDING]: ['status'],
-  [TZA.NOT_FOUND]: [],
-  [TZA.NOT_REQUESTER]: [],
-  [TZA.ROLE_FORBIDDEN]: [],
-  [TZA.PENDING_EXISTS]: ['approval_id'],
-  [TZA.KIND_NOT_SUPPORTED]: [],
-  // (Elchi Tezkor BE-01) sozlamalar: 400 GROUP_INVALID, 400 PAYLOAD_INVALID `field`.
-  [TZS.GROUP_INVALID]: [],
-  [TZS.PAYLOAD_INVALID]: ['field'],
-  // (Elchi Tezkor BE-02) shahar buyurtmasi statusi: 409 TRANSITION_NOT_ALLOWED
-  // `from_status`/`to_status`, 409 VERSION_CONFLICT `current_version`/
-  // `city_status`, 404 NOT_FOUND, 400 INPUT_REQUIRED `field`.
-  [TZCS.TRANSITION_NOT_ALLOWED]: ['from_status', 'to_status'],
-  [TZCO.VERSION_CONFLICT]: ['current_version', 'city_status'],
-  [TZCO.NOT_FOUND]: [],
-  [TZCO.INPUT_REQUIRED]: ['field'],
-  // BE-02 PR-B: hub amali Tezkor buyurtmasiga — 409, `order_id`.
-  [TZCO.HUB_FLOW_FORBIDDEN]: ['order_id'],
-  // BE-02 PR-B: do'kon kabineti (`/tezkor/quote`, `/tezkor/orders*`,
-  // `/tezkor/pickup-points*`, `/tezkor/drafts*`).
-  [TZCO.CUTOFF_PASSED]: ['reason', 'draft_allowed'],
-  [TZCO.PICKUP_POINT_CLOSED]: ['reason', 'draft_allowed'],
-  [TZCO.OUTSIDE_SERVICE_AREA]: ['field'],
-  [TZCO.DISTANCE_TOO_LONG]: ['distance_m', 'max_distance_km'],
-  [TZCO.COD_LIMIT_EXCEEDED]: ['max'],
-  [TZCO.DECLARED_VALUE_LIMIT_EXCEEDED]: ['max'],
-  [TZCO.MARKET_REQUISITES_PENDING]: ['field'],
-  // BE-03 PR-A: pauza — `public_text_key` (umumiy matn kaliti; ichki sabab
-  // do'konga HECH QACHON chiqmaydi).
-  [TZCO.SERVICE_PAUSED]: ['scope', 'public_text_key'],
-  [TZCO.ACTIVE_ORDERS_EXIST]: ['count'],
-  // BE-03 PR-A: kuryer smenasi, preflight, tanaffus, pauza kalitlari.
-  [TZD.COURIER_NOT_APPROVED]: ['reason'],
-  [TZD.DEVICE_NOT_APPROVED]: [],
-  [TZD.SHIFT_PREFLIGHT_FAILED]: ['failed'],
-  [TZD.SHIFT_PREFLIGHT_REQUIRED]: ['reason', 'valid_minutes'],
-  [TZD.SHIFT_NOT_OPEN]: [],
-  [TZD.BREAK_LIMIT_REACHED]: ['used', 'max_per_day'],
-  [TZD.BREAK_NOT_ACTIVE]: [],
-  [TZD.SWITCH_NOT_FOUND]: [],
-  [TZD.SWITCH_ALREADY_ACTIVE]: ['switch_id'],
-  [TZD.INPUT_INVALID]: ['field'],
-  [TZW.TRANSITION_NOT_ALLOWED]: ['from_state', 'event'],
-  [TZCO.TARIFF_NOT_CONFIGURED]: ['field'],
-  [TZCO.SERVICE_AREA_NOT_CONFIGURED]: [],
-  [TZCO.QUOTE_EXPIRED]: ['reason'],
-  [TZCO.NOT_EDITABLE]: ['city_status', 'field'],
-  [TZCO.COD_INCREASE_NOT_ALLOWED]: [],
-  [TZCO.CHANGE_NOT_PENDING]: ['status'],
-  [TZCO.PICKUP_POINT_NOT_FOUND]: [],
-  [TZCO.PICKUP_POINT_INACTIVE]: [],
-  [TZCO.DRAFT_NOT_FOUND]: [],
-  [TZCO.DRAFT_SUBMITTED]: ['order_id'],
 };
 
 /**
@@ -310,8 +247,6 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
 export const PUBLIC_ERROR_LIST_FIELDS: Readonly<
   Record<string, readonly string[]>
 > = {
-  // BE-03 PR-A: yiqilgan preflight tekshiruvlari kodlari.
-  [TZD.SHIFT_PREFLIGHT_FAILED]: ['failed'],
   [AI_CHECKS_NOT_ACKNOWLEDGED]: ['missing', 'orders'],
   [AI_DRAFT_REQUIRED]: ['indexes'],
   [AI_DRAFT_NOT_FOUND]: ['indexes'],

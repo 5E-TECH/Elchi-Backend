@@ -218,22 +218,6 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Elchi Tezkor dispatch-service (port 3025, dispatch_queue, dispatch_schema).
-  # Skelet: faqat `dispatch.health`.
-  dispatch-service:
-    build:
-      context: .
-      dockerfile: apps/dispatch-service/Dockerfile
-    env_file: .env
-    environment:
-      DB_POOL_MAX: '5'
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-
 volumes:
   rabbitmq_data:
   postgres_data:

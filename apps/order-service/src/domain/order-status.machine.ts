@@ -81,33 +81,6 @@ export function isValidStatusTransition(
 }
 
 /**
- * Elchi Tezkor (BE-02 PR-B) — FAQAT hub (`delivery_mode = 'hub'`) buyurtmasi
- * o'ta oladigan qirralar. `new → received` — hub qabuli (HQ/filial skani,
- * hudud pochtasi): shahar (`city`) buyurtmasi unga O'TMAYDI — chaqiruvchi
- * (`order-lifecycle.service.ts` umumiy yangilash yo'li) 409
- * `CITY_ORDER_HUB_FLOW_FORBIDDEN` beradi.
- *
- * ⚠️ T-11 (shahar `new → waiting`, kuryer marketdan olib ketdi) bu jadvalga
- * ham, `ORDER_STATUS_TRANSITIONS` ga ham QO'SHILMAYDI: u keyingi PR'da
- * alohida `logistics.city.pickup` yo'li bilan keladi (`city_order` holati
- * 1:1). Bu yerda faqat hub qirrasi shaharga yopiladi.
- */
-export const HUB_ONLY_STATUS_TRANSITIONS: Partial<
-  Record<Order_status, Order_status[]>
-> = {
-  [Order_status.NEW]: [Order_status.RECEIVED],
-};
-
-/** `from → to` faqat hub buyurtmasiga ruxsat etilgan qirrami (same-status — yo'q). */
-export function isHubOnlyStatusTransition(
-  from: Order_status,
-  to: Order_status,
-): boolean {
-  if (from === to) return false;
-  return HUB_ONLY_STATUS_TRANSITIONS[from]?.includes(to) ?? false;
-}
-
-/**
  * y2RarzlT — FAQAT ROLLBACK (`POST /orders/rollback/:id`, `target_status:
  * cancelled | cancelled_sent`) uchun qo'shimcha o'tishlar.
  *

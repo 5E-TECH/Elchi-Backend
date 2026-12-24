@@ -145,15 +145,6 @@
         "tsConfigPath": "apps/ai-service/tsconfig.app.json"
       }
     },
-    "dispatch-service": {
-      "type": "application",
-      "root": "apps/dispatch-service",
-      "entryFile": "main",
-      "sourceRoot": "apps/dispatch-service/src",
-      "compilerOptions": {
-        "tsConfigPath": "apps/dispatch-service/tsconfig.app.json"
-      }
-    },
     "common": {
       "type": "library",
       "root": "libs/common",

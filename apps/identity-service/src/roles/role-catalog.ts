@@ -13,14 +13,10 @@ import { Roles } from '@app/common';
  *     yaratish yo'li yo'q);
  *   - `changeable` — PATCH /users/:id/role da MANBA ham, NISHON ham bo'la
  *     oladi. Faqat pul/hisob bog'lanmagan xodim rollari: admin, ro'yxatchi,
- *     menejer, logist va Tezkor xodimlari (dispetcher, katta dispetcher,
- *     moliya, qo'llab-quvvatlash — BE-01: alohida yaratish marshruti yo'q,
- *     admin xodim yaratib rolini shu yerda almashtiradi). Kuryer (kassa,
- *     buyurtmalar, filial), market (kassa, mahsulotlar), market operatori,
- *     mijoz, investor, operator (komissiya daftari), branch (eski), filial
- *     kassiri va rahbari (filialga bog'lanadi — keyingi epik) va superadmin —
- *     almashtirilmaydi: ular uchun rol almashtirish pul yoki boshqa
- *     yozuvlarni jimgina yetim qoldiradi;
+ *     menejer, logist. Kuryer (kassa, buyurtmalar, filial), market (kassa,
+ *     mahsulotlar), market operatori, mijoz, investor, operator (komissiya
+ *     daftari), branch (eski) va superadmin — almashtirilmaydi: ular uchun
+ *     rol almashtirish pul yoki boshqa yozuvlarni jimgina yetim qoldiradi;
  *   - `filterable` — GET /users?role=... da tanlash mumkin (hammasi).
  *
  * Katalog Roles enum'ini TO'LIQ qamraydi — spec buni tekshiradi (yangi rol
@@ -91,44 +87,6 @@ export const ROLE_CATALOG: ReadonlyArray<RoleCatalogEntry> = Object.freeze([
     // Kassa, hisob-kitob yopiq (gateway testlari bilan qotirilgan).
     "Biriktirilgan viloyatlar statistikasi va nazorati; moliya — yo'q",
     { staff: true, create_endpoint: 'POST /logists', changeable: true },
-  ),
-  // Elchi Tezkor (BE-01, TZ v0.2 «Rollar»). Huquqlar faqat `/tezkor/*`
-  // marshrutlarida; mavjud endpointlar bu rollarga ochilmagan.
-  entry(
-    Roles.DISPATCHER,
-    'Dispetcher',
-    "Tezkor: buyurtmani kuryerga biriktirish, taklif, «Yetkazilmadi» tasdig'i",
-    { staff: true, create_endpoint: null, changeable: true },
-  ),
-  entry(
-    Roles.SENIOR_DISPATCHER,
-    'Katta dispetcher',
-    'Tezkor: dispetcher huquqlari + limitdan oshirish, majburiy status, pauza',
-    { staff: true, create_endpoint: null, changeable: true },
-  ),
-  entry(
-    Roles.FINANCE,
-    'Moliya',
-    "Tezkor: kassa qabuli, T+1 reestr, pul amallarining 2 bosqichli tasdig'i",
-    { staff: true, create_endpoint: null, changeable: true },
-  ),
-  entry(
-    Roles.SUPPORT,
-    "Qo'llab-quvvatlash",
-    "Tezkor: murojaatlar; pul amalini o'zi qilmaydi, moliyaga so'rov yuboradi",
-    { staff: true, create_endpoint: null, changeable: true },
-  ),
-  entry(
-    Roles.BRANCH_CASHIER,
-    'Filial kassiri',
-    "Tezkor: o'z filialida naqd va depozit qabuli, kvitansiya, tafovut akti",
-    { staff: true, create_endpoint: null },
-  ),
-  entry(
-    Roles.BRANCH_HEAD,
-    'Filial rahbari',
-    "Tezkor: o'z filiali inkassatsiya qaydnomasini imzolaydi",
-    { staff: true, create_endpoint: null },
   ),
   entry(
     Roles.COURIER,

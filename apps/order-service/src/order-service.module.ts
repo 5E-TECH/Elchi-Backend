@@ -64,23 +64,6 @@ import { OrderWarehouseService } from './warehouse/order-warehouse.service';
 import { CustomerSegmentController } from './segment/customer-segment.controller';
 import { IntegrationOrderViewsController } from './integration-views/integration-order-views.controller';
 import { IntegrationOrderViewsService } from './integration-views/integration-order-views.service';
-import { TezkorSettings } from './entities/tezkor-settings.entity';
-import { TezkorSettingsService } from './tezkor-settings/tezkor-settings.service';
-import { TezkorSettingsController } from './tezkor-settings/tezkor-settings.controller';
-import { CityOrder } from './entities/city-order.entity';
-import { CityOrderStatusLog } from './entities/city-order-status-log.entity';
-import { CityOrderPhoto } from './entities/city-order-photo.entity';
-import { CityOrderCallLog } from './entities/city-order-call-log.entity';
-import { CityOrderChange } from './entities/city-order-change.entity';
-import { CityOrderRequest } from './entities/city-order-request.entity';
-import { CityOrderDraft } from './entities/city-order-draft.entity';
-import { PickupPoint } from './entities/pickup-point.entity';
-import { CityOrderTransitionService } from './city/city-order-transition.service';
-import { CityPauseGuard } from './city/city-pause.guard';
-import { CityOrderController } from './city/city-order.controller';
-import { CityOrderService } from './city/city-order.service';
-import { CityPickupPointService } from './city/city-pickup-point.service';
-import { CityOrderDraftService } from './city/city-order-draft.service';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -107,10 +90,6 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     // maqsadi sifatida (OrderNotificationService) — to'g'ridan-to'g'ri
     // rmqSend TAQIQ (tranzaksiya rollback bo'lsa ham xabar ketib qolardi).
     RmqModule.register({ name: 'NOTIFICATION' }),
-    // Elchi Tezkor (BE-02 PR-B) — `dispatch.city_order.*` FAQAT outbox
-    // maqsadi (T-02 qidiruv, T-10 bekor). RABBITMQ_DISPATCH_QUEUE sukuti
-    // `dispatch_queue` — mavjud `.env.production` o'zgarmaydi.
-    RmqModule.register({ name: 'DISPATCH' }),
     DatabaseModule,
     IdempotencyModule.forService(),
     OutboxModule.forService({
@@ -123,7 +102,6 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
         'INTEGRATION',
         'BRANCH',
         'NOTIFICATION',
-        'DISPATCH',
       ],
       // (OA16fdSq) Bildirishnoma javobi KUTILMAYDI: dispatch Telegram'ni ham
       // kutadi (10 s gacha), notification-service yiqilsa esa har hodisa
@@ -138,13 +116,6 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
           // javob kutilmaydi (ketma-ket outbox pul hodisalarini kechiktirmasin).
           'integration.dispatch.courier_changed',
           'integration.dispatch.order_status',
-          // Elchi Tezkor: dispatch-service javobi KUTILMAYDI — u yiqilsa yoki
-          // sekin bo'lsa, ketma-ket publisher'da ortidagi pul hodisalari
-          // (FINANCE) har urinishda 5 s osilardi. Xabar baribir durable
-          // `dispatch_queue` da qoladi; yo'qolgan/qayta ishlanmagan hodisa uchun
-          // dispatch tomonida `searching` holatidagi buyurtmalarni solishtiruvchi
-          // sweeper bo'ladi (BE-03).
-          'dispatch.city_order.*',
         ],
         // 6kHnNH9j: ombor bandi/chiqimi/qaytishi — holat hodisasi, poison
         // bo'lmaydi (catalog idempotent; `out`/`release` — `lenient`).
@@ -171,17 +142,6 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
       MarketCancelledHandoverSession,
       OrderExtraCostApproval,
       OrderSetting,
-      // Elchi Tezkor BE-01 — deploy'siz sozlamalar (migratsiya 305).
-      TezkorSettings,
-      // Elchi Tezkor BE-02 — shahar buyurtmasi modeli (migratsiya 306).
-      CityOrder,
-      CityOrderStatusLog,
-      CityOrderPhoto,
-      CityOrderCallLog,
-      CityOrderChange,
-      CityOrderRequest,
-      CityOrderDraft,
-      PickupPoint,
     ]),
   ],
   controllers: [
@@ -189,10 +149,6 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     CustomerSegmentController,
     // Integratsiyalar sahifalari — yengil o'qishlar (sayt, yetkazuvchi, hamkor).
     IntegrationOrderViewsController,
-    // Elchi Tezkor BE-01 — `order.tezkor.settings.*` (2 bosqichli sozlamalar).
-    TezkorSettingsController,
-    // Elchi Tezkor BE-02 PR-B — do'kon kabineti (`order.city.*`).
-    CityOrderController,
   ],
   providers: [
     CustomerSegmentService,
@@ -231,14 +187,6 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     OrderIntakeService,
     PartnerIntakeExemptionService,
     IntegrationOrderViewsService,
-    TezkorSettingsService,
-    // Elchi Tezkor BE-02 — `city_status` o'tishini atomik qo'llash (RMQ'siz).
-    CityOrderTransitionService,
-    // BE-03 PR-A: pauza kalitlari (DP-07) — dispatch RPC, kesh, fail-open.
-    CityPauseGuard,
-    CityOrderService,
-    CityPickupPointService,
-    CityOrderDraftService,
   ],
 })
 export class OrderServiceModule {}

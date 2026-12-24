@@ -359,8 +359,6 @@ describe('OrderServiceService market cancelled handover', () => {
         where: {
           market_id: '16',
           status: Order_status.CANCELLED,
-          // Elchi Tezkor (BE-02 PR-B): shahar bekori sanalmaydi.
-          delivery_mode: 'hub',
           holder_type: OrderHolderType.HQ,
           canceled_post_id: IsNull(),
           isDeleted: false,
