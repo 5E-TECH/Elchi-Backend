@@ -216,14 +216,15 @@ describe("sotuvda qo'shimcha xarajat daftardan ham ayiriladi", () => {
     expect(settlement.market_amount).toBe(200000);
   });
 
-  it("market tasdig'i o'chiq: tarifsiz menejer xarajatli sotolmaydi, pul yozilmaydi", async () => {
+  it("market tasdig'i o'chiq: tarifsiz menejer market tarifi chegarasidan oshirolmaydi, pul yozilmaydi", async () => {
     const { s, requester, saved, cashboxLegs } = makeService({
       isManager: true,
       market: { extra_cost_requires_approval: false },
     });
 
     await expect(
-      s.sellOrder(requester, '7001', { extraCost: 5000 }),
+      // Market tarifi: uy 70 000 − markaz 45 000 = 25 000.
+      s.sellOrder(requester, '7001', { extraCost: 25001 }),
     ).rejects.toBeDefined();
 
     expect(saved).toEqual([]);

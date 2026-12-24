@@ -17,9 +17,17 @@ const SUFFIX = ' miqdorda pul ushlab qolingan';
 export const extraCostWithheldNote = (amount: number) =>
   `${PREFIX}${amount}${SUFFIX}`;
 
+const POST_PREFIX = "!!! Qo'shimcha xarajat ";
+const POST_SUFFIX = ' — pochta qopladi';
+
+/** Xarajatni Pochta qoplagan (`extra_cost_paid_by_post`) — marketdan ushlanmagan. */
+export const postExtraCostNote = (amount: number) =>
+  `${POST_PREFIX}${amount}${POST_SUFFIX}`;
+
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const WITHHELD_NOTE_LINE = new RegExp(
-  `^${escape(PREFIX)}[0-9][0-9.,]*${escape(SUFFIX)}$`,
+  `^(?:${escape(PREFIX)}[0-9][0-9.,]*${escape(SUFFIX)}` +
+    `|${escape(POST_PREFIX)}[0-9][0-9.,]*${escape(POST_SUFFIX)})$`,
 );
 
 /**

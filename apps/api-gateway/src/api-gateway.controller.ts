@@ -2216,6 +2216,7 @@ export class ApiGatewayController {
             // w2bDrE3i (faqat admin/superadmin — identity tekshiradi).
             extra_cost_enabled: dto.extra_cost_enabled,
             extra_cost_requires_approval: dto.extra_cost_requires_approval,
+            extra_cost_paid_by_post: dto.extra_cost_paid_by_post,
             // VRyloH62: chekdagi operator raqami sozlamasi.
             require_operator_phone: dto.require_operator_phone,
             default_operator_phone: dto.default_operator_phone,
@@ -2670,7 +2671,7 @@ export class ApiGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      "Market sozlamasi: qo'shimcha xarajat (extra_cost_enabled, extra_cost_requires_approval), kassa qarzi (cashbox_debt_enabled), «Tasdiqlangan summa» (sale_confirm_enabled) va «Qo'shimcha raqam» (problem_phone_enabled, problem_phone)",
+      "Market sozlamasi: qo'shimcha xarajat (extra_cost_enabled, extra_cost_requires_approval, extra_cost_paid_by_post), kassa qarzi (cashbox_debt_enabled), «Tasdiqlangan summa» (sale_confirm_enabled) va «Qo'shimcha raqam» (problem_phone_enabled, problem_phone)",
   })
   @ApiParam({ name: 'id', description: 'Market user ID' })
   @ApiBody({ type: UpdateMarketExtraCostRequestDto })
@@ -2685,13 +2686,14 @@ export class ApiGatewayController {
     if (
       dto.extra_cost_enabled === undefined &&
       dto.extra_cost_requires_approval === undefined &&
+      dto.extra_cost_paid_by_post === undefined &&
       dto.cashbox_debt_enabled === undefined &&
       dto.sale_confirm_enabled === undefined &&
       dto.problem_phone_enabled === undefined &&
       dto.problem_phone === undefined
     ) {
       throw new BadRequestException(
-        'extra_cost_enabled, extra_cost_requires_approval, cashbox_debt_enabled, sale_confirm_enabled, problem_phone_enabled yoki problem_phone dan kamida bittasi kerak',
+        'extra_cost_enabled, extra_cost_requires_approval, extra_cost_paid_by_post, cashbox_debt_enabled, sale_confirm_enabled, problem_phone_enabled yoki problem_phone dan kamida bittasi kerak',
       );
     }
     const touchesProblemPhone =
@@ -2711,6 +2713,9 @@ export class ApiGatewayController {
                   extra_cost_requires_approval:
                     dto.extra_cost_requires_approval,
                 }
+              : {}),
+            ...(dto.extra_cost_paid_by_post !== undefined
+              ? { extra_cost_paid_by_post: dto.extra_cost_paid_by_post }
               : {}),
             ...(dto.cashbox_debt_enabled !== undefined
               ? { cashbox_debt_enabled: dto.cashbox_debt_enabled }

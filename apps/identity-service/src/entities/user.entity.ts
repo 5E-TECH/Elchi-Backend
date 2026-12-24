@@ -260,6 +260,14 @@ export class User extends BaseEntity {
   extra_cost_requires_approval: boolean;
 
   /**
+   * (ega 2026-12-24) Qo'shimcha xarajatni kim qoplaydi: FALSE (sukut) —
+   * marketning o'zi; TRUE — Pochta. TRUE bo'lsa market kassasidan yechilmaydi
+   * va market tasdig'i so'ralmaydi (`orders.post_extra_cost`).
+   */
+  @Column({ type: 'boolean', default: false })
+  extra_cost_paid_by_post: boolean;
+
+  /**
    * Market kassasi qarzga ishlaydimi. FALSE (sukut, hamma market — migratsiya
    * 1716000000207): marketga to'lov qarzdan oshmaydi (400). TRUE — faqat
    * admin/superadmin yoqadi: ortiqcha to'lov o'tadi, market kassasi manfiyga

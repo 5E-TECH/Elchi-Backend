@@ -4144,6 +4144,7 @@ export class UserServiceService implements OnModuleInit {
       // w2bDrE3i: YANGI market — sukut yopiq, tasdiq talab qilinadi.
       extra_cost_enabled: dto.extra_cost_enabled ?? false,
       extra_cost_requires_approval: dto.extra_cost_requires_approval ?? true,
+      extra_cost_paid_by_post: dto.extra_cost_paid_by_post ?? false,
       // VRyloH62: operator raqami sozlamasi (sukut — majburiy emas).
       require_operator_phone: dto.require_operator_phone ?? false,
       default_operator_phone: defaultOperatorPhone ?? null,
@@ -4740,6 +4741,7 @@ export class UserServiceService implements OnModuleInit {
       expense_proof_conditions: market.expense_proof_conditions,
       extra_cost_enabled: market.extra_cost_enabled,
       extra_cost_requires_approval: market.extra_cost_requires_approval,
+      extra_cost_paid_by_post: market.extra_cost_paid_by_post ?? false,
       cashbox_debt_enabled: market.cashbox_debt_enabled ?? false,
       sale_confirm_enabled: market.sale_confirm_enabled ?? true,
       require_operator_phone: market.require_operator_phone,
@@ -4850,6 +4852,10 @@ export class UserServiceService implements OnModuleInit {
       market.extra_cost_requires_approval = dto.extra_cost_requires_approval;
     }
 
+    if (typeof dto.extra_cost_paid_by_post !== 'undefined') {
+      market.extra_cost_paid_by_post = dto.extra_cost_paid_by_post;
+    }
+
     if (typeof dto.cashbox_debt_enabled !== 'undefined') {
       market.cashbox_debt_enabled = dto.cashbox_debt_enabled;
     }
@@ -4920,6 +4926,7 @@ export class UserServiceService implements OnModuleInit {
         expense_proof_conditions: saved.expense_proof_conditions,
         extra_cost_enabled: saved.extra_cost_enabled,
         extra_cost_requires_approval: saved.extra_cost_requires_approval,
+        extra_cost_paid_by_post: saved.extra_cost_paid_by_post ?? false,
         cashbox_debt_enabled: saved.cashbox_debt_enabled ?? false,
         sale_confirm_enabled: saved.sale_confirm_enabled ?? true,
         require_operator_phone: saved.require_operator_phone,
@@ -5055,12 +5062,14 @@ export class UserServiceService implements OnModuleInit {
     dto: {
       extra_cost_enabled?: unknown;
       extra_cost_requires_approval?: unknown;
+      extra_cost_paid_by_post?: unknown;
     },
     requester?: RequesterContext,
   ): void {
     const fields = [
       'extra_cost_enabled',
       'extra_cost_requires_approval',
+      'extra_cost_paid_by_post',
     ] as const;
     const touched = fields.filter((field) => dto[field] !== undefined);
     if (touched.length === 0) {

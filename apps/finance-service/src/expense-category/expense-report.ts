@@ -1,5 +1,8 @@
 import { LEDGER_SOURCE_CATEGORY } from '@app/common/finance/expense-category';
-import { EXTRA_COST_ROLLBACK_COMMENTS } from '@app/common/finance/extra-cost-ledger';
+import {
+  EXTRA_COST_ROLLBACK_COMMENTS,
+  POST_EXTRA_COST_LEDGER_PREFIX,
+} from '@app/common/finance/extra-cost-ledger';
 import {
   Cashbox_type,
   ExpenseCategory,
@@ -31,6 +34,7 @@ import {
  *     `cancel_extra_cost` / `rollback-extra:*` va ularni neytrallagan
  *     tuzatish hisobotda SANALMAYDI (ikki marta bo'lmasin). Prod'da eski
  *     daftar yozuvlari market oyoqlari bilan birma-bir (115 = 115).
+ *     Pochta qoplagani (`post-extra:*`) — daftardan, shu toifaga.
  *   • Qo'shaloq yozuv bir marta: kassa qatorining daftardagi jufti uchta kalit
  *     bilan topiladi — `cashbox-history:<id>` (qo'lda chiqim),
  *     `operator-payment:<source_id>` (operator to'lovi), `dedup_epoch` (investor
@@ -153,6 +157,14 @@ export function buildExpenseReportSql(
               NULLIF(k."dedup_epoch", '')
             )
         )
+      UNION ALL
+      -- Pochta qoplagan qo'shimcha xarajat (market oyog'i yo'q).
+      SELECT '${ExpenseCategory.COURIER_FEE}' AS category, -p."amount" AS amount
+      FROM ${ledger} p
+      WHERE p."is_deleted" = false
+        ${dateSql('p."createdAt"')}
+        AND p."source_type"::text = '${FinancialSource_type.CORRECTION}'
+        AND p."dedup_key" LIKE '${POST_EXTRA_COST_LEDGER_PREFIX}%'
       UNION ALL
       SELECT '${ExpenseCategory.COURIER_FEE}' AS category,
         CASE WHEN k."operation_type" = '${Operation_type.EXPENSE}'

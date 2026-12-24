@@ -537,6 +537,12 @@ describe('⭐ ZsPLevZZ — aralash ketma-ketlikda har qadamdan keyin identiklik'
     expense_proof_conditions: [],
   }));
 
+  // Menejerda tarif yo'q — chegara market tarifi farqidan (eng kichigi).
+  const managerExtraCostMax = Math.max(
+    Math.min(...markets.map((m) => m.tariff_home - m.tariff_center)),
+    0,
+  );
+
   type Step = {
     order: Row;
     requester: Row;
@@ -557,12 +563,13 @@ describe('⭐ ZsPLevZZ — aralash ketma-ketlikda har qadamdan keyin identiklik'
     const atPartnerBranch = isManager || next() < 0.5;
     const whereDeliver =
       next() < 0.6 ? Where_deliver.CENTER : Where_deliver.ADDRESS;
-    // Kuryer sotuvida xarajat faqat markazga, chegarasi uy − markaz tarifi.
-    const extraCostMax = isManager
-      ? 20000
-      : whereDeliver === Where_deliver.CENTER
-        ? courier.tariff_home - courier.tariff_center
-        : 0;
+    // Xarajat faqat markazga (menejerda ham), chegarasi uy − markaz tarifi.
+    const extraCostMax =
+      whereDeliver !== Where_deliver.CENTER
+        ? 0
+        : isManager
+          ? managerExtraCostMax
+          : courier.tariff_home - courier.tariff_center;
     const extraCost = extraCostMax > 0 && next() < 0.3 ? som(extraCostMax) : 0;
     const order: Row = {
       id,

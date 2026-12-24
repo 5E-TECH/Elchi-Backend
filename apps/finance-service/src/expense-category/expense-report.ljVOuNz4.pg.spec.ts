@@ -463,6 +463,20 @@ describePg('ljVOuNz4 — daftar kategoriyasi, haqiqiy Postgres', () => {
     expect(data.total_amount).toBe(2_645_000.25);
   });
 
+  it('Pochta qoplagan qo`shimcha xarajat — «Kuryer haqi»; rollback qaytaradi', async () => {
+    const before = rowFor(await report(), 'courier_fee')?.total_amount ?? 0;
+    await ledgerRow(-7_000, FinancialSource_type.CORRECTION, 'post-extra:t1');
+    expect(rowFor(await report(), 'courier_fee')?.total_amount).toBe(
+      before + 7_000,
+    );
+    await ledgerRow(
+      7_000,
+      FinancialSource_type.CORRECTION,
+      'post-extra:rollback:t1',
+    );
+    expect(rowFor(await report(), 'courier_fee')?.total_amount).toBe(before);
+  });
+
   it('sana filtri: davrdan tashqari qator kirmaydi', async () => {
     const data = await report({
       from_date: '2020-01-01',

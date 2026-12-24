@@ -1,5 +1,6 @@
 import {
   extraCostWithheldNote,
+  postExtraCostNote,
   stripExtraCostWithheldNote,
 } from './extra-cost-withheld-note';
 
@@ -28,6 +29,12 @@ describe('extra-cost-withheld-note (staging 2026-12-23, EL-101460)', () => {
         `Izoh\n${note}\n${extraCostWithheldNote(12500)}\r\n${extraCostWithheldNote(7000.5)}`,
       ),
     ).toBe('Izoh');
+  });
+
+  it('Pochta qoplagan xarajat qatori ham olinadi', () => {
+    const post = postExtraCostNote(5000);
+    expect(post).toBe("!!! Qo'shimcha xarajat 5000 — pochta qopladi");
+    expect(stripExtraCostWithheldNote(`Izoh\n${post}`)).toBe('Izoh');
   });
 
   it('faqat avtomatik qator bo`lsa — null', () => {
