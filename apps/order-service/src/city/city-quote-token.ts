@@ -32,8 +32,6 @@ export interface CityQuoteSnapshot {
   price_source: CityPriceSource;
   price_needs_review: boolean;
   tariff_version_id: string;
-  /** BE-03 PR-A: tuman pauzasi uchun (eski tokenlarda yo'q). */
-  pickup_district_id?: string | null;
   dropoff_district_id: string | null;
   dropoff_region_id: string | null;
   /** COD komissiyasi yaratishda qayta hisoblanadi (tovar summasi o'zgarishi mumkin). */

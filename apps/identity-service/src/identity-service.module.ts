@@ -1,10 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MarketRequisitesController } from './tezkor/market-requisites.controller';
 import { MarketRequisitesService } from './tezkor/market-requisites.service';
-import { CourierProfileController } from './tezkor/courier-profile.controller';
-import { CourierProfileService } from './tezkor/courier-profile.service';
-import { CourierProfile } from './entities/courier-profile.entity';
-import { CourierDevice } from './entities/courier-device.entity';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -82,9 +78,6 @@ import { TempPasswordService } from './temp-password/temp-password.service';
       UserPasswordSms,
       // (2026-12-07) maosh o'zgarishlari tarixi.
       SalaryChange,
-      // Elchi Tezkor (BE-03 PR-A) — kuryer profili va qurilmalari.
-      CourierProfile,
-      CourierDevice,
     ]),
     JwtModule.registerAsync({
       inject: [ConfigService],
@@ -102,11 +95,9 @@ import { TempPasswordService } from './temp-password/temp-password.service';
     ContactsController,
     SalaryTermsController,
     MarketRequisitesController,
-    CourierProfileController,
   ],
   providers: [
     MarketRequisitesService,
-    CourierProfileService,
     UserServiceService,
     AuthService,
     AuthSessionService,

@@ -135,15 +135,6 @@ SELECT pg_temp.chkcol('pickup_point: contact_name not masked', 'order_schema', '
 SELECT pg_temp.chkcol('city_order_draft: payload left', 'order_schema', 'city_order_draft', 'payload', 'payload <> ''{}''::jsonb');
 SELECT pg_temp.chkcol('city_order_change: old/new left', 'order_schema', 'city_order_change', 'old', 'old IS NOT NULL OR new IS NOT NULL');
 
--- Elchi Tezkor (migratsiya 309): GPS treki, kuryer koordinatasi/qurilmasi, profil PII.
-SELECT pg_temp.chk('courier_location rows (GPS track)', 'dispatch_schema', 'courier_location', 'SELECT count(*) FROM dispatch_schema.courier_location');
-SELECT pg_temp.chkcol('courier_state: coordinates/preflight left', 'dispatch_schema', 'courier_state', 'lat', 'lat IS NOT NULL OR lng IS NOT NULL OR last_preflight IS NOT NULL OR device_id IS NOT NULL');
-SELECT pg_temp.chkcol('courier_shift: preflight left', 'dispatch_schema', 'courier_shift', 'preflight', 'preflight <> ''{}''::jsonb');
-SELECT pg_temp.chkcol('fraud_signal: details left', 'dispatch_schema', 'fraud_signal', 'details', 'details <> ''{}''::jsonb');
-SELECT pg_temp.chkcol('service_switch: reason_internal not masked', 'dispatch_schema', 'service_switch', 'reason_internal', 'reason_internal !~ ''^\[staging\]''');
-SELECT pg_temp.chkcol('courier_profile: pinfl/card left', 'identity_schema', 'courier_profile', 'pinfl_enc', 'pinfl_enc IS NOT NULL OR payout_card_enc IS NOT NULL OR payout_card_last4 IS NOT NULL');
-SELECT pg_temp.chkcol('courier_device: fcm_token left', 'identity_schema', 'courier_device', 'fcm_token', 'fcm_token IS NOT NULL');
-
 -- 6. Telegram.
 SELECT pg_temp.chk('telegram_markets rows (group ids)', 'notification_schema', 'telegram_markets', 'SELECT count(*) FROM notification_schema.telegram_markets');
 SELECT pg_temp.chk('telegram_chats rows (chat links)', 'notification_schema', 'telegram_chats', 'SELECT count(*) FROM notification_schema.telegram_chats');

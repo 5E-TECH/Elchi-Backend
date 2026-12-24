@@ -76,7 +76,6 @@ import { CityOrderRequest } from './entities/city-order-request.entity';
 import { CityOrderDraft } from './entities/city-order-draft.entity';
 import { PickupPoint } from './entities/pickup-point.entity';
 import { CityOrderTransitionService } from './city/city-order-transition.service';
-import { CityPauseGuard } from './city/city-pause.guard';
 import { CityOrderController } from './city/city-order.controller';
 import { CityOrderService } from './city/city-order.service';
 import { CityPickupPointService } from './city/city-pickup-point.service';
@@ -234,8 +233,6 @@ import { CityOrderDraftService } from './city/city-order-draft.service';
     TezkorSettingsService,
     // Elchi Tezkor BE-02 — `city_status` o'tishini atomik qo'llash (RMQ'siz).
     CityOrderTransitionService,
-    // BE-03 PR-A: pauza kalitlari (DP-07) — dispatch RPC, kesh, fail-open.
-    CityPauseGuard,
     CityOrderService,
     CityPickupPointService,
     CityOrderDraftService,

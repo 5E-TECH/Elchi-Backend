@@ -1012,14 +1012,6 @@ export const dispatchValidationSchema = Joi.object({
   DB_SCHEMA: Joi.string().default('dispatch_schema'),
   RABBITMQ_URI: Joi.string().required(),
   RABBITMQ_DISPATCH_QUEUE: Joi.string().empty('').default('dispatch_queue'),
-  // Elchi Tezkor (BE-03 PR-A) — kuryer profili (identity), HQ filiali
-  // (branch), sozlamalar va faol buyurtmalar (order). Kalitsiz ham ko'tariladi.
-  RABBITMQ_IDENTITY_QUEUE: Joi.string().empty('').default('identity_queue'),
-  RABBITMQ_BRANCH_QUEUE: Joi.string().empty('').default('branch_queue'),
-  RABBITMQ_ORDER_QUEUE: Joi.string().empty('').default('order_queue'),
-  // `off` — GPS bo'limlari cron'i (J-29) ishga tushmaydi (favqulodda);
-  // bo'lim yo'q bo'lsa qabul qilish baribir o'zi yaratadi.
-  DISPATCH_PARTITION_SCHEDULER: Joi.string().allow('').optional(),
 });
 
 /** D8: env kaliti ham UI bilan bir xil format qoidasida. Qiymat xabarga tushmaydi. */
