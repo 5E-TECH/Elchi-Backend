@@ -177,9 +177,7 @@ export class AnalyticsServiceService {
     const applied =
       source && typeof source === 'object'
         ? ((source as { applied_range?: unknown }).applied_range as
-            | Record<string, unknown>
-            | null
-            | undefined)
+            Record<string, unknown> | null | undefined)
         : null;
     const clamped =
       typeof applied?.clamped === 'boolean' ? applied.clamped : null;
@@ -1643,7 +1641,6 @@ export class AnalyticsServiceService {
       : [];
     const topMarketsData = this.ranking(topMarkets).items;
 
-    const totalOrders = this.parseNumber(overviewData?.acceptedCount);
     const soldAndPaid = this.parseNumber(overviewData?.soldAndPaid);
     const cancelled = this.parseNumber(overviewData?.cancelled);
     // Dashboard "Umumiy tushum" bilan AYNI manba (overview) — o'rtacha qiymat
@@ -1664,10 +1661,13 @@ export class AnalyticsServiceService {
       deliveryCount > 0
         ? Number(((onTimeCount * 100) / deliveryCount).toFixed(2))
         : 0;
-    const cancellationRate =
-      totalOrders > 0
-        ? Number(((cancelled * 100) / totalOrders).toFixed(2))
-        : 0;
+    // (2026-12-24, ega «Davrda nima bo'ldi») bekor ÷ (sotilgan + bekor).
+    // Ilgari bekor ÷ qabul edi: bekor o'z sanasi bo'yicha (eski buyurtmalar
+    // ham) sanalgani uchun 100% dan oshardi (staging «Bugun»: −3 080 p.p.).
+    const cancellationRate = AnalyticsServiceService.cancellationRateOf(
+      soldAndPaid,
+      cancelled,
+    );
     const courierEfficiency =
       courierStatsData.length > 0
         ? Number(
@@ -1713,7 +1713,6 @@ export class AnalyticsServiceService {
    * (kuryer kesimi alohida og'ir so'rov — minimal variant).
    */
   private kpiFromTotals(row: Record<string, unknown>) {
-    const accepted = this.parseNumber(row.acceptedCount);
     const sold = this.parseNumber(row.soldAndPaid);
     const cancelled = this.parseNumber(row.cancelled);
     const revenue = this.parseNumber(row.totalRevenue);
@@ -1729,9 +1728,26 @@ export class AnalyticsServiceService {
       onTimeRate:
         delivered > 0 ? Number(((onTime * 100) / delivered).toFixed(2)) : 0,
       deliveryCount: delivered,
-      cancellationRate:
-        accepted > 0 ? Number(((cancelled * 100) / accepted).toFixed(2)) : 0,
+      cancellationRate: AnalyticsServiceService.cancellationRateOf(
+        sold,
+        cancelled,
+      ),
     };
+  }
+
+  /**
+   * (2026-12-24, ega) Bekor qilish darajasi, % (0–100): davrda yakunlanganlar
+   * (sotilgan + bekor) ichida bekor ulushi. Ikkalasi o'z sanasi bo'yicha
+   * sanaladi, shuning uchun daraja hech qachon 100% dan oshmaydi.
+   */
+  static cancellationRateOf(sold: number, cancelled: number): number {
+    const safeSold = Number.isFinite(sold) && sold > 0 ? sold : 0;
+    const safeCancelled =
+      Number.isFinite(cancelled) && cancelled > 0 ? cancelled : 0;
+    const resolved = safeSold + safeCancelled;
+    return resolved > 0
+      ? Number(((safeCancelled * 100) / resolved).toFixed(2))
+      : 0;
   }
 
   private kpiTrendParts(trend: unknown) {
@@ -1937,8 +1953,7 @@ export class AnalyticsServiceService {
      * (periodTotals yo'q) uchun sahifa bo'yicha hisob zaxira sifatida qoladi.
      */
     const periodTotals = allInfoData?.periodTotals as
-      | { income?: number; outcome?: number }
-      | undefined;
+      { income?: number; outcome?: number } | undefined;
     const periodMonthly = Array.isArray(allInfoData?.periodMonthly)
       ? (allInfoData.periodMonthly as Array<{ month: string; amount: number }>)
       : null;

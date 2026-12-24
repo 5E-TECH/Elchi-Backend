@@ -1,6 +1,7 @@
 import { RpcException } from '@nestjs/microservices';
 import { of } from 'rxjs';
 import { courierPostOrdersQuery, Order_status } from '@app/common';
+import { periodRowsFromOrders } from './testing/region-period-rows.mock';
 import { LogisticsServiceService } from './logistics-service.service';
 
 /**
@@ -143,7 +144,20 @@ function setup(opts: {
   const findOrders = jest
     .spyOn(service as any, 'findOrders')
     .mockResolvedValue(ORDERS as never);
-  return { service, findOrders, branchClient, identityClient, postRepo };
+  // (2026-12-24) `/regions` va tafsilot — order-service agregati; fixture
+  // buyurtmalaridan AYNI kalitlar bilan yig'iladi.
+  const loadRegionPeriodStats = jest
+    .spyOn(service as any, 'loadRegionPeriodStats')
+    .mockImplementation((async (payload: any) =>
+      periodRowsFromOrders(ORDERS, payload)) as never);
+  return {
+    service,
+    findOrders,
+    loadRegionPeriodStats,
+    branchClient,
+    identityClient,
+    postRepo,
+  };
 }
 
 const REGIONAL_MANAGER = { id: '20', roles: ['manager'], branch_id: '7' };
@@ -283,7 +297,9 @@ describe('uherIk8r — getAllRegionsStats doirasi', () => {
   });
 
   it('viloyat biriktirilmagan logist → bo‘sh ro‘yxat, buyurtmalar so‘ralmaydi', async () => {
-    const { service, findOrders } = setup({ branchByUser });
+    const { service, findOrders, loadRegionPeriodStats } = setup({
+      branchByUser,
+    });
     const res: any = await service.getAllRegionsStats(undefined, undefined, {
       id: '77777',
       roles: ['logist'],
@@ -291,10 +307,13 @@ describe('uherIk8r — getAllRegionsStats doirasi', () => {
     expect(res.data.regions).toEqual([]);
     expect(res.data.summary).not.toHaveProperty('totalRevenue');
     expect(findOrders).not.toHaveBeenCalled();
+    expect(loadRegionPeriodStats).not.toHaveBeenCalled();
   });
 
   it('filialga biriktirilmagan menejer → hech bir viloyat (fail-closed)', async () => {
-    const { service, findOrders } = setup({ branchByUser: {} });
+    const { service, findOrders, loadRegionPeriodStats } = setup({
+      branchByUser: {},
+    });
     const res: any = await service.getAllRegionsStats(undefined, undefined, {
       id: '99',
       roles: ['manager'],
@@ -302,6 +321,7 @@ describe('uherIk8r — getAllRegionsStats doirasi', () => {
     expect(res.data.regions).toEqual([]);
     expect(res.data.summary.totalRevenue).toBe(0);
     expect(findOrders).not.toHaveBeenCalled();
+    expect(loadRegionPeriodStats).not.toHaveBeenCalled();
   });
 });
 
@@ -727,21 +747,28 @@ describe('aLx7Di99 — my/district-stats = /orders ro‘yxati to‘plami', () =>
     expect(findOrders).not.toHaveBeenCalled();
   });
 
-  it('regressiya: stats/:id (admin) — doirasiz, butun viloyat (findOrders’ga region/branch/courier yo‘q)', async () => {
-    const { service, findOrders } = setup({});
-    findOrders.mockResolvedValue(SCOPED_ORDERS as never);
+  it('regressiya: stats/:id (admin) — doirasiz, butun viloyat (agregatga faqat viloyat; branch/kuryer yo‘q)', async () => {
+    const { service, findOrders, loadRegionPeriodStats } = setup({});
+    loadRegionPeriodStats.mockImplementation((async (payload: any) =>
+      periodRowsFromOrders(SCOPED_ORDERS, payload)) as never);
     const res: any = await service.getRegionDetailedStats(
       '5',
       undefined,
       undefined,
       { id: '1', roles: ['admin'] },
     );
-    const query = findOrders.mock.calls[0][0] as Record<string, unknown>;
-    expect(query).not.toHaveProperty('region_id');
-    expect(query).not.toHaveProperty('branch_id');
-    expect(query).not.toHaveProperty('courier_ids');
-    expect(query).not.toHaveProperty('post_ids');
-    expect(query).not.toHaveProperty('exclude_statuses');
+    // (2026-12-24) order-service agregati: viloyat + tuman × kuryer kesimi.
+    expect(findOrders).not.toHaveBeenCalled();
+    const payload = loadRegionPeriodStats.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >;
+    expect(payload).toEqual({
+      startDate: undefined,
+      endDate: undefined,
+      region_id: '5',
+      group: 'district_courier',
+    });
     // 5-viloyatning hammasi (s1, s2, s3, s4, s6, s7); s5 — viloyatsiz.
     expect(res.data.summary.totalOrders).toBe(6);
   });

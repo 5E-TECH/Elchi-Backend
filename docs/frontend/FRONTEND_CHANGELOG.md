@@ -32,6 +32,32 @@ Ega qarori: Pochta hech bir buyurtmada zararga ishlamasin (kamida 0). Avval mark
 - ✏️ [identity] Tarifsiz ochilgan market (hamkor) endi `null` / 0 emas, eng kam ruxsat etilgan narxni oladi.
 - 🟢 [order] Mavjud marketda farq `covered_loss` ichida bo'lsa sotuv o'tadi; market tarifi o'zgartirilgach qoplash tugaydi.
 
+### 2026-12-24 — Bosh sahifa va `/regions`: bitta ta'rif («Davrda nima bo'ldi»)
+
+Ega qarori (2026-12-24): bekor darajasi = bekor ÷ (sotilgan + bekor); muvaffaqiyat = sotilgan ÷ (sotilgan + bekor);
+«Jarayonda» = davrda qabul qilinib hali yakunlanmaganlar; `closed` — bekor. Staging'da «Bugun» bosh sahifasi
+«Bekor qilish darajasi −3 080 p.p.» ko'rsatardi (bekor davr ichida sodir bo'lganlar, bo'luvchi — davrda qabul
+qilinganlar; oldingi kunda ~150 ommaviy bekor sinovi), «Bu oy» bekor/jarayonda bosh sahifa va `/regions` da farq
+qilardi (698/158 va 667/189). Deploy: **order-service**, **analytics-service**, **logistics-service** (gateway yo'q).
+Migratsiya, indeks va env yo'q. Tartib: order-service avval (yangi RPC `order.analytics.region_period_stats`), keyin
+logistics va analytics.
+
+- ✏️ [analytics] `GET /analytics/dashboard`, `GET /analytics/kpi` — `cancellationRate` (va `previous`, `series[]`)
+  endi `bekor ÷ (sotilgan + bekor) × 100`, har doim 0–100. Ilgari `bekor ÷ qabul qilingan` edi va 100 dan oshardi.
+- 🆕 [analytics] `GET /analytics/dashboard` → `orders.inProgress` — davrda qabul qilingan va hali yakunlanmagan
+  buyurtmalar (`created`, `new`, `received`, `on the road`, `waiting`, `waiting_customer`). Haqiqiy son.
+- ✏️ [logistics] `GET /region/stats/all`, `GET /region/stats/:id` — bosh sahifa bilan AYNI ta'rif:
+  `totalOrders` — davrda qabul qilinganlar; `deliveredOrders` / `revenue` — davrda sotilganlar (`sold_at`);
+  `cancelledOrders` — davrda bekor qilinganlar (`closed` ham); yangi `pendingOrders` (har qatorda, `summary` da,
+  `districts[]`, `couriers[]` da) — davrda qabul qilinib hali yakunlanmaganlar; `successRate` = sotilgan ÷
+  (sotilgan + bekor). Endi barcha buyurtmalarni tortib olmaydi (uchta GROUP BY). Order-service javob bermasa —
+  503 «Buyurtmalar statistikasi hozir olinmadi» (ilgari jim nol).
+- ✏️ [logistics] `GET /region/my/district-stats` — `successRate` = sotilgan ÷ (sotilgan + bekor); `closed` bekorga
+  qo'shildi.
+- 🔧 FE: `totalOrders − delivered − cancelled` ayirmasini olib tashlab, BE `pendingOrders` / `orders.inProgress`
+  ni ko'rsatish (ayirma — turli to'plamlar, soxta); muvaffaqiyat va bekor foizini `sotilgan + bekor` ga bo'lish;
+  halqa sarlavhasi «Davr natijasi».
+
 ### 2026-12-24 — Kuryerga biriktirish: SA/admin kuryer ro'yxati filial bo'yicha, xato matnlari o'zbekcha
 
 Deploy: **api-gateway**, **logistics-service**. Migratsiya va env yo'q.
