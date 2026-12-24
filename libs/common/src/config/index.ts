@@ -346,17 +346,6 @@ export const gatewayValidationSchema = Joi.object({
     .falsy('false', '0', 'no')
     .empty('')
     .default(false),
-  /**
-   * Elchi Tezkor (BE-01, TZ 4.12): `false` (sukut) — BARCHA `/tezkor/*`
-   * marshrutlari 404 (`TezkorEnabledGuard`). Orqaga qaytish — bayroqni
-   * o'chirish; faqat api-gateway o'qiydi (qayta yaratiladi). Hub (viloyat)
-   * oqimiga ta'sir qilmaydi.
-   */
-  TEZKOR_ENABLED: Joi.boolean()
-    .truthy('true', '1', 'yes')
-    .falsy('false', '0', 'no')
-    .empty('')
-    .default(false),
   // `ai-parse` uchun FOYDALANUVCHI (JWT sub) bo'yicha limit: TTL oynasida nechta
   // so'rov. Bu global per-IP THROTTLE_* ni o'zgartirmaydi — alohida 'ai-user'
   // throttler (UserThrottlerGuard) ishlatadi.

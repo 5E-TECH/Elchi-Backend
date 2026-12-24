@@ -64,9 +64,6 @@ import { OrderWarehouseService } from './warehouse/order-warehouse.service';
 import { CustomerSegmentController } from './segment/customer-segment.controller';
 import { IntegrationOrderViewsController } from './integration-views/integration-order-views.controller';
 import { IntegrationOrderViewsService } from './integration-views/integration-order-views.service';
-import { TezkorSettings } from './entities/tezkor-settings.entity';
-import { TezkorSettingsService } from './tezkor-settings/tezkor-settings.service';
-import { TezkorSettingsController } from './tezkor-settings/tezkor-settings.controller';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -145,8 +142,6 @@ import { TezkorSettingsController } from './tezkor-settings/tezkor-settings.cont
       MarketCancelledHandoverSession,
       OrderExtraCostApproval,
       OrderSetting,
-      // Elchi Tezkor BE-01 — deploy'siz sozlamalar (migratsiya 305).
-      TezkorSettings,
     ]),
   ],
   controllers: [
@@ -154,8 +149,6 @@ import { TezkorSettingsController } from './tezkor-settings/tezkor-settings.cont
     CustomerSegmentController,
     // Integratsiyalar sahifalari — yengil o'qishlar (sayt, yetkazuvchi, hamkor).
     IntegrationOrderViewsController,
-    // Elchi Tezkor BE-01 — `order.tezkor.settings.*` (2 bosqichli sozlamalar).
-    TezkorSettingsController,
   ],
   providers: [
     CustomerSegmentService,
@@ -194,7 +187,6 @@ import { TezkorSettingsController } from './tezkor-settings/tezkor-settings.cont
     OrderIntakeService,
     PartnerIntakeExemptionService,
     IntegrationOrderViewsService,
-    TezkorSettingsService,
   ],
 })
 export class OrderServiceModule {}

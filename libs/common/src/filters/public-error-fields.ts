@@ -17,8 +17,6 @@ import {
   ORDER_RECEIVE_CLOSED,
 } from '../order/order-intake';
 import { CARRIER_ERROR_CODES as CARRIER } from '../integration/carrier-error-codes';
-import { TEZKOR_APPROVAL_ERROR_CODES as TZA } from '../tezkor/approval.contract';
-import { TEZKOR_SETTINGS_ERROR_CODES as TZS } from '../tezkor/settings.contract';
 import { AI_ADVISOR_PUBLIC_ERROR_FIELDS } from '../ai/advisor.contract';
 import { AI_CONFIG_PUBLIC_ERROR_FIELDS } from '../ai/ai-config.contract';
 import {
@@ -238,19 +236,6 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   // `version`, 400 INVALID `field`, 429 `retry_after_seconds`, 400
   // MODEL_NOT_ALLOWED `slot/model/reason`. Hech biri 401 emas.
   ...AI_CONFIG_PUBLIC_ERROR_FIELDS,
-  // (Elchi Tezkor BE-01) 2 bosqichli tasdiq: 403 SAME_USER / NOT_REQUESTER /
-  // ROLE_FORBIDDEN, 404 NOT_FOUND, 409 NOT_PENDING `status`, 409
-  // PENDING_EXISTS `approval_id`, 400 KIND_NOT_SUPPORTED.
-  [TZA.SAME_USER]: [],
-  [TZA.NOT_PENDING]: ['status'],
-  [TZA.NOT_FOUND]: [],
-  [TZA.NOT_REQUESTER]: [],
-  [TZA.ROLE_FORBIDDEN]: [],
-  [TZA.PENDING_EXISTS]: ['approval_id'],
-  [TZA.KIND_NOT_SUPPORTED]: [],
-  // (Elchi Tezkor BE-01) sozlamalar: 400 GROUP_INVALID, 400 PAYLOAD_INVALID `field`.
-  [TZS.GROUP_INVALID]: [],
-  [TZS.PAYLOAD_INVALID]: ['field'],
 };
 
 /**

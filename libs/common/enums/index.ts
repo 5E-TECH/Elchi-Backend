@@ -15,22 +15,6 @@ export enum Roles {
   // DB'dagi `identity_schema.admins_role_enum` ga 1716000000060 migratsiyasi
   // qo'shadi.
   LOGIST = 'logist',
-  // Elchi Tezkor (BE-01, TZ v0.2 «Rollar», Q-03) — shahar ichida COD
-  // yetkazish xodimlari. DB'dagi `identity_schema.admins_role_enum` ga
-  // 1716000000305 migratsiyasi qo'shadi. Mavjud endpointlarga ruxsat
-  // berilmagan — faqat `/tezkor/*` marshrutlari (bayroq `TEZKOR_ENABLED`).
-  /** Dispetcher: biriktirish, taklif, «Yetkazilmadi» tasdig'i. */
-  DISPATCHER = 'dispatcher',
-  /** Katta dispetcher: limitdan oshirish, majburiy status, pauza. */
-  SENIOR_DISPATCHER = 'senior_dispatcher',
-  /** Moliya: kassa, T+1 reestr, 2 bosqichli tasdiq (pul turlari). */
-  FINANCE = 'finance',
-  /** Qo'llab-quvvatlash: murojaatlar; pul amalini o'zi qilmaydi. */
-  SUPPORT = 'support',
-  /** Filial kassiri — `branch_users.role = CASHIER` bilan filialga bog'lanadi. */
-  BRANCH_CASHIER = 'branch_cashier',
-  /** Filial rahbari — `branch_users.role = HEAD` bilan filialga bog'lanadi. */
-  BRANCH_HEAD = 'branch_head',
 }
 
 export enum Status {
@@ -393,14 +377,6 @@ export enum BranchUserRole {
   MANAGER = 'MANAGER',
   REGISTRATOR = 'REGISTRATOR',
   COURIER = 'COURIER',
-  /**
-   * Elchi Tezkor (BE-01, Q-03): filial kassiri va rahbari. DB enum'iga
-   * 1716000000305 qo'shadi. Biriktirish oqimi (branch-service
-   * `assignUserToBranch`) ularni hali QABUL QILMAYDI (400) — keyingi epikda
-   * `branch_cashier` / `branch_head` foydalanuvchilari bilan ulanadi.
-   */
-  CASHIER = 'CASHIER',
-  HEAD = 'HEAD',
 }
 
 export enum BranchTransferDirection {

@@ -14,5 +14,3 @@ CREATE SCHEMA IF NOT EXISTS c2c_schema;
 CREATE SCHEMA IF NOT EXISTS search_schema;
 CREATE SCHEMA IF NOT EXISTS ai_schema;
 CREATE SCHEMA IF NOT EXISTS file_schema;
--- Elchi Tezkor (BE-01): dispatch-service sxemasi (jadvallar keyingi epikda).
-CREATE SCHEMA IF NOT EXISTS dispatch_schema;

@@ -32,8 +32,6 @@ const schemaConfigs: SchemaConfig[] = [
   { schema: 'search_schema' },
   { schema: 'ai_schema' },
   { schema: 'file_schema' },
-  // Elchi Tezkor (BE-01): dispatch-service (jadvallar keyingi epikda).
-  { schema: 'dispatch_schema' },
 ];
 
 function makeBaseOptions(): BasePostgresOptions {

@@ -102,8 +102,6 @@ import { AiConfigGatewayController } from './ai-config-gateway.controller';
 import { AiConfigKeyThrottlerGuard } from './auth/ai-config-key-throttler.guard';
 // (KwodkKWY) POST /csp-report — brauzer CSP buzilish hisobotlari (@Public).
 import { CspReportController } from './csp-report/csp-report.controller';
-import { TezkorApprovalsGatewayController } from './tezkor/tezkor-approvals-gateway.controller';
-import { TezkorSettingsGatewayController } from './tezkor/tezkor-settings-gateway.controller';
 import type { StringValue } from 'ms';
 import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
 
@@ -251,10 +249,6 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     WarehouseGatewayController,
     // KwodkKWY: CSP Report-Only kuzatuvi — `POST /csp-report` (log, 204).
     CspReportController,
-    // Elchi Tezkor BE-01: 2 bosqichli tasdiq va deploy'siz sozlamalar
-    // (`/tezkor/*`; `TEZKOR_ENABLED=false` — 404).
-    TezkorApprovalsGatewayController,
-    TezkorSettingsGatewayController,
     HealthController,
     // BOT-DIAG-BE: /health/notification-bot (+ /recheck) — faqat superadmin.
     NotificationBotHealthController,
