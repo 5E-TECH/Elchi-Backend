@@ -19,8 +19,6 @@ import {
 import { CARRIER_ERROR_CODES as CARRIER } from '../integration/carrier-error-codes';
 import { TEZKOR_APPROVAL_ERROR_CODES as TZA } from '../tezkor/approval.contract';
 import { TEZKOR_SETTINGS_ERROR_CODES as TZS } from '../tezkor/settings.contract';
-import { CITY_STATUS_ERROR_CODES as TZCS } from '../tezkor/city-status';
-import { TEZKOR_CITY_ORDER_ERROR_CODES as TZCO } from '../tezkor/city-order.contract';
 import { AI_ADVISOR_PUBLIC_ERROR_FIELDS } from '../ai/advisor.contract';
 import { AI_CONFIG_PUBLIC_ERROR_FIELDS } from '../ai/ai-config.contract';
 import {
@@ -253,13 +251,6 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   // (Elchi Tezkor BE-01) sozlamalar: 400 GROUP_INVALID, 400 PAYLOAD_INVALID `field`.
   [TZS.GROUP_INVALID]: [],
   [TZS.PAYLOAD_INVALID]: ['field'],
-  // (Elchi Tezkor BE-02) shahar buyurtmasi statusi: 409 TRANSITION_NOT_ALLOWED
-  // `from_status`/`to_status`, 409 VERSION_CONFLICT `current_version`/
-  // `city_status`, 404 NOT_FOUND, 400 INPUT_REQUIRED `field`.
-  [TZCS.TRANSITION_NOT_ALLOWED]: ['from_status', 'to_status'],
-  [TZCO.VERSION_CONFLICT]: ['current_version', 'city_status'],
-  [TZCO.NOT_FOUND]: [],
-  [TZCO.INPUT_REQUIRED]: ['field'],
 };
 
 /**

@@ -56,9 +56,9 @@ Browser/Mobile ──HTTP──> API Gateway ──RMQ(cmd)──> [identity, or
 |---|---|---|---|
 | **api-gateway** | — (no DB) | — | HTTP→RMQ proxy, auth guards, RBAC, throttling, Swagger, socket.io, webhooks, excel/printer |
 | **identity-service** | `identity_schema` | `user`, `app_settings` | Users of every role, auth (login/refresh/logout/validate), profiles, markets (+telegram token), couriers/managers/registrators/admins/customers |
-| **order-service** | `order_schema` | `order`, `order_item`, `order_tracking`, `order_settlement`, `order_custody_event`, `branch` (mirror), `branch_transfer_batch(+item,+history)`, `order_batch_inbox_message`, `order_settings` (intake cutoff / day change), `tezkor_settings` (Elchi Tezkor, BE-01), `city_order` (+`_status_log`, `_photo`, `_call_log`, `_change`, `_request`, `_draft`), `pickup_point` (Elchi Tezkor, BE-02) | The core. Order lifecycle, sell/cancel/return/rollback, per-order FIFO settlement, transfer batches, order analytics source |
-| **catalog-service** | `catalog_schema` | `product` (+ Tezkor `mxik_code`/`unit_code`/`vat_rate`/`has_marking`), `warehouses`, `warehouse_stock`, `stock_movements`, `stock_reservations` | Market product catalog + **temporary warehouse module** (hY7uacJu: regional-branch stock, stock-in/inventory, order reserve/out/release/return RPCs) |
-| **logistics-service** | `logistics_schema` | `region`, `district` (+ `polygon`), `post`, `delivery_tariff`, `delivery_pricing_settings`, `city_tariff_version`, `city_fallback_distance`, `service_area` (Elchi Tezkor, BE-02) | Geo (regions/districts, SATO codes) + **posts** (courier delivery batches): create/send/receive/reassign/cancel/return-requests + **delivery pricing engine** (DAqXPeSy: versioned tariffs, formula settings, `logistics.delivery.quote`) |
+| **order-service** | `order_schema` | `order`, `order_item`, `order_tracking`, `order_settlement`, `order_custody_event`, `branch` (mirror), `branch_transfer_batch(+item,+history)`, `order_batch_inbox_message`, `order_settings` (intake cutoff / day change), `tezkor_settings` (Elchi Tezkor, BE-01) | The core. Order lifecycle, sell/cancel/return/rollback, per-order FIFO settlement, transfer batches, order analytics source |
+| **catalog-service** | `catalog_schema` | `product`, `warehouses`, `warehouse_stock`, `stock_movements`, `stock_reservations` | Market product catalog + **temporary warehouse module** (hY7uacJu: regional-branch stock, stock-in/inventory, order reserve/out/release/return RPCs) |
+| **logistics-service** | `logistics_schema` | `region`, `district`, `post`, `delivery_tariff`, `delivery_pricing_settings` | Geo (regions/districts, SATO codes) + **posts** (courier delivery batches): create/send/receive/reassign/cancel/return-requests + **delivery pricing engine** (DAqXPeSy: versioned tariffs, formula settings, `logistics.delivery.quote`) |
 | **finance-service** | `finance_schema` | `cashbox`, `cashbox_history`, `shift`, `user_salary`, `operator_earning`, `operator_payment`, `financial_balance_history`, `payment_corrections` (T6), `cashbox_receipts` (T3), `approval_request` (Elchi Tezkor 2-step approval, BE-01) | Cashboxes (main/courier/market/branch), payments, shifts, salaries, operator earnings, company P&L ledger |
 | **branch-service** | `branch_schema` | `branch`, `branch_config`, `branch_user` | Branch tree (HQ→regional→pickup), per-branch config (ownership/compensation), branch staff, transfer-batch orchestration, branch analytics/dashboard |
 | **investor-service** | `investor_schema` | `investor`, `investment`, `profit_share` | Investor capital, investments, profit-share calculation/payout |
@@ -1970,120 +1970,6 @@ foundation; hub (regional) flows are unchanged. Contracts:
   `PUBLIC_ERROR_CODES`: `APPROVAL_*`, `TEZKOR_SETTINGS_GROUP_INVALID`,
   `TEZKOR_SETTINGS_PAYLOAD_INVALID` (`field`).
 
-### Elchi Tezkor — city order model (BE-02 PR-A)
-
-Data model + status machine only — no RMQ pattern, gateway route, quote or
-UI flow yet (PR-B / PR-C). Nothing writes these tables in production until
-PR-B; every existing order is `delivery_mode = 'hub'` and hub behaviour is
-unchanged.
-
-- **Migration `1716000000306-TezkorCityOrderModel`** (hand-written SQL,
-  `lock_timeout` 5 s, idempotent, no `CONCURRENTLY` — prod runs pending
-  migrations in one transaction). Existing big tables get catalog-only DDL:
-  `orders.delivery_mode varchar(8) NOT NULL DEFAULT 'hub'` +
-  `CHK_orders_delivery_mode` (`NOT VALID`) + partial index
-  `IDX_orders_delivery_mode_city (market_id, "createdAt") WHERE
-  delivery_mode = 'city'` (one scan of `orders`, ~1 s); `order_items` +
-  nullable `unit_price`, `line_total` (numeric 20,2), `mxik_code`
-  varchar(17), `unit_code`, `vat_rate` numeric(5,2), `marking_code`,
-  `is_discount_line`; `catalog_schema.products` + `mxik_code`, `unit_code`,
-  `vat_rate`, `has_marking` (default false); `logistics_schema.districts` +
-  `polygon` jsonb (GeoJSON; entity `select: false` — read it explicitly).
-  New CHECKs on those tables are `NOT VALID`.
-  down() refuses while any `delivery_mode = 'city'` row exists.
-- **New `order_schema` tables** (order-service entities, registered in
-  `order-service.module.ts`): `city_order` (1:1 with `orders`, PK/FK
-  `order_id` ON DELETE CASCADE; `market_id` copy; `city_status` 16 values,
-  `version` optimistic lock, `closed_at` ⇔ terminal (CHECK); service /
-  pickup / recipient / payment / frozen price / exception policy /
-  assignment / secrets (`*_hash`, `*_enc`) / handover / fail / return /
-  cancel / waiting columns), `city_order_status_log` (APPEND-ONLY trigger
-  `TRG_city_order_status_log_append_only`, `UNIQUE (order_id, version)`,
-  `transition_id`, actor, reason, GPS, device time, request id, meta),
-  `city_order_photo` (`file_key` = MinIO key, not a file id),
-  `city_order_call_log`, `city_order_change` (`old`/`new` jsonb),
-  `city_order_request` (one OPEN request per `(order_id, kind)`),
-  `city_order_draft`, `pickup_point` (soft delete `deleted_at`).
-  Value lists are varchar + CHECK; `CITY_ORDER_ENUMS_306` in the migration
-  is spec-checked against `@app/common` lists.
-- **New `logistics_schema` tables** (logistics-service entities):
-  `city_tariff_version` (versioned `city_km` tariff, `params` jsonb, `UNIQUE
-  version`, `UNIQUE approval_id`), `city_fallback_distance` (PK `(from, to)`
-  district, FK `districts` CASCADE), `service_area` (GeoJSON polygon,
-  `(name, version)` unique).
-- **Status machine** — `libs/common/src/tezkor/city-status.ts` (pure):
-  `CityStatus` (16; terminal `delivered`, `returned`, `cancelled`, `lost`,
-  `replaced`), `CITY_TRANSITIONS` T-01…T-27 (`from[]`, `to`, actor roles
-  `system`/`market`/`courier`/`dispatcher`/`senior_dispatcher`/`finance`/
-  `branch_cashier`, required inputs, `orderStatusEffect`,
-  `orderStatusGuard`). Only exit from a terminal status: T-26 (finance
-  correction `delivered → at_dropoff`). `assertCityTransition(from, to,
-  actor, transitionId?)` throws `CityStatusTransitionError` → 409
-  `CITY_STATUS_TRANSITION_NOT_ALLOWED` (`from_status`, `to_status`).
-  `CITY_STATUS_ORDER_STATUSES` maps `city_status` → allowed `orders.status`
-  (`orders.status` changes only at money points: pickup → `waiting`,
-  delivered → `sellOrder`, failed/returning → `cancelOrder`, returned →
-  `markReturnedToMarket`, T-26 → `waiting`).
-- **Applier** — `apps/order-service/src/city/city-order-transition.service.ts`
-  (`CityOrderTransitionService.apply(command, manager?)`): reads the row,
-  checks `version` (409 `CITY_ORDER_VERSION_CONFLICT` with
-  `current_version`, `city_status`), checks the table, required `reason`
-  (any actor) / GPS (courier) → 400 `CITY_TRANSITION_INPUT_REQUIRED`
-  (`field`), then `UPDATE … SET city_status, version = version + 1,
-  closed_at WHERE order_id AND version = expected` (0 rows → 409) and
-  inserts the status-log row in the SAME transaction. Returns
-  `order_status_effect` — the caller (PR-B) applies it to `orders` in that
-  transaction; the applier never touches `orders`. `logCreated` writes the
-  T-01 row. Not exposed over RMQ yet (`TEZKOR_CITY_ORDER_CMD` names are
-  reserved). Error codes are in `PUBLIC_ERROR_CODES`.
-- **Hub guard (`delivery_mode`) — checklist for PR-B** (not applied in
-  PR-A; helper `hubDeliveryModeSql(alias)` / `isHubOrder`, same pattern as
-  `intakeVisibleSql`). Before the first city order is created, hub reads
-  must exclude `delivery_mode = 'city'`; money/settlement and post-member
-  reads must NOT (they need city rows):
-  - [ ] order-service `buildOrderListQuery` (`order-service.service.ts`,
-    backs `findAll`, `statusCounts`, `findAllExternal`,
-    `findNewOrdersByMarket`, `findCancelledOrdersByMarket`,
-    `courierOrderCounts`, `order.find_all`) — add `delivery_mode?:
-    'hub'|'city'|'all'`, default `hub` from gateway
-    `resolveOrderListRequest`; keep `all` for finance
-    `findMarketPayableOrders` / `revertPaymentFromOrders` and logistics
-    `findOrders`.
-  - [ ] order-service: `findNewMarkets`, `getIntakeProgress`,
-    `findCancelledMarkets`, `findAllEnriched` (+ excel export), lifecycle
-    `countMarketHandoverCandidates` + QR market handover, extra-costs
-    (`pageExtraCosts`, `visibleExtraCostQuery`,
-    `listExtraCostApprovals`), transfer-batch `rejectUnassignableOrders`
-    (`createBranchTransferBatches`, `bulkAssignBatch`), cancel daily
-    digest, courier-hold summary, integration views
-    (`courierHeldSummary`, `marketFlowCounts`), customer segments.
-  - [ ] order-service hub mutations that must refuse city orders:
-    `receiveNewOrders`, `receiveExternalByScan`, `guardOrderIntake`,
-    `domain/order-status.machine.ts` (NEW → RECEIVED/CANCELLED only; city
-    needs a mode-aware NEW → WAITING at T-11).
-  - [ ] logistics-service: `moveOrdersToCourierDailyPost` /
-    `moveOrdersToCourierInBulk`, `scanAssignOrder` (+
-    `closeCourierPostWithoutOnTheRoad`), `assignOrdersToCourier`
-    (auto-promote NEW → RECEIVED → ON_THE_ROAD), `assessHqCourierScan`,
-    post close, `attachHqWarehouseOrderToPost`, `onTheRoadPosts`,
-    `oldPostsForCourier`, `myPostsForCourier`, `courierPostsWhere`,
-    `findAllPosts`, `findAllPostsForLogist`, `newPosts`,
-    `healMisplacedNewPostOrders`, region stats,
-    `rehomeOpenDistrictOrders`. `posts` has no `delivery_mode` yet (design
-    wants one — add with PR-B if city posts are used).
-  - [ ] analytics (`order-analytics.service.ts`): fulfillment, overview,
-    dashboard trend, revenue, branch dashboard, order report base, courier
-    stats/report/top lists, top branches/markets, accepted-orders count,
-    cancel reasons — decide hub-only vs split; keep city in market money
-    totals (`getMarketSaleAmounts`, `getMarketStat`).
-  - [ ] notifications / search: `order-notification.service.ts`
-    `onStatusChange`, `order-telegram-card.publisher.ts`,
-    `order-search-document.ts` (`syncOrderToSearch`).
-  - [ ] staging `scripts/staging/anonymize.sql`: mask `city_order` recipient
-    PII / address / notes, `pickup_point` contacts, `city_order_draft`
-    payload, `city_order_change` diffs (status log is append-only — handle
-    with the trigger in mind).
-
 ---
 
 ## 4. Shared library `libs/common`
@@ -2157,11 +2043,6 @@ Imported as `@app/common`. Top level: `enums/`, `helpers/`, `src/`.
 - **`src/tezkor`** — Elchi Tezkor contracts (BE-01): approval kinds/statuses,
   approver roles per kind, `TEZKOR_APPROVAL_CMD`, error codes; settings
   groups, defaults, `TEZKOR_SETTINGS_CMD`, `checkTezkorSettingsPayload`.
-  BE-02: `city-status.ts` — the PURE `city_status` machine (16 statuses,
-  T-01…T-27, `assertCityTransition`, `CITY_STATUS_ORDER_STATUSES`);
-  `city-order.contract.ts` — `delivery_mode` (`hub`/`city`,
-  `hubDeliveryModeSql`), city value lists, limits, `TEZKOR_CITY_ORDER_CMD`
-  (reserved names), `TEZKOR_CITY_ORDER_ERROR_CODES`.
 
 ---
 
@@ -2973,7 +2854,6 @@ settlement FIFO and tracking are unchanged (no `markByProvider`, no
 | Provider sync / webhooks | `apps/integration-service/src/` |
 | Frontend contract | `docs/frontend/openapi.json` + guides |
 | Elchi Tezkor (2-step approval, settings, flag) | `libs/common/src/tezkor/` / `apps/finance-service/src/tezkor-approval/` / `apps/order-service/src/tezkor-settings/` / `apps/api-gateway/src/tezkor/` |
-| Elchi Tezkor city order (model, `city_status` machine, transition applier) | `libs/common/src/tezkor/city-status.ts` / `apps/order-service/src/entities/city-order*.entity.ts` / `apps/order-service/src/city/` / migration `1716000000306` |
 | Elchi Tezkor dispatching (offers, assignment, routes — skeleton) | `apps/dispatch-service/` (`dispatch_schema`, `dispatch_queue`, port 3025) |
 | Existing planning docs | `docs/BRANCH_*.md` |
 
