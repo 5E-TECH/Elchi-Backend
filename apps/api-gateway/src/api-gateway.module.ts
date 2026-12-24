@@ -104,11 +104,6 @@ import { AiConfigKeyThrottlerGuard } from './auth/ai-config-key-throttler.guard'
 import { CspReportController } from './csp-report/csp-report.controller';
 import { TezkorApprovalsGatewayController } from './tezkor/tezkor-approvals-gateway.controller';
 import { TezkorSettingsGatewayController } from './tezkor/tezkor-settings-gateway.controller';
-import {
-  TezkorCityOrdersGatewayController,
-  TezkorDraftsGatewayController,
-  TezkorPickupPointsGatewayController,
-} from './tezkor/tezkor-city-gateway.controller';
 import type { StringValue } from 'ms';
 import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
 
@@ -264,10 +259,6 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     // (`/tezkor/*`; `TEZKOR_ENABLED=false` — 404).
     TezkorApprovalsGatewayController,
     TezkorSettingsGatewayController,
-    // BE-02 PR-B: do'kon kabineti — narx, buyurtmalar, olish nuqtalari, qoralamalar.
-    TezkorCityOrdersGatewayController,
-    TezkorPickupPointsGatewayController,
-    TezkorDraftsGatewayController,
     HealthController,
     // BOT-DIAG-BE: /health/notification-bot (+ /recheck) — faqat superadmin.
     NotificationBotHealthController,

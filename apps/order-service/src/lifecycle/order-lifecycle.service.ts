@@ -124,15 +124,11 @@ import {
   type ResolvedOrderRollbackReason,
   formatOrderRef,
   captureException,
-  cityOrderHubFlowForbidden,
-  hubDeliveryModeSql,
-  isHubOrder,
 } from '@app/common';
 
 import type { EntityManager } from 'typeorm';
 import { successRes } from '../../../../libs/common/helpers/response';
 import {
-  isHubOnlyStatusTransition,
   isValidCourierHqReturnStatusTransition,
   isValidPaymentReversalStatusTransition,
   isValidRollbackStatusTransition,
@@ -1562,9 +1558,6 @@ export class OrderLifecycleService {
      * tushiriladi va posilka o'sha tranzaksiyada indekslanadi.
      */
     if (order?.intake_hidden === true) return;
-    // Elchi Tezkor (BE-02 PR-B): shahar buyurtmasi hub global qidiruviga
-    // tushmaydi (Tezkor ekranlari `city_order` bo'yicha o'qiydi).
-    if (order && !isHubOrder(order)) return;
     try {
       await this.outbox.enqueue(
         'SEARCH',
@@ -1740,8 +1733,6 @@ export class OrderLifecycleService {
       where: {
         market_id: marketId,
         status: Order_status.CANCELLED,
-        // Elchi Tezkor (PR-B): shahar bekori hub QR topshiruvida sanalmaydi.
-        delivery_mode: 'hub',
         ...(ctx.isHq
           ? { holder_type: OrderHolderType.HQ }
           : {
@@ -5344,14 +5335,9 @@ export class OrderLifecycleService {
   /** (GykuOz8f) Doiradagi ko'rinadigan so'rovlar (buyurtmasi o'chirilmagan). */
   private visibleExtraCostQuery(scope: ExtraCostScope) {
     const where = extraCostScopeWhere(scope, 'a');
-    // Elchi Tezkor (PR-B): «Qo'shimcha xarajatli buyurtmalar» — hub sahifasi.
     return this.extraCostApprovalRepo
       .createQueryBuilder('a')
-      .innerJoin(
-        Order,
-        'o',
-        `o.id = a.order_id AND o.is_deleted = false AND ${hubDeliveryModeSql('o')}`,
-      )
+      .innerJoin(Order, 'o', 'o.id = a.order_id AND o.is_deleted = false')
       .where('a.is_deleted = false')
       .andWhere(where.sql, where.params);
   }
@@ -11245,13 +11231,6 @@ export class OrderLifecycleService {
         lock: { mode: 'pessimistic_write' },
       });
 
-      // Elchi Tezkor (PR-B): shahar buyurtmasi hub «Marketga topshirish»
-      // oqimida emas — butun so'rov 409 (hech narsa yozilmaydi).
-      const cityHandover = handedOverOrders.find((order) => !isHubOrder(order));
-      if (cityHandover) {
-        throw new RpcException(cityOrderHubFlowForbidden(cityHandover.id));
-      }
-
       if (handedOverOrders.length !== orderIds.length) {
         /**
          * ⚠️ QAYTA SKAN — «ALLAQACHON TOPSHIRILGAN», 400 EMAS (skan auditi
@@ -13153,18 +13132,6 @@ export class OrderLifecycleService {
     });
 
     /**
-     * Elchi Tezkor (BE-02 PR-B): shahar (`delivery_mode = 'city'`) buyurtmasi
-     * hub qabulidan (`new → received`, hudud pochtasi) O'TMAYDI — uning
-     * `new → waiting` qadami T-11 (`logistics.city.pickup`). Butun so'rov
-     * 409 `CITY_ORDER_HUB_FLOW_FORBIDDEN`: tashqi posilka rad etilishi bilan
-     * AYNI tamoyil — qolganini jimgina qabul qilmaymiz.
-     */
-    const cityOrder = orders.find((order) => !isHubOrder(order));
-    if (cityOrder) {
-      throw new RpcException(cityOrderHubFlowForbidden(cityOrder.id));
-    }
-
-    /**
      * ⚠️ QAYTA QABUL — 404 EMAS, «ALLAQACHON QABUL QILINGAN» (skan auditi
      * 2026-11-23).
      *
@@ -13824,12 +13791,6 @@ export class OrderLifecycleService {
         source: Order_source.EXTERNAL,
       },
     });
-    // Elchi Tezkor (BE-02 PR-B): shahar posilkasi hub skan-qabulidan o'tmaydi
-    // — HECH BIR yozuvdan oldin 409 (`receiveNewOrders` bilan AYNI qoida).
-    const cityOrder = orders.find((order) => !isHubOrder(order));
-    if (cityOrder) {
-      throw new RpcException(cityOrderHubFlowForbidden(cityOrder.id));
-    }
 
     /**
      * Topilmagan tokenlar SABABI bilan ajratiladi. Bitta umumiy "topilmadi"
@@ -19839,18 +19800,6 @@ export class OrderLifecycleService {
       (custodyChanged || oldStatus !== order.status)
     ) {
       order.cancel_unreceived = null;
-    }
-
-    // Elchi Tezkor (BE-02 PR-B): hub qabuli (`new → received`) shahar
-    // buyurtmasiga yopiq — qaysi yo'ldan kelmasin (PATCH, logistics skani,
-    // ichki yangilash), hech narsa yozilmasdan 409. T-11 (`new → waiting`)
-    // keyingi PR'da `logistics.city.pickup` bilan.
-    if (
-      oldStatus !== order.status &&
-      !isHubOrder(order) &&
-      isHubOnlyStatusTransition(oldStatus, order.status)
-    ) {
-      throw new RpcException(cityOrderHubFlowForbidden(order.id));
     }
 
     const transitionAllowed = options?.rollback

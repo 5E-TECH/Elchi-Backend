@@ -36,8 +36,6 @@ import {
   startOfBusinessWeek,
   transferBatchCancelBlock,
   formatOrderRef,
-  cityOrderHubFlowForbidden,
-  isHubOrder,
 } from '@app/common';
 import { successRes } from '../../../../libs/common/helpers/response';
 import { OrderCustodyService } from '../custody/order-custody.service';
@@ -120,20 +118,8 @@ export class BranchTransferBatchService {
     const missingIds = selectedOrderIds.filter((id) => !assignable.has(id));
     const rows = await this.orderRepo.find({
       where: { id: In(missingIds), isDeleted: false },
-      select: [
-        'id',
-        'branch_id',
-        'status',
-        'current_batch_id',
-        'delivery_mode',
-      ],
+      select: ['id', 'branch_id', 'status', 'current_batch_id'],
     });
-    // Elchi Tezkor (PR-B): shahar buyurtmasi filial o'tkazma paketiga
-    // tushmaydi — aniq 409 `CITY_ORDER_HUB_FLOW_FORBIDDEN`.
-    const cityRow = rows.find((row) => !isHubOrder(row));
-    if (cityRow) {
-      throw new RpcException(cityOrderHubFlowForbidden(cityRow.id));
-    }
     const byId = new Map(rows.map((row) => [String(row.id), row]));
     const rejection = (
       code: string,
@@ -422,16 +408,12 @@ export class BranchTransferBatchService {
       current_batch_id: ReturnType<typeof IsNull>;
       isDeleted: false;
       status: Order_status;
-      delivery_mode: 'hub';
       id?: ReturnType<typeof In>;
     } = {
       branch_id: sourceBranchId,
       current_batch_id: IsNull(),
       isDeleted: false,
       status: Order_status.NEW,
-      // Elchi Tezkor (PR-B): filialdagi shahar (NEW) buyurtmasi «hammasini
-      // paketlash» ga tushmaydi; tanlangani — `rejectUnassignableOrders` 409.
-      delivery_mode: 'hub',
     };
     if (selectedOrderIds.length) {
       whereClause.id = In(selectedOrderIds);
@@ -1212,9 +1194,6 @@ export class BranchTransferBatchService {
         .where('id IN (:...orderIds)', { orderIds })
         .andWhere('"is_deleted" = false')
         .andWhere('current_batch_id IS NULL')
-        // Elchi Tezkor (PR-B): shahar buyurtmasi yozilmaydi — soni mos
-        // kelmaydi, pastdagi 409 butun partiyani qaytaradi.
-        .andWhere(`"delivery_mode" = 'hub'`)
         .execute();
 
       if (Number(result.affected ?? 0) !== orderIds.length) {

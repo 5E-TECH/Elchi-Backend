@@ -1,6 +1,4 @@
 import { Module } from '@nestjs/common';
-import { MarketRequisitesController } from './tezkor/market-requisites.controller';
-import { MarketRequisitesService } from './tezkor/market-requisites.service';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -90,14 +88,8 @@ import { TempPasswordService } from './temp-password/temp-password.service';
       }),
     }),
   ],
-  controllers: [
-    IdentityController,
-    ContactsController,
-    SalaryTermsController,
-    MarketRequisitesController,
-  ],
+  controllers: [IdentityController, ContactsController, SalaryTermsController],
   providers: [
-    MarketRequisitesService,
     UserServiceService,
     AuthService,
     AuthSessionService,

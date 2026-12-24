@@ -3,7 +3,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
   formatOrderNumber,
-  hubDeliveryModeSql,
   Order_status,
   startOfBusinessDay,
 } from '@app/common';
@@ -321,8 +320,6 @@ export class IntegrationOrderViewsService {
         'active_amount',
       )
       .where('order.isDeleted = false')
-      // Elchi Tezkor (PR-B): hub yetkazuvchi kuryeri — shahar posilkasi yo'q.
-      .andWhere(hubDeliveryModeSql('order'))
       .andWhere("order.holder_type = 'COURIER'")
       .andWhere('order.holder_courier_id = :courierId', { courierId })
       .andWhere('order.status IN (:...held)', {
@@ -372,8 +369,6 @@ export class IntegrationOrderViewsService {
         'awaiting_intake',
       )
       .where('order.isDeleted = false')
-      // Elchi Tezkor (PR-B): hamkor hub oqimi sanoqlari (qabul / yo'lda).
-      .andWhere(hubDeliveryModeSql('order'))
       .andWhere('order.source = :source', { source: Order_source.EXTERNAL })
       .andWhere('order.market_id IN (:...marketIds)', { marketIds })
       .andWhere('(order.createdAt >= :dayStart OR order.status IN (:...open))')

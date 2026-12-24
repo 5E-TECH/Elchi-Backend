@@ -25,9 +25,6 @@ import { CityFallbackDistance } from './entities/city-fallback-distance.entity';
 import { ServiceArea } from './entities/service-area.entity';
 import { DeliveryPricingController } from './delivery-pricing/delivery-pricing.controller';
 import { DeliveryPricingService } from './delivery-pricing/delivery-pricing.service';
-import { CityPricingController } from './city-pricing/city-pricing.controller';
-import { CityPricingService } from './city-pricing/city-pricing.service';
-import { YandexRouterClient } from './city-pricing/yandex-router.client';
 
 @Module({
   imports: [
@@ -75,18 +72,12 @@ import { YandexRouterClient } from './city-pricing/yandex-router.client';
     ]),
     ActivityLogModule.forService('logistics-service'),
   ],
-  controllers: [
-    LogisticsServiceController,
-    DeliveryPricingController,
-    CityPricingController,
-  ],
+  controllers: [LogisticsServiceController, DeliveryPricingController],
   providers: [
     LogisticsServiceService,
     DistrictResolverService,
     LogisticsNotificationService,
     DeliveryPricingService,
-    CityPricingService,
-    YandexRouterClient,
   ],
 })
 export class LogisticsServiceModule {}

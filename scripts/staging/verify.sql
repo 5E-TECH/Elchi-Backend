@@ -127,13 +127,6 @@ END $$;
 SELECT pg_temp.chkcol('orders: address not masked', 'order_schema', 'orders', 'address', 'address IS NOT NULL AND address !~ ''^Staging manzil''');
 SELECT pg_temp.chkcol('orders: comment not masked', 'order_schema', 'orders', 'comment', 'comment IS NOT NULL AND comment !~ ''^\[staging\]''');
 SELECT pg_temp.chkcol('order_tracking: old/new_value left', 'order_schema', 'order_tracking', 'old_value', 'old_value IS NOT NULL OR new_value IS NOT NULL');
--- Elchi Tezkor (migratsiya 306): oluvchi, olish nuqtasi xodimi, qoralama, tahrir tarixi.
-SELECT pg_temp.chkcol('city_order: recipient_name not masked', 'order_schema', 'city_order', 'recipient_name', 'recipient_name !~ ''^Oluvchi #''');
-SELECT pg_temp.chkcol('city_order: dropoff_address not masked', 'order_schema', 'city_order', 'dropoff_address', 'dropoff_address !~ ''^Staging manzil''');
-SELECT pg_temp.chkcol('city_order: apartment/intercom left', 'order_schema', 'city_order', 'apartment', 'apartment IS NOT NULL OR intercom IS NOT NULL OR entrance IS NOT NULL OR floor IS NOT NULL OR dropoff_landmark IS NOT NULL');
-SELECT pg_temp.chkcol('pickup_point: contact_name not masked', 'order_schema', 'pickup_point', 'contact_name', 'contact_name IS NOT NULL AND contact_name !~ ''^Xodim #''');
-SELECT pg_temp.chkcol('city_order_draft: payload left', 'order_schema', 'city_order_draft', 'payload', 'payload <> ''{}''::jsonb');
-SELECT pg_temp.chkcol('city_order_change: old/new left', 'order_schema', 'city_order_change', 'old', 'old IS NOT NULL OR new IS NOT NULL');
 
 -- 6. Telegram.
 SELECT pg_temp.chk('telegram_markets rows (group ids)', 'notification_schema', 'telegram_markets', 'SELECT count(*) FROM notification_schema.telegram_markets');

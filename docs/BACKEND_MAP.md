@@ -2036,140 +2036,53 @@ unchanged.
   transaction; the applier never touches `orders`. `logCreated` writes the
   T-01 row. Not exposed over RMQ yet (`TEZKOR_CITY_ORDER_CMD` names are
   reserved). Error codes are in `PUBLIC_ERROR_CODES`.
-- **Hub guard (`delivery_mode`) — DONE in PR-B** (see «BE-02 PR-B» below for
-  the per-place list).
-
-### Elchi Tezkor — market cabinet API (BE-02 PR-B)
-
-Market-facing city orders: quote, create (T-01 → T-02), list/detail, edit
-(M-14), cancel (T-10), pickup points, drafts. All gateway routes are
-`/tezkor/*` behind `TezkorEnabledGuard` (404 while `TEZKOR_ENABLED=false`),
-roles `market` + `market_operator`; `market_id` ALWAYS comes from the token
-(market = `sub`) or operator membership (`?market_id=` only picks among the
-operator's active markets — foreign → 403, ambiguous write → 400; a body
-`market_id` is rejected by the whitelist pipe). Other market's order → 404
-`CITY_ORDER_NOT_FOUND`. No migration (tables from 306).
-
-- **Gateway** (`apps/api-gateway/src/tezkor/tezkor-city-gateway.controller.ts`,
-  DTOs `tezkor-city.dto.ts`, scope helpers `tezkor-market-scope.ts`):
-  `POST /tezkor/quote`; `POST /tezkor/orders` (Idempotency-Key REQUIRED);
-  `GET /tezkor/orders` (`status` csv, `from`/`to` Tashkent dates, `search`:
-  id / phone digits ≥ 4 / `market_order_ref` / recipient name, `page`,
-  `limit ≤ 100`); `GET /tezkor/orders/:id` (+ items, status log, changes);
-  `PATCH /tezkor/orders/:id` (key); `POST /tezkor/orders/:id/changes/:changeId/confirm|reject`
-  (key); `GET /tezkor/orders/:id/cancel/preview`; `POST /tezkor/orders/:id/cancel`
-  (key, `reason_code` required); `GET|POST /tezkor/pickup-points`,
-  `GET|PATCH|DELETE /tezkor/pickup-points/:id`; `GET|POST /tezkor/drafts`,
-  `GET|PATCH|DELETE /tezkor/drafts/:id`, `POST /tezkor/drafts/:id/submit` (key).
-  Idempotency-Key → `idem:<user>:<sha256>` (`resolveOrderCreateRequestId`);
-  order-service wraps the mutating handlers in `executeIdempotent`
-  (prefix `tezkor`, binding = pattern + id + payload fingerprint).
-- **RMQ** (`TEZKOR_CITY_ORDER_CMD`, order-service `city/city-order.controller.ts`):
-  `order.city.quote|create|get|list|update|change_confirm|change_reject|cancel_preview|cancel`,
-  `order.city.pickup_point_list|get|create|update|delete`,
-  `order.city.draft_list|get|create|update|delete|submit`. order-service →
-  logistics `logistics.city.quote` (`TEZKOR_CITY_LOGISTICS_CMD.quote`), →
-  identity `identity.market.tezkor_requisites` (`legal_form`, `inn`).
-  Outbox → DISPATCH (`dispatch_queue`): `dispatch.city_order.created` /
-  `dispatch.city_order.cancelled` (dispatch-service ACKs only; dispatch logic
-  is a later epic). These are in order-service `fireAndForgetPatterns`
-  (`dispatch.city_order.*`): a slow/down dispatch-service must not stall the
-  sequential outbox (FINANCE money events behind it). The message still sits
-  in the durable `dispatch_queue`; BE-03 adds a dispatch-side sweeper that
-  reconciles `searching` orders without a dispatch job.
-- **Planner statistics:** migration `1716000000308-AnalyzeOrdersDeliveryMode`
-  runs `ANALYZE order_schema.orders (delivery_mode)` — 306 added the column
-  metadata-only (no `pg_statistic` row), and the PR-B hub filters
-  (`delivery_mode = 'hub'`) would otherwise be estimated at ~0.5% and flip
-  hub list/analytics joins to nested loops until autoanalyze.
-- **Pricing** (`libs/common/src/tezkor/city-pricing.ts` pure +
-  logistics `city-pricing/`): ACTIVE `city_tariff_version` (approved,
-  `effective_from ≤ now`, newest) — none / incomplete params → 409
-  `CITY_TARIFF_NOT_CONFIGURED` (`field`); no active `service_area` → 409
-  `CITY_SERVICE_AREA_NOT_CONFIGURED`; pickup/dropoff outside → 409
-  `OUTSIDE_SERVICE_AREA` (`field`). Distance: Yandex Router
-  (`YANDEX_ROUTER_API_KEY`, optional, 3 s timeout, key never logged) →
-  `city_fallback_distance` (district → district) → straight line ×
-  `straight_line_coefficient` (default 1.4); `price_needs_review` = not
-  Yandex. Max = min(tariff, area) `max_distance_km` → 409 `DISTANCE_TOO_LONG`.
-  Fee = max(base + started-km × per_km, min_price) + size surcharge, ×
-  express coefficient, + COD commission % of goods (cash). `quote_id` =
-  HMAC-signed snapshot (`q1.<payload>.<mac>`, key from `ACCESS_TOKEN_KEY`,
-  TTL 15 min, bound to market/point/dropoff/size/level) — create with it
-  keeps the quoted price; expired / tampered / other data → 409
-  `CITY_QUOTE_EXPIRED` (`reason`).
-- **Create guards (T-01, before the transaction):** pickup point own +
-  active (404 `PICKUP_POINT_NOT_FOUND` / 409 `PICKUP_POINT_INACTIVE`);
-  `tezkor_settings.dispatch.service_paused|express_paused` → 409
-  `SERVICE_PAUSED` (`scope`); requisites → 409 `MARKET_REQUISITES_PENDING`
-  (`field`); `tezkor_settings.calendar` / `cutoff` + point `work_hours`
-  (Tashkent) → 409 `TEZKOR_CUTOFF_PASSED` / `PICKUP_POINT_CLOSED`
-  (`reason`, `draft_allowed: true`); COD / declared value > 5 000 000 →
-  409 `COD_LIMIT_EXCEEDED` / `DECLARED_VALUE_LIMIT_EXCEEDED` (`max`). Items:
-  1–100 lines, MXIK (17 digits) required for cash non-discount lines.
-  NOT yet checked (source tables don't exist — `HOOK` comment in
-  `CityOrderService.create`): oferta acceptance, market `tezkor_status`
-  (`MARKET_TEZKOR_SUSPENDED`), exit request, negative balance, virtual cash.
-- **Create transaction** (`CityOrderService.create`): advisory lock per
-  (market, request key) → replay lookup (T-01 log `request_id`, 48 h) →
-  `pickup_point FOR SHARE` → `orders` (`delivery_mode='city'`, `new`,
-  holder MARKET, `customer_id` sentinel `0`, `total_price` = COD,
-  `market_tariff` = fee, `to_be_paid` 0) → `order_items` → `city_order`
-  (frozen `fee_breakdown` incl. cancel policy) → T-01 + T-02 log → outbox.
-  Retry with the same key → 200 `idempotent_replay: true`, same order.
-- **Edit (M-14)** `order.city.update`: pre-pickup statuses — recipient,
-  courier note / comment, items, dropoff (size / service level are not
-  editable); post-pickup (`picked_up`,
-  `at_dropoff`) — note + items with COD DECREASE only (increase → 400
-  `CITY_COD_INCREASE_NOT_ALLOWED`); others → 409 `CITY_ORDER_NOT_EDITABLE`.
-  Address change that moves the price → `city_order_change`
-  `pending_market` (15 min) → confirm/reject; others applied at once.
-- **Cancel (T-10)**: preview `{cancellable, cancel_fee, rule, grace_until}`
-  — free before assignment / within `cancel_grace_minutes`, then
-  `late_cancel_fee`; `at_pickup` → `call_fee`; `pickup_failed` → free.
-  Cancel = transition T-10 + `orders.status new → cancelled` (WHERE
-  `status='new' AND delivery_mode='city'`, else 409) + `cancel_fee`,
-  `cancelled_reason`, `cancelled_by_role` + outbox, one transaction.
-- **Pickup points** (`CityPickupPointService`, ≤ 50 per market): soft
-  delete; delete / deactivate with open orders (`closed_at IS NULL`) → 409
-  `ACTIVE_ORDERS_EXIST` (`count`). Staff Telegram link — later epic.
-- **Drafts** (`CityOrderDraftService`, ≤ 200 open, payload ≤ 32 KB):
-  submit = the SAME create path; draft row locked and closed
-  (`submitted_order_id`) inside the create transaction; again → 409
-  `CITY_DRAFT_ALREADY_SUBMITTED` (`order_id`). J-18 reminder — BE-11.
-- **Env:** `YANDEX_ROUTER_API_KEY` (logistics, optional, empty → fallback);
-  order-service `RABBITMQ_DISPATCH_QUEUE` (default `dispatch_queue`).
-- **Hub guard (`delivery_mode`)** — city orders never enter hub flows:
-  - order-service `buildOrderListQuery` (`OrderListQuery.delivery_mode`,
-    default `hub`, `all` = no filter, `city`): `findAll` / `order.find_all`,
-    `find_all_enriched` (+ Excel), `statusCounts`, `findNewOrdersByMarket`,
-    `findCancelledOrdersByMarket`, `findAllExternal`, `courierOrderCounts`.
-    Hub-only: `findNewMarkets`, `getIntakeProgress`, `findCancelledMarkets`,
-    `new_incoming`, `findExternalSources`, `handoverBatchBaseQuery`,
-    `countMarketHandoverCandidates`, `visibleExtraCostQuery`, transfer-batch
-    «batch all» / `bulkAssignBatch`, cancel daily digest, courier hold
-    (`summary`, `warnedToday`, `markDue`), integration views
-    (`courierHeldSummary`, `marketFlowCounts`), external batch counts,
-    customer segments, 20/25 analytics queries. City kept: `postOrderTotals`,
-    `findById` / `findByQr`, `getMarketStat`, `getMarketSaleAmounts`,
-    operator stats (`getOperatorOrderCounts`, `getOperatorSoldOrders`,
-    `getTopOperatorsByMarket`).
-  - 409 `CITY_ORDER_HUB_FLOW_FORBIDDEN` (`order_id`) before any write:
-    `receiveNewOrders`, `receiveExternalByScan`, QR market handover,
-    `updateFull` new → received (`HUB_ONLY_STATUS_TRANSITIONS`), explicit
-    city order in a transfer batch; logistics `scanAssignOrder`,
-    `assignOrdersToCourier`, `moveOrdersToCourierDailyPost` (+
-    `dispatchPostToCourier`). `processCanceledSend` skips city with that
-    reason. Order notifications / Telegram card / search sync skip city.
-  - `'all'` callers: finance `findMarketPayableOrders`,
-    `revertPaymentFromOrders`; branch `isPostFreeOfOrders`; logistics reads
-    by post / order id (`findOrdersDeliveryMode`).
-- **Staging:** `scripts/staging/anonymize.sql` masks `city_order` recipient
-  name/phones/address/flat/notes (coordinates rounded to 0.01°),
-  `pickup_point` contacts, `city_order_draft.payload`, `city_order_change`
-  diffs, and scrubs `city_order_status_log` comment/meta with the
-  append-only trigger disabled only inside the anonymize transaction;
-  `verify.sql` checks them.
+- **Hub guard (`delivery_mode`) — checklist for PR-B** (not applied in
+  PR-A; helper `hubDeliveryModeSql(alias)` / `isHubOrder`, same pattern as
+  `intakeVisibleSql`). Before the first city order is created, hub reads
+  must exclude `delivery_mode = 'city'`; money/settlement and post-member
+  reads must NOT (they need city rows):
+  - [ ] order-service `buildOrderListQuery` (`order-service.service.ts`,
+    backs `findAll`, `statusCounts`, `findAllExternal`,
+    `findNewOrdersByMarket`, `findCancelledOrdersByMarket`,
+    `courierOrderCounts`, `order.find_all`) — add `delivery_mode?:
+    'hub'|'city'|'all'`, default `hub` from gateway
+    `resolveOrderListRequest`; keep `all` for finance
+    `findMarketPayableOrders` / `revertPaymentFromOrders` and logistics
+    `findOrders`.
+  - [ ] order-service: `findNewMarkets`, `getIntakeProgress`,
+    `findCancelledMarkets`, `findAllEnriched` (+ excel export), lifecycle
+    `countMarketHandoverCandidates` + QR market handover, extra-costs
+    (`pageExtraCosts`, `visibleExtraCostQuery`,
+    `listExtraCostApprovals`), transfer-batch `rejectUnassignableOrders`
+    (`createBranchTransferBatches`, `bulkAssignBatch`), cancel daily
+    digest, courier-hold summary, integration views
+    (`courierHeldSummary`, `marketFlowCounts`), customer segments.
+  - [ ] order-service hub mutations that must refuse city orders:
+    `receiveNewOrders`, `receiveExternalByScan`, `guardOrderIntake`,
+    `domain/order-status.machine.ts` (NEW → RECEIVED/CANCELLED only; city
+    needs a mode-aware NEW → WAITING at T-11).
+  - [ ] logistics-service: `moveOrdersToCourierDailyPost` /
+    `moveOrdersToCourierInBulk`, `scanAssignOrder` (+
+    `closeCourierPostWithoutOnTheRoad`), `assignOrdersToCourier`
+    (auto-promote NEW → RECEIVED → ON_THE_ROAD), `assessHqCourierScan`,
+    post close, `attachHqWarehouseOrderToPost`, `onTheRoadPosts`,
+    `oldPostsForCourier`, `myPostsForCourier`, `courierPostsWhere`,
+    `findAllPosts`, `findAllPostsForLogist`, `newPosts`,
+    `healMisplacedNewPostOrders`, region stats,
+    `rehomeOpenDistrictOrders`. `posts` has no `delivery_mode` yet (design
+    wants one — add with PR-B if city posts are used).
+  - [ ] analytics (`order-analytics.service.ts`): fulfillment, overview,
+    dashboard trend, revenue, branch dashboard, order report base, courier
+    stats/report/top lists, top branches/markets, accepted-orders count,
+    cancel reasons — decide hub-only vs split; keep city in market money
+    totals (`getMarketSaleAmounts`, `getMarketStat`).
+  - [ ] notifications / search: `order-notification.service.ts`
+    `onStatusChange`, `order-telegram-card.publisher.ts`,
+    `order-search-document.ts` (`syncOrderToSearch`).
+  - [ ] staging `scripts/staging/anonymize.sql`: mask `city_order` recipient
+    PII / address / notes, `pickup_point` contacts, `city_order_draft`
+    payload, `city_order_change` diffs (status log is append-only — handle
+    with the trigger in mind).
 
 ---
 

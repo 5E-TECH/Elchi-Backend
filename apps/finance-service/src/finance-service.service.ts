@@ -1163,9 +1163,6 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           query: {
             market_id: marketId,
             status: [Order_status.PARTLY_PAID, Order_status.SOLD],
-            // Elchi Tezkor (BE-02 PR-B): market to'lovi — pul o'qishi, Tezkor
-            // (shahar) buyurtmasi ham qoplanadi (order-service sukuti `hub`).
-            delivery_mode: 'all',
             sort_by: 'created_at',
             sort_dir: 'asc',
             page,
@@ -1338,8 +1335,6 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           query: {
             market_id: marketId,
             status: [Order_status.PAID, Order_status.PARTLY_PAID],
-            // Elchi Tezkor (BE-02 PR-B): `findMarketPayableOrders` bilan AYNI.
-            delivery_mode: 'all',
             sort_by: 'created_at',
             sort_dir: 'desc',
             page,

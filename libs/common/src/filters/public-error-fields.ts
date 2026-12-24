@@ -260,29 +260,6 @@ export const PUBLIC_ERROR_CODES: Readonly<Record<string, readonly string[]>> = {
   [TZCO.VERSION_CONFLICT]: ['current_version', 'city_status'],
   [TZCO.NOT_FOUND]: [],
   [TZCO.INPUT_REQUIRED]: ['field'],
-  // BE-02 PR-B: hub amali Tezkor buyurtmasiga — 409, `order_id`.
-  [TZCO.HUB_FLOW_FORBIDDEN]: ['order_id'],
-  // BE-02 PR-B: do'kon kabineti (`/tezkor/quote`, `/tezkor/orders*`,
-  // `/tezkor/pickup-points*`, `/tezkor/drafts*`).
-  [TZCO.CUTOFF_PASSED]: ['reason', 'draft_allowed'],
-  [TZCO.PICKUP_POINT_CLOSED]: ['reason', 'draft_allowed'],
-  [TZCO.OUTSIDE_SERVICE_AREA]: ['field'],
-  [TZCO.DISTANCE_TOO_LONG]: ['distance_m', 'max_distance_km'],
-  [TZCO.COD_LIMIT_EXCEEDED]: ['max'],
-  [TZCO.DECLARED_VALUE_LIMIT_EXCEEDED]: ['max'],
-  [TZCO.MARKET_REQUISITES_PENDING]: ['field'],
-  [TZCO.SERVICE_PAUSED]: ['scope'],
-  [TZCO.ACTIVE_ORDERS_EXIST]: ['count'],
-  [TZCO.TARIFF_NOT_CONFIGURED]: ['field'],
-  [TZCO.SERVICE_AREA_NOT_CONFIGURED]: [],
-  [TZCO.QUOTE_EXPIRED]: ['reason'],
-  [TZCO.NOT_EDITABLE]: ['city_status', 'field'],
-  [TZCO.COD_INCREASE_NOT_ALLOWED]: [],
-  [TZCO.CHANGE_NOT_PENDING]: ['status'],
-  [TZCO.PICKUP_POINT_NOT_FOUND]: [],
-  [TZCO.PICKUP_POINT_INACTIVE]: [],
-  [TZCO.DRAFT_NOT_FOUND]: [],
-  [TZCO.DRAFT_SUBMITTED]: ['order_id'],
 };
 
 /**

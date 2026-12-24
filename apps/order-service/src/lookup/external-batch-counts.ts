@@ -1,4 +1,4 @@
-import { Order_status, hubDeliveryModeSql } from '@app/common';
+import { Order_status } from '@app/common';
 import { Repository } from 'typeorm';
 import { Order, Order_source } from '../entities/order.entity';
 import { intakeVisibleSql } from '../intake/intake-hidden';
@@ -148,8 +148,6 @@ export async function countExternalBatches(
 
   if (options.visibleOnly) {
     qb.andWhere(intakeVisibleSql('order'));
-    // Elchi Tezkor (PR-B): hub qop sonlari — shahar posilkasi ko'rinmaydi.
-    qb.andWhere(hubDeliveryModeSql('order'));
   }
   if (scope.market_id) {
     qb.andWhere('order.market_id = :batch_market_id', {
