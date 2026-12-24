@@ -1945,6 +1945,50 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       },
       60_000,
     );
+
+    /**
+     * CI 2026-12-24 (run 51523344404, «poyga #1»): kuryer topshirgan qator
+     * (COURIER_SETTLED, D1 / M6 yo'li) — qaror va tranzaksiya orasida filial
+     * marketga to'lovi (PR-C, `market_paid_by_branch_amount`) shu qatorga
+     * tushadi. Kreditni eski surat bilan yozish market oyog'ini yo'qotardi —
+     * 400 STATE_CHANGED, hech narsa yozilmaydi. Qayta urinishda qator endi
+     * PR-C: menejerga SUPERADMIN_ONLY, superadmin (D2) qaytaradi.
+     */
+    it.each([
+      ['menejer', MANAGER],
+      ['superadmin', SUPERADMIN],
+    ] as Array<[string, Row]>)(
+      '⭐ (c) %s: kuryer topshirgan (COURIER_SETTLED); orada filial marketga to`ladi (PR-C) — 400 STATE_CHANGED, daftar mos; keyin faqat superadmin',
+      async (_label, actor) => {
+        await addOrder('7001');
+        await sell(COURIER, '7001');
+        await courierPays(COURIER_SHARE, 'cp-b2c');
+        const before = await saleRow('7001');
+        expect(before).toMatchObject({
+          status: SettlementStatus.COURIER_SETTLED,
+          paid_by_branch: 0,
+        });
+        const error = await rollbackWithInterleave(
+          actor,
+          '7001',
+          `rb-b2c-${String(actor.id)}`,
+          () => managerPaysMarket(50000, 'mm-b2c'),
+        );
+        expect(error).toMatchObject({ statusCode: 400, code: 'STATE_CHANGED' });
+        await relay();
+        await assertInvariants();
+        expect(await orderStatus('7001')).toBe(Order_status.SOLD);
+        expect(await saleRow('7001')).toMatchObject({
+          status: SettlementStatus.COURIER_SETTLED,
+          paid_by_branch: 50000,
+        });
+        await deniedRollback(MANAGER, '7001', 'SUPERADMIN_ONLY');
+        await allowedRollback(SUPERADMIN, '7001', 'rb-b2c-retry');
+        expect(await orderStatus('7001')).toBe(Order_status.WAITING);
+        expect(await equity()).toBe(0);
+      },
+      60_000,
+    );
   });
 
   it('⭐ B-3: migratsiya 246 konvertatsiya izidagi qator — superadmin CORRECTION_REQUIRED, menejer SUPERADMIN_ONLY', async () => {
@@ -2118,17 +2162,45 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
           return {
             name: entry.name,
             status: payload.statusCode,
+            code: payload.code as string | undefined,
             message: String(payload.message ?? reason?.message ?? ''),
           };
         });
-      // Deadlock (40P01) yoki 500 yo'q — rad etilsa faqat biznes 400.
-      for (const failure of failures) {
-        expect(failure.message).not.toMatch(/deadlock/i);
-        expect(failure.status).toBe(400);
-      }
-      expect(failures.map((f) => f.name)).not.toContain('rollback');
+      // Deadlock (40P01) yoki 500 yo'q — rad etilsa faqat biznes 400. Xato
+      // chiqsa — `failures` (nom, kod, matn) to'liq ko'rinadi.
+      expect(
+        failures.filter(
+          (failure) =>
+            failure.status !== 400 || /deadlock/i.test(failure.message),
+        ),
+      ).toEqual([]);
       await relay();
       await assertInvariants();
+
+      /**
+       * CI 2026-12-24 (run 51523344404, «poyga #1»): parallel menejer →
+       * market to'lovi (PR-C) relay orqali 7001 qatoriga rollbackdan OLDIN
+       * tushishi mumkin (qaror va tranzaksiya orasida — STATE_CHANGED,
+       * qarordan oldin — menejerga SUPERADMIN_ONLY). Bu to'g'ri rad: hech
+       * narsa yozilmaydi, qator endi PR-C. Boshqa har qanday rad — xato.
+       * Rad etilsa superadmin (D2) qaytaradi va tekshiruv shu kalit bilan
+       * davom etadi.
+       */
+      let rollbackActor: Row = round % 2 ? MANAGER : SUPERADMIN;
+      let rollbackKey = `rb-race-${round}`;
+      const rollbackFailure = failures.find(
+        (failure) => failure.name === 'rollback',
+      );
+      if (rollbackFailure) {
+        expect(['STATE_CHANGED', 'SUPERADMIN_ONLY']).toContain(
+          rollbackFailure.code,
+        );
+        expect(await orderStatus('7001')).toBe(Order_status.SOLD);
+        expect((await saleRow('7001'))?.paid_by_branch).toBeGreaterThan(0);
+        rollbackActor = SUPERADMIN;
+        rollbackKey = `rb-race-${round}-retry`;
+        await allowedRollback(rollbackActor, '7001', rollbackKey);
+      }
       expect(await orderStatus('7001')).toBe(Order_status.WAITING);
       expect(await saleRow('7001')).toBeUndefined();
 
@@ -2136,10 +2208,10 @@ describePg('Rollback D1–D4 — haqiqiy Postgres (pg)', () => {
       const before = await snapshot();
       await expect(
         lifecycle.rollbackOrderToWaiting(
-          (round % 2 ? MANAGER : SUPERADMIN) as never,
+          rollbackActor as never,
           '7001',
           undefined,
-          `rb-race-${round}`,
+          rollbackKey,
         ),
       ).rejects.toBeDefined();
       await relay();
