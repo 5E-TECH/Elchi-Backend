@@ -23,6 +23,19 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-24 — «Asosiy kassa»: tarix sahifama-sahifa, davr jamlari serverda
+
+Sahifa kassa tarixini `limit=10000` bilan to'liq tortib, davr jamlari va oy manbalarini o'zi hisoblardi. Deploy:
+**finance-service**, **api-gateway** (birga), keyin frontend. Migratsiya va env yo'q.
+
+- 🆕 [finance] `GET /finance/history/summary` — `data.periods.{today,week,month}: { from, to, income, expense }` va
+  `data.month_sources.{income,expense}: [{ source_type, amount }]` (kamayish tartibida). Rollar, doira va filtrlar
+  `GET /finance/history/daily` bilan AYNI; `from_date` / `to_date` berilmasa — butun tarix. Sana — `payment_date`,
+  bo'lmasa `createdAt`, «Tuzatilgan» to'lovda `createdAt`; Toshkent kalendar kuni; o'tkazma izi kirmaydi → kartalar
+  shu javobdan, ro'yxat `GET /finance/history?page=&limit=` dan.
+- ✏️ [finance] `GET /finance/history` — bir lahzada yozilgan qatorlar `id` bo'yicha kamayish tartibida (ilgari tartib
+  aniqlanmagan edi, sahifalar orasida qator takrorlanishi yoki tushib qolishi mumkin edi).
+
 ### 2026-12-24 — Qo'shimcha xarajatni kim qoplaydi: market yoki Pochta; menejerga ham uy taqiqi va chegara
 
 Ega qarori: sukut — marketning o'zi (avvalgidek), tanlangan marketlarda — Pochta. Deploy: **identity-service**, **order-service**, **finance-service**, **logistics-service**, **api-gateway** birga, migratsiya `1716000000315` (`admins.extra_cost_paid_by_post`, `orders.post_extra_cost`) servislardan OLDIN. Env yo'q.
