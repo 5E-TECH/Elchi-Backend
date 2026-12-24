@@ -1,10 +1,11 @@
 import { RpcException } from '@nestjs/microservices';
-import { Observable, Subject, of, throwError } from 'rxjs';
+import { Observable, Subject, firstValueFrom, of, throwError } from 'rxjs';
 import {
   Cashbox_type,
   Operation_type,
   PaymentMethod,
   Source_type,
+  toPublicUserSummary,
 } from '@app/common';
 import { FinanceServiceService } from '../finance-service.service';
 import { CashboxHistory } from '../entities/cashbox-history.entity';
@@ -126,7 +127,9 @@ describe('mUhkJHmi — correctable.transfer (Qayerdan → Qayerga)', () => {
   let legsError: Error | null = null;
   let byIdsReply: Reply;
   let branchReply: Reply;
-  // enrichHistoryWithUsers (eski yo'l) — bitta-bitta `find_by_id`.
+  // enrichHistoryWithUsers — `loadUsersByIds` (pastda `detail` da stub):
+  // u ham `find_by_ids` ishlatadi (2026-12-24); bu spec faqat correctable
+  // nom so'rovini sanaydi, shuning uchun boyitish shu javob bilan alohida.
   let findByIdReply: Reply = (payload) =>
     of({ data: { id: payload.id, name: 'Xodim', role: 'admin' } });
   const identityClient = {
@@ -193,6 +196,23 @@ describe('mUhkJHmi — correctable.transfer (Qayerdan → Qayerga)', () => {
   ) => {
     historyRepo.findOne.mockResolvedValue(history);
     const service = build('branch' in options ? options.branch : branchClient);
+    jest.spyOn(service as never, 'loadUsersByIds').mockImplementation((async (
+      ids: string[],
+    ) => {
+      const unique = [...new Set(ids.map(String))];
+      const replies = await Promise.all(
+        unique.map((id) => firstValueFrom(findByIdReply({ id }))),
+      );
+      return new Map(
+        unique.map((id, index) => [
+          id,
+          toPublicUserSummary(
+            (replies[index] as { data?: unknown } | undefined)?.data,
+            id,
+          ),
+        ]),
+      );
+    }) as never);
     const res = (await service.findHistoryById(String(history.id), {
       include_correctable: options.include_correctable ?? true,
     })) as Detail;

@@ -10384,16 +10384,20 @@ export class LogisticsServiceService implements OnModuleInit {
     alreadyAssigned: OrderRow[];
     otherBranch?: Record<string, unknown>;
   }> {
-    const rows = await Promise.all(
-      orderIds.map(async (id) => {
-        try {
-          return (await this.findOrderById(id)) ?? null;
-        } catch (error) {
-          if (downstreamStatusCode(error) === 404) return null;
-          throw error;
-        }
-      }),
+    // (2026-12-24) Bitta `order.find_all` (search_order_ids, 500 talik bo'lak)
+    // — ilgari har buyurtmaga cheklovsiz `order.find_by_id` (100 buyurtma =
+    // 100 RPC bir zumda, order-service prefetch 20 navbatida to'lqin-to'lqin;
+    // staging'da biriktirish 3,6 s). Topilmagani — avvalgidek `deleted`.
+    // Skanergacha yashirin hamkor posilkasi (intake_hidden) ham endi
+    // «topilmadi»: u hech bir ro'yxatda yo'q va avval skan bilan qabul
+    // qilinadi (CODE-11 bilan bir qoida).
+    const found = new Map(
+      (await this.findOrdersByIds(orderIds)).map((row): [string, OrderRow] => [
+        String(row.id),
+        row,
+      ]),
     );
+    const rows = orderIds.map((id) => found.get(id) ?? null);
 
     const blocked: Array<{ id: string; status: string }> = [];
     const alreadyAssigned: OrderRow[] = [];

@@ -70,8 +70,12 @@ describe('history detail — source_branch, transfer_source_user, card', () => {
       query: jest.fn().mockResolvedValue([]),
     };
     self.identityClient = {
-      send: jest.fn((_pattern: unknown, payload: { id: string }) =>
-        of({ statusCode: 200, data: users[String(payload.id)] ?? null }),
+      // (2026-12-24) foydalanuvchilar bitta `identity.user.find_by_ids` bilan.
+      send: jest.fn((_pattern: unknown, payload: { ids: string[] }) =>
+        of({
+          success: true,
+          data: payload.ids.map((id) => users[String(id)]).filter(Boolean),
+        }),
       ),
     };
     self.branchClient = {

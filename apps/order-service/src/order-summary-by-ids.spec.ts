@@ -91,3 +91,68 @@ describe('findSummariesByIds', () => {
     expect(orderRepo.find).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * (2026-12-24) `order.find_by_ids_enriched` — transfer-batch tafsilotidagi
+ * N+1 (har qatorga `order.find_by_id_enriched`) o'rniga bitta SQL + bitta
+ * `enrichOrders`.
+ */
+describe('findByIdsEnriched', () => {
+  const setup = (rows: Array<Record<string, unknown>>) => {
+    const orderRepo = { find: jest.fn().mockResolvedValue(rows) };
+    const service = Object.create(
+      OrderServiceService.prototype,
+    ) as OrderServiceService;
+    Object.assign(service, { orderRepo });
+    const enrich = jest
+      .spyOn(service as any, 'enrichOrders')
+      .mockImplementation((list: any[]) =>
+        Promise.resolve(
+          list.map((row) => ({ ...row, market: { id: row.market_id } })),
+        ),
+      );
+    return { service, orderRepo, enrich };
+  };
+
+  it('so‘ralgan tartibda; topilmagani null; bitta SQL va bitta enrich', async () => {
+    const { service, orderRepo, enrich } = setup([
+      { id: '12', market_id: '7' },
+      { id: '10', market_id: '8' },
+    ]);
+
+    const res: any = await service.findByIdsEnriched(['10', '11', '12', '10']);
+
+    expect(res.data.map((order: any) => order?.id ?? null)).toEqual([
+      '10',
+      null,
+      '12',
+    ]);
+    expect(res.data[0].market).toEqual({ id: '8' });
+    expect(orderRepo.find).toHaveBeenCalledTimes(1);
+    const args = orderRepo.find.mock.calls[0][0];
+    expect(args.where.id.value).toEqual(['10', '11', '12']);
+    expect(args.where.isDeleted).toBe(false);
+    // `findByIdEnriched` bilan AYNI shakl — mahsulotlar va filial ham.
+    expect(args.relations).toEqual({ items: true, branch: true });
+    expect(enrich).toHaveBeenCalledTimes(1);
+  });
+
+  it('200 tadan ko‘p id — 400 (chaqiruvchi bo‘laklarga bo‘ladi)', async () => {
+    const { service, orderRepo } = setup([]);
+    const ids = Array.from({ length: 201 }, (_, i) => String(i + 1));
+
+    await expect(service.findByIdsEnriched(ids)).rejects.toMatchObject({
+      error: expect.objectContaining({ statusCode: 400 }),
+    });
+    expect(orderRepo.find).not.toHaveBeenCalled();
+  });
+
+  it('bo‘sh / noto‘g‘ri id — so‘rovsiz bo‘sh ro‘yxat', async () => {
+    const { service, orderRepo } = setup([]);
+
+    const res: any = await service.findByIdsEnriched(['abc', null]);
+
+    expect(res.data).toEqual([]);
+    expect(orderRepo.find).not.toHaveBeenCalled();
+  });
+});

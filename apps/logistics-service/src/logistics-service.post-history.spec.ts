@@ -1053,14 +1053,16 @@ describe('kuryer pochtasi: SENT paytida filialsiz, qabul qilinganda (RECEIVED) k
     jest
       .spyOn(service as any, 'findBranchUsersByBranchId')
       .mockResolvedValue([{ user_id: '44', role: 'COURIER' }]);
-    jest.spyOn(service as any, 'findOrderById').mockResolvedValue({
-      id: '101',
-      branch_id: BRANCH,
-      status: Order_status.RECEIVED,
-      courier_id: null,
-      total_price: 100_000,
-      region_id: '6',
-    });
+    jest.spyOn(service as any, 'findOrdersByIds').mockResolvedValue([
+      {
+        id: '101',
+        branch_id: BRANCH,
+        status: Order_status.RECEIVED,
+        courier_id: null,
+        total_price: 100_000,
+        region_id: '6',
+      },
+    ]);
     jest
       .spyOn(service as any, 'assertOrdersServedByBranch')
       .mockResolvedValue(undefined);

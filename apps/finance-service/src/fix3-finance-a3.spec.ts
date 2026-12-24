@@ -306,11 +306,12 @@ describe('M2 — market to`lovi javobi buyurtma sinxronini kutmaydi', () => {
       }),
       expect.objectContaining({ manager: env.queryRunner.manager }),
     );
-    const settlementOrder = env.outbox.enqueue.mock.invocationCallOrder[
-      env.outbox.enqueue.mock.calls.findIndex(
-        (c: unknown[]) => c[1] === 'integration.partner.settlement.enqueue',
-      )
-    ];
+    const settlementOrder =
+      env.outbox.enqueue.mock.invocationCallOrder[
+        env.outbox.enqueue.mock.calls.findIndex(
+          (c: unknown[]) => c[1] === 'integration.partner.settlement.enqueue',
+        )
+      ];
     expect(settlementOrder).toBeLessThan(
       env.queryRunner.commitTransaction.mock.invocationCallOrder[0],
     );
@@ -669,7 +670,7 @@ describe('M12 — filial kassasi qo`lda chiqimda manfiyga tushmaydi', () => {
     expect((error as RpcException).getError()).toEqual({
       statusCode: 400,
       message:
-        "Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi",
+        'Filial kassasidan xarajat qilinmaydi — filial puli bosh ofisga topshiriladi',
     });
     expect(env.manager.save).not.toHaveBeenCalled();
   });
@@ -1381,9 +1382,11 @@ describe('QGxC7v1E — hisobot jami summalari sahifa emas, butun oraliq bo`yicha
 describe('CODE-08 — kassa egasi: filial id si foydalanuvchi deb olinmaydi', () => {
   it('BRANCH/MAIN kassasi uchun identity so`ralmaydi, user = null; market kassasi — so`raladi', async () => {
     const { service } = makeService();
+    // (2026-12-24) foydalanuvchilar bitta `identity.user.find_by_ids` bilan.
     routeRmq({
-      'identity.user.find_by_id': (payload) => ({
-        data: { id: payload.id, name: `user-${payload.id}` },
+      'identity.user.find_by_ids': (payload) => ({
+        success: true,
+        data: payload.ids.map((id: string) => ({ id, name: `user-${id}` })),
       }),
     });
 
@@ -1411,9 +1414,9 @@ describe('CODE-08 — kassa egasi: filial id si foydalanuvchi deb olinmaydi', ()
       },
     ]);
 
-    const lookedUp = callsOf('identity.user.find_by_id').map(
-      (call: any[]) => call[2].id,
-    );
+    expect(callsOf('identity.user.find_by_id')).toHaveLength(0);
+    expect(callsOf('identity.user.find_by_ids')).toHaveLength(1);
+    const lookedUp: string[] = callsOf('identity.user.find_by_ids')[0][2].ids;
     // 15 (filial id si) va 0 (MAIN) foydalanuvchi sifatida so'ralmaydi.
     expect(lookedUp).not.toContain('15');
     expect(lookedUp).not.toContain('0');

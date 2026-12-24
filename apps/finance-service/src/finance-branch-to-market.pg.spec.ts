@@ -90,6 +90,16 @@ describePg('Filialdan marketga o`tkazma — haqiqiy Postgres', () => {
           },
         });
       }
+      // (2026-12-24) tarix foydalanuvchilari — bitta `find_by_ids`.
+      if (pattern.cmd === 'identity.user.find_by_ids') {
+        return of({
+          success: true,
+          data: (payload.ids as string[]).map((id) => ({
+            id,
+            name: 'Bosh admin',
+          })),
+        });
+      }
       return of({ data: { id: payload?.id, name: 'Bosh admin' } });
     }),
   };
@@ -669,20 +679,33 @@ describePg('Filialdan marketga o`tkazma — haqiqiy Postgres', () => {
       }),
     );
     const identityImpl = identityClient.send.getMockImplementation()!;
+    const baraka = {
+      id: MARKET,
+      name: 'Baraka Shop',
+      role: 'market',
+      phone_number: '+998901234567',
+    };
     identityClient.send.mockImplementation(
       (pattern: { cmd: string }, payload: any) =>
-        pattern.cmd === 'identity.user.find_by_id' &&
-        String(payload?.id) === MARKET
+        pattern.cmd === 'identity.user.find_by_ids'
           ? of({
-              data: {
-                id: MARKET,
-                name: 'Baraka Shop',
-                role: 'market',
-                phone_number: '+998901234567',
-                cashbox_debt_enabled: marketDebt,
-              },
+              success: true,
+              data: (payload.ids as string[]).map((id) =>
+                String(id) === MARKET ? baraka : { id, name: 'Bosh admin' },
+              ),
             })
-          : identityImpl(pattern, payload),
+          : pattern.cmd === 'identity.user.find_by_id' &&
+              String(payload?.id) === MARKET
+            ? of({
+                data: {
+                  id: MARKET,
+                  name: 'Baraka Shop',
+                  role: 'market',
+                  phone_number: '+998901234567',
+                  cashbox_debt_enabled: marketDebt,
+                },
+              })
+            : identityImpl(pattern, payload),
     );
     try {
       await toMarket(250_000, 'gw:bm-mt');
