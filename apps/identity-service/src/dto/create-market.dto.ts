@@ -142,6 +142,16 @@ export class CreateMarketDto {
     example: false,
     default: false,
     description:
+      "TRUE — qo'shimcha xarajatni Pochta qoplaydi (market kassasidan yechilmaydi, tasdiq so'ralmaydi); FALSE — marketning o'zi (faqat admin/superadmin).",
+  })
+  @IsOptional()
+  @IsBoolean()
+  extra_cost_paid_by_post?: boolean;
+
+  @ApiPropertyOptional({
+    example: false,
+    default: false,
+    description:
       "VRyloH62: TRUE — har buyurtmada operator raqami majburiy (default raqam yo'q bo'lsa formada).",
   })
   @IsOptional()

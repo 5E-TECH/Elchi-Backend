@@ -145,6 +145,26 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
         -3000,
         'rollback:1',
       ],
+      // Pochta QOPLAGAN qo'shimcha xarajat (ega 2026-12-24) — xarajat;
+      // bittasi qaytarilgan. Daromadga tegmaydi. Dekabrda.
+      [
+        '2026-12-03T05:00:00Z',
+        FinancialSource_type.CORRECTION,
+        -4000,
+        'post-extra:a',
+      ],
+      [
+        '2026-12-03T05:10:00Z',
+        FinancialSource_type.CORRECTION,
+        -1500,
+        'post-extra:b',
+      ],
+      [
+        '2026-12-03T05:20:00Z',
+        FinancialSource_type.CORRECTION,
+        1500,
+        'post-extra:rollback:b',
+      ],
       // Dekabr — oylik seriyada alohida.
       ['2026-12-03T06:00:00Z', FinancialSource_type.SELL_PROFIT, 10000],
     ];
@@ -217,7 +237,7 @@ describePg('finance.pnl.series — P&L seriyasi, haqiqiy Postgres', () => {
     });
     expect(res.data.items.map((i: any) => [i.period, i.gross, i.net])).toEqual([
       ['2026-11', 52000, -4000],
-      ['2026-12', 10000, 10000],
+      ['2026-12', 10000, 6000],
     ]);
   });
 

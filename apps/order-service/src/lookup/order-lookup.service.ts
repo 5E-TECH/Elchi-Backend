@@ -123,6 +123,8 @@ export class OrderLookupService implements OnModuleInit {
         /** w2bDrE3i: market bo'yicha qo'shimcha xarajat darvozasi. */
         extra_cost_enabled?: boolean | null;
         extra_cost_requires_approval?: boolean | null;
+        /** (ega 2026-12-24) TRUE — xarajatni market emas, Pochta qoplaydi. */
+        extra_cost_paid_by_post?: boolean | null;
         /**
          * KmWO9gTA: «Vazn va hajm bo'yicha narx» (FALSE — faqat standart narx)
          * va jo'natuvchi hududi (dvigatelning `from` uchi).

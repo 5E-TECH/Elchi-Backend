@@ -2,6 +2,7 @@ import { FinancialSource_type } from '../enums';
 import {
   EXTRA_COST_NEUTRALIZE_LEDGER_PREFIX,
   EXTRA_COST_ROLLBACK_LEDGER_PREFIX,
+  POST_EXTRA_COST_LEDGER_PREFIX,
 } from './extra-cost-ledger';
 import { addDayKey } from '../time/business-day';
 
@@ -36,6 +37,8 @@ import { addDayKey } from '../time/business-day';
  *     dan daftarga umuman yozilmaydi; eski yozuvlarni neytrallagan tuzatish
  *     (`correction` + `extra-cost-neutralize:*`, migratsiya 274) ham KIRMAYDI
  *     (`extra-cost-ledger.ts`).
+ *     ISTISNO — Pochta qoplagan xarajat (`correction` + `post-extra:*`):
+ *     kompaniya puli, XARAJAT ga kiradi (qaytarilishi uni kamaytiradi).
  *   • BOSHQA KIRIM (`other_income`) — qo'lda kirim (`manual_income`, masalan
  *     kassani to'ldirish). Alohida ko'rsatiladi, sof foydaga QO'SHILMAYDI:
  *     ko'pincha bu egasi/investor qo'ygan pul, foyda emas (BeePost ham
@@ -94,14 +97,16 @@ export function pnlSql(alias: string) {
   // Qo'shimcha xarajat tuzatishlari: rollback qaytarilishi va eski
   // yozuvlarni neytrallash (migratsiya 274).
   const extraRollback = `(${key} LIKE '${EXTRA_COST_ROLLBACK_LEDGER_PREFIX}%' OR ${key} LIKE '${EXTRA_COST_NEUTRALIZE_LEDGER_PREFIX}%')`;
+  // Pochta qoplagan qo'shimcha xarajat — daromad emas, xarajat.
+  const postExtra = `${key} LIKE '${POST_EXTRA_COST_LEDGER_PREFIX}%'`;
   return {
     /** Daftar qatori P&L ga kiradimi (investor to'lovi — yo'q). */
     included: `${key} NOT LIKE '${INVESTOR_PROFIT_DEDUP_PREFIX}%'`,
     // `rollback-extra:*` / `extra-cost-neutralize:*` (qo'shimcha xarajat
     // tuzatishlari) — na daromad, na xarajat: qo'shimcha xarajatning o'zi ham
     // P&L ga kirmaydi.
-    gross: `(${source} IN (${list(GROSS_SOURCES)}) OR (${source} = ${correction} AND NOT (${extraRollback})))`,
-    opex: `(${source} IN (${list(OPEX_SOURCES)}) OR (${manualExpense} AND ${category} IS NOT NULL AND ${category} <> '${NON_OPEX_EXPENSE_CATEGORY}'))`,
+    gross: `(${source} IN (${list(GROSS_SOURCES)}) OR (${source} = ${correction} AND NOT (${extraRollback}) AND NOT (${postExtra})))`,
+    opex: `(${source} IN (${list(OPEX_SOURCES)}) OR (${source} = ${correction} AND ${postExtra}) OR (${manualExpense} AND ${category} IS NOT NULL AND ${category} <> '${NON_OPEX_EXPENSE_CATEGORY}'))`,
     otherExpense: `(${manualExpense} AND (${category} IS NULL OR ${category} = '${NON_OPEX_EXPENSE_CATEGORY}'))`,
     otherIncome: `${source} = '${FinancialSource_type.MANUAL_INCOME}'`,
   };

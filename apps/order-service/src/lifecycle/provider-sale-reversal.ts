@@ -52,6 +52,7 @@ export type ProviderSaleReversalInput = {
     sold_at?: string | null;
     to_be_paid?: number | string | null;
     extra_cost?: number | string | null;
+    post_extra_cost?: number | string | null;
     sale_market_paid_amount?: number | string | null;
     partly_sell_original_total_price?: number | string | null;
     sale_collectible_amount?: number | string | null;
@@ -149,6 +150,7 @@ export function evaluateProviderSaleReversal(
   }
   if (
     tiyin(order.extra_cost) > 0 ||
+    tiyin(order.post_extra_cost) > 0 ||
     tiyin(order.sale_market_paid_amount) > 0 ||
     input.otherSettlementRows > 0 ||
     input.activeExtraCostApprovals > 0

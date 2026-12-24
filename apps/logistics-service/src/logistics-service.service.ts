@@ -369,6 +369,7 @@ export const FOREIGN_COURIER_ORDER_FIELDS: readonly string[] = [
   'partly_sell_original_total_price',
   'branch_cashbox_amount',
   'extra_cost',
+  'post_extra_cost',
   'proof_files',
 ];
 

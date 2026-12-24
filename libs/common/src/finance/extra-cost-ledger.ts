@@ -34,6 +34,15 @@ export const EXTRA_COST_ROLLBACK_LEDGER_PREFIX = 'rollback-extra:';
 export const EXTRA_COST_NEUTRALIZE_LEDGER_PREFIX = 'extra-cost-neutralize:';
 
 /**
+ * Pochta QOPLAGAN qo'shimcha xarajat (market sozlamasi
+ * `extra_cost_paid_by_post`, ega 2026-12-24) — `correction` yozuvi: sotuv /
+ * bekorda −E, rollbackda +E. Bu kompaniyaning HAQIQIY xarajati: sotuvchi
+ * kassasidan E chiqadi, market kassasidan esa yechilmaydi. Shuning uchun
+ * daftarga yoziladi, P&L da xarajat, hisobotda «Kuryer haqi».
+ */
+export const POST_EXTRA_COST_LEDGER_PREFIX = 'post-extra:';
+
+/**
  * Rollback qo'shimcha xarajatni kassalarga qaytarganda yozadigan izohlar
  * (`correction` kirimi). Xarajat hisoboti market kassasidagi qaytarishni
  * aynan shu matn bo'yicha taniydi — matnni o'zgartirsangiz hisobot ham

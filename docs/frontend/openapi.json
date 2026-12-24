@@ -1687,7 +1687,7 @@
             "bearer": []
           }
         ],
-        "summary": "Market sozlamasi: qo'shimcha xarajat (extra_cost_enabled, extra_cost_requires_approval), kassa qarzi (cashbox_debt_enabled), «Tasdiqlangan summa» (sale_confirm_enabled) va «Qo'shimcha raqam» (problem_phone_enabled, problem_phone)",
+        "summary": "Market sozlamasi: qo'shimcha xarajat (extra_cost_enabled, extra_cost_requires_approval, extra_cost_paid_by_post), kassa qarzi (cashbox_debt_enabled), «Tasdiqlangan summa» (sale_confirm_enabled) va «Qo'shimcha raqam» (problem_phone_enabled, problem_phone)",
         "tags": [
           "Identity"
         ],
@@ -33920,6 +33920,11 @@
             "default": true,
             "description": "w2bDrE3i: TRUE — qo'shimcha xarajat market tasdig'idan o'tadi; FALSE — tasdiqsiz yoziladi (faqat admin/superadmin)."
           },
+          "extra_cost_paid_by_post": {
+            "type": "boolean",
+            "example": false,
+            "description": "TRUE — qo'shimcha xarajatni Pochta qoplaydi (market kassasidan yechilmaydi, tasdiq so'ralmaydi); FALSE — marketning o'zi (faqat admin/superadmin)."
+          },
           "require_operator_phone": {
             "type": "boolean",
             "example": false,
@@ -34107,6 +34112,11 @@
             "type": "boolean",
             "example": false,
             "description": "TRUE — qo'shimcha xarajat market tasdig'idan o'tadi (202); FALSE — tasdiqsiz darhol yoziladi."
+          },
+          "extra_cost_paid_by_post": {
+            "type": "boolean",
+            "example": false,
+            "description": "TRUE — qo'shimcha xarajatni Pochta qoplaydi (market kassasidan yechilmaydi, tasdiq so'ralmaydi); FALSE — marketning o'zi (faqat admin/superadmin)."
           },
           "cashbox_debt_enabled": {
             "type": "boolean",
