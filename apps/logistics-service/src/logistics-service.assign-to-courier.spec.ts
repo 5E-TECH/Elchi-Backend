@@ -39,6 +39,15 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
 
     const orderClient = {
       send: jest.fn((pattern: { cmd: string }, payload: any) => {
+        // (2026-12-24) biriktirish buyurtmalarni bitta find_all (search_order_ids) bilan o'qiydi.
+        if (pattern.cmd === 'order.find_all') {
+          const ids: string[] = payload?.query?.search_order_ids ?? [];
+          return of({
+            data: {
+              data: ids.map((id) => ordersMap.get(String(id))).filter(Boolean),
+            },
+          });
+        }
         if (pattern.cmd === 'order.find_by_id') {
           const row = ordersMap.get(String(payload.id));
           if (!row) {
@@ -192,6 +201,38 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
     );
     expect(result.data.assigned_count).toBe(2);
     expect(result.data.post_id).toBe('p-open');
+  });
+
+  it('⭐ (2026-12-24) buyurtmalar bitta `order.find_all` bilan o‘qiladi — har biriga `order.find_by_id` emas', async () => {
+    const orders = Array.from({ length: 40 }, (_, index) => ({
+      id: String(201 + index),
+      branch_id: '10',
+      status: Order_status.RECEIVED,
+      courier_id: null,
+      post_id: null,
+      total_price: 1000,
+      region_id: '1',
+    }));
+    const { service, orderClient } = setup({ orders });
+
+    const result: any = await service.assignOrdersToCourier(
+      { id: '77', roles: ['branch'] },
+      { order_ids: orders.map((order) => order.id), courier_id: '44' },
+    );
+
+    const calls = (cmd: string) =>
+      orderClient.send.mock.calls.filter(
+        ([pattern]: [{ cmd: string }]) => pattern.cmd === cmd,
+      );
+    expect(calls('order.find_by_id')).toHaveLength(0);
+    expect(calls('order.find_all')).toHaveLength(1);
+    expect(calls('order.find_all')[0][1].query).toEqual(
+      expect.objectContaining({
+        search_order_ids: orders.map((order) => order.id),
+        fetch_all: true,
+      }),
+    );
+    expect(result.data.assigned_count).toBe(40);
   });
 
   it('har kun alohida pochta: faqat bugungi ochiq pochta qayta ishlatiladi (Toshkent kuni)', async () => {
@@ -570,7 +611,7 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
     it('buyurtmani o`qib bo`lmadi (502) «topilmadi» emas — yuqoriga chiqadi', async () => {
       const { service, orderClient } = setup();
       orderClient.send.mockImplementation((pattern: { cmd: string }) => {
-        if (pattern.cmd === 'order.find_by_id') throw new Error('timeout');
+        if (pattern.cmd === 'order.find_all') throw new Error('timeout');
         return of({});
       });
       await expectRpcStatus(
