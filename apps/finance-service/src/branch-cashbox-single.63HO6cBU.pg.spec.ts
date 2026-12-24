@@ -91,6 +91,13 @@ describePg('63HO6cBU — filial kassasi bitta jami (haqiqiy Postgres)', () => {
           },
         });
       }
+      // (2026-12-24) tarix foydalanuvchilari — bitta `find_by_ids`.
+      if (pattern.cmd === 'identity.user.find_by_ids') {
+        return of({
+          success: true,
+          data: (payload.ids as string[]).map((id) => ({ id, name: 'Xodim' })),
+        });
+      }
       return of({ data: { id: payload?.id, name: 'Xodim' } });
     }),
   };

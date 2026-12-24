@@ -157,6 +157,9 @@ import type { CashboxReceipt } from './entities/cashbox-receipt.entity';
 import type { PickupFifoService } from './pickup-visit/pickup-fifo.service';
 import { PICKUP_FIFO } from './pickup-visit/pickup-fifo.token';
 
+/** `identity.user.find_by_ids` bir chaqiruvda (identity `cleanBigintIds` chegarasi). */
+const USERS_BY_IDS_CHUNK = 500;
+
 /**
  * T3 — entity NOMI bo'yicha (sinf importi emas): eski spec'lar `@app/common`
  * ni mock qiladi, `BaseEntity` li entity'ni yuklash ularni yiqitardi.
@@ -1681,28 +1684,40 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
       return new Map<string, PublicUserSummary | null>();
     }
 
-    const pairs = await Promise.all(
-      uniqueIds.map(async (id) => {
+    // (2026-12-24) Bitta `identity.user.find_by_ids` (500 talik bo'lak) —
+    // ilgari har foydalanuvchiga alohida `identity.user.find_by_id` (u ham
+    // ichida region uchun logistics RPC qilardi): kassa tarixi `limit=10000`
+    // da yuzlab RPC, staging'da 2,6 s. Javob o'sha: o'chirilmagan
+    // foydalanuvchi `{ id, name, role, phone_number }`, topilmagani / xato —
+    // `null` (ro'yxat yiqilmaydi).
+    const result = new Map<string, PublicUserSummary | null>(
+      uniqueIds.map((id) => [id, null]),
+    );
+    const chunks: string[][] = [];
+    for (let i = 0; i < uniqueIds.length; i += USERS_BY_IDS_CHUNK) {
+      chunks.push(uniqueIds.slice(i, i + USERS_BY_IDS_CHUNK));
+    }
+    await Promise.all(
+      chunks.map(async (chunk) => {
         try {
-          const response = await rmqSend<any>(
+          const response = await rmqSend<unknown>(
             this.identityClient,
-            { cmd: 'identity.user.find_by_id' },
-            { id },
+            { cmd: 'identity.user.find_by_ids' },
+            { ids: chunk },
           );
-          return [
-            id,
-            toPublicUserSummary(
-              this.extractResponseData<unknown>(response),
-              id,
-            ),
-          ] as const;
+          const users = this.extractResponseData<unknown>(response);
+          for (const user of Array.isArray(users) ? users : []) {
+            const summary = toPublicUserSummary(user);
+            if (summary && result.has(summary.id)) {
+              result.set(summary.id, summary);
+            }
+          }
         } catch {
-          return [id, null] as const;
+          // fail-open: shu bo'lak foydalanuvchilari `null` qoladi.
         }
       }),
     );
-
-    return new Map<string, PublicUserSummary | null>(pairs);
+    return result;
   }
 
   /**
