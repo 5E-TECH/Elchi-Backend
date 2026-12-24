@@ -299,6 +299,11 @@ export const parseOrderListSort = (
 
 /** `findSummariesByIds` — bitta jadval sahifasidan ortiq emas. */
 const ORDER_SUMMARY_MAX_IDS = 100;
+/**
+ * `findByIdsEnriched` — bitta RPC'da (transfer-batch tafsiloti); chaqiruvchi
+ * kattaroq ro'yxatni shu o'lchamdagi bo'laklarga bo'ladi.
+ */
+export const ORDER_ENRICHED_MAX_IDS = 200;
 /** Tashqi posilkalar ro'yxati sahifa chegarasi (PEc4BjVX). */
 const EXTERNAL_LIST_MAX_LIMIT = 200;
 
@@ -4688,6 +4693,58 @@ export class OrderServiceService {
     const order = await this.findById(id);
     const enriched = await this.enrichOrders([order]);
     return enriched[0] ?? order;
+  }
+
+  /**
+   * (2026-12-24) Bir nechta buyurtma — `findByIdEnriched` bilan AYNI shakl,
+   * bitta SQL va bitta `enrichOrders` (5 ta to'plamli RPC). Transfer-batch
+   * tafsiloti ilgari har buyurtmaga alohida `order.find_by_id_enriched`
+   * (ichida yana 5 RPC) yuborardi — 100 buyurtmali partiya ≈ 600 RPC,
+   * staging'da `/transfer-batches/1` 4,8 s.
+   *
+   * Javob — so'ralgan tartibda; topilmagan / o'chirilgan id → `null`
+   * (`findByIdEnriched` 404 i o'rnida — chaqiruvchi uni `order: null` qilardi).
+   */
+  async findByIdsEnriched(ids: unknown) {
+    const unique = Array.from(
+      new Set(
+        (Array.isArray(ids) ? ids : [])
+          .map((id) =>
+            typeof id === 'string' || typeof id === 'number'
+              ? String(id).trim()
+              : '',
+          )
+          .filter((id) => /^\d+$/.test(id)),
+      ),
+    );
+    if (unique.length > ORDER_ENRICHED_MAX_IDS) {
+      throw new RpcException(
+        errorRes(
+          `Bir so'rovda ${ORDER_ENRICHED_MAX_IDS} tadan ko'p buyurtma so'ralmaydi`,
+          400,
+        ),
+      );
+    }
+    if (!unique.length) {
+      return successRes([], 200, 'Orders enriched');
+    }
+
+    let rows: Order[];
+    try {
+      rows = await this.orderRepo.find({
+        where: { id: In(unique), isDeleted: false },
+        relations: { items: true, branch: true },
+      });
+    } catch (error) {
+      this.handleDbError(error);
+    }
+    const enriched = await this.enrichOrders(rows);
+    const byId = new Map(enriched.map((order) => [String(order.id), order]));
+    return successRes(
+      unique.map((id) => byId.get(id) ?? null),
+      200,
+      'Orders enriched',
+    );
   }
 
   async findNewMarketsEnriched(
