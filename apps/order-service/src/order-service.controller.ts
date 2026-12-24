@@ -3090,6 +3090,28 @@ export class OrderServiceController {
   }
 
   /** (W20LoskP) Buyurtmalar hisoboti: viloyat kesimi — GROUP BY region_id. */
+  /**
+   * (2026-12-24) `/regions` va viloyat tafsiloti — bosh sahifa bilan AYNI
+   * «davrda nima bo'ldi» ta'rifi (qabul / jarayonda / sotilgan / bekor /
+   * tushum), viloyat yoki viloyat ichida tuman × kuryer kesimida.
+   */
+  @MessagePattern({ cmd: 'order.analytics.region_period_stats' })
+  analyticsRegionPeriodStats(
+    @Payload()
+    data: {
+      startDate?: string;
+      endDate?: string;
+      all?: boolean;
+      region_id?: string | number | null;
+      group?: 'region' | 'district_courier';
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderAnalyticsService.getRegionPeriodStats(data ?? {}),
+    );
+  }
+
   @MessagePattern({ cmd: 'order.analytics.by_region' })
   analyticsByRegion(
     @Payload()

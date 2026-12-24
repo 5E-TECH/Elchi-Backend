@@ -378,8 +378,56 @@ describe('AnalyticsServiceService', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.data.averageOrderValue).toBe(200);
-    expect(res.data.cancellationRate).toBe(20);
+    // (2026-12-24, ega) bekor ÷ (sotilgan + bekor) = 2 ÷ (5 + 2).
+    expect(res.data.cancellationRate).toBe(28.57);
     expect(res.data.courierEfficiency).toBe(5);
+  });
+
+  describe('bekor qilish darajasi (2026-12-24, ega «Davrda nima bo`ldi»)', () => {
+    it.each([
+      // [sotilgan, bekor, kutilgan %]
+      [2, 154, 98.72], // staging «Bugun»: bekor qabuldan ko'p — 100% dan oshmaydi
+      [0, 3, 100],
+      [5, 0, 0],
+      [0, 0, 0],
+      [-1, Number.NaN, 0],
+    ])('sotilgan %p, bekor %p → %p%%', (sold, cancelled, expected) => {
+      expect(AnalyticsServiceService.cancellationRateOf(sold, cancelled)).toBe(
+        expected,
+      );
+    });
+
+    it('⭐ KPI: bekor qabuldan ko`p bo`lsa ham daraja 0–100 (eski formula 3 080% berardi)', async () => {
+      rmqSendMock.mockImplementation((_client: any, pattern: any) => {
+        if (pattern.cmd === 'order.analytics.overview') {
+          return Promise.resolve({
+            data: { acceptedCount: 5, soldAndPaid: 0, cancelled: 154 },
+          });
+        }
+        if (pattern.cmd === 'order.analytics.trend') {
+          return Promise.resolve({
+            previous: {
+              from: '2026-12-22T19:00:00.000Z',
+              to: '2026-12-23T18:59:59.999Z',
+              acceptedCount: 5,
+              soldAndPaid: 0,
+              cancelled: 154,
+            },
+            series: [],
+          });
+        }
+        return Promise.resolve({ data: {} });
+      });
+
+      const res = await service.getKpiStats(
+        { id: 'a', roles: ['superadmin'] },
+        { startDate: '2026-12-24', endDate: '2026-12-24' } as any,
+      );
+
+      expect(res.data.cancellationRate).toBe(100);
+      expect(res.data.previous?.cancellationRate).toBe(100);
+      expect(res.data.cancellationRate).toBeLessThanOrEqual(100);
+    });
   });
 
   describe('revenue javobi shakli (faAfgvW1, tVAWnl9O)', () => {

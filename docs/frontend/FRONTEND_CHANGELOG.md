@@ -23,6 +23,40 @@ Har yozuv: `[sana] [tur] [servis] — tavsif → frontendda nima qilish kerak`.
 
 <!-- Yangi yozuvlar shu yerga (eng yangisi tepada) -->
 
+### 2026-12-24 — Bosh sahifa va `/regions`: bitta ta'rif («Davrda nima bo'ldi»)
+
+Ega qarori (2026-12-24): bekor darajasi = bekor ÷ (sotilgan + bekor); muvaffaqiyat = sotilgan ÷ (sotilgan + bekor);
+«Jarayonda» = davrda qabul qilinib hali yakunlanmaganlar; `closed` — bekor. Staging'da «Bugun» bosh sahifasi
+«Bekor qilish darajasi −3 080 p.p.» ko'rsatardi (bekor davr ichida sodir bo'lganlar, bo'luvchi — davrda qabul
+qilinganlar; oldingi kunda ~150 ommaviy bekor sinovi), «Bu oy» bekor/jarayonda bosh sahifa va `/regions` da farq
+qilardi (698/158 va 667/189). Deploy: **order-service**, **analytics-service**, **logistics-service** (gateway yo'q).
+Migratsiya, indeks va env yo'q. Tartib: order-service avval (yangi RPC `order.analytics.region_period_stats`), keyin
+logistics va analytics.
+
+- ✏️ [analytics] `GET /analytics/dashboard`, `GET /analytics/kpi` — `cancellationRate` (va `previous`, `series[]`)
+  endi `bekor ÷ (sotilgan + bekor) × 100`, har doim 0–100. Ilgari `bekor ÷ qabul qilingan` edi va 100 dan oshardi.
+- 🆕 [analytics] `GET /analytics/dashboard` → `orders.inProgress` — davrda qabul qilingan va hali yakunlanmagan
+  buyurtmalar (`created`, `new`, `received`, `on the road`, `waiting`, `waiting_customer`). Haqiqiy son.
+- ✏️ [logistics] `GET /region/stats/all`, `GET /region/stats/:id` — bosh sahifa bilan AYNI ta'rif:
+  `totalOrders` — davrda qabul qilinganlar; `deliveredOrders` / `revenue` — davrda sotilganlar (`sold_at`);
+  `cancelledOrders` — davrda bekor qilinganlar (`closed` ham); yangi `pendingOrders` (har qatorda, `summary` da,
+  `districts[]`, `couriers[]` da) — davrda qabul qilinib hali yakunlanmaganlar; `successRate` = sotilgan ÷
+  (sotilgan + bekor). Endi barcha buyurtmalarni tortib olmaydi (uchta GROUP BY). Order-service javob bermasa —
+  503 «Buyurtmalar statistikasi hozir olinmadi» (ilgari jim nol).
+- ✏️ [logistics] `GET /region/my/district-stats` — `successRate` = sotilgan ÷ (sotilgan + bekor); `closed` bekorga
+  qo'shildi.
+- 🔧 FE: `totalOrders − delivered − cancelled` ayirmasini olib tashlab, BE `pendingOrders` / `orders.inProgress`
+  ni ko'rsatish (ayirma — turli to'plamlar, soxta); muvaffaqiyat va bekor foizini `sotilgan + bekor` ga bo'lish;
+  halqa sarlavhasi «Davr natijasi».
+
+### 2026-12-24 — Kuryerga biriktirish: SA/admin kuryer ro'yxati filial bo'yicha, xato matnlari o'zbekcha
+
+Deploy: **api-gateway**, **logistics-service**. Migratsiya va env yo'q.
+
+- ✏️ [gateway] `GET /couriers?branch_id=` (SUPERADMIN/ADMIN): filial kuryerlari endi identity'dan OLDIN `branch_users` dan olinadi (menejer yo'li bilan bir xil) — `meta.total` shu filial kuryerlari soni, kuryeri yo'q filial — bo'sh sahifa. `branch_id` siz — avvalgidek barcha kuryerlar.
+- 🟢 [logistics] `POST /orders/assign-to-courier` xato matnlari toza o'zbekcha (shakl, status kodi va `data` o'zgarmagan): «Kuryer bu filialga kuryer sifatida biriktirilmagan — buyurtmalar filialining kuryerini tanlang» (avval «Courier ushbu filialga COURIER sifatida…»), «Buyurtmalar turli filiallardan: …», «Buyurtma hech qaysi filialga biriktirilmagan» va boshqalar. Frontend matnga tayanmaydi.
+- 🔧 `/dispatch` (SA/admin): kuryer tanlovini tanlangan buyurtmalar filiali (`holder_branch_id ?? branch_id`) bilan `branch_id` orqali so'rang — boshqa filial kuryeri biriktirishda baribir 400.
+
 ### 2026-12-24 — Elchi Tezkor Elchi'dan olib tashlandi
 
 Ega qarori: Elchi Tezkor — alohida loyiha, alohida repoda. #1070, #1072, #1074, #1077, #1088 revert qilindi. Deploy: hamma servislar (`libs/common` o'zgardi; asosan api-gateway, order, identity, finance, branch, logistics, catalog); `dispatch-service` olib tashlandi. Migratsiya `1716000000313` (staging'dagi Tezkor jadvallari va ustunlarini o'chiradi; prod'da o'chiradigan narsa yo'q). Env: `TEZKOR_ENABLED`, `RABBITMQ_DISPATCH_QUEUE`, `YANDEX_ROUTER_API_KEY` endi kerak emas (serverdagi `.env` dan olib tashlash mumkin).

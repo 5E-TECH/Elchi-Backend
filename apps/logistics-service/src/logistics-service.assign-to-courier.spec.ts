@@ -348,7 +348,7 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
         { order_ids: ['101', '102'], courier_id: '44' },
       ),
       400,
-      'aralash filial',
+      'turli filiallardan',
     );
 
     const updateCalls = orderClient.send.mock.calls.filter(
@@ -368,7 +368,7 @@ describe('LogisticsServiceService assignOrdersToCourier', () => {
         { order_ids: ['101', '102'], courier_id: '44' },
       ),
       400,
-      'COURIER sifatida biriktirilmagan',
+      'kuryer sifatida biriktirilmagan',
     );
 
     const updateCalls = orderClient.send.mock.calls.filter(

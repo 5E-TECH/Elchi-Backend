@@ -303,6 +303,11 @@ interface ScanReceiveOptions {
 
 /** findOrders ning odatiy order.find_all kutish vaqti. */
 const FIND_ORDERS_TIMEOUT_MS = 5000;
+/**
+ * (2026-12-24) `/regions` agregati (3 ta GROUP BY, parallel) — gateway
+ * `timeout(8000)` dan kichik.
+ */
+const REGION_PERIOD_STATS_TIMEOUT_MS = 6000;
 
 /**
  * Pochta tarixi (`order.post_membership.find`) kutish vaqti. Joriy a'zolar
@@ -416,10 +421,74 @@ const REGION_STATS_DELIVERED_STATUSES = new Set<Order_status>([
   Order_status.PAID,
   Order_status.PARTLY_PAID,
 ]);
+// (2026-12-24, ega) `closed` — bekor yo'lining oxiri, «jarayonda» EMAS.
 const REGION_STATS_CANCELLED_STATUSES = new Set<Order_status>([
   Order_status.CANCELLED,
   Order_status.CANCELLED_SENT,
+  Order_status.CLOSED,
 ]);
+
+/**
+ * (2026-12-24) `order.analytics.region_period_stats` qatori — bosh sahifa
+ * bilan AYNI «davrda nima bo'ldi» ta'rifi (order-service `getRegionPeriodStats`).
+ */
+export interface RegionPeriodStatsRow {
+  region_id: string | null;
+  district_id?: string | null;
+  courier_id?: string | null;
+  accepted: number;
+  in_progress: number;
+  sold: number;
+  cancelled: number;
+  revenue: number;
+}
+
+export interface RegionPeriodSummary {
+  totalOrders: number;
+  deliveredOrders: number;
+  cancelledOrders: number;
+  pendingOrders: number;
+  totalRevenue: number;
+  successRate: number;
+}
+
+/**
+ * (2026-12-24, ega) Davr qatorlari yig'indisi. `totalOrders` — davrda qabul
+ * qilingan, `deliveredOrders` / `cancelledOrders` — davrda sotilgan / bekor
+ * qilingan (o'z sanasi bo'yicha), `pendingOrders` — davrda qabul qilinib hali
+ * faol. Muvaffaqiyat = sotilgan ÷ (sotilgan + bekor) — yakunlanganlar ichida
+ * (bekor qabuldan oshsa ham 0–100).
+ */
+export function summarizeRegionPeriodRows(
+  rows: readonly RegionPeriodStatsRow[],
+): RegionPeriodSummary {
+  let totalOrders = 0;
+  let deliveredOrders = 0;
+  let cancelledOrders = 0;
+  let pendingOrders = 0;
+  let totalRevenue = 0;
+  const finite = (value: unknown) => {
+    const parsed = Number(value ?? 0);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  for (const row of rows) {
+    totalOrders += finite(row.accepted);
+    deliveredOrders += finite(row.sold);
+    cancelledOrders += finite(row.cancelled);
+    pendingOrders += finite(row.in_progress);
+    totalRevenue += finite(row.revenue);
+  }
+  const resolved = deliveredOrders + cancelledOrders;
+  return {
+    totalOrders,
+    deliveredOrders,
+    cancelledOrders,
+    pendingOrders,
+    totalRevenue,
+    successRate:
+      resolved > 0 ? Math.round((deliveredOrders / resolved) * 100) : 0,
+  };
+}
 
 /**
  * Hudud statistikasi qatori (viloyat / tuman / kuryer): jami, yetkazilgan
@@ -451,8 +520,11 @@ function summarizeRegionOrders(rows: readonly OrderRow[]) {
     0,
     totalOrders - deliveredOrders - cancelledOrders,
   );
+  // (2026-12-24, ega «Davrda nima bo'ldi») muvaffaqiyat = sotilgan ÷
+  // (sotilgan + bekor) — `summarizeRegionPeriodRows` va bosh sahifa bilan bir.
+  const resolved = deliveredOrders + cancelledOrders;
   const successRate =
-    totalOrders > 0 ? Math.round((deliveredOrders / totalOrders) * 100) : 0;
+    resolved > 0 ? Math.round((deliveredOrders / resolved) * 100) : 0;
 
   return {
     totalOrders,
@@ -1754,6 +1826,48 @@ export class LogisticsServiceService implements OnModuleInit {
     }
     if (order.holder_courier_id) return true;
     return false;
+  }
+
+  /**
+   * (2026-12-24) Viloyat statistikasi — order-service SQL agregati
+   * (`order.analytics.region_period_stats`), bosh sahifa bilan AYNI ta'rif.
+   * Javob bermasa — 503 (0 lar bilan «hammasi joyida» ko'rsatilmaydi).
+   */
+  private async loadRegionPeriodStats(payload: {
+    startDate?: string;
+    endDate?: string;
+    region_id?: string;
+    group: 'region' | 'district_courier';
+  }): Promise<RegionPeriodStatsRow[]> {
+    try {
+      const res = await lastValueFrom(
+        this.orderClient
+          .send({ cmd: 'order.analytics.region_period_stats' }, payload)
+          .pipe(timeout(REGION_PERIOD_STATS_TIMEOUT_MS)),
+      );
+      const root =
+        res && typeof res === 'object' && 'items' in res
+          ? res
+          : (res as { data?: unknown } | null)?.data;
+      const items = (root as { items?: unknown } | null)?.items;
+      if (!Array.isArray(items)) {
+        throw new Error("noto'g'ri javob");
+      }
+      return items as RegionPeriodStatsRow[];
+    } catch (error) {
+      if (error instanceof RpcException) throw error;
+      this.logger.warn(
+        `Viloyat statistikasi olinmadi: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new RpcException(
+        errorRes(
+          "Buyurtmalar statistikasi hozir olinmadi, qayta urinib ko'ring",
+          503,
+        ),
+      );
+    }
   }
 
   private async findOrders(
@@ -10346,15 +10460,15 @@ export class LogisticsServiceService implements OnModuleInit {
     const courierId = String(dto?.courier_id ?? '').trim();
 
     if (!orderIds.length) {
-      this.badRequest('order_ids bo‘sh bo‘lishi mumkin emas');
+      this.badRequest('Kamida bitta buyurtmani tanlang');
     }
     if (!courierId) {
-      this.badRequest('courier_id majburiy');
+      this.badRequest('Kuryerni tanlang');
     }
 
     const requesterId = String(requester?.id ?? '').trim();
     if (!requesterId) {
-      this.forbidden('Requester aniqlanmadi');
+      this.forbidden('Foydalanuvchi aniqlanmadi');
     }
 
     const resolveOrderBranchScope = (order: {
@@ -10393,12 +10507,12 @@ export class LogisticsServiceService implements OnModuleInit {
       }
       scopeBranchId = resolveOrderBranchScope(orders[0]);
       if (!scopeBranchId) {
-        this.badRequest('Order(lar) filialga biriktirilmagan');
+        this.badRequest('Buyurtma hech qaysi filialga biriktirilmagan');
       }
       const selectedBranchId = String(dto?.branch_id ?? '').trim();
       if (selectedBranchId && selectedBranchId !== scopeBranchId) {
         this.badRequest(
-          'Tanlangan filial orderlar filialiga mos emas: faqat shu filial orderlarini tanlang',
+          'Tanlangan filial buyurtmalar filialiga mos emas: faqat shu filial buyurtmalarini tanlang',
         );
       }
     } else {
@@ -10414,14 +10528,14 @@ export class LogisticsServiceService implements OnModuleInit {
         .toUpperCase();
 
       if (!requesterBranchId) {
-        this.forbidden('Manager yoki registrator filialga biriktirilmagan');
+        this.forbidden("Menejer yoki ro'yxatchi filialga biriktirilmagan");
       }
       if (
         requesterBranchRole !== 'MANAGER' &&
         requesterBranchRole !== 'REGISTRATOR'
       ) {
         this.forbidden(
-          'Faqat MANAGER yoki REGISTRATOR orderlarni courierga ommaviy biriktira oladi',
+          "Buyurtmalarni kuryerga faqat filial menejeri yoki ro'yxatchisi biriktira oladi",
         );
       }
       scopeBranchId = requesterBranchId;
@@ -10444,7 +10558,7 @@ export class LogisticsServiceService implements OnModuleInit {
 
     if (!courierInBranch) {
       this.badRequest(
-        'Courier ushbu filialga COURIER sifatida biriktirilmagan',
+        'Kuryer bu filialga kuryer sifatida biriktirilmagan — buyurtmalar filialining kuryerini tanlang',
       );
     }
 
@@ -10463,12 +10577,15 @@ export class LogisticsServiceService implements OnModuleInit {
 
     const firstBranchId = resolveOrderBranchScope(orders[0]);
     if (!firstBranchId) {
-      this.badRequest('Order(lar) filialga biriktirilmagan', otherBranch);
+      this.badRequest(
+        'Buyurtma hech qaysi filialga biriktirilmagan',
+        otherBranch,
+      );
     }
 
     if (firstBranchId !== scopeBranchId) {
       this.forbidden(
-        "Manager/registrator faqat o'z filiali orderlarini biriktira oladi",
+        "Menejer va ro'yxatchi faqat o'z filiali buyurtmalarini biriktira oladi",
         otherBranch,
       );
     }
@@ -10478,7 +10595,7 @@ export class LogisticsServiceService implements OnModuleInit {
     );
     if (hasMixedBranch) {
       this.badRequest(
-        'Orderlar aralash filialdan: faqat bitta filial orderlarini tanlang',
+        'Buyurtmalar turli filiallardan: faqat bitta filial buyurtmalarini tanlang',
         otherBranch,
       );
     }
@@ -15960,79 +16077,49 @@ export class LogisticsServiceService implements OnModuleInit {
     const regionIdSet = new Set(regionIds);
 
     // o2j9uDtT: kuryerlar soni buyurtmalar bilan PARALLEL, bitta RPC.
-    const [orders, courierCounts] = await Promise.all([
+    // (2026-12-24, ega «Davrda nima bo'ldi») raqamlar bosh sahifa bilan AYNI
+    // ta'rifda — order-service SQL agregati (`order.analytics.region_period_stats`).
+    // Ilgari davrdagi HAMMA buyurtma `fetch_all` bilan JS'ga tortilib, hozirgi
+    // holat bo'yicha sanalardi: bekor/jarayonda bosh sahifadan farq qilardi,
+    // `closed` esa «jarayonda»ga tushardi.
+    const [periodStats, courierCounts] = await Promise.all([
       regionIds.length
-        ? this.findOrders({
-            fetch_all: true,
-            start_day: startDate,
-            end_day: endDate,
-            limit: 100,
-          })
-        : Promise.resolve([] as OrderRow[]),
+        ? this.loadRegionPeriodStats({ startDate, endDate, group: 'region' })
+        : Promise.resolve([] as RegionPeriodStatsRow[]),
       this.countCouriersByRegions(regionIds),
     ]);
 
-    const deliveredStatuses = new Set<Order_status>([
-      Order_status.SOLD,
-      Order_status.PAID,
-      Order_status.PARTLY_PAID,
-    ]);
-    const cancelledStatuses = new Set<Order_status>([
-      Order_status.CANCELLED,
-      Order_status.CANCELLED_SENT,
-    ]);
-
-    const statsByRegion = new Map<
-      string,
-      {
-        totalOrders: number;
-        deliveredOrders: number;
-        cancelledOrders: number;
-        revenue: number;
-      }
-    >();
+    const statsByRegion = new Map<string, RegionPeriodSummary>();
 
     for (const regionId of regionIds) {
-      statsByRegion.set(regionId, {
-        totalOrders: 0,
-        deliveredOrders: 0,
-        cancelledOrders: 0,
-        revenue: 0,
-      });
+      statsByRegion.set(regionId, summarizeRegionPeriodRows([]));
     }
 
-    for (const order of orders) {
-      const regionId = String(order.region_id ?? '').trim();
+    const rowsByRegion = new Map<string, RegionPeriodStatsRow[]>();
+    for (const row of periodStats) {
+      const regionId = String(row.region_id ?? '').trim();
       if (!regionId || !regionIdSet.has(regionId)) {
         continue;
       }
-
-      const stats = statsByRegion.get(regionId);
-      if (!stats) {
-        continue;
-      }
-
-      const status = order.status;
-      const price = Number(order.total_price ?? 0);
-
-      stats.totalOrders += 1;
-
-      if (status && deliveredStatuses.has(status)) {
-        stats.deliveredOrders += 1;
-        stats.revenue += Number.isFinite(price) ? price : 0;
-      }
-
-      if (status && cancelledStatuses.has(status)) {
-        stats.cancelledOrders += 1;
-      }
+      const list = rowsByRegion.get(regionId) ?? [];
+      list.push(row);
+      rowsByRegion.set(regionId, list);
+    }
+    for (const [regionId, list] of rowsByRegion) {
+      statsByRegion.set(regionId, summarizeRegionPeriodRows(list));
     }
 
     const rows = regions.map((region) => {
-      const stats = statsByRegion.get(String(region.id)) ?? {
-        totalOrders: 0,
-        deliveredOrders: 0,
-        cancelledOrders: 0,
-        revenue: 0,
+      const period =
+        statsByRegion.get(String(region.id)) ?? summarizeRegionPeriodRows([]);
+      const stats = {
+        totalOrders: period.totalOrders,
+        deliveredOrders: period.deliveredOrders,
+        cancelledOrders: period.cancelledOrders,
+        // (2026-12-24) davrda qabul qilinib hali faol — FE endi
+        // `jami − sotilgan − bekor` deb hisoblamaydi.
+        pendingOrders: period.pendingOrders,
+        revenue: period.totalRevenue,
       };
 
       return {
@@ -16065,6 +16152,7 @@ export class LogisticsServiceService implements OnModuleInit {
         acc.totalOrders += row.totalOrders;
         acc.deliveredOrders += row.deliveredOrders;
         acc.cancelledOrders += row.cancelledOrders;
+        acc.pendingOrders += row.pendingOrders;
         acc.totalRevenue += row.revenue;
         return acc;
       },
@@ -16073,6 +16161,7 @@ export class LogisticsServiceService implements OnModuleInit {
         totalOrders: 0,
         deliveredOrders: 0,
         cancelledOrders: 0,
+        pendingOrders: 0,
         totalRevenue: 0,
       },
     );
@@ -16142,28 +16231,45 @@ export class LogisticsServiceService implements OnModuleInit {
       this.notFound('Viloyat topilmadi');
     }
 
-    const orders =
-      scopedOrders ??
-      (await this.findOrders({
-        fetch_all: true,
-        start_day: startDate,
-        end_day: endDate,
-        limit: 100,
-      }));
+    // (2026-12-24, ega «Davrda nima bo'ldi») `/regions` dialogi — bosh sahifa
+    // bilan AYNI ta'rif, order-service SQL agregati (tuman × kuryer kesimi).
+    // aLx7Di99 ichki yo'li (`scopedOrders`, «Mening viloyatim») — o'z /orders
+    // ro'yxati to'plami ustida, o'zgarmagan.
+    let periodRows: RegionPeriodStatsRow[] | null = null;
+    let regionOrders: readonly OrderRow[] = [];
+    let couriersRaw: Array<Record<string, unknown>>;
+    if (scopedOrders) {
+      regionOrders = scopedOrders.filter(
+        (order) => String(order.region_id ?? '').trim() === regionId,
+      );
+      couriersRaw = await this.listCouriersByRegion(regionId);
+    } else {
+      [periodRows, couriersRaw] = await Promise.all([
+        this.loadRegionPeriodStats({
+          startDate,
+          endDate,
+          region_id: regionId,
+          group: 'district_courier',
+        }),
+        this.listCouriersByRegion(regionId),
+      ]);
+    }
+    const statsOf = (
+      byOrder: (order: OrderRow) => boolean,
+      byRow: (row: RegionPeriodStatsRow) => boolean,
+    ) =>
+      periodRows
+        ? summarizeRegionPeriodRows(periodRows.filter(byRow))
+        : summarizeRegionOrders(regionOrders.filter(byOrder));
 
-    const regionOrders = orders.filter(
-      (order) => String(order.region_id ?? '').trim() === regionId,
-    );
-
-    const couriersRaw = await this.listCouriersByRegion(regionId);
     const couriers = couriersRaw.map((courier) => {
       const courierId = String(
         (courier?.id as string | number | undefined) ?? '',
       ).trim();
-      const courierOrders = regionOrders.filter(
+      const stats = statsOf(
         (order) => String(order.courier_id ?? '').trim() === courierId,
+        (row) => String(row.courier_id ?? '').trim() === courierId,
       );
-      const stats = summarizeRegionOrders(courierOrders);
       const districtId = String(
         (courier?.district_id as string | number | undefined) ?? '',
       ).trim();
@@ -16190,10 +16296,10 @@ export class LogisticsServiceService implements OnModuleInit {
       Array.isArray(region.districts) ? region.districts : []
     ).map((district) => {
       const districtId = String(district.id);
-      const districtOrders = regionOrders.filter(
+      const stats = statsOf(
         (order) => String(order.district_id ?? '').trim() === districtId,
+        (row) => String(row.district_id ?? '').trim() === districtId,
       );
-      const stats = summarizeRegionOrders(districtOrders);
       const districtCouriers = couriers
         .filter((courier) => String(courier.districtId ?? '') === districtId)
         .map((courier) => ({
@@ -16210,12 +16316,17 @@ export class LogisticsServiceService implements OnModuleInit {
         totalOrders: stats.totalOrders,
         deliveredOrders: stats.deliveredOrders,
         cancelledOrders: stats.cancelledOrders,
+        // (2026-12-24) davrda qabul qilinib hali faol (FE `jami − ...` emas).
+        pendingOrders: stats.pendingOrders,
         totalRevenue: stats.totalRevenue,
         successRate: stats.successRate,
       };
     });
 
-    const summary = summarizeRegionOrders(regionOrders);
+    const summary = statsOf(
+      () => true,
+      () => true,
+    );
     const activeCouriers = couriers.filter(
       (courier) =>
         String(
