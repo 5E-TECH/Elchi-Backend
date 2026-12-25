@@ -154,3 +154,61 @@ export function resolveOrderRollbackReason(input: {
         : label;
   return { ok: true, reason: { code, comment: comment || null, text } };
 }
+
+/**
+ * Ega 2026-12-26 (EL-110850): sotilgan / to'langan buyurtma «Bekor
+ * qilindi»ga qaytarilganda posilka HOZIR QAYERDA (`parcel_place`).
+ *
+ *   - `current` — hozirgi joyida qoladi (filial yoki kuryer; avvalgi
+ *     xatti-harakat, sukut);
+ *   - `hq` — posilka Bosh ofisda: holat yozilgan tranzaksiyada egalik HQ'ga
+ *     o'tadi (Pochta → Rad etilgan → «Tezkor qabul» natijasi bilan bir xil),
+ *     buyurtma darhol HQ «Marketga topshirish» ro'yxatiga tushadi.
+ *
+ * Faqat `target_status: cancelled` da ma'noli; `hq` ni faqat superadmin
+ * tanlaydi (menejer / kuryer posilkani o'z qo'lidan Bosh ofisga «yozib»
+ * yubora olmasin — u faqat skaner bilan qabulda o'tadi).
+ */
+export const ORDER_ROLLBACK_PARCEL_PLACES = ['current', 'hq'] as const;
+export type OrderRollbackParcelPlace =
+  (typeof ORDER_ROLLBACK_PARCEL_PLACES)[number];
+
+export const ORDER_ROLLBACK_PARCEL_PLACE_MESSAGES = {
+  invalid: "Noto'g'ri posilka joyi (ruxsat: current, hq)",
+  cancelledOnly:
+    'Posilka joyi faqat «Bekor qilindi»ga qaytarishda tanlanadi',
+  superadminOnly: 'Posilkani «Bosh ofisda» deb faqat superadmin belgilay oladi',
+} as const;
+
+/**
+ * Custody hodisasi va tarix qatori izohi (`hq` tanlanganda). Tarixdagi
+ * tavsif shu jumladan boshlanadi.
+ */
+export const ORDER_ROLLBACK_PARCEL_HQ_NOTE =
+  'Qaytarishda posilka Bosh ofisda deb belgilandi';
+
+export type OrderRollbackParcelPlaceResult =
+  | { ok: true; place: OrderRollbackParcelPlace }
+  | { ok: false; message: string };
+
+/**
+ * `parcel_place` → tekshirilgan joy. Berilmagan (`undefined` / `null` / bo'sh)
+ * — `current` (eski mijozlar, bot, kargo yo'li o'zgarmaydi). Katta-kichik harf
+ * farqi yo'q.
+ */
+export function resolveOrderRollbackParcelPlace(
+  value: unknown,
+): OrderRollbackParcelPlaceResult {
+  if (value === undefined || value === null) {
+    return { ok: true, place: 'current' };
+  }
+  if (typeof value !== 'string') {
+    return { ok: false, message: ORDER_ROLLBACK_PARCEL_PLACE_MESSAGES.invalid };
+  }
+  const raw = value.trim().toLowerCase();
+  if (!raw) return { ok: true, place: 'current' };
+  if (!(ORDER_ROLLBACK_PARCEL_PLACES as readonly string[]).includes(raw)) {
+    return { ok: false, message: ORDER_ROLLBACK_PARCEL_PLACE_MESSAGES.invalid };
+  }
+  return { ok: true, place: raw as OrderRollbackParcelPlace };
+}
