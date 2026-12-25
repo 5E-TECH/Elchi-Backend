@@ -10241,6 +10241,9 @@ export class OrderGatewayController {
       "posilka faqat o'z filialida yoki o'z kuryerida (jo'natilgan — 400 PARCEL_NOT_IN_BRANCH). " +
       "SUPERADMIN: barcha bosqich, naqd ko'chmaydi — daftar teskari (kuryer/filial kredit, market oldindan olgan: hq_to_market +=). " +
       'KURYER: avvalgidek (topshirilgan pul — 400 COURIER_REMITTED). Shu orada holat o‘zgarsa — 400 STATE_CHANGED; ' +
+      '«Bekor qilindi»da `parcel_place` (ega 2026-12-26): `current` (sukut) yoki `hq` — faqat superadmin, egalik shu ' +
+      "tranzaksiyada HQ'ga o'tadi va buyurtma HQ «Marketga topshirish» ro'yxatiga tushadi (pul o'zgarmaydi); javob " +
+      '`data.parcel_place`. ' +
       'noto‘g‘ri target_status — 400 INVALID_TARGET (ruxsatdan keyin tekshiriladi). Rollback roli bo‘lmagan foydalanuvchi — ' +
       'RolesGuard umumiy 403 (kodsiz; `NOT_ALLOWED_ROLE` faqat ro‘yxatdagi `rollback` maydonida). Timeout 60 s.',
   })
