@@ -11418,7 +11418,10 @@ export class LogisticsServiceService implements OnModuleInit {
         selectedIds,
         postOrderIds: postOrders
           .filter((order) => {
-            const flags = order as { isDeleted?: unknown; is_deleted?: unknown };
+            const flags = order as {
+              isDeleted?: unknown;
+              is_deleted?: unknown;
+            };
             return flags.isDeleted !== true && flags.is_deleted !== true;
           })
           .map((order) => canonicalBigintId(order?.id) ?? ''),

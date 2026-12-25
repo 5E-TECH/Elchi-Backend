@@ -125,7 +125,10 @@ const idSet = (value: unknown): Set<string> =>
 
 const cleanText = (value: unknown): string =>
   typeof value === 'string'
-    ? value.replace(/\s+/g, ' ').trim().slice(0, POST_DISPATCH_REASON_MAX_LENGTH)
+    ? value
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, POST_DISPATCH_REASON_MAX_LENGTH)
     : '';
 
 const refs = (ids: readonly string[]): string => {
@@ -143,7 +146,12 @@ export const isPostLeftBehindReason = (
 /** So'rovchi superadminmi (rol satrlari kichik harfda keladi). */
 export const isSuperadminRequester = (roles: unknown): boolean =>
   Array.isArray(roles) &&
-  roles.some((role) => String(role ?? '').trim().toLowerCase() === 'superadmin');
+  roles.some(
+    (role) =>
+      String(role ?? '')
+        .trim()
+        .toLowerCase() === 'superadmin',
+  );
 
 /**
  * Tanlov va qoldiqni tekshiradi (hech narsa yozmaydi). `selectedIds` —

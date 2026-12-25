@@ -186,7 +186,11 @@ describe('planHqDispatchSelection', () => {
     ).toMatchObject({
       ok: true,
       plan: {
-        leftBehind: { reason: 'other', label: 'Boshqa', note: 'Qop ochilmagan' },
+        leftBehind: {
+          reason: 'other',
+          label: 'Boshqa',
+          note: 'Qop ochilmagan',
+        },
       },
     });
   });

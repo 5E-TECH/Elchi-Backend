@@ -52,7 +52,9 @@ export type PostLeftBehindInfo = {
 const canonicalId = (value: unknown): string | null => {
   const text =
     typeof value === 'string' || typeof value === 'number'
-      ? String(value).trim().replace(/^0+(?=\d)/, '')
+      ? String(value)
+          .trim()
+          .replace(/^0+(?=\d)/, '')
       : '';
   return POSITIVE_ID.test(text) ? text : null;
 };
@@ -103,12 +105,15 @@ export class PostDispatchHistoryService {
     };
     const changedBy = canonicalId(requester.id) ?? 'system';
     const roles = Array.isArray(requester.roles)
-      ? (requester.roles as unknown[]).map((role) => String(role ?? ''))
+      ? (requester.roles as unknown[]).filter(
+          (role): role is string => typeof role === 'string',
+        )
       : [];
-    const destination = (payload?.destination ?? null) as {
-      kind?: unknown;
-      id?: unknown;
-    } | null;
+    const rawDestination: unknown = payload?.destination;
+    const destination =
+      rawDestination && typeof rawDestination === 'object'
+        ? (rawDestination as Record<string, unknown>)
+        : null;
     const destinationMeta =
       destination &&
       (destination.kind === 'branch' || destination.kind === 'courier')
@@ -163,7 +168,9 @@ export class PostDispatchHistoryService {
     const reason = isPostLeftBehindReason(leftBehindReason)
       ? leftBehindReason
       : null;
-    const leftBehindLabel = reason ? POST_LEFT_BEHIND_REASON_LABELS[reason] : '';
+    const leftBehindLabel = reason
+      ? POST_LEFT_BEHIND_REASON_LABELS[reason]
+      : '';
     const leftBehindNote = cleanText(leftBehindRaw?.note);
     const trackingRole = this.custody.toTrackingRole(roles);
 
@@ -238,7 +245,7 @@ export class PostDispatchHistoryService {
               description:
                 "Bosh ofis jo'natishida QR o'qilmadi — EL raqami qo'lda kiritildi",
               metadata: { post_id: postId, destination: destinationMeta },
-              note: 'qo\'lda',
+              note: "qo'lda",
               skip_notification: true,
             },
             trackingRepo,

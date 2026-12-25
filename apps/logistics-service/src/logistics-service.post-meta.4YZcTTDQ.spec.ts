@@ -252,8 +252,18 @@ describe('ZQ5cb1KC — GET /post/orders/:id: left_behind', () => {
   const withReceivedOrders = (status: Post_status) => {
     const ctx = makeService({ posts: [post({ status, courier_id: '0' })] });
     jest.spyOn(ctx.service as any, 'findOrders').mockResolvedValue([
-      { id: '700', post_id: '90', status: Order_status.RECEIVED, total_price: 1 },
-      { id: '701', post_id: '90', status: Order_status.RECEIVED, total_price: 1 },
+      {
+        id: '700',
+        post_id: '90',
+        status: Order_status.RECEIVED,
+        total_price: 1,
+      },
+      {
+        id: '701',
+        post_id: '90',
+        status: Order_status.RECEIVED,
+        total_price: 1,
+      },
     ]);
     const orderSend = jest.fn((pattern: { cmd: string }) =>
       pattern.cmd === 'order.post_left_behind.find'

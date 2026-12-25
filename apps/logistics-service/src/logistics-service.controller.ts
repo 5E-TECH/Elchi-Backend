@@ -6,11 +6,7 @@ import {
   RmqContext,
   RpcException,
 } from '@nestjs/microservices';
-import {
-  RmqService,
-  executeAndAck,
-  hqDispatchSelectionOf,
-} from '@app/common';
+import { RmqService, executeAndAck, hqDispatchSelectionOf } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
 import type { RejectedPostDirection } from './logistics-service.service';
 import { CreateDistrictDto } from './dto/create-district.dto';

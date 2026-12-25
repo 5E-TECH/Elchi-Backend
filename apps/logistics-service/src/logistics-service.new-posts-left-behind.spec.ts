@@ -30,12 +30,32 @@ describe('ZQ5cb1KC — newPosts: qolib ketganlar soni va eng eski sanasi', () =>
   ];
 
   const postOrders: Row[] = [
-    { id: '101', post_id: '500', status: Order_status.RECEIVED, total_price: 1000 },
-    { id: '102', post_id: '500', status: Order_status.RECEIVED, total_price: 1000 },
-    { id: '103', post_id: '500', status: Order_status.RECEIVED, total_price: 1000 },
+    {
+      id: '101',
+      post_id: '500',
+      status: Order_status.RECEIVED,
+      total_price: 1000,
+    },
+    {
+      id: '102',
+      post_id: '500',
+      status: Order_status.RECEIVED,
+      total_price: 1000,
+    },
+    {
+      id: '103',
+      post_id: '500',
+      status: Order_status.RECEIVED,
+      total_price: 1000,
+    },
     // Holati boshqa — so'ralmaydi.
     { id: '104', post_id: '500', status: Order_status.NEW, total_price: 1000 },
-    { id: '201', post_id: '501', status: Order_status.RECEIVED, total_price: 1000 },
+    {
+      id: '201',
+      post_id: '501',
+      status: Order_status.RECEIVED,
+      total_price: 1000,
+    },
   ];
 
   function setup(leftBehind: () => unknown) {
@@ -91,23 +111,21 @@ describe('ZQ5cb1KC — newPosts: qolib ketganlar soni va eng eski sanasi', () =>
       })),
     };
     const service = new LogisticsServiceService(
-      postRepo as any,
-      { find: jest.fn().mockResolvedValue([]) } as any,
-      {} as any,
-      orderClient as any,
-      branchClient as any,
-      { send: jest.fn(() => of({})) } as any,
-      { send: jest.fn(() => of({})) } as any,
-      { log: jest.fn().mockResolvedValue(undefined) } as any,
+      postRepo as never,
+      { find: jest.fn().mockResolvedValue([]) } as never,
+      {} as never,
+      orderClient as never,
+      branchClient as never,
+      { send: jest.fn(() => of({})) } as never,
+      { send: jest.fn(() => of({})) } as never,
+      { log: jest.fn().mockResolvedValue(undefined) } as never,
     );
     const postsOf = (result: unknown) => {
       const data = (result as { data?: unknown }).data;
       const list = Array.isArray(data)
         ? data
         : ((data as { data?: unknown[] })?.data ?? []);
-      return new Map(
-        (list as Row[]).map((post) => [String(post.id), post]),
-      );
+      return new Map((list as Row[]).map((post) => [String(post.id), post]));
     };
     return { service, orderClient, postsOf };
   }
@@ -153,11 +171,11 @@ describe('ZQ5cb1KC — newPosts: qolib ketganlar soni va eng eski sanasi', () =>
 
   it('order-service javob bermasa — ro‘yxat belgisiz ochiladi (xato emas)', async () => {
     const ctx = setup(() => throwError(() => new Error('down')));
-    const result: any = await ctx.service.newPosts(
+    const result = await ctx.service.newPosts(
       {},
       { id: '1', roles: ['superadmin'] },
     );
-    expect(result.statusCode).toBe(200);
+    expect((result as { statusCode?: number }).statusCode).toBe(200);
     expect(ctx.postsOf(result).get('500')).toMatchObject({
       left_behind_count: 0,
       left_behind_since: null,

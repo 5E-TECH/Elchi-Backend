@@ -5,11 +5,7 @@ import {
   Payload,
   RmqContext,
 } from '@nestjs/microservices';
-import {
-  RmqService,
-  executeAndAck,
-  hqDispatchSelectionOf,
-} from '@app/common';
+import { RmqService, executeAndAck, hqDispatchSelectionOf } from '@app/common';
 import {
   BranchServiceService,
   type GeoReassignInput,

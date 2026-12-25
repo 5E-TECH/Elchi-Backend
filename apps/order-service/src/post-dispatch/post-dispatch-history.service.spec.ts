@@ -17,12 +17,13 @@ describe('PostDispatchHistoryService', () => {
       getRepository: jest.fn((entity: { name?: string }) =>
         entity?.name === 'Order'
           ? {
-              find: jest.fn(({ where }: { where: { id: { _value: string[] } } }) =>
-                Promise.resolve(
-                  orders.filter((order) =>
-                    where.id._value.includes(String(order.id)),
+              find: jest.fn(
+                ({ where }: { where: { id: { _value: string[] } } }) =>
+                  Promise.resolve(
+                    orders.filter((order) =>
+                      where.id._value.includes(String(order.id)),
+                    ),
                   ),
-                ),
               ),
             }
           : txTrackingRepo,
@@ -65,7 +66,14 @@ describe('PostDispatchHistoryService', () => {
       trackingRepo as never,
       custody as never,
     );
-    return { service, custody, dataSource, trackingRepo, txTrackingRepo, qbCalls };
+    return {
+      service,
+      custody,
+      dataSource,
+      trackingRepo,
+      txTrackingRepo,
+      qbCalls,
+    };
   }
 
   const rpcError = async (promise: Promise<unknown>) => {
