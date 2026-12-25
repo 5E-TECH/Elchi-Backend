@@ -307,3 +307,19 @@ export function buildPostDispatchAnnotation(args: {
       : {}),
   };
 }
+
+/**
+ * RMQ xabaridan tanlov maydonlari — HAR DOIM obyekt (maydonlar bo'lmasa ham):
+ * xizmat tekshiruvi `undefined` ni «ichki chaqiruv» deb o'tkazib yuboradi,
+ * controller esa doim shu funksiyadan o'tkazadi.
+ */
+export function hqDispatchSelectionOf(data: unknown): HqDispatchSelectionInput {
+  const source =
+    data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  return {
+    scanned_order_ids: source.scanned_order_ids,
+    manual_order_ids: source.manual_order_ids,
+    unscanned_reason: source.unscanned_reason,
+    left_behind: source.left_behind,
+  };
+}

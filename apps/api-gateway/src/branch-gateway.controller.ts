@@ -20,7 +20,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import { Roles as RoleEnum } from '@app/common';
+import { hqDispatchSelectionOf, Roles as RoleEnum } from '@app/common';
 import {
   Observable,
   catchError,
@@ -1237,6 +1237,36 @@ export class BranchGatewayController {
           description:
             "Majburiy: pochtadan jo'natiladigan buyurtmalar. Birortasi shu pochtada bo'lmasa — 409 (id'lar xabarda), hech narsa jo'natilmaydi",
         },
+        scanned_order_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            "ZQ5cb1KC: `order_ids` dan QR skan bilan tanlanganlari. `scanned_order_ids` va `manual_order_ids` da yo'q tanlov — SKANSIZ (belgisiz so'rov ham shunday): faqat superadmin, `unscanned_reason` bilan; aks holda 403 `unscanned_selection_forbidden` (`details.order_ids`)",
+        },
+        manual_order_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            "ZQ5cb1KC: QR o'qilmadi — EL raqami qo'lda kiritilganlar (skan hisoblanadi, tarixda «qo'lda»)",
+        },
+        unscanned_reason: {
+          type: 'string',
+          description:
+            "ZQ5cb1KC: skansiz tanlov sababi (superadmin, 3–500 belgi); yo'q — 400 `unscanned_reason_required`. Har buyurtma tarixiga «skansiz tanlandi (superadmin): sabab»",
+        },
+        left_behind: {
+          type: 'object',
+          description:
+            "ZQ5cb1KC: pochtada tanlanmay QOLADIGAN har buyurtma sabab bilan: `{ order_ids, reason: not_found | damaged | next_bag | other, note }` (`other` — izoh majburiy). Qoldiq bor, sabab yo'q — 400 `left_behind_reason_required` (`details.order_ids` — qoldiqlar); `order_ids` da yo'q qoldiq (pochtaga yangi tushgan) — 409 `post_orders_changed` (`details.order_ids`). Hech narsa jo'natilmaydi. Sabab, xodim va vaqt har qoldirilgan buyurtma tarixiga yoziladi",
+          properties: {
+            order_ids: { type: 'array', items: { type: 'string' } },
+            reason: {
+              type: 'string',
+              enum: ['not_found', 'damaged', 'next_bag', 'other'],
+            },
+            note: { type: 'string' },
+          },
+        },
       },
     },
   })
@@ -1248,6 +1278,7 @@ export class BranchGatewayController {
     req: {
       user?: { sub?: string; roles?: string[]; branch_id?: string | null };
     },
+    @Body() body?: Record<string, unknown>,
   ) {
     const normalizedOrderIds = Array.isArray(orderIds)
       ? orderIds.map((id) => String(id ?? '').trim()).filter(Boolean)
@@ -1268,6 +1299,7 @@ export class BranchGatewayController {
             post_id: postId,
             destination_branch_id: destinationBranchId,
             order_ids: normalizedOrderIds,
+            ...hqDispatchSelectionOf(body),
             requester: this.toRequester(req),
           },
         )
@@ -1386,6 +1418,36 @@ export class BranchGatewayController {
           description:
             "Majburiy (1–1000): pochtadan beriladigan buyurtmalar. Birortasi shu pochtada bo'lmasa — 409 `order_not_in_post`, hech narsa berilmaydi",
         },
+        scanned_order_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            "ZQ5cb1KC: `order_ids` dan QR skan bilan tanlanganlari. `scanned_order_ids` va `manual_order_ids` da yo'q tanlov — SKANSIZ (belgisiz so'rov ham shunday): faqat superadmin, `unscanned_reason` bilan; aks holda 403 `unscanned_selection_forbidden` (`details.order_ids`)",
+        },
+        manual_order_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            "ZQ5cb1KC: QR o'qilmadi — EL raqami qo'lda kiritilganlar (skan hisoblanadi, tarixda «qo'lda»)",
+        },
+        unscanned_reason: {
+          type: 'string',
+          description:
+            "ZQ5cb1KC: skansiz tanlov sababi (superadmin, 3–500 belgi); yo'q — 400 `unscanned_reason_required`. Har buyurtma tarixiga «skansiz tanlandi (superadmin): sabab»",
+        },
+        left_behind: {
+          type: 'object',
+          description:
+            "ZQ5cb1KC: pochtada tanlanmay QOLADIGAN har buyurtma sabab bilan: `{ order_ids, reason: not_found | damaged | next_bag | other, note }` (`other` — izoh majburiy). Qoldiq bor, sabab yo'q — 400 `left_behind_reason_required` (`details.order_ids` — qoldiqlar); `order_ids` da yo'q qoldiq (pochtaga yangi tushgan) — 409 `post_orders_changed` (`details.order_ids`). Hech narsa jo'natilmaydi. Sabab, xodim va vaqt har qoldirilgan buyurtma tarixiga yoziladi",
+          properties: {
+            order_ids: { type: 'array', items: { type: 'string' } },
+            reason: {
+              type: 'string',
+              enum: ['not_found', 'damaged', 'next_bag', 'other'],
+            },
+            note: { type: 'string' },
+          },
+        },
       },
     },
   })
@@ -1394,6 +1456,7 @@ export class BranchGatewayController {
     @Body('courier_id') courierId: unknown,
     @Body('order_ids') orderIds: unknown,
     @Req() req: { user?: { sub?: string; roles?: string[] } },
+    @Body() body?: Record<string, unknown>,
   ) {
     const normalizedCourierId = bigintIdText(courierId);
     if (!normalizedCourierId) {
@@ -1420,6 +1483,7 @@ export class BranchGatewayController {
           post_id: postId,
           courier_id: normalizedCourierId,
           order_ids: normalizedOrderIds as string[],
+          ...hqDispatchSelectionOf(body),
           requester: this.toRequester(req),
         },
       )

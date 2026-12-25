@@ -76,6 +76,7 @@ import {
   ActivityLogQuery,
   BranchType,
   BranchUserRole,
+  buildPostDispatchAnnotation,
   type CoverageDistrict,
   courierPostOrdersQuery,
   COURIER_LIST_HIDDEN_STATUSES,
@@ -88,7 +89,11 @@ import {
   fetchScanOrderSummaries,
   formatOrderNumber,
   formatOrderRef,
+  type HqDispatchSelectionInput,
+  type HqDispatchSelectionPlan,
+  isSuperadminRequester,
   Order_status,
+  planHqDispatchSelection,
   POST_RECEIVED_TRACKING_NOTES,
   COURIER_SCAN_TRACKING_NOTES,
   Post_status,
@@ -11250,7 +11255,17 @@ export class LogisticsServiceService implements OnModuleInit {
    */
   async dispatchPostToCourier(
     requester: RequesterContext | undefined,
-    dto: { post_id?: unknown; courier_id?: unknown; order_ids?: unknown },
+    dto: {
+      post_id?: unknown;
+      courier_id?: unknown;
+      order_ids?: unknown;
+      /**
+       * ZQ5cb1KC: tanlov qanday qilingani va qoldiqlar sababi
+       * (`planHqDispatchSelection`). Controller HAR DOIM obyekt beradi;
+       * `undefined` — faqat ichki chaqiruvlar (spec'lar), tekshiruvsiz.
+       */
+      selection?: HqDispatchSelectionInput;
+    },
   ) {
     // a) So'rovchi.
     await this.assertNewPostsRequester(requester);
@@ -11331,6 +11346,33 @@ export class LogisticsServiceService implements OnModuleInit {
         `Tanlangan ${missingIds.length} ta buyurtma bu pochtada yo'q: ${coverageOrderIdList(missingIds)}. Sahifani yangilab, qayta tanlang. Hech narsa berilmadi`,
         rejectionData('order_not_in_post', { order_ids: missingIds }),
       );
+    }
+
+    // d2) ZQ5cb1KC: tanlov faqat skan / qo'lda EL bilan (skansiz —
+    // superadmin, sabab bilan), pochtada qoladigan har biri sabab bilan.
+    let selectionPlan: HqDispatchSelectionPlan | null = null;
+    if (dto?.selection !== undefined) {
+      const planned = planHqDispatchSelection({
+        selectedIds,
+        postOrderIds: postOrders
+          .filter((order) => {
+            const flags = order as { isDeleted?: unknown; is_deleted?: unknown };
+            return flags.isDeleted !== true && flags.is_deleted !== true;
+          })
+          .map((order) => canonicalBigintId(order?.id) ?? ''),
+        input: dto.selection,
+        isSuperadmin: isSuperadminRequester(requester?.roles),
+      });
+      if (!planned.ok) {
+        const { rejection } = planned;
+        throw new RpcException(
+          errorRes(rejection.message, rejection.status, {
+            reason: rejection.reason,
+            details: { post_id: postId, ...rejection.details },
+          }),
+        );
+      }
+      selectionPlan = planned.plan;
     }
 
     // e) Bekor / yopilgan / o'chirilgan — jimgina o'tkazib yuboriladi.
@@ -11461,6 +11503,20 @@ export class LogisticsServiceService implements OnModuleInit {
       );
     }
 
+    // ZQ5cb1KC: qoldirilgan / skansiz / qo'lda — har buyurtma tarixiga
+    // (buyurtmalar allaqachon kuryerda — xatosi so'rovni buzmaydi).
+    if (selectionPlan) {
+      await this.annotatePostDispatch(
+        buildPostDispatchAnnotation({
+          postId,
+          plan: selectionPlan,
+          movedIds: moved.map((order) => String(order.id)),
+          destination: { kind: 'courier', id: courierId },
+          requester,
+        }),
+      );
+    }
+
     await this.activityLog.log({
       entity_type: 'Post',
       entity_id: String(targetPost.id),
@@ -11476,6 +11532,21 @@ export class LogisticsServiceService implements OnModuleInit {
         source_post_id: postId,
         source_region_id: regionId,
         source_post_deleted: postDeleted,
+        ...(selectionPlan?.leftBehindIds.length
+          ? {
+              left_behind_count: selectionPlan.leftBehindIds.length,
+              left_behind_reason: selectionPlan.leftBehind?.reason ?? null,
+            }
+          : {}),
+        ...(selectionPlan?.unscannedIds.length
+          ? {
+              unscanned_count: selectionPlan.unscannedIds.length,
+              unscanned_reason: selectionPlan.unscannedReason,
+            }
+          : {}),
+        ...(selectionPlan?.manualIds.length
+          ? { manual_count: selectionPlan.manualIds.length }
+          : {}),
       },
     });
 
@@ -11490,12 +11561,36 @@ export class LogisticsServiceService implements OnModuleInit {
         skipped_order_ids: skippedIds,
         failed,
         post_deleted: postDeleted,
+        // ZQ5cb1KC: Bosh ofisda (pochtada) sabab bilan qoldirilganlar.
+        left_behind_order_ids: selectionPlan?.leftBehindIds ?? [],
+        left_behind_reason: selectionPlan?.leftBehind?.reason ?? null,
       },
       200,
       failed.length
         ? `${movedIds.length} ta buyurtma kuryerga berildi, ${failed.length} tasi berilmadi`
         : 'Pochta buyurtmalari kuryerga berildi',
     );
+  }
+
+  /**
+   * ZQ5cb1KC: Bosh ofis jo'natishi tarixi (`order.post_dispatch.annotate`).
+   * Buyurtmalar allaqachon ko'chgan — xatosi so'rovni buzmaydi.
+   */
+  private async annotatePostDispatch(
+    annotation: Record<string, unknown> | null,
+  ): Promise<void> {
+    if (!annotation) return;
+    try {
+      await lastValueFrom(
+        this.orderClient
+          .send({ cmd: 'order.post_dispatch.annotate' }, annotation)
+          .pipe(timeout(15000)),
+      );
+    } catch (error: unknown) {
+      this.logger.warn(
+        `post→HQ kuryer: pochta #${String(annotation.post_id)} tarixi yozilmadi: ${(error as Error)?.message ?? String(error)}`,
+      );
+    }
   }
 
   /**
