@@ -106,6 +106,8 @@ function makeService(base: Row, orderOver: Row = {}) {
   const tracking: Row[] = [];
   const custody: Row[] = [];
   const approvals = extraCostApprovalTable([]);
+  const resetSettlement = jest.fn().mockResolvedValue(undefined);
+  const activityLog = jest.fn().mockResolvedValue(undefined);
 
   const orderRepo = {
     findOne: jest.fn(() => Promise.resolve({ ...order })),
@@ -152,7 +154,7 @@ function makeService(base: Row, orderOver: Row = {}) {
         return Promise.resolve();
       }),
     },
-    activityLog: { log: jest.fn().mockResolvedValue(undefined) },
+    activityLog: { log: activityLog },
     custody: {
       auditActor: jest.fn(() => ({})),
       toTrackingRole: jest.fn(() => 'superadmin'),
@@ -205,7 +207,7 @@ function makeService(base: Row, orderOver: Row = {}) {
       legs.push(leg);
       return Promise.resolve();
     }),
-    resetSettlementOnRollback: jest.fn().mockResolvedValue(undefined),
+    resetSettlementOnRollback: resetSettlement,
     mergePartialChildrenBack: jest.fn().mockResolvedValue(0),
     syncOrderToSearch: jest.fn().mockResolvedValue(undefined),
     queueExternalStatusSync: jest.fn().mockResolvedValue(undefined),
@@ -220,7 +222,17 @@ function makeService(base: Row, orderOver: Row = {}) {
     ),
   });
 
-  return { s, legs, enqueued, saved, tracking, custody, queryRunner };
+  return {
+    s,
+    legs,
+    enqueued,
+    saved,
+    tracking,
+    custody,
+    queryRunner,
+    resetSettlement,
+    activityLog,
+  };
 }
 
 /** Pul izi: kassa oyoqlari + finance/settlement outbox hodisalari. */
@@ -235,9 +247,9 @@ const moneyTrail = (h: ReturnType<typeof makeService>) => ({
   finance: h.enqueued
     .filter((e) => e.target === 'FINANCE')
     .map((e) => ({ cmd: e.cmd, payload: e.payload })),
-  resetSettlement: (
-    h.s.resetSettlementOnRollback as jest.Mock
-  ).mock.calls.map((call: unknown[]) => call.slice(1)),
+  resetSettlement: h.resetSettlement.mock.calls.map((call: unknown[]) =>
+    call.slice(1),
+  ),
 });
 
 /**
@@ -343,7 +355,7 @@ describe('Rollback «Bekor qilindi» — posilka joyi (parcel_place)', () => {
     ]);
 
     // Jurnal: tanlov yozildi.
-    expect(h.s.activityLog.log).toHaveBeenCalledWith(
+    expect(h.activityLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'order.rollback',
         metadata: expect.objectContaining({

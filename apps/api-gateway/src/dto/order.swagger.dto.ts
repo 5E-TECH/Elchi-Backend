@@ -36,6 +36,8 @@ import {
   ORDER_ROLLBACK_REASON_COMMENT_MIN,
   ORDER_ROLLBACK_REASON_MESSAGES,
   ORDER_ROLLBACK_REASONS,
+  ORDER_ROLLBACK_PARCEL_PLACES,
+  type OrderRollbackParcelPlace,
   type OrderRollbackReason,
 } from '@app/common';
 import {
@@ -1367,6 +1369,22 @@ export class RollbackOrderRequestDto {
   @IsOptional()
   @IsEnum(RollbackOrderTargetStatusDto)
   target_status?: RollbackOrderTargetStatusDto;
+
+  // Ega 2026-12-26 (EL-110850): «Bekor qilindi»da posilka hozir qayerda.
+  @ApiPropertyOptional({
+    enum: ORDER_ROLLBACK_PARCEL_PLACES,
+    example: 'hq',
+    description:
+      'Faqat `target_status: cancelled`: posilka hozir qayerda. `current` (sukut) — hozirgi joyida ' +
+      'qoladi (filial yoki kuryer, avvalgidek). `hq` — posilka Bosh ofisda: holat yozilgan ' +
+      "tranzaksiyada egalik HQ'ga o'tadi (Pochta → Rad etilgan → «Tezkor qabul» bilan bir xil), " +
+      'custody hodisasi va tarix qatori yoziladi, buyurtma darhol HQ «Marketga topshirish» ' +
+      "ro'yxatiga tushadi. Pul oyoqlari `current` bilan AYNI. `hq` ni faqat superadmin tanlaydi " +
+      '(menejer/kuryer — 400 `SUPERADMIN_ONLY`); boshqa maqsad bilan — 400 `INVALID_TARGET`.',
+  })
+  @IsOptional()
+  @IsIn(ORDER_ROLLBACK_PARCEL_PLACES)
+  parcel_place?: OrderRollbackParcelPlace;
 
   // Ega 2026-12-18 (qaytarish 3-bosqich): sabab MAJBURIY.
   @ApiProperty({

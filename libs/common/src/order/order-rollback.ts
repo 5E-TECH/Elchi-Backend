@@ -175,8 +175,7 @@ export type OrderRollbackParcelPlace =
 
 export const ORDER_ROLLBACK_PARCEL_PLACE_MESSAGES = {
   invalid: "Noto'g'ri posilka joyi (ruxsat: current, hq)",
-  cancelledOnly:
-    'Posilka joyi faqat «Bekor qilindi»ga qaytarishda tanlanadi',
+  cancelledOnly: 'Posilka joyi faqat «Bekor qilindi»ga qaytarishda tanlanadi',
   superadminOnly: 'Posilkani «Bosh ofisda» deb faqat superadmin belgilay oladi',
 } as const;
 
