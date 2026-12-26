@@ -173,3 +173,74 @@ describe('BranchServiceController — kuryer o`tkazish (R3)', () => {
     expect(rmqService.ack).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * ZQ5cb1KC — `branch.post.dispatch` tanlov maydonlarini HAR DOIM obyekt
+ * qilib uzatadi: belgisiz (eski sahifa / API) so'rov ham tekshiriladi.
+ */
+describe('BranchServiceController — branch.post.dispatch tanlovi', () => {
+  function setup() {
+    const rmqService = { ack: jest.fn(), nackForError: jest.fn() };
+    const branchService = {
+      dispatchPostToBranch: jest
+        .fn()
+        .mockResolvedValue({ statusCode: 200, message: 'ok', data: {} }),
+    };
+    const controller = new BranchServiceController(
+      rmqService as never,
+      branchService as never,
+    );
+    const context = {
+      getPattern: () => 'branch.post.dispatch',
+      getMessage: () => ({ fields: { redelivered: false } }),
+      getChannelRef: () => ({ ack: jest.fn(), nack: jest.fn() }),
+    };
+    return { controller, branchService, context };
+  }
+
+  it('tanlov maydonlari uzatiladi', async () => {
+    const { controller, branchService, context } = setup();
+    const requester = { id: '269', roles: ['registrator'] };
+    await controller.dispatchPostToBranch(
+      {
+        source_branch_id: '10',
+        post_id: '900',
+        destination_branch_id: '20',
+        order_ids: ['1', '2'],
+        requester,
+        scanned_order_ids: ['1'],
+        manual_order_ids: ['2'],
+        left_behind: { order_ids: ['3'], reason: 'damaged' },
+      },
+      context as never,
+    );
+    expect(branchService.dispatchPostToBranch).toHaveBeenCalledWith(
+      '10',
+      '900',
+      '20',
+      ['1', '2'],
+      requester,
+      {
+        scanned_order_ids: ['1'],
+        manual_order_ids: ['2'],
+        unscanned_reason: undefined,
+        left_behind: { order_ids: ['3'], reason: 'damaged' },
+      },
+    );
+  });
+
+  it('maydonlar yo‘q bo‘lsa ham obyekt (undefined emas) uzatiladi', async () => {
+    const { controller, branchService, context } = setup();
+    await controller.dispatchPostToBranch(
+      { source_branch_id: '10', post_id: '900', destination_branch_id: '20' },
+      context as never,
+    );
+    const selection = branchService.dispatchPostToBranch.mock.calls[0][5];
+    expect(selection).toEqual({
+      scanned_order_ids: undefined,
+      manual_order_ids: undefined,
+      unscanned_reason: undefined,
+      left_behind: undefined,
+    });
+  });
+});

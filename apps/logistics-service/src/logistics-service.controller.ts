@@ -6,7 +6,7 @@ import {
   RmqContext,
   RpcException,
 } from '@nestjs/microservices';
-import { RmqService, executeAndAck } from '@app/common';
+import { RmqService, executeAndAck, hqDispatchSelectionOf } from '@app/common';
 import { LogisticsServiceService } from './logistics-service.service';
 import type { RejectedPostDirection } from './logistics-service.service';
 import { CreateDistrictDto } from './dto/create-district.dto';
@@ -569,6 +569,8 @@ export class LogisticsServiceController {
         post_id: data?.post_id,
         courier_id: data?.courier_id,
         order_ids: data?.order_ids,
+        // ZQ5cb1KC: HAR DOIM obyekt — belgisiz so'rov ham tekshiriladi.
+        selection: hqDispatchSelectionOf(data),
       }),
     );
   }
