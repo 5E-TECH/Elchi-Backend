@@ -1589,6 +1589,8 @@ export class OrderServiceController {
         /** (ega 2026-12-18) Sayt/bot — majburiy (gateway); kargo yo'lida yo'q. */
         reason?: string;
         reason_comment?: string;
+        /** (ega 2026-12-26) «Bekor qilindi»da posilka joyi: `current` | `hq`. */
+        parcel_place?: string | null;
       };
       request_id?: string;
     },

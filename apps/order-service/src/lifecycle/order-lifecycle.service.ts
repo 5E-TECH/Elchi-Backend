@@ -123,6 +123,9 @@ import {
   CARRIER_DISPATCH_COURIER_CHANGED_EVENT,
   resolveOrderRollbackReason,
   type ResolvedOrderRollbackReason,
+  resolveOrderRollbackParcelPlace,
+  ORDER_ROLLBACK_PARCEL_PLACE_MESSAGES,
+  ORDER_ROLLBACK_PARCEL_HQ_NOTE,
   formatOrderRef,
   captureException,
 } from '@app/common';
@@ -766,6 +769,13 @@ export const CANCELLED_POST_RETURNED_TRACKING_ACTION =
  */
 export const HQ_CANCELLED_SCAN_RECEIVED_TRACKING_ACTION =
   'cancelled_hq_scan_received';
+/**
+ * Ega 2026-12-26 (EL-110850): superadmin sotilgan / to'langan buyurtmani
+ * «Bekor qilindi»ga qaytardi va posilka Bosh ofisda deb belgiladi (rollback
+ * `parcel_place: hq`) — tarixda «Qaytarishda posilka Bosh ofisda deb
+ * belgilandi (oldin: …)» qatori.
+ */
+export const ROLLBACK_PARCEL_HQ_TRACKING_ACTION = 'rollback_parcel_marked_hq';
 /**
  * CY4FfGex — `hq_cancelled_receive` qulf ostida mos kelmadi: buyurtma shu
  * orada qabul qilingan, pochtaga solingan yoki holati o'zgargan.
@@ -6292,20 +6302,26 @@ export class OrderLifecycleService {
     manager: EntityManager,
     /** Rollbackdan OLDINGI `sold_at` — qaytariladigan sotuvning tokeni. */
     previousSoldAt?: string | null,
+    /**
+     * Chaqiruvchi yozgan holat (ombor hook'i uni keyin `returned_to_market`
+     * ga o'zgartirgan bo'lishi mumkin). Berilmasa — `order.status`.
+     */
+    writtenStatus?: Order_status,
   ): Promise<void> {
+    const newStatus = writtenStatus ?? order.status;
     const soldStates = [
       Order_status.SOLD,
       Order_status.PAID,
       Order_status.PARTLY_PAID,
     ];
     const enteredSold =
-      soldStates.includes(order.status) && !soldStates.includes(oldStatus);
+      soldStates.includes(newStatus) && !soldStates.includes(oldStatus);
     // y2RarzlT: rollback «Bekor qilish» (sold-holat → CANCELLED) ham sotuvdan
     // chiqish — foyda va operator ulushi WAITING dagidek qaytariladi. Bu
     // o'tish faqat rollback yo'lida mavjud (`isValidRollbackStatusTransition`).
     const leftSold =
-      (order.status === Order_status.WAITING ||
-        order.status === Order_status.CANCELLED) &&
+      (newStatus === Order_status.WAITING ||
+        newStatus === Order_status.CANCELLED) &&
       soldStates.includes(oldStatus);
 
     if (enteredSold) {
@@ -6774,6 +6790,11 @@ export class OrderLifecycleService {
       target_status?: 'waiting' | 'cancelled' | 'cancelled_sent';
       reason?: string;
       reason_comment?: string;
+      /**
+       * Ega 2026-12-26 (EL-110850): «Bekor qilindi»ga qaytarishda posilka
+       * hozir qayerda — `current` (sukut) | `hq` (faqat superadmin).
+       */
+      parcel_place?: string | null;
     },
     requestId?: string,
   ) {
@@ -6859,6 +6880,51 @@ export class OrderLifecycleService {
         statusCode: 400,
         code: ORDER_ROLLBACK_ERROR_CODES.INVALID_TARGET,
         message: 'cancelled_sent rollback faqat courier uchun ruxsat etilgan',
+      });
+    }
+    /**
+     * Ega 2026-12-26 (EL-110850): «Bekor qilindi»ga qaytarishda posilka joyi.
+     * Ilgari rollback egalikni (holder) o'zgartirmasdi — posilka aslida Bosh
+     * ofisda bo'lsa ham buyurtma sotgan filialda qolar, HQ «Marketga
+     * topshirish» ro'yxatiga tushmasdi (registrator «Tezkor qabul»
+     * qilguncha). `hq` — holat yozilgan tranzaksiyada egalik HQ'ga o'tadi.
+     * Pulga tegmaydi: kassa / daftar oyoqlari `current` bilan AYNI.
+     */
+    const parcelPlaceResult = resolveOrderRollbackParcelPlace(
+      dto?.parcel_place,
+    );
+    if (!parcelPlaceResult.ok) {
+      throw new RpcException({
+        statusCode: 400,
+        code: ORDER_ROLLBACK_ERROR_CODES.INVALID_TARGET,
+        message: parcelPlaceResult.message,
+      });
+    }
+    const parcelToHq = parcelPlaceResult.place === 'hq';
+    if (parcelToHq && rollbackTarget !== 'cancelled') {
+      throw new RpcException({
+        statusCode: 400,
+        code: ORDER_ROLLBACK_ERROR_CODES.INVALID_TARGET,
+        message: ORDER_ROLLBACK_PARCEL_PLACE_MESSAGES.cancelledOnly,
+      });
+    }
+    if (parcelToHq && !isSuperAdmin) {
+      throw new RpcException({
+        statusCode: 400,
+        code: ORDER_ROLLBACK_ERROR_CODES.SUPERADMIN_ONLY,
+        message: ORDER_ROLLBACK_PARCEL_PLACE_MESSAGES.superadminOnly,
+      });
+    }
+    // HQ id — tranzaksiyadan OLDIN, qat'iy: noma'lum bo'lsa hech narsa
+    // yozilmaydi (aks holda egalik «HQ» emas, bo'sh filialga ketardi).
+    const parcelHqBranchId = parcelToHq
+      ? await Promise.resolve(this.lookup.getHqBranchId()).catch(() => null)
+      : null;
+    if (parcelToHq && !parcelHqBranchId) {
+      throw new RpcException({
+        statusCode: 503,
+        message:
+          "Bosh ofis filiali aniqlanmadi — birozdan so'ng qayta urinib ko'ring",
       });
     }
 
@@ -7787,12 +7853,24 @@ export class OrderLifecycleService {
             ...extraCostReset,
             ...saleMarketPaidReset,
             ...withheldNoteReset,
+            // Ega 2026-12-26: posilka Bosh ofisda — «Tezkor qabul» bilan AYNI
+            // yozuv (logistics `applyHqScanReceive`): filial HQ, kuryer
+            // bo'shaydi; egalik `resolveHolderFromState` bilan HQ ga o'tadi,
+            // custody hodisasi va `last_handover_*` `updateFull` da.
+            ...(parcelToHq
+              ? {
+                  branch_id: parcelHqBranchId,
+                  courier_id: null,
+                  assigned_at: null,
+                }
+              : {}),
           },
           {
             id: requester.id,
             roles: requester.roles,
             note: `Rollback to ${rollbackTarget}`,
             audit: false,
+            ...(parcelToHq ? { rollback_parcel_hq: true } : {}),
           },
           tx,
           // y2RarzlT: sold/paid/partly_paid/closed → CANCELLED faqat rollbackda
@@ -7940,6 +8018,10 @@ export class OrderLifecycleService {
       ...this.custody.auditActor(requester),
       metadata: {
         rollback_target: rollbackTarget,
+        // Ega 2026-12-26: «Bekor qilindi»da posilka joyi (`current` | `hq`).
+        ...(rollbackTarget === 'cancelled'
+          ? { parcel_place: parcelPlaceResult.place }
+          : {}),
         // (ega 2026-12-18) Buyurtma tarixida «izoh» (tracking audit `note`).
         ...(rollbackReason
           ? {
@@ -8108,9 +8190,12 @@ export class OrderLifecycleService {
           : '');
     if (rollbackTarget === 'cancelled') {
       return successRes(
-        {},
+        { parcel_place: parcelPlaceResult.place },
         200,
-        `Order CANCELLED holatiga qaytarildi${courierCreditNote}`,
+        `Order CANCELLED holatiga qaytarildi${courierCreditNote}` +
+          (parcelToHq
+            ? ". Posilka Bosh ofisda deb belgilandi — marketga topshirish ro'yxatida"
+            : ''),
       );
     }
     if (rollbackTarget === 'cancelled_sent') {
@@ -19685,6 +19770,12 @@ export class OrderLifecycleService {
        */
       hq_cancelled_receive?: HqCancelledReceiveMarker | null;
       /**
+       * Ega 2026-12-26 — faqat `rollbackOrderToWaiting` (`parcel_place: hq`):
+       * holat «Bekor»ga yozilayotgan o'sha yozuvda egalik HQ'ga o'tdi. Tarix
+       * qatori (`rollback_parcel_marked_hq`) va custody izohi shundan.
+       */
+      rollback_parcel_hq?: boolean | null;
+      /**
        * HQ «Filialga qaytarish»: holat o'zgarmaydi (`cancelled (sent)`),
        * shuning uchun tarixdagi «HQ filialga qaytardi» qatori shundan.
        */
@@ -20101,6 +20192,29 @@ export class OrderLifecycleService {
       ? await this.resolveUserTrackingName(hqCancelledReceiveCourierId)
       : null;
 
+    // Ega 2026-12-26: rollback «Bekor qilindi» + posilka Bosh ofisda. Oldingi
+    // joy nomi YOZUVDAN OLDIN (tizim nomidan) — tarix qatori uchun.
+    const rollbackParcelHq =
+      requester?.rollback_parcel_hq === true &&
+      order.holder_type === OrderHolderType.HQ &&
+      previousHolderType !== OrderHolderType.HQ;
+    const rollbackParcelFromCourierId =
+      rollbackParcelHq && previousHolderType === OrderHolderType.COURIER
+        ? String(previousHolderCourierId ?? '').trim() || null
+        : null;
+    const rollbackParcelFromBranchId =
+      rollbackParcelHq && !rollbackParcelFromCourierId
+        ? String(previousHolderBranchId ?? '').trim() || null
+        : null;
+    const rollbackParcelFromLabel = rollbackParcelFromCourierId
+      ? await this.resolveUserTrackingName(rollbackParcelFromCourierId)
+      : rollbackParcelFromBranchId
+        ? await this.resolveBranchTrackingLabel(
+            rollbackParcelFromBranchId,
+            null,
+          )
+        : null;
+
     const writeOrderChanges = async (manager: EntityManager): Promise<void> => {
       const orderRepo = manager.getRepository(Order);
       const trackingRepo = manager.getRepository(OrderTracking);
@@ -20376,6 +20490,65 @@ export class OrderLifecycleService {
             },
             // Izoh yo'q: frontend tarixda izohni tavsifdan oldin ko'rsatadi —
             // logistics'ning inglizcha texnik izohi o'zbekcha jumlani yopardi.
+            note: null,
+          },
+          trackingRepo,
+        );
+      }
+
+      // Ega 2026-12-26: rollback «Bekor qilindi» + posilka Bosh ofisda. Holat
+      // qatori (sotilgan → bekor) yuqorida; posilka qayerdan HQ'ga
+      // «olingani» — alohida qator (custody hodisasi tarixda ko'rinmaydi).
+      if (rollbackParcelHq) {
+        const fromCourier = rollbackParcelFromCourierId !== null;
+        const where = fromCourier
+          ? rollbackParcelFromLabel
+            ? `kuryer ${rollbackParcelFromLabel}da edi`
+            : 'kuryerda edi'
+          : rollbackParcelFromLabel
+            ? `${rollbackParcelFromLabel} filialida edi`
+            : previousHolderType === OrderHolderType.BRANCH
+              ? 'filialda edi'
+              : null;
+        await this.custody.createTrackingEvent(
+          {
+            order_id: order.id,
+            from_status: order.status,
+            to_status: order.status,
+            changed_by: String(requester?.id ?? 'system'),
+            changed_by_role: requester?.id
+              ? this.custody.toTrackingRole(requester.roles)
+              : 'system',
+            action: ROLLBACK_PARCEL_HQ_TRACKING_ACTION,
+            description: where
+              ? `${ORDER_ROLLBACK_PARCEL_HQ_NOTE} (oldin ${where})`
+              : ORDER_ROLLBACK_PARCEL_HQ_NOTE,
+            old_value: {
+              holder_type: previousHolderType ?? null,
+              holder_branch_id: previousHolderBranchId ?? null,
+              holder_courier_id: previousHolderCourierId ?? null,
+            },
+            new_value: {
+              holder_type: order.holder_type,
+              holder_branch_id: order.holder_branch_id ?? null,
+              holder_courier_id: order.holder_courier_id ?? null,
+            },
+            metadata: {
+              source_type: fromCourier
+                ? 'COURIER'
+                : (previousHolderType ?? null),
+              source_branch_id: rollbackParcelFromBranchId,
+              source_branch: fromCourier ? null : rollbackParcelFromLabel,
+              ...(fromCourier
+                ? {
+                    source_courier_id: rollbackParcelFromCourierId,
+                    source_courier: rollbackParcelFromLabel,
+                  }
+                : {}),
+              placed_by: requester?.id ? String(requester.id) : null,
+              via: 'rollback',
+            },
+            // Izoh yo'q: frontend izohni tavsifdan oldin ko'rsatadi.
             note: null,
           },
           trackingRepo,
@@ -20666,7 +20839,9 @@ export class OrderLifecycleService {
             changed_by_role: requester?.id
               ? this.custody.toTrackingRole(requester.roles)
               : 'system',
-            note: requester?.note ?? 'Order custody changed',
+            note: rollbackParcelHq
+              ? ORDER_ROLLBACK_PARCEL_HQ_NOTE
+              : (requester?.note ?? 'Order custody changed'),
           },
           custodyRepo,
         );
@@ -20678,6 +20853,11 @@ export class OrderLifecycleService {
       // Bekor pochtada qabul qilinmagan buyurtma hech qayerga KELMADI va
       // kuryerga yangidan BERILMADI — ombor harakati, «kuryerga biriktirildi»
       // xabari va 2-xil yetkazuvchiga jo'natish yo'q.
+      // Ombor hook'i Markaziy ombor buyurtmasini omborga qaytarib holatni
+      // (`returned_to_market`) shu yerda o'zgartirishi mumkin. Moliya hodisasi
+      // CHAQIRUVCHI yozgan holat bo'yicha: rollback «sotilgan → bekor» + HQ
+      // (ega 2026-12-26) da foyda qaytishi (`leftSold`) yo'qolmasin.
+      const writtenStatus = order.status;
       if (!canceledPostUnreceived) {
         await this.orderWarehouse?.onOrderWritten(
           {
@@ -20719,12 +20899,13 @@ export class OrderLifecycleService {
       // SELL_PROFIT ledger entry on entering a sold state, earning removal on
       // rollback. Enqueued in this transaction so events are durable iff the
       // order change commits; finance-service dedupes on order_id.
-      if (oldStatus !== order.status) {
+      if (oldStatus !== writtenStatus) {
         await this.enqueueFinanceOnStatusChange(
           order,
           oldStatus,
           manager,
           previousSoldAt,
+          writtenStatus,
         );
       }
     };
