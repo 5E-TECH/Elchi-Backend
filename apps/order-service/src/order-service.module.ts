@@ -58,6 +58,7 @@ import { OrderIntakeService } from './intake/order-intake.service';
 import { PartnerIntakeExemptionService } from './intake/partner-intake-exemption.service';
 
 import { PostMembershipService } from './post-membership/post-membership.service';
+import { PostDispatchHistoryService } from './post-dispatch/post-dispatch-history.service';
 import { OpenCustodyByDistrictService } from './custody/open-custody-by-district.service';
 import { CustomerSegmentService } from './segment/customer-segment.service';
 import { OrderWarehouseService } from './warehouse/order-warehouse.service';
@@ -181,6 +182,8 @@ import { IntegrationOrderViewsService } from './integration-views/integration-or
     OrderWarehouseService,
     // Pochta ↔ buyurtma tarixi (`order.post_membership.find`, migratsiya 201).
     PostMembershipService,
+    // ZQ5cb1KC: Bosh ofis jo'natishi — qoldirilgan / skansiz / qo'lda tarix yozuvlari.
+    PostDispatchHistoryService,
     // Tuman ko'chganda ochiq custody buyurtmalari (RMQ: order.open_custody_by_district).
     OpenCustodyByDistrictService,
     // Bugungi qabul vaqti + kun almashish soati (order.intake.*, migratsiya 213).
