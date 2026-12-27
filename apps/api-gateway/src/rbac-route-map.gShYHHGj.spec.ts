@@ -382,6 +382,7 @@ describe('gShYHHGj — gateway RBAC xaritasi (metadata’dan avtomatik)', () => 
       for (const expected of [
         'GET /finance/history',
         'GET /finance/history/daily',
+        'GET /finance/history/summary',
         'GET /finance/financial-balance/daily',
         'GET /finance/cashbox/payments-meta',
         'GET /finance/cashbox/financial-balanse',

@@ -32,7 +32,24 @@ export const POST_DISPATCH_HISTORY_MAX_IDS = 5000;
 const QUERY_CHUNK = 1000;
 const POSITIVE_ID = /^[1-9]\d{0,17}$/;
 
-type AnnotateKind = 'left_behind' | 'unscanned' | 'manual';
+type AnnotateKind =
+  | 'left_behind'
+  | 'unscanned'
+  | 'manual'
+  | 'hq_unscanned_received';
+
+/**
+ * TC7: Bosh ofisda hozir qolib ketganlar jamlanmasi (bosh sahifa soni va
+ * ish kuni almashganda eslatma).
+ */
+export type PostLeftBehindSummary = {
+  /** Hozir qolib ketgan buyurtmalar soni. */
+  count: number;
+  /** Ular turgan pochtalar soni. */
+  posts_count: number;
+  /** Eng eski qoldirish (shu davrdagi birinchisi) — «N kundan beri». */
+  oldest_left_at: string | null;
+};
 
 export type PostLeftBehindInfo = {
   order_id: string;
@@ -132,6 +149,10 @@ export class PostDispatchHistoryService {
       string,
       unknown
     > | null;
+    const hqReceivedRaw = (payload?.hq_unscanned_received ?? null) as Record<
+      string,
+      unknown
+    > | null;
 
     const leftBehindIds = idList(leftBehindRaw?.order_ids);
     const leftBehindReason = leftBehindRaw?.reason;
@@ -144,6 +165,8 @@ export class PostDispatchHistoryService {
       badRequest('unscanned.reason majburiy');
     }
     const manualIds = idList(manualRaw?.order_ids);
+    const hqReceivedIds = idList(hqReceivedRaw?.order_ids);
+    const hqReceivedBranchName = cleanText(hqReceivedRaw?.branch_name);
 
     const entries: Array<{ orderId: string; kind: AnnotateKind }> = [
       ...leftBehindIds.map((orderId) => ({
@@ -155,6 +178,10 @@ export class PostDispatchHistoryService {
         kind: 'unscanned' as const,
       })),
       ...manualIds.map((orderId) => ({ orderId, kind: 'manual' as const })),
+      ...hqReceivedIds.map((orderId) => ({
+        orderId,
+        kind: 'hq_unscanned_received' as const,
+      })),
     ];
     if (!entries.length) {
       return successRes({ written: 0, missing_order_ids: [] });
@@ -237,6 +264,25 @@ export class PostDispatchHistoryService {
             },
             trackingRepo,
           );
+        } else if (entry.kind === 'hq_unscanned_received') {
+          await this.custody.createTrackingEvent(
+            {
+              ...base,
+              action: POST_TRACKING_ACTIONS.HQ_UNSCANNED_RECEIVED,
+              description:
+                `Bosh ofis skanerlamagan: pochta #${postId} dan qolgan buyurtma ` +
+                `filial qabulida skanerlanib olindi` +
+                (hqReceivedBranchName ? ` (${hqReceivedBranchName})` : ''),
+              metadata: {
+                post_id: postId,
+                destination: destinationMeta,
+                branch_name: hqReceivedBranchName,
+              },
+              note: 'Bosh ofis skanerlamagan',
+              skip_notification: true,
+            },
+            trackingRepo,
+          );
         } else {
           await this.custody.createTrackingEvent(
             {
@@ -278,6 +324,53 @@ export class PostDispatchHistoryService {
       );
     }
     return successRes(result);
+  }
+
+  /**
+   * TC7: Bosh ofisda (`branch_id` = HQ) hozir qolib ketgan buyurtmalar —
+   * soni, pochtalari va eng eskisi. Nomzodlar — `post_left_behind` qatori bor
+   * HQ buyurtmalari (yangi tur, kam); «hozir» qoidasi `findLeftBehind` bilan
+   * AYNI (oxirgi haqiqiy holat o'zgarishidan keyingi qoldirish).
+   */
+  async summarizeLeftBehind(
+    payload: { hq_branch_id?: unknown } | null | undefined,
+  ): Promise<PostLeftBehindSummary> {
+    const hqBranchId = canonicalId(payload?.hq_branch_id);
+    if (!hqBranchId) {
+      return { count: 0, posts_count: 0, oldest_left_at: null };
+    }
+    const candidates = await this.trackingRepo
+      .createQueryBuilder('t')
+      .innerJoin(Order, 'o', 'o.id = t.order_id')
+      .select('DISTINCT t.order_id', 'order_id')
+      .where('t.action = :action', {
+        action: POST_TRACKING_ACTIONS.LEFT_BEHIND,
+      })
+      .andWhere('o.branch_id = :hqBranchId', { hqBranchId })
+      .andWhere('o.isDeleted = :isDeleted', { isDeleted: false })
+      .getRawMany<{ order_id: string }>();
+    const ids = idList(candidates.map((row) => row.order_id));
+    const active: PostLeftBehindInfo[] = [];
+    for (let start = 0; start < ids.length; start += QUERY_CHUNK) {
+      active.push(
+        ...(await this.findLeftBehindChunk(
+          ids.slice(start, start + QUERY_CHUNK),
+        )),
+      );
+    }
+    const posts = new Set(
+      active.map((row) => row.post_id).filter((id): id is string => !!id),
+    );
+    const oldest = active.reduce<string | null>(
+      (min, row) =>
+        !min || row.first_left_at < min ? row.first_left_at : min,
+      null,
+    );
+    return {
+      count: active.length,
+      posts_count: posts.size,
+      oldest_left_at: oldest,
+    };
   }
 
   private async findLeftBehindChunk(

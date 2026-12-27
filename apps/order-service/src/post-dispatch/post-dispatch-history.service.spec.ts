@@ -44,6 +44,7 @@ describe('PostDispatchHistoryService', () => {
         'andWhere',
         'orderBy',
         'groupBy',
+        'innerJoin',
       ]) {
         qb[method] = jest.fn((...args: unknown[]) => {
           qbCalls.push({ method, args });
@@ -165,6 +166,42 @@ describe('PostDispatchHistoryService', () => {
       ]);
     });
 
+    it('⭐ TC8: Bosh ofis skanerlamagan — filialda olingan buyurtmaga «Bosh ofis skanerlamagan» qatori', async () => {
+      const ctx = setup({
+        orders: [{ id: '417', status: Order_status.WAITING }],
+      });
+      const res = await ctx.service.annotate({
+        post_id: '73',
+        destination: { kind: 'branch', id: '7' },
+        requester: { id: '578', roles: ['manager'] },
+        hq_unscanned_received: {
+          order_ids: ['417'],
+          branch_name: '  Filial   E ',
+        },
+      });
+      expect(res).toMatchObject({ data: { written: 1 } });
+      expect(ctx.custody.createTrackingEvent).toHaveBeenCalledWith(
+        {
+          order_id: '417',
+          from_status: Order_status.WAITING,
+          to_status: Order_status.WAITING,
+          changed_by: '578',
+          changed_by_role: 'registrator',
+          action: 'post_hq_unscanned_received',
+          description:
+            'Bosh ofis skanerlamagan: pochta #73 dan qolgan buyurtma filial qabulida skanerlanib olindi (Filial E)',
+          metadata: {
+            post_id: '73',
+            destination: { kind: 'branch', id: '7' },
+            branch_name: 'Filial E',
+          },
+          note: 'Bosh ofis skanerlamagan',
+          skip_notification: true,
+        },
+        ctx.txTrackingRepo,
+      );
+    });
+
     it('topilmagan buyurtma o‘tkazib yuboriladi va javobda aytiladi', async () => {
       const ctx = setup({ orders: [received('101')] });
       const res = await ctx.service.annotate({
@@ -196,6 +233,70 @@ describe('PostDispatchHistoryService', () => {
       const error = await rpcError(ctx.service.annotate(payload));
       expect(error).toMatchObject({ statusCode: 400 });
       expect(ctx.custody.createTrackingEvent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('summarizeLeftBehind (TC7)', () => {
+    it('⭐ HQ qoldiqlari: soni, pochtalari va eng eskisi — jo‘natilgani hisobga olinmaydi', async () => {
+      const ctx = setup({
+        rawQueue: [
+          // Nomzodlar: HQ'dagi, `post_left_behind` qatori borlar.
+          [{ order_id: '101' }, { order_id: '102' }, { order_id: '103' }],
+          [
+            {
+              order_id: '101',
+              created_at: '2026-12-24T08:00:00.000Z',
+              metadata: { reason: 'not_found', post_id: '500' },
+              changed_by: '90',
+            },
+            {
+              order_id: '102',
+              created_at: '2026-12-25T08:00:00.000Z',
+              metadata: { reason: 'damaged', post_id: '500' },
+              changed_by: '90',
+            },
+            {
+              order_id: '103',
+              created_at: '2026-12-22T08:00:00.000Z',
+              metadata: { reason: 'next_bag', post_id: '501' },
+              changed_by: '90',
+            },
+          ],
+          // 103 keyin jo'natilgan — endi qoldiq emas.
+          [{ order_id: '103', changed_at: '2026-12-23T08:00:00.000Z' }],
+        ],
+      });
+      await expect(
+        ctx.service.summarizeLeftBehind({ hq_branch_id: '9' }),
+      ).resolves.toEqual({
+        count: 2,
+        posts_count: 1,
+        oldest_left_at: '2026-12-24T08:00:00.000Z',
+      });
+      expect(ctx.qbCalls).toEqual(
+        expect.arrayContaining([
+          {
+            method: 'andWhere',
+            args: ['o.branch_id = :hqBranchId', { hqBranchId: '9' }],
+          },
+          {
+            method: 'andWhere',
+            args: ['o.isDeleted = :isDeleted', { isDeleted: false }],
+          },
+        ]),
+      );
+    });
+
+    it('qoldiq yo‘q yoki HQ noma’lum — 0', async () => {
+      const empty = setup({ rawQueue: [[]] });
+      await expect(
+        empty.service.summarizeLeftBehind({ hq_branch_id: '9' }),
+      ).resolves.toEqual({ count: 0, posts_count: 0, oldest_left_at: null });
+      const noHq = setup();
+      await expect(
+        noHq.service.summarizeLeftBehind({ hq_branch_id: '' }),
+      ).resolves.toEqual({ count: 0, posts_count: 0, oldest_left_at: null });
+      expect(noHq.trackingRepo.createQueryBuilder).not.toHaveBeenCalled();
     });
   });
 

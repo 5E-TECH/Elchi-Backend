@@ -83,8 +83,18 @@ function makeController(progress: unknown = PROGRESS) {
           (call[0] as { cmd?: string })?.cmd === 'order.intake_progress',
       )
       .map((call) => call[1] as Record<string, unknown>);
-  const run = (user: unknown, marketId?: string) =>
-    controller.getIntakeProgress({ user } as never, marketId) as Promise<{
+  const run = (
+    user: unknown,
+    marketId?: string,
+    startDay?: string,
+    endDay?: string,
+  ) =>
+    controller.getIntakeProgress(
+      { user } as never,
+      marketId,
+      startDay,
+      endDay,
+    ) as Promise<{
       statusCode: number;
       data: typeof PROGRESS & {
         markets: Array<
@@ -125,6 +135,20 @@ describe('wTu14ux7 — GET /orders/intake-progress', () => {
     await run(superadmin, ' 37 ');
     expect(progressCalls()).toEqual([
       { exclude_branch_source: true, market_id: '37' },
+    ]);
+  });
+
+  it('⭐ rW9GHdyU: start_day / end_day — uzatiladi; bo`shi yuborilmaydi (eski payload)', async () => {
+    const { run, progressCalls } = makeController();
+    await run(superadmin, undefined, ' 2026-11-30 ', '2026-12-01');
+    await run(superadmin, undefined, '', ' ');
+    expect(progressCalls()).toEqual([
+      {
+        exclude_branch_source: true,
+        start_day: '2026-11-30',
+        end_day: '2026-12-01',
+      },
+      { exclude_branch_source: true },
     ]);
   });
 

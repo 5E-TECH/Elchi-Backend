@@ -3453,7 +3453,9 @@ export class FinanceServiceService implements OnModuleInit, OnModuleDestroy {
           this.historyRepo.findAndCount({
             where,
             relations: ['cashbox'],
-            order: { createdAt: 'DESC' },
+            // `id` — bir lahzada yozilgan qatorlar (tuzatish, o'tkazma oyoqlari)
+            // sahifalar orasida takrorlanmasin va tushib qolmasin.
+            order: { createdAt: 'DESC', id: 'DESC' },
             ...(noPagination
               ? {}
               : {
