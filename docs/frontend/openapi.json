@@ -22702,6 +22702,101 @@
         ]
       }
     },
+    "/hq-leftovers/summary": {
+      "get": {
+        "description": "ZQ5cb1KC TC7: pochta jo'natilganda Bosh ofisda sabab bilan qoldirilgan va hali jo'natilmagan buyurtmalar — `data: { count, posts_count, oldest_left_at }`. Superadmin, admin va Bosh ofis registratori; boshqa filial registratori — 403. Ish kuni almashganda xuddi shu son bilan bitta eslatma ketadi (`logistics.hq_leftover_daily`, 0 bo'lsa — yo'q).",
+        "operationId": "HqLeftoverGatewayController_summary",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bosh ofisda qolib ketgan buyurtmalar soni (bosh sahifa)",
+        "tags": [
+          "Branch"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "registrator"
+        ]
+      }
+    },
+    "/hq-leftovers/scan/{token}": {
+      "get": {
+        "description": "ZQ5cb1KC TC8: oddiy skan (`GET /orders/qr-code/:token`) filial xodimiga 403 `order_not_in_your_branch` bergan buyurtma Bosh ofisda QOLDIRILGANLAR orasida bo'lsa — cheklangan javob: `data: { order_id, order_number, hq_post_id, left_behind: { reason, reason_label, first_left_at }, region: { id, name }, branch: { id, name }, region_match, can_receive }`. `region_match` — buyurtma pochtasi viloyati shu filial viloyati; `can_receive` — viloyat mos VA so'rovchi filial menejeri. Qoldiq bo'lmasa (boshqa filialniki, HQ'da oddiy turgan, o'chirilgan) — 404 `data.reason = hq_leftover_not_found`, ma'lumotsiz. Bosh ofis xodimi — 403.",
+        "operationId": "HqLeftoverGatewayController_lookup",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "description": "Buyurtma QR tokeni",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Filial skaneri: Bosh ofisda skanerlanmay qolgan buyurtma",
+        "tags": [
+          "Branch"
+        ],
+        "x-roles": [
+          "manager",
+          "registrator"
+        ]
+      }
+    },
+    "/hq-leftovers/scan/{token}/receive": {
+      "post": {
+        "description": "ZQ5cb1KC TC8 «Qabul qilish»: buyurtma HQ pochtasidan shu filialga jo'natiladi (Bosh ofis jo'natishining barcha tekshiruvlari bilan) va darhol shu filialda qabul qilinadi; tarixga «Bosh ofis skanerlamagan» (`post_hq_unscanned_received`). Faqat filial MENEJERI: boshqa rol — 403 `hq_leftover_manager_only`; boshqa viloyat — 409 `hq_leftover_other_region` (`details.region`); qoldiq emas — 404 `hq_leftover_not_found`. Javob: lookup maydonlari + `destination_post_id`, `received` (false — jo'natildi, lekin qabul yozilmadi: kiruvchi pochtadan qabul qilinadi) va `receive_error`.",
+        "operationId": "HqLeftoverGatewayController_receive",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "description": "Buyurtma QR tokeni",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Filial skaneri: Bosh ofis qoldig'ini shu filialga qabul qilish",
+        "tags": [
+          "Branch"
+        ],
+        "x-roles": [
+          "manager"
+        ]
+      }
+    },
     "/files/upload": {
       "post": {
         "description": "Limit: rasm/PDF/XLSX ≤ 10 MB, video (mp4/mov/webm) ≤ 20 MB — oshsa 413.\nPapka (`folder`) — oq ro'yxat; berilmasa `uploads`. Ro'yxatda yo'q papka yoki rolga ruxsat etilmagan papka — 403:\n- `proof` — superadmin, admin, manager, courier (buyurtma isboti (maxfiy `proof-` kaliti))\n- `uploads` — superadmin, admin (`folder` berilmaganda (sukut))\n- `products` — superadmin, admin (ommaviy katalog rasmi (`products-` kaliti ochiq ko‘rinadi); faqat image/png, image/jpeg, image/jpg)",
