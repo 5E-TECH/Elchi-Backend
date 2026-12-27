@@ -4940,13 +4940,31 @@
     },
     "/orders/intake-progress": {
       "get": {
-        "description": "Current BUSINESS day (`day_change_time`, xhiXv3w3). `waiting` = the GET /orders/markets/new list right now (status new, not in a batch, not deleted — any creation date). `received` = orders moved new → received during the business day (receive button, scan, external scan; branch-batch receipts excluded), not deleted and not back in status new; later on the road / sold / cancelled still count. `total` = waiting + received. Scope EXACTLY as GET /orders/markets/new: branch staff (manager / branch / registrator) — own branch; superadmin/admin — all except orders created at a non-HQ branch; market — own only (`market_id` ignored). Optional `market_id` — one market (market page header). `markets[]` rows carry the market profile like markets/new (manager — without phone). No money fields.",
+        "description": "Current BUSINESS day (`day_change_time`, xhiXv3w3) unless `start_day` / `end_day` are given. `waiting` = the GET /orders/markets/new list right now, whatever the days (status new, not in a batch, not deleted — any creation date). `received` = orders moved new → received during those business days (receive button, scan, external scan; branch-batch receipts excluded), not deleted and not back in status new; later on the road / sold / cancelled still count. `received_amount` = sum of their `total_price`. `total` = waiting + received. `business_day` — today; `start_day` / `end_day` — the days counted. The orders themselves: GET /orders/markets/:marketId/received (same rule, same count). Scope EXACTLY as GET /orders/markets/new: branch staff (manager / branch / registrator) — own branch; superadmin/admin — all except orders created at a non-HQ branch; market — own only (`market_id` ignored). Optional `market_id` — one market (market page header). `markets[]` rows carry the market profile like markets/new (manager — without phone). Received orders are scoped by the branch that RECEIVED them (not by where the order is now).",
         "operationId": "OrderGatewayController_getIntakeProgress",
         "parameters": [
           {
             "name": "market_id",
             "required": false,
             "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_day",
+            "required": false,
+            "in": "query",
+            "description": "Qabul kuni boshi (YYYY-MM-DD, ish kuni). Berilmasa — bugun; faqat bittasi berilsa — o‘sha bir kun",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end_day",
+            "required": false,
+            "in": "query",
+            "description": "Qabul kuni oxiri (YYYY-MM-DD, kun oxirigacha; oraliq ≤ 366 kun)",
             "schema": {
               "type": "string"
             }
@@ -4963,12 +4981,15 @@
                     "message": "Intake progress",
                     "data": {
                       "business_day": "2026-12-01",
+                      "start_day": "2026-12-01",
+                      "end_day": "2026-12-01",
                       "day_start": "2026-11-30T19:00:00.000Z",
                       "day_end": "2026-12-01T18:59:59.999Z",
                       "totals": {
                         "total": 12,
                         "received": 8,
-                        "waiting": 4
+                        "waiting": 4,
+                        "received_amount": 1600000
                       },
                       "markets": [
                         {
@@ -4976,6 +4997,7 @@
                           "total": 10,
                           "received": 6,
                           "waiting": 4,
+                          "received_amount": 1200000,
                           "market": {
                             "id": "37",
                             "name": "TEST market"
@@ -4986,6 +5008,7 @@
                           "total": 2,
                           "received": 2,
                           "waiting": 0,
+                          "received_amount": 400000,
                           "market": {
                             "id": "16",
                             "name": "Boshqa do‘kon"
@@ -5004,7 +5027,141 @@
             "bearer": []
           }
         ],
-        "summary": "«Qabul va yaratish» — today: orders total, received, waiting (wTu14ux7)",
+        "summary": "«Qabul va yaratish» — orders total, received, waiting: today or by day (wTu14ux7, rW9GHdyU)",
+        "tags": [
+          "Orders"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "registrator",
+          "manager",
+          "branch",
+          "market"
+        ]
+      }
+    },
+    "/orders/markets/{marketId}/received": {
+      "get": {
+        "description": "One row per order moved new → received during `start_day` … `end_day` (BUSINESS days; default — today), latest receipt first. Same rule, scope and count as `received` of GET /orders/intake-progress: branch-batch receipts, deleted orders and orders back in status new are excluded; an order that is already on the road / sold / cancelled stays with its CURRENT status. Branch staff — orders received at own branch; market — own only (`:marketId` ignored). `received_by` — `{ id, name, role }` or null (system). `totals` — the whole period, not the page. 400 — bad day, start after end, more than 366 days.",
+        "operationId": "OrderGatewayController_findReceivedByMarket",
+        "parameters": [
+          {
+            "name": "marketId",
+            "required": true,
+            "in": "path",
+            "description": "Market ID (id)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_day",
+            "required": false,
+            "in": "query",
+            "description": "Qabul kuni boshi (YYYY-MM-DD, ish kuni). Berilmasa — bugun; faqat bittasi berilsa — o‘sha bir kun",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end_day",
+            "required": false,
+            "in": "query",
+            "description": "Qabul kuni oxiri (YYYY-MM-DD, kun oxirigacha; oraliq ≤ 366 kun)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 50,
+              "enum": [
+                10,
+                20,
+                50,
+                100
+              ],
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "market_id": "37",
+                    "business_day": "2026-12-01",
+                    "start_day": "2026-12-01",
+                    "end_day": "2026-12-01",
+                    "data": [
+                      {
+                        "id": "1024",
+                        "order_number": "EL-101024",
+                        "market_id": "37",
+                        "status": "on the road",
+                        "display_status": "on the road",
+                        "returned_to_warehouse_at": null,
+                        "total_price": 200000,
+                        "product_quantity": 1,
+                        "where_deliver": "center",
+                        "customer": {
+                          "id": "501",
+                          "name": "TEST mijoz",
+                          "phone_number": "+998901112233"
+                        },
+                        "district": {
+                          "id": "12",
+                          "name": "TEST tuman"
+                        },
+                        "region": {
+                          "id": "3",
+                          "name": "TEST viloyat"
+                        },
+                        "received_at": "2026-12-01T05:20:00.000Z",
+                        "received_by": {
+                          "id": "9",
+                          "name": "TEST registrator",
+                          "role": "registrator"
+                        }
+                      }
+                    ],
+                    "total": 1,
+                    "page": 1,
+                    "limit": 50,
+                    "totals": {
+                      "orders": 1,
+                      "amount": 200000
+                    },
+                    "total_pages": 1,
+                    "has_next": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Orders received from a market on the given business days (rW9GHdyU)",
         "tags": [
           "Orders"
         ],
