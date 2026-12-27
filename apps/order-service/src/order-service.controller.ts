@@ -865,6 +865,22 @@ export class OrderServiceController {
     );
   }
 
+  /**
+   * ZQ5cb1KC TC7: Bosh ofisda hozir qolib ketganlar jamlanmasi (soni,
+   * pochtalari, eng eskisi) — bosh sahifa. Ruxsatni branch-service tekshiradi.
+   */
+  @MessagePattern({ cmd: 'order.post_left_behind.summary' })
+  summarizePostLeftBehind(
+    @Payload() data: { hq_branch_id?: unknown },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, async () =>
+      successRes(
+        await this.requirePostDispatchHistory().summarizeLeftBehind(data),
+      ),
+    );
+  }
+
   private requirePostDispatchHistory(): PostDispatchHistoryService {
     if (!this.postDispatchHistory) {
       throw new RpcException({

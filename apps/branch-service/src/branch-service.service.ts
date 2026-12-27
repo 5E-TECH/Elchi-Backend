@@ -4094,6 +4094,12 @@ export class BranchServiceService implements OnModuleInit {
    * Controller uni HAR DOIM obyekt qilib beradi (belgisiz so'rov — hammasi
    * skansiz, ya'ni eski sahifa / API chetlab o'ta olmaydi); `undefined` —
    * faqat ichki chaqiruvlar (spec'lar) uchun, tekshiruvsiz.
+   *
+   * `internal.trustedSource` (TC8, `HqLeftoverService`): filial menejeri Bosh
+   * ofis qoldig'ini o'z filialida skanerlab oldi — manba (HQ) ruxsati
+   * tekshirilmaydi (chaqiruvchi o'zi tekshirgan), HQ pochtasi tizim nomidan
+   * o'qiladi; viloyat, holat va pochta tekshiruvlari O'ZGARMAYDI, tarixda
+   * aktyor — haqiqiy so'rovchi.
    */
   async dispatchPostToBranch(
     sourceBranchIdInput: string,
@@ -4102,6 +4108,7 @@ export class BranchServiceService implements OnModuleInit {
     orderIdsInput?: string[],
     requester?: RequesterContext,
     selection?: HqDispatchSelectionInput,
+    internal?: { trustedSource?: boolean },
   ) {
     const sourceBranchId = String(sourceBranchIdInput ?? '').trim();
     const destinationBranchId = String(destinationBranchIdInput ?? '').trim();
@@ -4123,7 +4130,9 @@ export class BranchServiceService implements OnModuleInit {
     // so'rovchi manzil filial haqida hech narsa bilmasdan 403 oladi.
     // (Ilgari bu yerda assertCanWriteBranch bor edi — u faqat MANAGER'ga
     // ruxsat berardi, HQ registratori 403 olardi.)
-    await this.assertCanDispatchPostFromBranch(sourceBranchId, requester);
+    if (!internal?.trustedSource) {
+      await this.assertCanDispatchPostFromBranch(sourceBranchId, requester);
+    }
     this.assertValidDispatchDestination(sourceBranch, destinationBranch);
     await this.assertBranchHasManager(destinationBranch);
     // Pochtaning o'zi: kuryer pochtasi yoki 'new' bo'lmagan pochta — butun
@@ -4177,10 +4186,12 @@ export class BranchServiceService implements OnModuleInit {
       );
     }
 
-    const requesterPayload = {
-      id: String(requester?.id ?? ''),
-      roles: requester?.roles ?? [],
-    };
+    const requesterPayload = internal?.trustedSource
+      ? { id: 'system', roles: ['superadmin'] }
+      : {
+          id: String(requester?.id ?? ''),
+          roles: requester?.roles ?? [],
+        };
 
     const postOrdersResponse = await this.sendLogisticsCommand<{
       data?:

@@ -616,6 +616,20 @@ export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] =
       user_can_mute: true,
       default_channels: IN_APP_REALTIME_PUSH,
     }),
+    // ZQ5cb1KC TC7 (ega 12-27 sukuti): ish kuni almashganda Bosh ofisda
+    // qolib ketgan buyurtmalar — KUNIGA BITTA jamlanma (har buyurtmaga emas,
+    // eskalatsiyasiz; 0 ta — xabar yo'q). Superadmin va Bosh ofis
+    // registratorlari. Tunda bo'lishi mumkin — push yo'q, ilovada ko'rinadi.
+    def({
+      key: 'logistics.hq_leftover_daily',
+      category: NotificationCategory.LOGISTICS,
+      priority: NotificationPriority.NORMAL,
+      group_key_pattern: 'logistics:hq_leftover:{{day}}',
+      label_uz: 'Bosh ofisda qolib ketgan buyurtmalar',
+      default_audience: [Roles.SUPERADMIN, Roles.REGISTRATOR],
+      user_can_mute: true,
+      default_channels: IN_APP_REALTIME,
+    }),
     def({
       key: 'logistics.return_approved',
       planned: true,

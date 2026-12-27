@@ -13,6 +13,8 @@ import {
 import { Branch } from './entities/branch.entity';
 import { BranchUser } from './entities/branch-user.entity';
 import { BranchConfig } from './entities/branch-config.entity';
+import { HqLeftoverController } from './hq-leftover/hq-leftover.controller';
+import { HqLeftoverService } from './hq-leftover/hq-leftover.service';
 
 @Module({
   imports: [
@@ -32,7 +34,7 @@ import { BranchConfig } from './entities/branch-config.entity';
     ActivityLogModule.forService('branch-service'),
     TypeOrmModule.forFeature([Branch, BranchUser, BranchConfig]),
   ],
-  controllers: [BranchServiceController],
-  providers: [BranchServiceService],
+  controllers: [BranchServiceController, HqLeftoverController],
+  providers: [BranchServiceService, HqLeftoverService],
 })
 export class BranchServiceModule {}

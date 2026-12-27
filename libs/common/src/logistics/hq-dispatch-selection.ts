@@ -60,6 +60,25 @@ export const POST_TRACKING_ACTIONS = {
   LEFT_BEHIND: 'post_left_behind',
   UNSCANNED_SELECTED: 'post_unscanned_selected',
   MANUAL_ENTRY: 'post_manual_entry',
+  /**
+   * ZQ5cb1KC TC8: Bosh ofisda qoldirilgan (skanerlanmagan) buyurtma filial
+   * qabulida skanerlanib, shu filialga olindi — «Bosh ofis skanerlamagan».
+   */
+  HQ_UNSCANNED_RECEIVED: 'post_hq_unscanned_received',
+} as const;
+
+/**
+ * ZQ5cb1KC TC8 — filial skanerida Bosh ofis qoldig'i (`data.reason`).
+ *  - `hq_leftover_not_found`: bu QR Bosh ofisda qoldirilgan buyurtma emas
+ *    (yoki o'chirilgan) — filial xodimiga boshqa ma'lumot berilmaydi;
+ *  - `hq_leftover_other_region`: buyurtma boshqa viloyatga tegishli
+ *    (`details.region`), shu filial qabul qila olmaydi;
+ *  - `hq_leftover_manager_only`: qabulni faqat filial menejeri qiladi.
+ */
+export const HQ_LEFTOVER_REASONS = {
+  NOT_FOUND: 'hq_leftover_not_found',
+  OTHER_REGION: 'hq_leftover_other_region',
+  MANAGER_ONLY: 'hq_leftover_manager_only',
 } as const;
 
 /** Rad etish kodlari (`data.reason`). */
