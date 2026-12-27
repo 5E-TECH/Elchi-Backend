@@ -4495,7 +4495,87 @@ export class FinanceGatewayController {
     @Query() query: HistoryDailyQueryDto,
     @Req() req: { user: JwtUser },
   ) {
-    const user = req?.user;
+    return this.sendHistoryAggregate('finance.history.daily', query, req?.user);
+  }
+
+  /**
+   * «Asosiy kassa» sahifasi kartalari — davr jamlari va oy manbalari SQL
+   * bilan. Ilgari frontend buning uchun butun tarixni (`limit=10000`) tortardi.
+   * Rol doirasi va filtrlar — `history/daily` bilan AYNI.
+   *
+   * ⚠️ `history/:id` dan OLDIN e'lon qilingan (aks holda 'summary' id deb
+   * tutilardi).
+   */
+  @Get('history/summary')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    RoleEnum.SUPERADMIN,
+    RoleEnum.ADMIN,
+    RoleEnum.REGISTRATOR,
+    RoleEnum.MANAGER,
+    RoleEnum.COURIER,
+    RoleEnum.MARKET,
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Kassa: bugun / hafta / oy kirim-chiqimi va oy manbalari',
+    description:
+      "`periods.today|week|month`: `{ from, to, income, expense }` — Toshkent kalendar kuni, hafta dushanbadan, oy 1-kunidan, bugungacha. Sana — `payment_date`, bo'lmasa `createdAt`; tahrirdan keyingi yangi to'lov — `createdAt`. " +
+      "`month_sources.income|expense`: `[{ source_type, amount }]` — shu oy, kamayish tartibida. O'tkazma izi (`pass_through`) hech biriga kirmaydi. " +
+      "Rol doirasi va filtrlar — `GET /finance/history/daily` bilan AYNI; `from_date` / `to_date` berilmasa — butun tarix (sukut oraliq yo'q).",
+  })
+  @ApiOkResponse({
+    schema: {
+      example: {
+        statusCode: 200,
+        message: 'Kassa davr jamlari',
+        data: {
+          timezone: 'Asia/Tashkent',
+          periods: {
+            today: {
+              from: '2026-12-24',
+              to: '2026-12-24',
+              income: 6970000,
+              expense: 2400000,
+            },
+            week: {
+              from: '2026-12-21',
+              to: '2026-12-24',
+              income: 21400000,
+              expense: 9800000,
+            },
+            month: {
+              from: '2026-12-01',
+              to: '2026-12-24',
+              income: 41260000,
+              expense: 23940000,
+            },
+          },
+          month_sources: {
+            income: [{ source_type: 'courier_payment', amount: 41260000 }],
+            expense: [{ source_type: 'market_payment', amount: 23940000 }],
+          },
+        },
+      },
+    },
+  })
+  async historySummary(
+    @Query() query: HistoryDailyQueryDto,
+    @Req() req: { user: JwtUser },
+  ) {
+    return this.sendHistoryAggregate(
+      'finance.history.summary',
+      query,
+      req?.user,
+    );
+  }
+
+  /** `history/daily` va `history/summary` — AYNI filtrlar va rol doirasi. */
+  private async sendHistoryAggregate(
+    cmd: 'finance.history.daily' | 'finance.history.summary',
+    query: HistoryDailyQueryDto,
+    user: JwtUser,
+  ) {
     this.assertMethodCardFilterAllowed(user, query);
     const filters = {
       from_date: query?.from_date ?? query?.fromDate,
@@ -4510,7 +4590,7 @@ export class FinanceGatewayController {
       card_id: query?.card_id,
     };
     const send = (scope: Record<string, unknown>) =>
-      this.send({ cmd: 'finance.history.daily' }, { ...filters, ...scope });
+      this.send({ cmd }, { ...filters, ...scope });
 
     if (!this.isPrivileged(user)) {
       if (this.hasRole(user, RoleEnum.MARKET)) {

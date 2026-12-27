@@ -201,6 +201,75 @@ describe('qzjTMWPb — GET /finance/history/daily (rol doirasi)', () => {
   });
 });
 
+describe('GET /finance/history/summary (rol doirasi — history/daily bilan AYNI)', () => {
+  const summaryPayloads = (finance: Client) =>
+    finance.send.mock.calls
+      .filter((call: any[]) => call[0]?.cmd === 'finance.history.summary')
+      .map((call: any[]) => call[1]);
+  const filters = {
+    from_date: '2026-12-01',
+    to_date: '2026-12-24',
+    payment_method: 'click',
+    card_id: '3',
+  };
+  const ready = () => {
+    const context = setup();
+    route(context.finance, {
+      'finance.history.summary': () => ({ statusCode: 200, data: {} }),
+    });
+    return context;
+  };
+
+  it('@Roles — /finance/history bilan AYNI ro‘yxat', () => {
+    const map = collectRouteRoles([FinanceGatewayController]);
+    expect(map.get('FinanceGatewayController_historySummary')).toEqual(
+      map.get('FinanceGatewayController_findHistory'),
+    );
+  });
+
+  it('superadmin / admin — asosiy kassa, filtrlar uzatiladi', async () => {
+    const { controller, finance } = ready();
+    await controller.historySummary(
+      { ...filters, cashbox_type: 'main' } as never,
+      user(['superadmin']) as never,
+    );
+    await controller.historySummary({} as never, user(['admin']) as never);
+    expect(summaryPayloads(finance)).toEqual([
+      expect.objectContaining({ ...filters, cashbox_type: 'main' }),
+      expect.objectContaining({ cashbox_type: 'main' }),
+    ]);
+  });
+
+  it('menejer — o‘z filiali kassasi (begona tanlov almashtiriladi)', async () => {
+    const { controller, finance } = ready();
+    await controller.historySummary(
+      { cashbox_type: 'main', user_id: '9' } as never,
+      user(['manager'], { sub: '25', branch_id: '3' }) as never,
+    );
+    expect(summaryPayloads(finance)).toEqual([
+      expect.objectContaining({ user_id: '3', cashbox_type: 'branch' }),
+    ]);
+  });
+
+  it('kuryer — o‘z kassasi; usul filtri — 403', async () => {
+    const { controller, finance } = ready();
+    await controller.historySummary(
+      { user_id: '999' } as never,
+      user(['courier'], { sub: '26' }) as never,
+    );
+    expect(summaryPayloads(finance)[0]).toMatchObject({
+      user_id: '26',
+      cashbox_type: 'couriers',
+    });
+    await expect(
+      controller.historySummary(
+        { payment_method: 'cash' } as never,
+        user(['courier'], { sub: '26' }) as never,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
 describe('qzjTMWPb — GET /finance/financial-balance/daily', () => {
   it('faqat sanalarni uzatadi', async () => {
     const { controller, finance } = setup();

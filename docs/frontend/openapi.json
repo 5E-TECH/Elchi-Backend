@@ -4940,13 +4940,31 @@
     },
     "/orders/intake-progress": {
       "get": {
-        "description": "Current BUSINESS day (`day_change_time`, xhiXv3w3). `waiting` = the GET /orders/markets/new list right now (status new, not in a batch, not deleted — any creation date). `received` = orders moved new → received during the business day (receive button, scan, external scan; branch-batch receipts excluded), not deleted and not back in status new; later on the road / sold / cancelled still count. `total` = waiting + received. Scope EXACTLY as GET /orders/markets/new: branch staff (manager / branch / registrator) — own branch; superadmin/admin — all except orders created at a non-HQ branch; market — own only (`market_id` ignored). Optional `market_id` — one market (market page header). `markets[]` rows carry the market profile like markets/new (manager — without phone). No money fields.",
+        "description": "Current BUSINESS day (`day_change_time`, xhiXv3w3) unless `start_day` / `end_day` are given. `waiting` = the GET /orders/markets/new list right now, whatever the days (status new, not in a batch, not deleted — any creation date). `received` = orders moved new → received during those business days (receive button, scan, external scan; branch-batch receipts excluded), not deleted and not back in status new; later on the road / sold / cancelled still count. `received_amount` = sum of their `total_price`. `total` = waiting + received. `business_day` — today; `start_day` / `end_day` — the days counted. The orders themselves: GET /orders/markets/:marketId/received (same rule, same count). Scope EXACTLY as GET /orders/markets/new: branch staff (manager / branch / registrator) — own branch; superadmin/admin — all except orders created at a non-HQ branch; market — own only (`market_id` ignored). Optional `market_id` — one market (market page header). `markets[]` rows carry the market profile like markets/new (manager — without phone). Received orders are scoped by the branch that RECEIVED them (not by where the order is now).",
         "operationId": "OrderGatewayController_getIntakeProgress",
         "parameters": [
           {
             "name": "market_id",
             "required": false,
             "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_day",
+            "required": false,
+            "in": "query",
+            "description": "Qabul kuni boshi (YYYY-MM-DD, ish kuni). Berilmasa — bugun; faqat bittasi berilsa — o‘sha bir kun",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end_day",
+            "required": false,
+            "in": "query",
+            "description": "Qabul kuni oxiri (YYYY-MM-DD, kun oxirigacha; oraliq ≤ 366 kun)",
             "schema": {
               "type": "string"
             }
@@ -4963,12 +4981,15 @@
                     "message": "Intake progress",
                     "data": {
                       "business_day": "2026-12-01",
+                      "start_day": "2026-12-01",
+                      "end_day": "2026-12-01",
                       "day_start": "2026-11-30T19:00:00.000Z",
                       "day_end": "2026-12-01T18:59:59.999Z",
                       "totals": {
                         "total": 12,
                         "received": 8,
-                        "waiting": 4
+                        "waiting": 4,
+                        "received_amount": 1600000
                       },
                       "markets": [
                         {
@@ -4976,6 +4997,7 @@
                           "total": 10,
                           "received": 6,
                           "waiting": 4,
+                          "received_amount": 1200000,
                           "market": {
                             "id": "37",
                             "name": "TEST market"
@@ -4986,6 +5008,7 @@
                           "total": 2,
                           "received": 2,
                           "waiting": 0,
+                          "received_amount": 400000,
                           "market": {
                             "id": "16",
                             "name": "Boshqa do‘kon"
@@ -5004,7 +5027,141 @@
             "bearer": []
           }
         ],
-        "summary": "«Qabul va yaratish» — today: orders total, received, waiting (wTu14ux7)",
+        "summary": "«Qabul va yaratish» — orders total, received, waiting: today or by day (wTu14ux7, rW9GHdyU)",
+        "tags": [
+          "Orders"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "registrator",
+          "manager",
+          "branch",
+          "market"
+        ]
+      }
+    },
+    "/orders/markets/{marketId}/received": {
+      "get": {
+        "description": "One row per order moved new → received during `start_day` … `end_day` (BUSINESS days; default — today), latest receipt first. Same rule, scope and count as `received` of GET /orders/intake-progress: branch-batch receipts, deleted orders and orders back in status new are excluded; an order that is already on the road / sold / cancelled stays with its CURRENT status. Branch staff — orders received at own branch; market — own only (`:marketId` ignored). `received_by` — `{ id, name, role }` or null (system). `totals` — the whole period, not the page. 400 — bad day, start after end, more than 366 days.",
+        "operationId": "OrderGatewayController_findReceivedByMarket",
+        "parameters": [
+          {
+            "name": "marketId",
+            "required": true,
+            "in": "path",
+            "description": "Market ID (id)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_day",
+            "required": false,
+            "in": "query",
+            "description": "Qabul kuni boshi (YYYY-MM-DD, ish kuni). Berilmasa — bugun; faqat bittasi berilsa — o‘sha bir kun",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end_day",
+            "required": false,
+            "in": "query",
+            "description": "Qabul kuni oxiri (YYYY-MM-DD, kun oxirigacha; oraliq ≤ 366 kun)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 50,
+              "enum": [
+                10,
+                20,
+                50,
+                100
+              ],
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "market_id": "37",
+                    "business_day": "2026-12-01",
+                    "start_day": "2026-12-01",
+                    "end_day": "2026-12-01",
+                    "data": [
+                      {
+                        "id": "1024",
+                        "order_number": "EL-101024",
+                        "market_id": "37",
+                        "status": "on the road",
+                        "display_status": "on the road",
+                        "returned_to_warehouse_at": null,
+                        "total_price": 200000,
+                        "product_quantity": 1,
+                        "where_deliver": "center",
+                        "customer": {
+                          "id": "501",
+                          "name": "TEST mijoz",
+                          "phone_number": "+998901112233"
+                        },
+                        "district": {
+                          "id": "12",
+                          "name": "TEST tuman"
+                        },
+                        "region": {
+                          "id": "3",
+                          "name": "TEST viloyat"
+                        },
+                        "received_at": "2026-12-01T05:20:00.000Z",
+                        "received_by": {
+                          "id": "9",
+                          "name": "TEST registrator",
+                          "role": "registrator"
+                        }
+                      }
+                    ],
+                    "total": 1,
+                    "page": 1,
+                    "limit": 50,
+                    "totals": {
+                      "orders": 1,
+                      "amount": 200000
+                    },
+                    "total_pages": 1,
+                    "has_next": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Orders received from a market on the given business days (rW9GHdyU)",
         "tags": [
           "Orders"
         ],
@@ -11822,6 +11979,263 @@
           }
         ],
         "summary": "Kassa: kunlik kirim/chiqim va kun boshi/oxiri qoldig'i",
+        "tags": [
+          "Finance"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "registrator",
+          "manager",
+          "courier",
+          "market"
+        ]
+      }
+    },
+    "/finance/history/summary": {
+      "get": {
+        "description": "`periods.today|week|month`: `{ from, to, income, expense }` — Toshkent kalendar kuni, hafta dushanbadan, oy 1-kunidan, bugungacha. Sana — `payment_date`, bo'lmasa `createdAt`; tahrirdan keyingi yangi to'lov — `createdAt`. `month_sources.income|expense`: `[{ source_type, amount }]` — shu oy, kamayish tartibida. O'tkazma izi (`pass_through`) hech biriga kirmaydi. Rol doirasi va filtrlar — `GET /finance/history/daily` bilan AYNI; `from_date` / `to_date` berilmasa — butun tarix (sukut oraliq yo'q).",
+        "operationId": "FinanceGatewayController_historySummary",
+        "parameters": [
+          {
+            "name": "payment_method",
+            "required": false,
+            "in": "query",
+            "description": "(KRN902pg) To'lov usuli — vergul bilan bir nechta: `cash` (Naqd), `click` (O'tkazma / karta), `click_to_market` (Marketga o'tkazma), `none` (usuli bo'sh qator). Qiymatlar o'zaro YOKI, boshqa filtrlar bilan VA; `counts` / `pagination.total` filtrdan keyin. Noma'lum qiymat — 400. Faqat SA/admin/menejer/registrator (kuryer, market — 403: filial oyog'i qatorida usul kuryerdan yashirilgan, 63HO6cBU).",
+            "schema": {
+              "example": "cash,click",
+              "type": "string"
+            }
+          },
+          {
+            "name": "card_id",
+            "required": false,
+            "in": "query",
+            "description": "(KRN902pg) Karta — vergul bilan karta ID'lari (`GET /finance/cashbox/cards`) va/yoki `none` (kartasiz). Qator kartasi tarix tafsilotidagi `card` bilan bir xil: asosiy kassa qatorining `card_id` si; `card_id` siz `click` qatori — Asosiy karta (Asosiy karta ID si tanlansa ular ham chiqadi); kuryer / market kassasi qatori — o'sha o'tkazmaning (`transfer_id`) asosiy kassa qatoridagi karta. Naqd, «Marketga o'tkazma» va filial kassasi — `none`. Raqam yoki `none` bo'lmagan qiymat — 400. Rol cheklovi — `payment_method` dagidek.",
+            "schema": {
+              "example": "3,none",
+              "type": "string"
+            }
+          },
+          {
+            "name": "from_date",
+            "required": false,
+            "in": "query",
+            "description": "Toshkent kuni (YYYY-MM-DD). Berilmasa — to_date dan 13 kun oldin (oxirgi 14 kun). Oraliq ≤ 366 kun.",
+            "schema": {
+              "example": "2026-10-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to_date",
+            "required": false,
+            "in": "query",
+            "description": "Toshkent kuni (YYYY-MM-DD). Berilmasa — bugun.",
+            "schema": {
+              "example": "2026-10-08",
+              "type": "string"
+            }
+          },
+          {
+            "name": "fromDate",
+            "required": false,
+            "in": "query",
+            "description": "from_date aliasi",
+            "schema": {
+              "example": "2026-10-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "toDate",
+            "required": false,
+            "in": "query",
+            "description": "to_date aliasi",
+            "schema": {
+              "example": "2026-10-08",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashbox_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "1001",
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "12345",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashbox_type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "main",
+                "couriers",
+                "markets",
+                "branch"
+              ]
+            }
+          },
+          {
+            "name": "cashboxType",
+            "required": false,
+            "in": "query",
+            "description": "cashbox_type aliasi",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "main",
+                "couriers",
+                "markets",
+                "branch"
+              ]
+            }
+          },
+          {
+            "name": "operation_type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "income",
+                "expense"
+              ]
+            }
+          },
+          {
+            "name": "source_type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "courier_payment",
+                "branch_to_main",
+                "market_payment",
+                "manual_expense",
+                "manual_income",
+                "correction",
+                "salary",
+                "sell",
+                "cancel",
+                "extra_cost",
+                "bills",
+                "payment_reversal",
+                "pickup_fee",
+                "ai_fee",
+                "ai_balance_transfer"
+              ]
+            }
+          },
+          {
+            "name": "source_types",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "courier_payment,market_payment",
+              "type": "string"
+            }
+          },
+          {
+            "name": "sourceTypes",
+            "required": false,
+            "in": "query",
+            "description": "source_types aliasi",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source_user_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "555",
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_by",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "999",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "statusCode": 200,
+                    "message": "Kassa davr jamlari",
+                    "data": {
+                      "timezone": "Asia/Tashkent",
+                      "periods": {
+                        "today": {
+                          "from": "2026-12-24",
+                          "to": "2026-12-24",
+                          "income": 6970000,
+                          "expense": 2400000
+                        },
+                        "week": {
+                          "from": "2026-12-21",
+                          "to": "2026-12-24",
+                          "income": 21400000,
+                          "expense": 9800000
+                        },
+                        "month": {
+                          "from": "2026-12-01",
+                          "to": "2026-12-24",
+                          "income": 41260000,
+                          "expense": 23940000
+                        }
+                      },
+                      "month_sources": {
+                        "income": [
+                          {
+                            "source_type": "courier_payment",
+                            "amount": 41260000
+                          }
+                        ],
+                        "expense": [
+                          {
+                            "source_type": "market_payment",
+                            "amount": 23940000
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Kassa: bugun / hafta / oy kirim-chiqimi va oy manbalari",
         "tags": [
           "Finance"
         ],
@@ -22442,6 +22856,101 @@
         "x-roles": [
           "superadmin",
           "admin"
+        ]
+      }
+    },
+    "/hq-leftovers/summary": {
+      "get": {
+        "description": "ZQ5cb1KC TC7: pochta jo'natilganda Bosh ofisda sabab bilan qoldirilgan va hali jo'natilmagan buyurtmalar — `data: { count, posts_count, oldest_left_at }`. Superadmin, admin va Bosh ofis registratori; boshqa filial registratori — 403. Ish kuni almashganda xuddi shu son bilan bitta eslatma ketadi (`logistics.hq_leftover_daily`, 0 bo'lsa — yo'q).",
+        "operationId": "HqLeftoverGatewayController_summary",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bosh ofisda qolib ketgan buyurtmalar soni (bosh sahifa)",
+        "tags": [
+          "Branch"
+        ],
+        "x-roles": [
+          "superadmin",
+          "admin",
+          "registrator"
+        ]
+      }
+    },
+    "/hq-leftovers/scan/{token}": {
+      "get": {
+        "description": "ZQ5cb1KC TC8: oddiy skan (`GET /orders/qr-code/:token`) filial xodimiga 403 `order_not_in_your_branch` bergan buyurtma Bosh ofisda QOLDIRILGANLAR orasida bo'lsa — cheklangan javob: `data: { order_id, order_number, hq_post_id, left_behind: { reason, reason_label, first_left_at }, region: { id, name }, branch: { id, name }, region_match, can_receive }`. `region_match` — buyurtma pochtasi viloyati shu filial viloyati; `can_receive` — viloyat mos VA so'rovchi filial menejeri. Qoldiq bo'lmasa (boshqa filialniki, HQ'da oddiy turgan, o'chirilgan) — 404 `data.reason = hq_leftover_not_found`, ma'lumotsiz. Bosh ofis xodimi — 403.",
+        "operationId": "HqLeftoverGatewayController_lookup",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "description": "Buyurtma QR tokeni",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Filial skaneri: Bosh ofisda skanerlanmay qolgan buyurtma",
+        "tags": [
+          "Branch"
+        ],
+        "x-roles": [
+          "manager",
+          "registrator"
+        ]
+      }
+    },
+    "/hq-leftovers/scan/{token}/receive": {
+      "post": {
+        "description": "ZQ5cb1KC TC8 «Qabul qilish»: buyurtma HQ pochtasidan shu filialga jo'natiladi (Bosh ofis jo'natishining barcha tekshiruvlari bilan) va darhol shu filialda qabul qilinadi; tarixga «Bosh ofis skanerlamagan» (`post_hq_unscanned_received`). Faqat filial MENEJERI: boshqa rol — 403 `hq_leftover_manager_only`; boshqa viloyat — 409 `hq_leftover_other_region` (`details.region`); qoldiq emas — 404 `hq_leftover_not_found`. Javob: lookup maydonlari + `destination_post_id`, `received` (false — jo'natildi, lekin qabul yozilmadi: kiruvchi pochtadan qabul qilinadi) va `receive_error`.",
+        "operationId": "HqLeftoverGatewayController_receive",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "description": "Buyurtma QR tokeni",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Filial skaneri: Bosh ofis qoldig'ini shu filialga qabul qilish",
+        "tags": [
+          "Branch"
+        ],
+        "x-roles": [
+          "manager"
         ]
       }
     },

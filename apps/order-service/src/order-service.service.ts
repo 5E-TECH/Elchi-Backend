@@ -59,16 +59,14 @@ import {
   Where_deliver,
   rmqSend,
   RMQ_SERVICE_TIMEOUT,
-  businessDayEnd,
-  businessDayKey,
   businessDayKeySql,
   businessDayRange,
-  businessDayStart,
   printRegionName,
   type PrintDistrictRow,
   startOfBusinessDay,
   parseUzPhoneSearchPartial,
   uzPhoneDigitsLikeSql,
+  USER_SUMMARY_BY_IDS_PATTERN,
 } from '@app/common';
 import {
   findViewerDeparture,
@@ -79,9 +77,18 @@ import {
 import { errorRes, successRes } from '../../../libs/common/helpers/response';
 import {
   INTAKE_PROGRESS_EXCLUDED_ACTIONS,
+  INTAKE_RECEIVED_BRANCH_SQL,
+  INTAKE_RECEIVED_DEFAULT_LIMIT,
+  INTAKE_RECEIVED_MAX_LIMIT,
   mergeIntakeProgress,
+  resolveIntakeDayRange,
+  toIntakeAmount,
+  type IntakeDayRange,
   type IntakeProgressRawRow,
   type IntakeProgressResult,
+  type IntakeReceivedOrder,
+  type IntakeReceivedRawRow,
+  type IntakeReceivedResult,
 } from './intake/intake-progress';
 import {
   computeSaleMarketPaidMax,
@@ -2231,97 +2238,64 @@ export class OrderServiceService {
   /**
    * wTu14ux7 — «Qabul va yaratish» kunlik hisobi (`GET /orders/intake-progress`):
    * market bo'yicha `waiting` (hozirgi ro'yxat — `findNewMarkets` bilan AYNI
-   * shart, sanasiz) va `received` (joriy ish kunida `new` → `received`).
+   * shart, sanasiz) va `received` (joriy ish kunida, yoki rW9GHdyU:
+   * `start_day` / `end_day` oralig'ida `new` → `received`).
    * Ta'riflar — `intake/intake-progress.ts`.
    *
    * Doira gateway'dan, `findNewMarkets` bilan AYNI: `branch_id` (filial
    * xodimi), `exclude_branch_source` (SA/admin/market — boshqa filialda
    * yaratilganlarsiz), `market_id` (market roli yoki bitta market sahifasi).
-   * `branch_id` buyurtma yaratilgan joy — qabulda o'zgarmaydi, shuning uchun
-   * qabul qilinganlar ham shu doirada sanaladi.
-   *
-   * `received` so'rovi `order_tracking` dan boshlanadi: qism indeks
-   * `IDX_order_tracking_new_received_at` (mig 258) faqat kunlik qabul
-   * yozuvlarini o'qiydi; buyurtma bir kunda ikki marta qabul qilinsa
-   * (qaytarib, qayta qabul) — `COUNT(DISTINCT)` bitta.
    */
   async getIntakeProgress(
     options: {
       branch_id?: string;
       exclude_branch_source?: boolean;
       market_id?: string;
+      start_day?: string;
+      end_day?: string;
       now?: Date;
     } = {},
   ): Promise<IntakeProgressResult> {
-    const now =
-      options.now instanceof Date && !Number.isNaN(options.now.getTime())
-        ? options.now
-        : new Date();
-    const dayKey = businessDayKey(now);
-    const dayStart = businessDayStart(dayKey);
-    const dayEnd = businessDayEnd(dayKey);
+    const range = this.requireIntakeDayRange(options, options.now);
     const branchId = String(options.branch_id ?? '').trim() || undefined;
     const marketId = String(options.market_id ?? '').trim() || undefined;
     const excludeBranchSource = Boolean(options.exclude_branch_source);
-    const hqBranchId = excludeBranchSource
-      ? await this.loadListHqBranchId()
-      : null;
+    const hqBranchId = await this.loadListHqBranchId();
 
-    const applyScope = (qb: SelectQueryBuilder<Order>) => {
-      if (branchId) {
-        qb.andWhere('order.branch_id = :branch_id', { branch_id: branchId });
-      }
-      if (excludeBranchSource) {
-        this.excludeBranchSourceExceptHq(qb, hqBranchId);
-      }
-      if (marketId) {
-        qb.andWhere('order.market_id = :market_id', { market_id: marketId });
-      }
-      return qb;
-    };
+    const waitingQb = this.orderRepo
+      .createQueryBuilder('order')
+      .select('order.market_id', 'market_id')
+      .addSelect('COUNT(order.id)', 'count')
+      .where('order.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere('order.status = :status', { status: Order_status.NEW })
+      .andWhere('order.current_batch_id IS NULL')
+      // Rizo qopi: `findNewMarkets` bilan AYNI — yashirin posilka kutmaydi.
+      .andWhere(intakeVisibleSql('order'))
+      .groupBy('order.market_id');
+    if (branchId) {
+      waitingQb.andWhere('order.branch_id = :branch_id', {
+        branch_id: branchId,
+      });
+    }
+    if (excludeBranchSource) {
+      this.excludeBranchSourceExceptHq(waitingQb, hqBranchId);
+    }
+    if (marketId) {
+      waitingQb.andWhere('order.market_id = :market_id', {
+        market_id: marketId,
+      });
+    }
 
-    const waitingQb = applyScope(
-      this.orderRepo
-        .createQueryBuilder('order')
-        .select('order.market_id', 'market_id')
-        .addSelect('COUNT(order.id)', 'count')
-        .where('order.isDeleted = :isDeleted', { isDeleted: false })
-        .andWhere('order.status = :status', { status: Order_status.NEW })
-        .andWhere('order.current_batch_id IS NULL')
-        // Rizo qopi: `findNewMarkets` bilan AYNI — yashirin posilka kutmaydi.
-        .andWhere(intakeVisibleSql('order'))
-        .groupBy('order.market_id'),
-    );
-
-    const receivedQb = applyScope(
-      this.orderRepo
-        .createQueryBuilder('order')
-        .innerJoin(
-          'order.tracking',
-          'tracking',
-          [
-            'tracking.from_status = :fromStatus',
-            'tracking.to_status = :toStatus',
-            'tracking.created_at >= :dayStart',
-            'tracking.created_at <= :dayEnd',
-            '(tracking.action IS NULL OR tracking.action NOT IN (:...excludedActions))',
-          ].join(' AND '),
-          {
-            fromStatus: Order_status.NEW,
-            toStatus: Order_status.RECEIVED,
-            dayStart,
-            dayEnd,
-            excludedActions: [...INTAKE_PROGRESS_EXCLUDED_ACTIONS],
-          },
-        )
-        .select('order.market_id', 'market_id')
-        .addSelect('COUNT(DISTINCT order.id)', 'count')
-        .where('order.isDeleted = :isDeleted', { isDeleted: false })
-        .andWhere('order.status != :pendingStatus', {
-          pendingStatus: Order_status.NEW,
-        })
-        .groupBy('order.market_id'),
-    );
+    const receivedQb = this.intakeReceivedQuery(range, {
+      branchId,
+      excludeBranchSource,
+      marketId,
+      hqBranchId,
+    })
+      .select('order.market_id', 'market_id')
+      .addSelect('COUNT(order.id)', 'count')
+      .addSelect('COALESCE(SUM(order.total_price), 0)', 'amount')
+      .groupBy('order.market_id');
 
     let waitingRows: IntakeProgressRawRow[];
     let receivedRows: IntakeProgressRawRow[];
@@ -2335,11 +2309,300 @@ export class OrderServiceService {
     }
 
     return {
-      business_day: dayKey,
-      day_start: dayStart.toISOString(),
-      day_end: dayEnd.toISOString(),
+      business_day: range.business_day,
+      start_day: range.start_day,
+      end_day: range.end_day,
+      day_start: range.start.toISOString(),
+      day_end: range.end.toISOString(),
       ...mergeIntakeProgress(waitingRows, receivedRows),
     };
+  }
+
+  /** Kunlar oralig'i; noto'g'ri `start_day` / `end_day` — 400. */
+  private requireIntakeDayRange(
+    days: { start_day?: string; end_day?: string },
+    now?: Date,
+  ): IntakeDayRange {
+    const at =
+      now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const range = resolveIntakeDayRange(days, at);
+    if ('error' in range) {
+      this.badRequest(range.error);
+    }
+    return range;
+  }
+
+  /**
+   * «Qabul qilingan» — `intake-progress` soni VA `markets/:id/received`
+   * ro'yxati uchun BITTA so'rov (ikki ekran boshqa son ko'rsatmasin):
+   * `order` — buyurtma, `receipt` — oraliqdagi OXIRGI qabul yozuvi
+   * (`received_at`, `received_by`, `received_by_role`).
+   *
+   * `receipt` `order_tracking` dan boshlanadi: qism indeks
+   * `IDX_order_tracking_new_received_at` (mig 258) faqat shu kunlarning qabul
+   * yozuvlarini o'qiydi; har buyurtmaga bitta qator (`DISTINCT ON`), shuning
+   * uchun son ham, summa ham takrorlanmaydi.
+   *
+   * Doira qabul qilingan JOY bo'yicha (`INTAKE_RECEIVED_BRANCH_SQL`):
+   * `branch_id` buyurtma yo'lga chiqqanda o'zgaradi.
+   */
+  private intakeReceivedQuery(
+    range: IntakeDayRange,
+    scope: {
+      branchId?: string;
+      excludeBranchSource: boolean;
+      marketId?: string;
+      hqBranchId: string | null;
+    },
+  ): SelectQueryBuilder<Order> {
+    const qb = this.orderRepo
+      .createQueryBuilder('order')
+      .innerJoin(
+        (sub) =>
+          sub
+            .select('t.order_id', 'order_id')
+            .addSelect('t.created_at', 'received_at')
+            .addSelect('t.changed_by', 'received_by')
+            .addSelect('t.changed_by_role', 'received_by_role')
+            .distinctOn(['t.order_id'])
+            .from(OrderTracking, 't')
+            .where('t.from_status = :intakeFrom')
+            .andWhere('t.to_status = :intakeTo')
+            .andWhere('t.created_at >= :intakeStart')
+            .andWhere('t.created_at <= :intakeEnd')
+            .andWhere(
+              '(t.action IS NULL OR t.action NOT IN (:...intakeExcludedActions))',
+            )
+            .orderBy('t.order_id', 'ASC')
+            .addOrderBy('t.created_at', 'DESC')
+            .addOrderBy('t.id', 'DESC'),
+        'receipt',
+        'receipt.order_id = order.id',
+      )
+      .where('order.isDeleted = :isDeleted', { isDeleted: false })
+      // Qabuli qaytarilib yana «Yangi» bo'lgani — faqat `waiting` da.
+      .andWhere('order.status != :pendingStatus', {
+        pendingStatus: Order_status.NEW,
+      })
+      .setParameters({
+        intakeFrom: Order_status.NEW,
+        intakeTo: Order_status.RECEIVED,
+        intakeStart: range.start,
+        intakeEnd: range.end,
+        intakeExcludedActions: [...INTAKE_PROGRESS_EXCLUDED_ACTIONS],
+      });
+
+    if (scope.branchId) {
+      qb.andWhere(`${INTAKE_RECEIVED_BRANCH_SQL} = :branch_id`, {
+        branch_id: scope.branchId,
+        intake_hq_branch_id: scope.hqBranchId,
+      });
+    }
+    if (scope.excludeBranchSource) {
+      // `excludeBranchSourceExceptHq` bilan AYNI qoida, qabul joyi bo'yicha.
+      // HQ id noma'lum — filialda yaratilganlarning hammasi chiqariladi.
+      qb.andWhere(
+        `(order.source != :branch_source_excluded OR ${INTAKE_RECEIVED_BRANCH_SQL} = CAST(:intake_hq_branch_id AS bigint))`,
+        {
+          branch_source_excluded: Order_source.BRANCH,
+          intake_hq_branch_id: scope.hqBranchId,
+        },
+      );
+    }
+    if (scope.marketId) {
+      qb.andWhere('order.market_id = :market_id', {
+        market_id: scope.marketId,
+      });
+    }
+    return qb;
+  }
+
+  /**
+   * rW9GHdyU — «Qabul qilingan» tabi (`GET /orders/markets/:id/received`):
+   * marketdan tanlangan ish kunlarida qabul qilingan buyurtmalar, eng oxirgi
+   * qabul tepada. Doira va shart — `getIntakeProgress` ning `received` i bilan
+   * bitta so'rov. Mijoz, tuman va xodim ismi — bitta sahifa uchun parallel
+   * RPC; biri kelmasa ro'yxat nomsiz qaytadi (yiqilmaydi).
+   */
+  async findIntakeReceivedByMarket(options: {
+    market_id: string;
+    branch_id?: string;
+    exclude_branch_source?: boolean;
+    start_day?: string;
+    end_day?: string;
+    page?: number;
+    limit?: number;
+    now?: Date;
+  }): Promise<IntakeReceivedResult> {
+    const marketId = String(options.market_id ?? '').trim();
+    if (!/^\d{1,19}$/.test(marketId)) {
+      this.badRequest("market_id noto'g'ri");
+    }
+    const range = this.requireIntakeDayRange(options, options.now);
+    const page = Math.max(1, Math.floor(Number(options.page) || 1));
+    const limit = Math.min(
+      INTAKE_RECEIVED_MAX_LIMIT,
+      Math.max(
+        1,
+        Math.floor(Number(options.limit) || INTAKE_RECEIVED_DEFAULT_LIMIT),
+      ),
+    );
+    const base = this.intakeReceivedQuery(range, {
+      branchId: String(options.branch_id ?? '').trim() || undefined,
+      excludeBranchSource: Boolean(options.exclude_branch_source),
+      marketId,
+      hqBranchId: await this.loadListHqBranchId(),
+    });
+
+    let totalsRow: { orders?: unknown; amount?: unknown } | undefined;
+    let rows: IntakeReceivedRawRow[];
+    try {
+      [totalsRow, rows] = await Promise.all([
+        base
+          .clone()
+          .select('COUNT(order.id)', 'orders')
+          .addSelect('COALESCE(SUM(order.total_price), 0)', 'amount')
+          .getRawOne<{ orders?: unknown; amount?: unknown }>(),
+        base
+          .clone()
+          .select('order.id', 'id')
+          .addSelect('order.market_id', 'market_id')
+          .addSelect('order.status', 'status')
+          .addSelect(
+            'order.returned_to_warehouse_at',
+            'returned_to_warehouse_at',
+          )
+          .addSelect('order.total_price', 'total_price')
+          .addSelect('order.product_quantity', 'product_quantity')
+          .addSelect('order.where_deliver', 'where_deliver')
+          .addSelect('order.customer_id', 'customer_id')
+          .addSelect('order.district_id', 'district_id')
+          .addSelect('order.region_id', 'region_id')
+          .addSelect('receipt.received_at', 'received_at')
+          .addSelect('receipt.received_by', 'received_by')
+          .addSelect('receipt.received_by_role', 'received_by_role')
+          .orderBy('received_at', 'DESC')
+          .addOrderBy('order.id', 'DESC')
+          .offset((page - 1) * limit)
+          .limit(limit)
+          .getRawMany<IntakeReceivedRawRow>(),
+      ]);
+    } catch (error) {
+      this.handleDbError(error);
+    }
+
+    const total = Math.trunc(toIntakeAmount(totalsRow?.orders));
+    return {
+      market_id: marketId,
+      business_day: range.business_day,
+      start_day: range.start_day,
+      end_day: range.end_day,
+      data: await this.enrichIntakeReceived(rows),
+      total,
+      page,
+      limit,
+      totals: { orders: total, amount: toIntakeAmount(totalsRow?.amount) },
+    };
+  }
+
+  private async enrichIntakeReceived(
+    rows: IntakeReceivedRawRow[],
+  ): Promise<IntakeReceivedOrder[]> {
+    if (!rows.length) return [];
+    type NamedRow = { id?: unknown; [key: string]: unknown };
+    const idOf = (value: unknown): string | null => {
+      const id =
+        typeof value === 'string' || typeof value === 'number'
+          ? String(value).trim()
+          : '';
+      return /^\d+$/.test(id) && id !== '0' ? id : null;
+    };
+    const text = (value: unknown): string | null =>
+      typeof value === 'string' && value.trim() ? value.trim() : null;
+    const byIds = async (
+      client: ClientProxy,
+      cmd: string,
+      ids: Array<string | null>,
+    ): Promise<Map<string, NamedRow>> => {
+      const unique = [...new Set(ids.filter((id): id is string => !!id))];
+      if (!unique.length) return new Map();
+      const response = await rmqSend<{ data?: NamedRow[] }>(
+        client,
+        { cmd },
+        { ids: unique },
+        { timeoutMs: 3000, retries: 0 },
+      ).catch(() => ({ data: [] as NamedRow[] }));
+      return new Map(
+        (Array.isArray(response?.data) ? response.data : []).map((row) => [
+          String(row.id),
+          row,
+        ]),
+      );
+    };
+    const [customers, districts, regions, users] = await Promise.all([
+      byIds(
+        this.identityClient,
+        'identity.customer.find_by_ids',
+        rows.map((row) => idOf(row.customer_id)),
+      ),
+      byIds(
+        this.logisticsClient,
+        'logistics.district.find_by_ids',
+        rows.map((row) => idOf(row.district_id)),
+      ),
+      byIds(
+        this.logisticsClient,
+        'logistics.region.find_by_ids',
+        rows.map((row) => idOf(row.region_id)),
+      ),
+      // Faqat `{ id, name, role }` — xodim telefoni yo'q (market ham ko'radi);
+      // ishdan ketgan xodim ham ismli qaytadi.
+      byIds(
+        this.identityClient,
+        USER_SUMMARY_BY_IDS_PATTERN,
+        rows.map((row) => idOf(row.received_by)),
+      ),
+    ]);
+    const named = (map: Map<string, NamedRow>, value: unknown) => {
+      const id = idOf(value);
+      return id ? { id, name: text(map.get(id)?.name) } : null;
+    };
+
+    return rows.map((row) => {
+      const customer = named(customers, row.customer_id);
+      const receiver = named(users, row.received_by);
+      return {
+        id: String(row.id),
+        order_number: this.formatOrderNumber(row.id),
+        market_id: idOf(row.market_id),
+        status: row.status,
+        display_status: resolveOrderDisplayStatus(
+          row.status,
+          row.returned_to_warehouse_at,
+        ),
+        returned_to_warehouse_at: row.returned_to_warehouse_at ?? null,
+        total_price: toIntakeAmount(row.total_price),
+        product_quantity: toIntakeAmount(row.product_quantity),
+        where_deliver: row.where_deliver ?? null,
+        customer: customer
+          ? {
+              ...customer,
+              phone_number: text(customers.get(customer.id)?.phone_number),
+            }
+          : null,
+        district: named(districts, row.district_id),
+        region: named(regions, row.region_id),
+        received_at: new Date(row.received_at).toISOString(),
+        received_by: receiver
+          ? {
+              ...receiver,
+              role:
+                text(users.get(receiver.id)?.role) ??
+                text(row.received_by_role),
+            }
+          : null,
+      };
+    });
   }
 
   async findNewOrdersByMarket(
