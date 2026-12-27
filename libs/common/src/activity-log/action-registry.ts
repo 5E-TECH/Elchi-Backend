@@ -524,6 +524,13 @@ export const ACTIVITY_ACTION_REGISTRY: Readonly<
     'swap',
     'amber',
   ),
+  // ZQ5cb1KC TC8: Bosh ofis skanerlamay qoldirgan buyurtma filial skanerida qabul qilindi.
+  'branch.hq_leftover_receive': entry(
+    'Bosh ofis skanerlamagan buyurtma filialda qabul qilindi',
+    'branch',
+    'check',
+    'amber',
+  ),
   'branch.config_set': entry(
     "Filial sozlamasi o'zgardi",
     'branch',
