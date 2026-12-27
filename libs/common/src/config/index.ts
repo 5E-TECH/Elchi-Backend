@@ -485,6 +485,8 @@ export const orderValidationSchema = Joi.object({
   // Eski CANCEL_RETURN_* qiymatlari serverda qolsa zararsiz — o'qilmaydi.
   CANCEL_DAILY_DIGEST_ENABLED: Joi.string().allow('').optional(),
   CANCEL_DAILY_DIGEST_TIME: Joi.string().allow('').optional(),
+  // ZQ5cb1KC TC7: ish kuni boshida Bosh ofis qoldiqlari eslatmasi (sukut yoqiq).
+  HQ_LEFTOVER_DIGEST_ENABLED: Joi.string().allow('').optional(),
   POSTGRES_URI: Joi.string().required(),
   DB_SCHEMA: Joi.string().default('order_schema'),
   RABBITMQ_URI: Joi.string().required(),

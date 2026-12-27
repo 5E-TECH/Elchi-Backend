@@ -67,6 +67,7 @@ import { BranchTelegramGatewayController } from './branch-telegram-gateway.contr
 import { TelegramIdThrottlerGuard } from './auth/telegram-id-throttler.guard';
 import { InvestorGatewayController } from './investor-gateway.controller';
 import { BranchGatewayController } from './branch-gateway.controller';
+import { HqLeftoverGatewayController } from './hq-leftover-gateway.controller';
 import { FileGatewayController } from './file-gateway.controller';
 import { FileUploadsGatewayController } from './file-uploads-gateway.controller';
 import { ScanGatewayController } from './scan-gateway.controller';
@@ -199,6 +200,8 @@ import { AI_IMAGE_STORE, AiImageStore } from '@app/common/ai/ai-image-store';
     BranchTelegramGatewayController,
     InvestorGatewayController,
     BranchGatewayController,
+    // ZQ5cb1KC TC7/TC8 — Bosh ofis qoldiqlari (`hq-leftovers/*`).
+    HqLeftoverGatewayController,
     FileGatewayController,
     FileUploadsGatewayController,
     ScanGatewayController,
