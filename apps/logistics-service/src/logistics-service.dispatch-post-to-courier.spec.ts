@@ -443,7 +443,12 @@ const baseOrders = (): Row[] => [
 
 const dispatch = (
   ctx: ReturnType<typeof setup>,
-  body: { post_id?: string; courier_id?: string; order_ids?: unknown },
+  body: {
+    post_id?: string;
+    courier_id?: string;
+    order_ids?: unknown;
+    selection?: Row;
+  },
   requester: { id: string; roles: string[] } = USERS.superadmin,
 ) => ctx.service.dispatchPostToCourier(requester, body);
 
@@ -663,6 +668,8 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
       skipped_order_ids: [],
       failed: [],
       post_deleted: false,
+      left_behind_order_ids: [],
+      left_behind_reason: null,
     });
     expect(ctx.posts.get('900')).toMatchObject({
       courier_id: '93',
@@ -1186,6 +1193,222 @@ describe('Pochta → HQ kuryeri: yozuv (dispatchPostToCourier)', () => {
     expect(error.statusCode).toBe(400);
     expect(error.message).toBe(message);
     ctx.expectNothingWritten();
+  });
+});
+
+describe('ZQ5cb1KC: Bosh ofis jo‘natishi — skansiz tanlov va jim qoldiq (HQ kuryeriga)', () => {
+  const annotations = (ctx: ReturnType<typeof setup>) =>
+    ctx.orderClient.send.mock.calls
+      .filter(([pattern]) => pattern.cmd === 'order.post_dispatch.annotate')
+      .map(([, payload]) => payload as Row);
+
+  it('⭐ TC4: registrator — skansiz tanlov (belgisiz so‘rov ham) 403 unscanned_selection_forbidden, hech narsa yozilmaydi', async () => {
+    const ctx = setup({ posts: basePosts(), orders: baseOrders() });
+    const error = await rpcError(
+      dispatch(
+        ctx,
+        {
+          post_id: '500',
+          courier_id: '93',
+          order_ids: ['101', '102', '103'],
+          // Eski sahifa: maydonlar yo‘q — hammasi skansiz.
+          selection: {},
+        },
+        USERS.hqRegistrator,
+      ),
+    );
+    expect(error.statusCode).toBe(403);
+    expect(error.data).toMatchObject({
+      reason: 'unscanned_selection_forbidden',
+      details: { post_id: '500', order_ids: ['101', '102', '103'] },
+    });
+    ctx.expectNothingWritten();
+    expect(annotations(ctx)).toHaveLength(0);
+  });
+
+  it('⭐ TC4: superadmin — skansiz tanlov sababsiz 400 unscanned_reason_required; sabab bilan beriladi va har biriga tarix', async () => {
+    const rejected = setup({ posts: basePosts(), orders: baseOrders() });
+    const error = await rpcError(
+      dispatch(rejected, {
+        post_id: '500',
+        courier_id: '93',
+        order_ids: ['101', '102', '103'],
+        selection: { unscanned_reason: '  ' },
+      }),
+    );
+    expect(error.statusCode).toBe(400);
+    expect(error.data).toMatchObject({ reason: 'unscanned_reason_required' });
+    rejected.expectNothingWritten();
+
+    const ctx = setup({ posts: basePosts(), orders: baseOrders() });
+    const res = (await dispatch(ctx, {
+      post_id: '500',
+      courier_id: '93',
+      order_ids: ['101', '102', '103'],
+      selection: {
+        scanned_order_ids: ['101'],
+        unscanned_reason: 'Skaner buzilgan, qop qo‘lda sanaldi',
+      },
+    })) as { data: Row };
+    expect(res.data.moved_orders_count).toBe(3);
+    expect(annotations(ctx)).toEqual([
+      expect.objectContaining({
+        post_id: '500',
+        destination: { kind: 'courier', id: '93' },
+        requester: { id: '1', roles: ['superadmin'] },
+        unscanned: {
+          order_ids: ['102', '103'],
+          reason: 'Skaner buzilgan, qop qo‘lda sanaldi',
+        },
+      }),
+    ]);
+  });
+
+  it('⭐ TC1/TC2: qoldiq sababsiz 400 left_behind_reason_required (id’lar), hech narsa yozilmaydi', async () => {
+    const ctx = setup({ posts: basePosts(), orders: baseOrders() });
+    const error = await rpcError(
+      dispatch(
+        ctx,
+        {
+          post_id: '500',
+          courier_id: '93',
+          order_ids: ['101', '102'],
+          selection: { scanned_order_ids: ['101', '102'] },
+        },
+        USERS.hqRegistrator,
+      ),
+    );
+    expect(error.statusCode).toBe(400);
+    expect(error.data).toMatchObject({
+      reason: 'left_behind_reason_required',
+      details: { order_ids: ['103'] },
+    });
+    ctx.expectNothingWritten();
+  });
+
+  it('⭐ TC2/TC4: sabab bilan qoldirib beriladi — qoldiq va qo‘lda kiritilgan tarixga, javobda left_behind_order_ids', async () => {
+    const ctx = setup({ posts: basePosts(), orders: baseOrders() });
+    const res = (await dispatch(
+      ctx,
+      {
+        post_id: '500',
+        courier_id: '93',
+        order_ids: ['101', '102'],
+        selection: {
+          scanned_order_ids: ['101'],
+          manual_order_ids: ['0102'],
+          left_behind: { order_ids: ['103'], reason: 'not_found' },
+        },
+      },
+      USERS.hqRegistrator,
+    )) as { data: Row };
+    expect(res.data).toMatchObject({
+      moved_order_ids: ['101', '102'],
+      left_behind_order_ids: ['103'],
+      left_behind_reason: 'not_found',
+    });
+    expect(ctx.orders.get('103')).toMatchObject({
+      status: Order_status.RECEIVED,
+      post_id: '500',
+    });
+    expect(annotations(ctx)).toEqual([
+      {
+        post_id: '500',
+        destination: { kind: 'courier', id: '93' },
+        requester: { id: '90', roles: ['registrator'] },
+        manual: { order_ids: ['102'] },
+        left_behind: { order_ids: ['103'], reason: 'not_found', note: null },
+      },
+    ]);
+    expect(ctx.activityLog.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          left_behind_count: 1,
+          left_behind_reason: 'not_found',
+          manual_count: 1,
+        }),
+      }),
+    );
+  });
+
+  it('«Boshqa» sababi izohsiz — 400; sahifa ochilgandan keyin tushgan qoldiq — 409 post_orders_changed', async () => {
+    const other = setup({ posts: basePosts(), orders: baseOrders() });
+    const otherError = await rpcError(
+      dispatch(other, {
+        post_id: '500',
+        courier_id: '93',
+        order_ids: ['101'],
+        selection: {
+          scanned_order_ids: ['101'],
+          left_behind: { order_ids: ['102', '103'], reason: 'other' },
+        },
+      }),
+    );
+    expect(otherError.statusCode).toBe(400);
+    expect(otherError.data).toMatchObject({
+      reason: 'left_behind_reason_required',
+    });
+    other.expectNothingWritten();
+
+    const ctx = setup({ posts: basePosts(), orders: baseOrders() });
+    const error = await rpcError(
+      dispatch(ctx, {
+        post_id: '500',
+        courier_id: '93',
+        order_ids: ['101'],
+        selection: {
+          scanned_order_ids: ['101'],
+          left_behind: { order_ids: ['102'], reason: 'next_bag' },
+        },
+      }),
+    );
+    expect(error.statusCode).toBe(409);
+    expect(error.data).toMatchObject({
+      reason: 'post_orders_changed',
+      details: { order_ids: ['103'] },
+    });
+    ctx.expectNothingWritten();
+  });
+
+  it('⭐ TC3: hammasi skanerlangan — tekshiruv o‘tadi, tarix yozuvi yo‘q', async () => {
+    const ctx = setup({ posts: basePosts(), orders: baseOrders() });
+    const res = (await dispatch(
+      ctx,
+      {
+        post_id: '500',
+        courier_id: '93',
+        order_ids: ['101', '102', '103'],
+        selection: { scanned_order_ids: ['101', '102', '103'] },
+      },
+      USERS.hqRegistrator,
+    )) as { data: Row };
+    expect(res.data).toMatchObject({
+      moved_orders_count: 3,
+      post_deleted: true,
+      left_behind_order_ids: [],
+    });
+    expect(annotations(ctx)).toHaveLength(0);
+  });
+
+  it('tarix yozilmasa ham (order-service xato) buyurtmalar berilgan — so‘rov 200', async () => {
+    const ctx = setup({ posts: basePosts(), orders: baseOrders() });
+    const original = ctx.orderClient.send.getMockImplementation()!;
+    ctx.orderClient.send.mockImplementation((pattern, payload) =>
+      pattern.cmd === 'order.post_dispatch.annotate'
+        ? throwError(() => ({ statusCode: 503, message: 'down' }))
+        : original(pattern, payload),
+    );
+    const res = (await dispatch(ctx, {
+      post_id: '500',
+      courier_id: '93',
+      order_ids: ['101'],
+      selection: {
+        scanned_order_ids: ['101'],
+        left_behind: { order_ids: ['102', '103'], reason: 'damaged' },
+      },
+    })) as { statusCode: number; data: Row };
+    expect(res.statusCode).toBe(200);
+    expect(res.data.left_behind_order_ids).toEqual(['102', '103']);
   });
 });
 

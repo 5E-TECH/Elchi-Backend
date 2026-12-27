@@ -39,6 +39,7 @@ import {
 } from './entities/order.entity';
 import { AiPreviewService } from './ai/ai-preview.service';
 import { PostMembershipService } from './post-membership/post-membership.service';
+import { PostDispatchHistoryService } from './post-dispatch/post-dispatch-history.service';
 import { OpenCustodyByDistrictService } from './custody/open-custody-by-district.service';
 import {
   CourierHoldService,
@@ -230,6 +231,10 @@ export class OrderServiceController {
     // yo'q — ozodlik yo'q, darvoza avvalgidek).
     @Optional()
     private readonly intakeExemption?: PartnerIntakeExemptionService,
+    // ZQ5cb1KC: Bosh ofis jo'natishi tarixi. Ixtiyoriy: eski spec'lar
+    // controllerni pozitsion argumentlar bilan quradi.
+    @Optional()
+    private readonly postDispatchHistory?: PostDispatchHistoryService,
   ) {}
 
   /**
@@ -828,6 +833,46 @@ export class OrderServiceController {
     return this.executeAndAck(context, () =>
       this.orderService.findSummariesByIds(data?.ids),
     );
+  }
+
+  /**
+   * ZQ5cb1KC (Bosh ofis jo'natishi): pochtada qoldirilgan (sabab), skansiz
+   * tanlangan (superadmin) va EL raqami qo'lda kiritilgan buyurtmalarga tarix
+   * qatori — holat o'zgarmaydi. branch-service / logistics jo'natishdan keyin.
+   */
+  @MessagePattern({ cmd: 'order.post_dispatch.annotate' })
+  annotatePostDispatch(
+    @Payload() data: Record<string, unknown>,
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.requirePostDispatchHistory().annotate(data),
+    );
+  }
+
+  /**
+   * ZQ5cb1KC: berilgan buyurtmalardan hozir «qolib ketgan»lari (sabab,
+   * birinchi qoldirilgan vaqt). Faqat o'qish — «Yangi pochtalar» va pochta
+   * tafsiloti uchun.
+   */
+  @MessagePattern({ cmd: 'order.post_left_behind.find' })
+  findPostLeftBehind(
+    @Payload() data: { order_ids?: unknown },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.requirePostDispatchHistory().findLeftBehind(data),
+    );
+  }
+
+  private requirePostDispatchHistory(): PostDispatchHistoryService {
+    if (!this.postDispatchHistory) {
+      throw new RpcException({
+        statusCode: 503,
+        message: "Pochta jo'natish tarixi servisi ulanmagan",
+      });
+    }
+    return this.postDispatchHistory;
   }
 
   /**

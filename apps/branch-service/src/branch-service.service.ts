@@ -13,12 +13,17 @@ import {
   BranchTransferDirection,
   BranchType,
   BranchUserRole,
+  buildPostDispatchAnnotation,
   Cashbox_type,
   CoverageDistrict,
   fetchScanOrderSummaries,
   formatOrderRef,
+  type HqDispatchSelectionInput,
+  type HqDispatchSelectionPlan,
   isOrderServedByBranch,
+  isSuperadminRequester,
   Order_status,
+  planHqDispatchSelection,
   Post_status,
   Roles,
   Status,
@@ -4083,12 +4088,20 @@ export class BranchServiceService implements OnModuleInit {
     return cancelResult;
   }
 
+  /**
+   * `selection` (ZQ5cb1KC, Bosh ofis jo'natishi): har tanlangan buyurtma qanday
+   * tanlangani va pochtada qoladiganlar sababi (`planHqDispatchSelection`).
+   * Controller uni HAR DOIM obyekt qilib beradi (belgisiz so'rov — hammasi
+   * skansiz, ya'ni eski sahifa / API chetlab o'ta olmaydi); `undefined` —
+   * faqat ichki chaqiruvlar (spec'lar) uchun, tekshiruvsiz.
+   */
   async dispatchPostToBranch(
     sourceBranchIdInput: string,
     postIdInput: string,
     destinationBranchIdInput: string,
     orderIdsInput?: string[],
     requester?: RequesterContext,
+    selection?: HqDispatchSelectionInput,
   ) {
     const sourceBranchId = String(sourceBranchIdInput ?? '').trim();
     const destinationBranchId = String(destinationBranchIdInput ?? '').trim();
@@ -4263,6 +4276,35 @@ export class BranchServiceService implements OnModuleInit {
           },
         ),
       );
+    }
+
+    // ZQ5cb1KC: tanlov faqat skan / qo'lda EL bilan (skansiz — superadmin,
+    // sabab bilan), pochtada qoladigan HAR BIRI sabab bilan. Buzilsa — butun
+    // so'rov rad etiladi, hech narsa ko'chirilmaydi.
+    let selectionPlan: HqDispatchSelectionPlan | null = null;
+    if (selection !== undefined) {
+      const planned = planHqDispatchSelection({
+        selectedIds: selectedOrderIds.filter((id) => postOrderIdSet.has(id)),
+        postOrderIds: orders
+          .filter((order) => !(order?.isDeleted ?? order?.is_deleted))
+          .map((order) => this.canonicalId(order?.id)),
+        input: selection,
+        isSuperadmin: isSuperadminRequester(requester?.roles),
+      });
+      if (!planned.ok) {
+        const { rejection } = planned;
+        throw new RpcException(
+          errorRes(rejection.message, rejection.status, {
+            // Gateway faqat reason/usage/details ni o'tkazadi.
+            reason: rejection.reason,
+            details: { post_id: postId, ...rejection.details },
+            post_id: postId,
+            source_branch_id: sourceBranchId,
+            destination_branch_id: destinationBranchId,
+          }),
+        );
+      }
+      selectionPlan = planned.plan;
     }
 
     const selectedSet = new Set(selectedOrderIds);
@@ -4587,6 +4629,19 @@ export class BranchServiceService implements OnModuleInit {
       }
     }
 
+    // ZQ5cb1KC: qoldirilgan / skansiz / qo'lda — har buyurtma tarixiga.
+    if (selectionPlan) {
+      await this.annotatePostDispatch(
+        buildPostDispatchAnnotation({
+          postId,
+          plan: selectionPlan,
+          movedIds: movedOrderIds,
+          destination: { kind: 'branch', id: destinationBranchId },
+          requester,
+        }),
+      );
+    }
+
     if (movedOrderIds.length) {
       await this.activityLog.log({
         entity_type: 'Post',
@@ -4599,6 +4654,7 @@ export class BranchServiceService implements OnModuleInit {
           order_ids: movedOrderIds.slice(0, 20),
           ...(failed.length ? { failed_count: failed.length } : {}),
           post_deleted: shouldDeletePost,
+          ...(selectionPlan ? this.selectionAuditMeta(selectionPlan) : {}),
         },
         ...this.auditActor(requester),
       });
@@ -4615,6 +4671,9 @@ export class BranchServiceService implements OnModuleInit {
         already_sent_order_ids: [...alreadySentIds, ...takenByOther],
         failed,
         post_deleted: shouldDeletePost,
+        // ZQ5cb1KC: Bosh ofisda (pochtada) sabab bilan qoldirilganlar.
+        left_behind_order_ids: selectionPlan?.leftBehindIds ?? [],
+        left_behind_reason: selectionPlan?.leftBehind?.reason ?? null,
         // Ega 2026-12-11 (pochta cheki, A): buyurtmalar tushgan manzil
         // pochta(lar)i — gateway ularni chek ma'lumoti bilan qaytaradi
         // (`destination_posts`), FE «Pochta cheki»ni darhol chiqaradi.
@@ -4633,6 +4692,44 @@ export class BranchServiceService implements OnModuleInit {
           ? 'Post HQ dan branchga muvaffaqiyatli dispatch qilindi'
           : "Bu buyurtmalar shu filialga allaqachon jo'natilgan",
     );
+  }
+
+  /**
+   * ZQ5cb1KC: jo'natish tarixini yozish — buyurtmalar allaqachon ko'chgan,
+   * shuning uchun xatosi jo'natmani buzmaydi (ogohlantirish logda).
+   */
+  private async annotatePostDispatch(
+    annotation: Record<string, unknown> | null,
+  ): Promise<void> {
+    if (!annotation) return;
+    try {
+      await this.sendOrderCommand('order.post_dispatch.annotate', annotation);
+    } catch (error) {
+      this.logger.warn(
+        `dispatch: pochta #${String(annotation.post_id)} tarixi yozilmadi: ${
+          this.extractRpcError(error)?.message ?? String(error)
+        }`,
+      );
+    }
+  }
+
+  private selectionAuditMeta(plan: HqDispatchSelectionPlan) {
+    return {
+      ...(plan.leftBehindIds.length
+        ? {
+            left_behind_count: plan.leftBehindIds.length,
+            left_behind_order_ids: plan.leftBehindIds.slice(0, 20),
+            left_behind_reason: plan.leftBehind?.reason ?? null,
+          }
+        : {}),
+      ...(plan.unscannedIds.length
+        ? {
+            unscanned_count: plan.unscannedIds.length,
+            unscanned_reason: plan.unscannedReason,
+          }
+        : {}),
+      ...(plan.manualIds.length ? { manual_count: plan.manualIds.length } : {}),
+    };
   }
 
   /** Berilganlardan shu filialga allaqachon yo'lga chiqqanlari (id'lar). */

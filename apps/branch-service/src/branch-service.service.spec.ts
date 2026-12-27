@@ -2600,6 +2600,202 @@ describe('BranchServiceService', () => {
       expectNothingMoved();
     });
 
+    describe('ZQ5cb1KC: skansiz tanlov va jim qoldiq (filialga)', () => {
+      const annotations = () =>
+        orderClient.send.mock.calls
+          .filter(
+            ([pattern]: [{ cmd: string }]) =>
+              pattern.cmd === 'order.post_dispatch.annotate',
+          )
+          .map(([, payload]: [unknown, Record<string, unknown>]) => payload);
+
+      const expectNothingDispatched = () => {
+        expect(logisticsCmds()).not.toContain('logistics.post.receive_orders');
+        expect(logisticsCmds()).not.toContain('logistics.post.delete');
+        expect(updatedOrderIds()).toEqual([]);
+        expect(annotations()).toEqual([]);
+      };
+
+      beforeEach(() => {
+        postOrders = [hqOrder('1001'), hqOrder('1002'), hqOrder('1003')];
+      });
+
+      it('⭐ TC4: registrator «Barchasini tanlash» (skansiz) — 403, hech narsa ko‘chirilmaydi', async () => {
+        registratorOnHq();
+        const err = await rpcErrorOf(
+          service.dispatchPostToBranch(
+            '10',
+            '900',
+            '20',
+            ['1001', '1002', '1003'],
+            hqRegistrator,
+            {},
+          ),
+        );
+        expect(err.statusCode).toBe(403);
+        expect(err.data).toMatchObject({
+          reason: 'unscanned_selection_forbidden',
+          details: { post_id: '900', order_ids: ['1001', '1002', '1003'] },
+        });
+        expectNothingDispatched();
+      });
+
+      it('⭐ TC1/TC2: qoldiq sababsiz — 400 qoldiq id’lari bilan; sabab bilan — qolgani pochtada, tarixga yoziladi', async () => {
+        registratorOnHq();
+        const err = await rpcErrorOf(
+          service.dispatchPostToBranch(
+            '10',
+            '900',
+            '20',
+            ['1001', '1002'],
+            hqRegistrator,
+            { scanned_order_ids: ['1001'], manual_order_ids: ['1002'] },
+          ),
+        );
+        expect(err.statusCode).toBe(400);
+        expect(err.data).toMatchObject({
+          reason: 'left_behind_reason_required',
+          details: { order_ids: ['1003'] },
+        });
+        expectNothingDispatched();
+
+        const res: any = await service.dispatchPostToBranch(
+          '10',
+          '900',
+          '20',
+          ['1001', '1002'],
+          hqRegistrator,
+          {
+            scanned_order_ids: ['1001'],
+            manual_order_ids: ['1002'],
+            left_behind: {
+              order_ids: ['1003'],
+              reason: 'other',
+              note: 'Qop ochilmagan',
+            },
+          },
+        );
+        expect(res.data).toMatchObject({
+          moved_order_ids: ['1001', '1002'],
+          post_deleted: false,
+          left_behind_order_ids: ['1003'],
+          left_behind_reason: 'other',
+        });
+        expect(updatedOrderIds()).toEqual(['1001', '1002']);
+        expect(annotations()).toEqual([
+          {
+            post_id: '900',
+            destination: { kind: 'branch', id: '20' },
+            requester: { id: '269', roles: ['registrator'] },
+            manual: { order_ids: ['1002'] },
+            left_behind: {
+              order_ids: ['1003'],
+              reason: 'other',
+              note: 'Qop ochilmagan',
+            },
+          },
+        ]);
+      });
+
+      it('⭐ TC4: superadmin skansiz tanlovi — sababsiz 400, sabab bilan beriladi va tarixga «skansiz»', async () => {
+        const superadmin = { id: '1', roles: ['superadmin'] };
+        const err = await rpcErrorOf(
+          service.dispatchPostToBranch(
+            '10',
+            '900',
+            '20',
+            ['1001', '1002', '1003'],
+            superadmin,
+            {},
+          ),
+        );
+        expect(err.statusCode).toBe(400);
+        expect(err.data).toMatchObject({ reason: 'unscanned_reason_required' });
+        expectNothingDispatched();
+
+        const res: any = await service.dispatchPostToBranch(
+          '10',
+          '900',
+          '20',
+          ['1001', '1002', '1003'],
+          superadmin,
+          { unscanned_reason: 'Skaner ishlamayapti' },
+        );
+        expect(res.data).toMatchObject({
+          moved_orders_count: 3,
+          post_deleted: true,
+          left_behind_order_ids: [],
+          left_behind_reason: null,
+        });
+        expect(annotations()).toEqual([
+          expect.objectContaining({
+            unscanned: {
+              order_ids: ['1001', '1002', '1003'],
+              reason: 'Skaner ishlamayapti',
+            },
+          }),
+        ]);
+      });
+
+      it('⭐ TC3: hammasi skanerlangan — tarix yozuvi yo‘q, pochta o‘chadi', async () => {
+        registratorOnHq();
+        const res: any = await service.dispatchPostToBranch(
+          '10',
+          '900',
+          '20',
+          ['1001', '1002', '1003'],
+          hqRegistrator,
+          { scanned_order_ids: ['1001', '1002', '1003'] },
+        );
+        expect(res.data).toMatchObject({
+          moved_orders_count: 3,
+          post_deleted: true,
+          left_behind_order_ids: [],
+        });
+        expect(annotations()).toEqual([]);
+      });
+
+      it('sahifadan keyin pochtaga tushgan buyurtma — 409 post_orders_changed, hech narsa ketmaydi', async () => {
+        registratorOnHq();
+        postOrders = [...postOrders, hqOrder('1004')];
+        const err = await rpcErrorOf(
+          service.dispatchPostToBranch(
+            '10',
+            '900',
+            '20',
+            ['1001', '1002'],
+            hqRegistrator,
+            {
+              scanned_order_ids: ['1001', '1002'],
+              left_behind: { order_ids: ['1003'], reason: 'not_found' },
+            },
+          ),
+        );
+        expect(err.statusCode).toBe(409);
+        expect(err.data).toMatchObject({
+          reason: 'post_orders_changed',
+          details: { order_ids: ['1004'] },
+        });
+        expectNothingDispatched();
+      });
+
+      it('ichki chaqiruv (selection berilmagan) — eski xatti-harakat, tekshiruv yo‘q', async () => {
+        registratorOnHq();
+        const res: any = await service.dispatchPostToBranch(
+          '10',
+          '900',
+          '20',
+          ['1001'],
+          hqRegistrator,
+        );
+        expect(res.data).toMatchObject({
+          moved_order_ids: ['1001'],
+          left_behind_order_ids: [],
+        });
+        expect(annotations()).toEqual([]);
+      });
+    });
+
     it('regressiya: HQ registratori filialga yozish amallarida hamon 403 oladi', async () => {
       requesterRows = [
         { branch_id: '10', role: 'REGISTRATOR', isDeleted: false },

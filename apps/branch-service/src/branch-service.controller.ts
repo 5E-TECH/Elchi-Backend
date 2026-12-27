@@ -5,7 +5,7 @@ import {
   Payload,
   RmqContext,
 } from '@nestjs/microservices';
-import { RmqService, executeAndAck } from '@app/common';
+import { RmqService, executeAndAck, hqDispatchSelectionOf } from '@app/common';
 import {
   BranchServiceService,
   type GeoReassignInput,
@@ -349,6 +349,8 @@ export class BranchServiceController {
         data?.destination_branch_id,
         data?.order_ids,
         this.getRequester(data),
+        // ZQ5cb1KC: HAR DOIM obyekt — belgisiz so'rov ham tekshiriladi.
+        hqDispatchSelectionOf(data),
       ),
     );
   }

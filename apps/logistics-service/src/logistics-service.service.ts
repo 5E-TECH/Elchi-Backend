@@ -76,6 +76,7 @@ import {
   ActivityLogQuery,
   BranchType,
   BranchUserRole,
+  buildPostDispatchAnnotation,
   type CoverageDistrict,
   courierPostOrdersQuery,
   COURIER_LIST_HIDDEN_STATUSES,
@@ -88,7 +89,11 @@ import {
   fetchScanOrderSummaries,
   formatOrderNumber,
   formatOrderRef,
+  type HqDispatchSelectionInput,
+  type HqDispatchSelectionPlan,
+  isSuperadminRequester,
   Order_status,
+  planHqDispatchSelection,
   POST_RECEIVED_TRACKING_NOTES,
   COURIER_SCAN_TRACKING_NOTES,
   Post_status,
@@ -1207,6 +1212,24 @@ function rejectionData<T extends Record<string, string | string[] | null>>(
 ): T & { reason: string; details: T } {
   return { ...fields, reason, details: { ...fields } };
 }
+
+/**
+ * ZQ5cb1KC — `order.post_left_behind.find` qatori (order-service
+ * `PostLeftBehindInfo`): jo'natishda Bosh ofisda sabab bilan qoldirilgan.
+ */
+type PostLeftBehindRow = {
+  order_id: string;
+  reason: string | null;
+  reason_label: string | null;
+  note: string | null;
+  first_left_at: string;
+  last_left_at: string;
+  times: number;
+  left_by: string | null;
+  post_id: string | null;
+};
+/** «Yangi pochtalar» va pochta tafsiloti (gateway 8 s) — qisqa kutish. */
+const POST_LEFT_BEHIND_LOOKUP_TIMEOUT_MS = 3000;
 
 /** «Kuryerga biriktirish» qabul qiladigan holatlar. */
 const COURIER_ASSIGNABLE_STATUSES: readonly Order_status[] = [
@@ -4654,11 +4677,36 @@ export class LogisticsServiceService implements OnModuleInit {
       }
     }
 
+    // ZQ5cb1KC: Bosh ofis jo'natishida sabab bilan qoldirilganlar — kartadagi
+    // «M ta qolib ketgan · N kundan beri» belgisi. Olinmasa — belgisiz.
+    const leftBehindByOrder = await this.findPostLeftBehind(
+      postOrders
+        .filter((order) => order.status === Order_status.RECEIVED)
+        .map((order) => String(order.id)),
+    );
+    const leftBehindByPost = new Map<
+      string,
+      { count: number; since: string | null }
+    >();
+    for (const order of postOrders) {
+      const info = leftBehindByOrder.get(String(order.id));
+      const postId = String(order.post_id ?? '').trim();
+      if (!info || !postId) continue;
+      const current = leftBehindByPost.get(postId) ?? { count: 0, since: null };
+      current.count += 1;
+      if (!current.since || info.first_left_at < current.since) {
+        current.since = info.first_left_at;
+      }
+      leftBehindByPost.set(postId, current);
+    }
+
     const postsWithRegion = allPosts.map((post) => ({
       ...post,
       order_quantity: orderStatsByPostId.get(String(post.id))?.count ?? 0,
       post_total_price: orderStatsByPostId.get(String(post.id))?.total ?? 0,
       region: post.region_id ? (regionsById.get(post.region_id) ?? null) : null,
+      left_behind_count: leftBehindByPost.get(String(post.id))?.count ?? 0,
+      left_behind_since: leftBehindByPost.get(String(post.id))?.since ?? null,
     }));
 
     const searchFilter = query?.search?.trim().toLowerCase();
@@ -6252,14 +6300,33 @@ export class LogisticsServiceService implements OnModuleInit {
     // kuryer) — frontend uni router state'dan yoki buyurtmalardan taxmin
     // qilmasin. Kuryer — faqat {id, name, phone_number}, o'chirilgan → null.
     const postBranchId = post.branch_id ? String(post.branch_id) : null;
-    const [[postWithCourier], senderBranch, awaitingBranchReceipt] =
-      await Promise.all([
-        this.attachPostCouriers([post]),
-        senderBranchLookup,
-        options?.withSenderBranch
-          ? this.isAwaitingBranchReceipt(post)
-          : Promise.resolve(false),
-      ]);
+    const [
+      [postWithCourier],
+      senderBranch,
+      awaitingBranchReceipt,
+      leftBehindByOrder,
+    ] = await Promise.all([
+      this.attachPostCouriers([post]),
+      senderBranchLookup,
+      options?.withSenderBranch
+        ? this.isAwaitingBranchReceipt(post)
+        : Promise.resolve(false),
+      // ZQ5cb1KC: «Yangi» (Bosh ofis) pochta tafsiloti — jo'natishda sabab
+      // bilan qoldirilganlar (`left_behind`: sabab, birinchi qoldirilgan vaqt).
+      options?.withSenderBranch && post.status === Post_status.NEW
+        ? this.findPostLeftBehind(
+            orders
+              .filter((order) => order.status === Order_status.RECEIVED)
+              .map((order) => String(order.id)),
+          )
+        : Promise.resolve(new Map<string, PostLeftBehindRow>()),
+    ]);
+    if (leftBehindByOrder.size) {
+      orders = orders.map((order) => {
+        const info = leftBehindByOrder.get(String(order.id));
+        return info ? { ...order, left_behind: info } : order;
+      });
+    }
     const region = post.region ?? null;
 
     return successRes(
@@ -11250,7 +11317,17 @@ export class LogisticsServiceService implements OnModuleInit {
    */
   async dispatchPostToCourier(
     requester: RequesterContext | undefined,
-    dto: { post_id?: unknown; courier_id?: unknown; order_ids?: unknown },
+    dto: {
+      post_id?: unknown;
+      courier_id?: unknown;
+      order_ids?: unknown;
+      /**
+       * ZQ5cb1KC: tanlov qanday qilingani va qoldiqlar sababi
+       * (`planHqDispatchSelection`). Controller HAR DOIM obyekt beradi;
+       * `undefined` — faqat ichki chaqiruvlar (spec'lar), tekshiruvsiz.
+       */
+      selection?: HqDispatchSelectionInput;
+    },
   ) {
     // a) So'rovchi.
     await this.assertNewPostsRequester(requester);
@@ -11331,6 +11408,36 @@ export class LogisticsServiceService implements OnModuleInit {
         `Tanlangan ${missingIds.length} ta buyurtma bu pochtada yo'q: ${coverageOrderIdList(missingIds)}. Sahifani yangilab, qayta tanlang. Hech narsa berilmadi`,
         rejectionData('order_not_in_post', { order_ids: missingIds }),
       );
+    }
+
+    // d2) ZQ5cb1KC: tanlov faqat skan / qo'lda EL bilan (skansiz —
+    // superadmin, sabab bilan), pochtada qoladigan har biri sabab bilan.
+    let selectionPlan: HqDispatchSelectionPlan | null = null;
+    if (dto?.selection !== undefined) {
+      const planned = planHqDispatchSelection({
+        selectedIds,
+        postOrderIds: postOrders
+          .filter((order) => {
+            const flags = order as {
+              isDeleted?: unknown;
+              is_deleted?: unknown;
+            };
+            return flags.isDeleted !== true && flags.is_deleted !== true;
+          })
+          .map((order) => canonicalBigintId(order?.id) ?? ''),
+        input: dto.selection,
+        isSuperadmin: isSuperadminRequester(requester?.roles),
+      });
+      if (!planned.ok) {
+        const { rejection } = planned;
+        throw new RpcException(
+          errorRes(rejection.message, rejection.status, {
+            reason: rejection.reason,
+            details: { post_id: postId, ...rejection.details },
+          }),
+        );
+      }
+      selectionPlan = planned.plan;
     }
 
     // e) Bekor / yopilgan / o'chirilgan — jimgina o'tkazib yuboriladi.
@@ -11461,6 +11568,20 @@ export class LogisticsServiceService implements OnModuleInit {
       );
     }
 
+    // ZQ5cb1KC: qoldirilgan / skansiz / qo'lda — har buyurtma tarixiga
+    // (buyurtmalar allaqachon kuryerda — xatosi so'rovni buzmaydi).
+    if (selectionPlan) {
+      await this.annotatePostDispatch(
+        buildPostDispatchAnnotation({
+          postId,
+          plan: selectionPlan,
+          movedIds: moved.map((order) => String(order.id)),
+          destination: { kind: 'courier', id: courierId },
+          requester,
+        }),
+      );
+    }
+
     await this.activityLog.log({
       entity_type: 'Post',
       entity_id: String(targetPost.id),
@@ -11476,6 +11597,21 @@ export class LogisticsServiceService implements OnModuleInit {
         source_post_id: postId,
         source_region_id: regionId,
         source_post_deleted: postDeleted,
+        ...(selectionPlan?.leftBehindIds.length
+          ? {
+              left_behind_count: selectionPlan.leftBehindIds.length,
+              left_behind_reason: selectionPlan.leftBehind?.reason ?? null,
+            }
+          : {}),
+        ...(selectionPlan?.unscannedIds.length
+          ? {
+              unscanned_count: selectionPlan.unscannedIds.length,
+              unscanned_reason: selectionPlan.unscannedReason,
+            }
+          : {}),
+        ...(selectionPlan?.manualIds.length
+          ? { manual_count: selectionPlan.manualIds.length }
+          : {}),
       },
     });
 
@@ -11490,12 +11626,68 @@ export class LogisticsServiceService implements OnModuleInit {
         skipped_order_ids: skippedIds,
         failed,
         post_deleted: postDeleted,
+        // ZQ5cb1KC: Bosh ofisda (pochtada) sabab bilan qoldirilganlar.
+        left_behind_order_ids: selectionPlan?.leftBehindIds ?? [],
+        left_behind_reason: selectionPlan?.leftBehind?.reason ?? null,
       },
       200,
       failed.length
         ? `${movedIds.length} ta buyurtma kuryerga berildi, ${failed.length} tasi berilmadi`
         : 'Pochta buyurtmalari kuryerga berildi',
     );
+  }
+
+  /**
+   * ZQ5cb1KC: berilgan buyurtmalardan «qolib ketgan»lari
+   * (`order.post_left_behind.find`). Faqat ko'rsatish uchun — javob bermasa
+   * bo'sh xarita (ro'yxat belgisiz ochiladi).
+   */
+  private async findPostLeftBehind(
+    orderIds: string[],
+  ): Promise<Map<string, PostLeftBehindRow>> {
+    const ids = Array.from(new Set(orderIds.filter(Boolean)));
+    if (!ids.length) return new Map();
+    try {
+      const response = (await lastValueFrom(
+        this.orderClient
+          .send({ cmd: 'order.post_left_behind.find' }, { order_ids: ids })
+          .pipe(timeout(POST_LEFT_BEHIND_LOOKUP_TIMEOUT_MS)),
+      )) as { data?: unknown } | null;
+      const rows = Array.isArray(response?.data)
+        ? (response.data as PostLeftBehindRow[])
+        : [];
+      return new Map(
+        rows
+          .filter((row) => row && row.order_id && row.first_left_at)
+          .map((row) => [String(row.order_id), row]),
+      );
+    } catch (error: unknown) {
+      this.logger?.warn(
+        `post_left_behind.find javob bermadi (${ids.length} ta): ${(error as Error)?.message ?? String(error)}`,
+      );
+      return new Map();
+    }
+  }
+
+  /**
+   * ZQ5cb1KC: Bosh ofis jo'natishi tarixi (`order.post_dispatch.annotate`).
+   * Buyurtmalar allaqachon ko'chgan — xatosi so'rovni buzmaydi.
+   */
+  private async annotatePostDispatch(
+    annotation: Record<string, unknown> | null,
+  ): Promise<void> {
+    if (!annotation) return;
+    try {
+      await lastValueFrom(
+        this.orderClient
+          .send({ cmd: 'order.post_dispatch.annotate' }, annotation)
+          .pipe(timeout(15000)),
+      );
+    } catch (error: unknown) {
+      this.logger.warn(
+        `post→HQ kuryer: pochta #${String(annotation.post_id)} tarixi yozilmadi: ${(error as Error)?.message ?? String(error)}`,
+      );
+    }
   }
 
   /**

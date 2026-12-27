@@ -230,3 +230,81 @@ describe('4YZcTTDQ — GET /post/orders/:id: data.post', () => {
     });
   });
 });
+
+/**
+ * ZQ5cb1KC (TC6): «Yangi» (Bosh ofis) pochta tafsilotida jo'natishda sabab
+ * bilan qoldirilganlar `left_behind` bilan keladi — sahifa ularni tepaga
+ * chiqaradi (sabab va sana bilan).
+ */
+describe('ZQ5cb1KC — GET /post/orders/:id: left_behind', () => {
+  const LEFT = {
+    order_id: '701',
+    reason: 'not_found',
+    reason_label: 'Posilka topilmadi',
+    note: null,
+    first_left_at: '2026-12-24T08:00:00.000Z',
+    last_left_at: '2026-12-24T08:00:00.000Z',
+    times: 1,
+    left_by: '90',
+    post_id: '90',
+  };
+
+  const withReceivedOrders = (status: Post_status) => {
+    const ctx = makeService({ posts: [post({ status, courier_id: '0' })] });
+    jest.spyOn(ctx.service as any, 'findOrders').mockResolvedValue([
+      {
+        id: '700',
+        post_id: '90',
+        status: Order_status.RECEIVED,
+        total_price: 1,
+      },
+      {
+        id: '701',
+        post_id: '90',
+        status: Order_status.RECEIVED,
+        total_price: 1,
+      },
+    ]);
+    const orderSend = jest.fn((pattern: { cmd: string }) =>
+      pattern.cmd === 'order.post_left_behind.find'
+        ? of({ statusCode: 200, data: [LEFT] })
+        : of({}),
+    );
+    (ctx.service as any).orderClient = { send: orderSend };
+    return { ...ctx, orderSend };
+  };
+
+  it('⭐ NEW pochta (Bosh ofis ko‘rinishi) — qoldirilgan buyurtmada left_behind', async () => {
+    const { service, orderSend } = withReceivedOrders(Post_status.NEW);
+    const res: any = await service.getPostOrders('90', ADMIN as never, {
+      withSenderBranch: true,
+    });
+    const byId = new Map(
+      (res.data.allOrdersByPostId as Array<Record<string, unknown>>).map(
+        (order) => [String(order.id), order],
+      ),
+    );
+    expect(byId.get('701')?.left_behind).toEqual(LEFT);
+    expect(byId.get('700')).not.toHaveProperty('left_behind');
+    expect(orderSend).toHaveBeenCalledWith(
+      { cmd: 'order.post_left_behind.find' },
+      { order_ids: ['700', '701'] },
+    );
+  });
+
+  it('jo‘natilgan pochta yoki boshqa ko‘rinish — so‘ralmaydi', async () => {
+    const sent = withReceivedOrders(Post_status.SENT);
+    await sent.service.getPostOrders('90', ADMIN as never, {
+      withSenderBranch: true,
+    });
+    const other = withReceivedOrders(Post_status.NEW);
+    await other.service.getPostOrders('90', ADMIN as never);
+    for (const { orderSend } of [sent, other]) {
+      expect(
+        orderSend.mock.calls.filter(
+          ([pattern]) => pattern.cmd === 'order.post_left_behind.find',
+        ),
+      ).toHaveLength(0);
+    }
+  });
+});
