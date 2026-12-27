@@ -1105,6 +1105,8 @@ export class OrderServiceController {
           branch_id?: string;
           exclude_branch_source?: boolean;
           market_id?: string;
+          start_day?: string;
+          end_day?: string;
         }
       | undefined,
     @Ctx() context: RmqContext,
@@ -1114,6 +1116,40 @@ export class OrderServiceController {
         branch_id: data?.branch_id,
         exclude_branch_source: Boolean(data?.exclude_branch_source),
         market_id: data?.market_id,
+        start_day: data?.start_day,
+        end_day: data?.end_day,
+      }),
+    );
+  }
+
+  /**
+   * rW9GHdyU — marketdan tanlangan ish kunlarida qabul qilingan buyurtmalar
+   * (`GET /orders/markets/:marketId/received`). Doira — `order.intake_progress`
+   * bilan AYNI.
+   */
+  @MessagePattern({ cmd: 'order.intake_received' })
+  intakeReceived(
+    @Payload()
+    data: {
+      market_id: string;
+      branch_id?: string;
+      exclude_branch_source?: boolean;
+      start_day?: string;
+      end_day?: string;
+      page?: number;
+      limit?: number;
+    },
+    @Ctx() context: RmqContext,
+  ) {
+    return this.executeAndAck(context, () =>
+      this.orderService.findIntakeReceivedByMarket({
+        market_id: data?.market_id,
+        branch_id: data?.branch_id,
+        exclude_branch_source: Boolean(data?.exclude_branch_source),
+        start_day: data?.start_day,
+        end_day: data?.end_day,
+        page: data?.page,
+        limit: data?.limit,
       }),
     );
   }

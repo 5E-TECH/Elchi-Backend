@@ -776,6 +776,10 @@ const DEFAULT_ALLOWED_LIMITS = [10, 25, 50, 100] as const;
 /** «Topshirilgan» kartalari sahifasi (3 ustunli to'r) — order-service `HANDOVER_BATCH_PAGE_LIMITS` bilan bir xil. */
 const HANDOVER_BATCH_PAGE_LIMITS = [12, 24, 48] as const;
 const HANDOVER_BATCH_DEFAULT_LIMIT = 24;
+
+/** rW9GHdyU — «Qabul qilingan» tabi sahifasi (order-service chegarasi — 100). */
+const INTAKE_RECEIVED_PAGE_LIMITS = [10, 20, 50, 100] as const;
+const INTAKE_RECEIVED_DEFAULT_LIMIT = 50;
 /**
  * `GET /orders/external` — kiruvchi posilkalar skan ekrani (PEc4BjVX):
  * frontend butun qopni `limit=200` bilan oladi; ilgari bu 400 qaytarib,
@@ -7922,6 +7926,7 @@ export class OrderGatewayController {
    * (`resolveNewMarketsScope`); market roli — faqat o'zi (`market_id` query
    * e'tiborsiz). Market profili `markets/new` kabi boyitiladi va rol bo'yicha
    * kesiladi (T7: menejerga market telefoni yo'q; D5NxxpJW: tarifsiz).
+   * rW9GHdyU: `start_day` / `end_day` — o'tgan kunlar tarixi.
    *
    * ⚠️ `@Get(':id')` dan OLDIN e'lon qilingan — aks holda 'intake-progress'
    * buyurtma ID'si deb ushlanadi.
@@ -7939,18 +7944,36 @@ export class OrderGatewayController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      '«Qabul va yaratish» — today: orders total, received, waiting (wTu14ux7)',
+      '«Qabul va yaratish» — orders total, received, waiting: today or by day (wTu14ux7, rW9GHdyU)',
     description:
-      'Current BUSINESS day (`day_change_time`, xhiXv3w3). `waiting` = the GET /orders/markets/new list right now ' +
+      'Current BUSINESS day (`day_change_time`, xhiXv3w3) unless `start_day` / `end_day` are given. ' +
+      '`waiting` = the GET /orders/markets/new list right now, whatever the days ' +
       '(status new, not in a batch, not deleted — any creation date). `received` = orders moved new → received ' +
-      'during the business day (receive button, scan, external scan; branch-batch receipts excluded), not deleted ' +
-      'and not back in status new; later on the road / sold / cancelled still count. `total` = waiting + received. ' +
+      'during those business days (receive button, scan, external scan; branch-batch receipts excluded), not deleted ' +
+      'and not back in status new; later on the road / sold / cancelled still count. `received_amount` = sum of ' +
+      'their `total_price`. `total` = waiting + received. `business_day` — today; `start_day` / `end_day` — the ' +
+      'days counted. The orders themselves: GET /orders/markets/:marketId/received (same rule, same count). ' +
       'Scope EXACTLY as GET /orders/markets/new: branch staff (manager / branch / registrator) — own branch; ' +
       'superadmin/admin — all except orders created at a non-HQ branch; market — own only (`market_id` ignored). ' +
       'Optional `market_id` — one market (market page header). `markets[]` rows carry the market profile like ' +
-      'markets/new (manager — without phone). No money fields.',
+      'markets/new (manager — without phone). Received orders are scoped by the branch that RECEIVED them ' +
+      '(not by where the order is now).',
   })
   @ApiQuery({ name: 'market_id', required: false, type: String })
+  @ApiQuery({
+    name: 'start_day',
+    required: false,
+    type: String,
+    description:
+      'Qabul kuni boshi (YYYY-MM-DD, ish kuni). Berilmasa — bugun; faqat bittasi berilsa — o‘sha bir kun',
+  })
+  @ApiQuery({
+    name: 'end_day',
+    required: false,
+    type: String,
+    description:
+      'Qabul kuni oxiri (YYYY-MM-DD, kun oxirigacha; oraliq ≤ 366 kun)',
+  })
   @ApiOkResponse({
     schema: {
       example: {
@@ -7958,15 +7981,23 @@ export class OrderGatewayController {
         message: 'Intake progress',
         data: {
           business_day: '2026-12-01',
+          start_day: '2026-12-01',
+          end_day: '2026-12-01',
           day_start: '2026-11-30T19:00:00.000Z',
           day_end: '2026-12-01T18:59:59.999Z',
-          totals: { total: 12, received: 8, waiting: 4 },
+          totals: {
+            total: 12,
+            received: 8,
+            waiting: 4,
+            received_amount: 1600000,
+          },
           markets: [
             {
               market_id: '37',
               total: 10,
               received: 6,
               waiting: 4,
+              received_amount: 1200000,
               market: { id: '37', name: 'TEST market' },
             },
             {
@@ -7974,6 +8005,7 @@ export class OrderGatewayController {
               total: 2,
               received: 2,
               waiting: 0,
+              received_amount: 400000,
               market: { id: '16', name: 'Boshqa do‘kon' },
             },
           ],
@@ -7984,33 +8016,21 @@ export class OrderGatewayController {
   async getIntakeProgress(
     @Req() req: { user: JwtUser },
     @Query('market_id') marketIdQuery?: string,
+    @Query('start_day') startDay?: string,
+    @Query('end_day') endDay?: string,
   ) {
     const roles = req?.user?.roles ?? [];
-    const { ownMarketId, branchId, excludeBranchSource } =
-      await this.resolveNewMarketsScope(req?.user);
-    let marketId: string | undefined;
-    if (ownMarketId !== null) {
-      // Market — doim o'zi; JWT'da id bo'lmasa hech narsa ko'rmaydi (fail-closed).
-      if (!ownMarketId) {
-        throw new ForbiddenException('Market aniqlanmadi');
-      }
-      marketId = ownMarketId;
-    } else {
-      const text = String(marketIdQuery ?? '').trim();
-      if (text) {
-        if (!/^\d{1,19}$/.test(text)) {
-          throw new BadRequestException(`market_id noto'g'ri: ${text}`);
-        }
-        marketId = text;
-      }
-    }
+    const { ownMarketId, marketId, scope } = await this.resolveIntakeScope(
+      req?.user,
+      marketIdQuery,
+    );
 
     const response = (await this.sendOrderWithTimeout(
       { cmd: 'order.intake_progress' },
       {
-        ...(branchId ? { branch_id: branchId } : {}),
-        exclude_branch_source: excludeBranchSource,
+        ...scope,
         ...(marketId ? { market_id: marketId } : {}),
+        ...this.marketListFilters(undefined, startDay, endDay),
       },
     )) as Record<string, unknown> | null;
     const data = response ?? {};
@@ -8032,6 +8052,184 @@ export class OrderGatewayController {
       200,
       'Intake progress',
     );
+  }
+
+  /**
+   * `intake-progress` va `markets/:marketId/received` uchun BITTA doira
+   * (`resolveNewMarketsScope` + `market_id`): market roli — doim o'zi
+   * (so'ralgan `market_id` e'tiborsiz; JWT'da id bo'lmasa 403, fail-closed),
+   * boshqalar — so'ralgan market (noto'g'ri id — 400).
+   */
+  private async resolveIntakeScope(
+    user: JwtUser | undefined,
+    requestedMarketId?: string,
+  ): Promise<{
+    ownMarketId: string | null;
+    marketId: string | undefined;
+    scope: { branch_id?: string; exclude_branch_source: boolean };
+  }> {
+    const { ownMarketId, branchId, excludeBranchSource } =
+      await this.resolveNewMarketsScope(user);
+    let marketId: string | undefined;
+    if (ownMarketId !== null) {
+      if (!ownMarketId) {
+        throw new ForbiddenException('Market aniqlanmadi');
+      }
+      marketId = ownMarketId;
+    } else {
+      const text = String(requestedMarketId ?? '').trim();
+      if (text) {
+        if (!/^\d{1,19}$/.test(text)) {
+          throw new BadRequestException(`market_id noto'g'ri: ${text}`);
+        }
+        marketId = text;
+      }
+    }
+    return {
+      ownMarketId,
+      marketId,
+      scope: {
+        ...(branchId ? { branch_id: branchId } : {}),
+        exclude_branch_source: excludeBranchSource,
+      },
+    };
+  }
+
+  /**
+   * rW9GHdyU — market sahifasidagi «Qabul qilingan» tabi: tanlangan ish
+   * kunlarida shu marketdan qabul qilingan buyurtmalar (kim, qachon, hozirgi
+   * holati). Doira va son `intake-progress` bilan AYNI. Rollar ham bir xil:
+   * kuryer, logist, market operatori — 403.
+   */
+  @Get('markets/:marketId/received')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    RoleEnum.SUPERADMIN,
+    RoleEnum.ADMIN,
+    RoleEnum.REGISTRATOR,
+    RoleEnum.MANAGER,
+    RoleEnum.BRANCH,
+    RoleEnum.MARKET,
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Orders received from a market on the given business days (rW9GHdyU)',
+    description:
+      'One row per order moved new → received during `start_day` … `end_day` (BUSINESS days; default — today), ' +
+      'latest receipt first. Same rule, scope and count as `received` of GET /orders/intake-progress: ' +
+      'branch-batch receipts, deleted orders and orders back in status new are excluded; an order that is already ' +
+      'on the road / sold / cancelled stays with its CURRENT status. Branch staff — orders received at own branch; ' +
+      'market — own only (`:marketId` ignored). `received_by` — `{ id, name, role }` or null (system). ' +
+      '`totals` — the whole period, not the page. 400 — bad day, start after end, more than 366 days.',
+  })
+  @ApiParam({ name: 'marketId', description: 'Market ID (id)' })
+  @ApiQuery({
+    name: 'start_day',
+    required: false,
+    type: String,
+    description:
+      'Qabul kuni boshi (YYYY-MM-DD, ish kuni). Berilmasa — bugun; faqat bittasi berilsa — o‘sha bir kun',
+  })
+  @ApiQuery({
+    name: 'end_day',
+    required: false,
+    type: String,
+    description:
+      'Qabul kuni oxiri (YYYY-MM-DD, kun oxirigacha; oraliq ≤ 366 kun)',
+  })
+  @ApiQuery({
+    name: 'page',
+    required: false,
+    type: Number,
+    schema: { default: 1, minimum: 1 },
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    enum: [...INTAKE_RECEIVED_PAGE_LIMITS],
+    schema: { default: INTAKE_RECEIVED_DEFAULT_LIMIT },
+  })
+  @ApiOkResponse({
+    schema: {
+      example: {
+        market_id: '37',
+        business_day: '2026-12-01',
+        start_day: '2026-12-01',
+        end_day: '2026-12-01',
+        data: [
+          {
+            id: '1024',
+            order_number: 'EL-101024',
+            market_id: '37',
+            status: 'on the road',
+            display_status: 'on the road',
+            returned_to_warehouse_at: null,
+            total_price: 200000,
+            product_quantity: 1,
+            where_deliver: 'center',
+            customer: {
+              id: '501',
+              name: 'TEST mijoz',
+              phone_number: '+998901112233',
+            },
+            district: { id: '12', name: 'TEST tuman' },
+            region: { id: '3', name: 'TEST viloyat' },
+            received_at: '2026-12-01T05:20:00.000Z',
+            received_by: {
+              id: '9',
+              name: 'TEST registrator',
+              role: 'registrator',
+            },
+          },
+        ],
+        total: 1,
+        page: 1,
+        limit: 50,
+        totals: { orders: 1, amount: 200000 },
+        total_pages: 1,
+        has_next: false,
+      },
+    },
+  })
+  async findReceivedByMarket(
+    @Param('marketId') marketIdParam: string,
+    @Req() req: { user: JwtUser },
+    @Query('start_day') startDay?: string,
+    @Query('end_day') endDay?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const pagination = this.parsePaginationQuery(
+      page,
+      limit ?? String(INTAKE_RECEIVED_DEFAULT_LIMIT),
+      INTAKE_RECEIVED_PAGE_LIMITS,
+    );
+    const { marketId, scope } = await this.resolveIntakeScope(
+      req?.user,
+      marketIdParam,
+    );
+    if (!marketId) {
+      throw new BadRequestException("market_id noto'g'ri");
+    }
+    const response = (await this.sendOrderWithTimeout(
+      { cmd: 'order.intake_received' },
+      {
+        ...scope,
+        market_id: marketId,
+        ...this.marketListFilters(undefined, startDay, endDay),
+        page: pagination.page,
+        limit: pagination.limit,
+      },
+    )) as { total?: number } & Record<string, unknown>;
+    return projectOrderPayloadForRoles(req?.user?.roles ?? [], {
+      ...response,
+      ...this.buildPaginationMeta(
+        Number(response?.total ?? 0),
+        pagination.page,
+        pagination.limit,
+      ),
+    });
   }
 
   /**

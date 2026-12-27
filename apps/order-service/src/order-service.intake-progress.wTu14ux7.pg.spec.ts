@@ -223,10 +223,27 @@ type Seed = {
       // 37: waiting A1–A3 + B4 (qaytarilgan) = 4; received B1, B2, B7 = 3.
       // 16: waiting D1 (HQ'da yaratilgan) = 1; received B8 (keyin bekor) = 1.
       expect(res.markets).toEqual([
-        { market_id: '37', total: 7, received: 3, waiting: 4 },
-        { market_id: '16', total: 2, received: 1, waiting: 1 },
+        {
+          market_id: '37',
+          total: 7,
+          received: 3,
+          waiting: 4,
+          received_amount: 0,
+        },
+        {
+          market_id: '16',
+          total: 2,
+          received: 1,
+          waiting: 1,
+          received_amount: 0,
+        },
       ]);
-      expect(res.totals).toEqual({ total: 9, received: 4, waiting: 5 });
+      expect(res.totals).toEqual({
+        total: 9,
+        received: 4,
+        waiting: 5,
+        received_amount: 0,
+      });
     });
 
     it('⭐ waiting — GET /orders/markets/new (findNewMarkets) bilan AYNI son', async () => {
@@ -260,7 +277,13 @@ type Seed = {
         now: NOW,
       });
       expect(res.markets).toEqual([
-        { market_id: '16', total: 2, received: 1, waiting: 1 },
+        {
+          market_id: '16',
+          total: 2,
+          received: 1,
+          waiting: 1,
+          received_amount: 0,
+        },
       ]);
     });
 
@@ -271,9 +294,20 @@ type Seed = {
         now: NOW,
       });
       expect(res.markets).toEqual([
-        { market_id: '16', total: 2, received: 1, waiting: 1 },
+        {
+          market_id: '16',
+          total: 2,
+          received: 1,
+          waiting: 1,
+          received_amount: 0,
+        },
       ]);
-      expect(res.totals).toEqual({ total: 2, received: 1, waiting: 1 });
+      expect(res.totals).toEqual({
+        total: 2,
+        received: 1,
+        waiting: 1,
+        received_amount: 0,
+      });
     });
 
     it('⭐ ertangi ish kuni — received 0 dan (E1 bitta), waiting o`zgarmaydi', async () => {
@@ -282,7 +316,12 @@ type Seed = {
         now: new Date('2026-12-02T03:00:00.000Z'),
       });
       expect(res.business_day).toBe('2026-12-02');
-      expect(res.totals).toEqual({ total: 6, received: 1, waiting: 5 });
+      expect(res.totals).toEqual({
+        total: 6,
+        received: 1,
+        waiting: 5,
+        received_amount: 0,
+      });
     });
 
     it('mig 258: indeks yaratiladi va o`chiriladi; received so`rovi uni ishlata oladi', async () => {
